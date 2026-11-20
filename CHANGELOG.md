@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **The web host measures a line's caret positions in linear time.**
+  - It used to measure each unit of a run on the whole prefix so far, so
+    the time grew with the square of the line's length. A page-sized move
+    through a long document (Page Down, a jump) cost a frame of 80 to
+    180 ms.
+  - Now each face is classified once, when the host starts, by whether
+    its glyph widths add up.
+  - A face whose widths add up (no kerning, no width-changing ligatures)
+    is answered by summing unit widths, each measured once per face and
+    size.
+  - Any other face is answered by measuring each word as it grows, adding
+    the space at each space, and restarting a word every 32 units.
+  - Caret positions are unchanged: they match the old answer within
+    0.01 px in Chrome and Firefox, and the dashboard's editor and the
+    gallery draw pixel for pixel as before.
+  - On a 10 MiB log in the default face, a page-sized move spends a
+    median of 7 ms measuring, down from 31 to 35 ms, and the first frame
+    9 ms, down from 34 to 46. A face whose widths add up takes under 1 ms
+    a page.
+  - `ctx.font` is now assigned only when it changes.
 - **The web adapter caches text measurements.**
   - A whole-string measure that was taken before, in the same font, size
     and spacing, is answered in `wollix_wasm.h` without a call into the

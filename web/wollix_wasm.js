@@ -482,6 +482,7 @@ function probeCtxFilterSupported() {
             ctx.filter = `url("${url}")`;
             ctx.drawImage(entry.canvas, sx, sy, sw, sh, dx, dy, dw, dh);
             ctx.restore();
+            fontStateLost();
             return;
         }
         const tw = Math.max(1, Math.ceil(Math.abs(dw)));
@@ -514,6 +515,104 @@ function probeCtxFilterSupported() {
         while (mem[end] !== 0) end++;
         return decoder.decode(mem.subarray(ptr, end));
     }
+
+    // ========================================================================
+    // Faces, the font state, and glyph widths
+    // ========================================================================
+    // Assigning ctx.font parses the string every time, even an unchanged
+    // one, so the text imports go through setFont, which skips a repeat. A
+    // restore and a canvas resize put back the canvas's own font, so both
+    // call fontStateLost.
+    let lastFont = null;
+    function setFont(font) {
+        if (font !== lastFont) {
+            ctx.font = font;
+            lastFont = font;
+        }
+    }
+    function fontStateLost() {
+        lastFont = null;
+    }
+
+    // A face: the CSS family list its text is drawn in, whether its glyph
+    // widths add up (classifyFace), and its width tables by font size. Every
+    // font handle draws in the default face, the browser's sans-serif.
+    const defaultFace = { family: "sans-serif", additive: false, tables: new Map() };
+    function faceFor(_handle) {
+        return defaultFace;
+    }
+    function fontString(face, fontSize) {
+        return `${fontSize}px ${face.family}`;
+    }
+
+    // The sample classifyFace measures: common kerning pairs, digit pairs,
+    // punctuation pairs, ligature-prone sequences, and pairs that put a
+    // space beside a letter. All ASCII, one character per unit.
+    const CLASSIFY_SAMPLE = [
+        "AV", "AW", "AY", "AT", "Av", "Aw", "Ay", "FA", "LT", "LV", "LY", "PA",
+        "TA", "Ta", "Te", "To", "Tr", "Tu", "Ty", "VA", "Va", "Ve", "Vo", "WA",
+        "Wa", "We", "Wo", "YA", "Ya", "Ye", "Yo",
+        "11", "17", "71", "77",
+        "r.", "r,", "y.", "f.", "\"A", "'s",
+        "ff", "fi", "fl", "ffi", "ffl", "->", "=>", "!=", "===", "<=", ">=", "//",
+        "::", "www", "&&", "||",
+        "A ", " A", "T ", " T",
+    ];
+    const CLASSIFY_SIZE = 64;          // px: a 0.02 em kern is 1.3 px here
+    const CLASSIFY_TOLERANCE = 0.01;   // px
+
+    // A face is additive when, at CLASSIFY_SIZE, every sample measures the
+    // same whole as the sum of its characters: it neither kerns nor forms
+    // ligatures that change width, so a run's advances are the running sum
+    // of its units' widths. A face is classified once, by the browser that
+    // draws it, after it has loaded.
+    function classifyFace(face) {
+        setFont(fontString(face, CLASSIFY_SIZE));
+        for (const s of CLASSIFY_SAMPLE) {
+            let sum = 0;
+            for (const ch of s) sum += ctx.measureText(ch).width;
+            if (Math.abs(ctx.measureText(s).width - sum) > CLASSIFY_TOLERANCE) return false;
+        }
+        return true;
+    }
+    defaultFace.additive = classifyFace(defaultFace);
+
+    // Glyph widths per face and size, measured once each: ASCII bytes in an
+    // array, other units in a Map that is emptied when it fills. They serve
+    // the additive answer, and the space width of the word-split one.
+    const WIDTH_TABLES_PER_FACE = 64;
+    const WIDTH_TABLE_UNITS_MAX = 4096;
+    function widthTable(face, fontSize) {
+        let table = face.tables.get(fontSize);
+        if (table === undefined) {
+            if (face.tables.size >= WIDTH_TABLES_PER_FACE) face.tables.clear();
+            table = { ascii: new Float64Array(128).fill(NaN), other: new Map() };
+            face.tables.set(fontSize, table);
+        }
+        return table;
+    }
+    // Both measure in the current font: set the table's own first.
+    function asciiWidth(table, byte) {
+        let w = table.ascii[byte];
+        if (Number.isNaN(w)) {
+            w = ctx.measureText(String.fromCharCode(byte)).width;
+            table.ascii[byte] = w;
+        }
+        return w;
+    }
+    function unitWidth(table, unit) {
+        let w = table.other.get(unit);
+        if (w === undefined) {
+            if (table.other.size >= WIDTH_TABLE_UNITS_MAX) table.other.clear();
+            w = ctx.measureText(unit).width;
+            table.other.set(unit, w);
+        }
+        return w;
+    }
+
+    // Word split restarts a word that reaches this many units, so a run
+    // without spaces is measured in linear time.
+    const WORD_UNITS_MAX = 32;
 
     // ========================================================================
     // Scissor state
@@ -581,17 +680,17 @@ function probeCtxFilterSupported() {
             ctx.stroke();
         },
 
-        draw_text(textPtr, x, y, _font, fontSize, rgba) {
+        draw_text(textPtr, x, y, font, fontSize, rgba) {
             if (textPtr === 0) return;
             const text = readCString(textPtr);
             if (text.length === 0) return;
             ctx.fillStyle = cssColor(rgba);
-            ctx.font = `${fontSize}px sans-serif`;
+            setFont(fontString(faceFor(font), fontSize));
             ctx.textBaseline = "top";
             ctx.fillText(text, x, y);
         },
 
-        measure_text(textPtr, _font, fontSize, outWPtr, outHPtr) {
+        measure_text(textPtr, font, fontSize, outWPtr, outHPtr) {
             const f32 = new Float32Array(memory.buffer);
             const wIdx = outWPtr >> 2; // byte offset to f32 index (divide by 4)
             const hIdx = outHPtr >> 2;
@@ -601,23 +700,23 @@ function probeCtxFilterSupported() {
                 return;
             }
             const text = readCString(textPtr);
-            ctx.font = `${fontSize}px sans-serif`;
+            setFont(fontString(faceFor(font), fontSize));
             f32[wIdx] = ctx.measureText(text).width;
             f32[hIdx] = fontSize > 0 ? fontSize : 16;
         },
 
-        draw_text_slice(textPtr, len, x, y, _font, fontSize, rgba) {
+        draw_text_slice(textPtr, len, x, y, font, fontSize, rgba) {
             if (textPtr === 0 || len === 0) return;
             const mem = new Uint8Array(memory.buffer);
             const text = decoder.decode(mem.subarray(textPtr, textPtr + len));
             if (text.length === 0) return;
             ctx.fillStyle = cssColor(rgba);
-            ctx.font = `${fontSize}px sans-serif`;
+            setFont(fontString(faceFor(font), fontSize));
             ctx.textBaseline = "top";
             ctx.fillText(text, x, y);
         },
 
-        measure_text_slice(textPtr, len, _font, fontSize, outWPtr, outHPtr) {
+        measure_text_slice(textPtr, len, font, fontSize, outWPtr, outHPtr) {
             const f32 = new Float32Array(memory.buffer);
             const wIdx = outWPtr >> 2;
             const hIdx = outHPtr >> 2;
@@ -628,37 +727,83 @@ function probeCtxFilterSupported() {
             }
             const mem = new Uint8Array(memory.buffer);
             const text = decoder.decode(mem.subarray(textPtr, textPtr + len));
-            ctx.font = `${fontSize}px sans-serif`;
+            setFont(fontString(faceFor(font), fontSize));
             f32[wIdx] = ctx.measureText(text).width;
             f32[hIdx] = fontSize > 0 ? fontSize : 16;
         },
 
-        // Batched cumulative advances: one crossing fills the canvas width
-        // of every run prefix [0, unit_ends[i]). The prefix string grows by
-        // decoding each unit's bytes in place (unit ends are codepoint
-        // boundaries, so appends never split a valid scalar); measureText
-        // runs on the whole accumulated prefix, so kerning matches fillText
-        // of the run. Exact for valid UTF-8; malformed bytes decode one
-        // U+FFFD per unit here while a whole-prefix decode may merge a
-        // truncated sequence into one - a bounded, garbage-input-only
-        // divergence in the documented seam class. Returns the number of
-        // advances filled.
-        measure_text_advances(textPtr, len, _font, fontSize, unitEndsPtr,
+        // Batched cumulative advances: one crossing fills the width of every
+        // run prefix [0, unit_ends[i]), always all of them (a partial fill
+        // would send the core to one crossing per unit). The answer depends
+        // on the face's class (classifyFace), and is linear in the run:
+        // - additive: the running sum of the units' widths, each measured
+        //   once per face and size and kept (widthTable). Exact, since the
+        //   face neither kerns nor changes width in a ligature.
+        // - otherwise, word split: inside a word, the word so far measured
+        //   whole, so its kerning is the browser's own; at a space, the
+        //   space's width added and the word restarted after it; a word that
+        //   reaches WORD_UNITS_MAX units restarts as well. A kern across a
+        //   space or a restart is not seen: one kerning pair at one edge, the
+        //   size of error a whole-prefix measure also makes at its own end,
+        //   where it cannot see the kern to the next unit.
+        // An ASCII unit is never decoded; any other unit is decoded once.
+        // Malformed bytes decode to U+FFFD per unit, while a whole-prefix
+        // decode may merge a truncated sequence into one: a bounded,
+        // garbage-input-only divergence. Returns the number of advances
+        // filled.
+        measure_text_advances(textPtr, len, font, fontSize, unitEndsPtr,
                               unitCount, outPtr) {
             if (textPtr === 0 || len === 0 || unitCount === 0) return 0;
             const mem = new Uint8Array(memory.buffer);
             const ends = new Uint32Array(memory.buffer, unitEndsPtr, unitCount);
             const out = new Float32Array(memory.buffer, outPtr, unitCount);
-            ctx.font = `${fontSize}px sans-serif`;
-            let prefix = "";
+            const face = faceFor(font);
+            setFont(fontString(face, fontSize));
+            const table = widthTable(face, fontSize);
+            let x = 0;
             let prev = 0;
+            if (face.additive) {
+                for (let i = 0; i < unitCount; i++) {
+                    const e = ends[i];
+                    if (e > prev && e <= len) {
+                        const b = mem[textPtr + prev];
+                        x += (e - prev === 1 && b < 0x80)
+                            ? asciiWidth(table, b)
+                            : unitWidth(table, decoder.decode(mem.subarray(textPtr + prev, textPtr + e)));
+                        prev = e;
+                    }
+                    out[i] = x;
+                }
+                return unitCount;
+            }
+            let base = 0;
+            let word = "";
+            let wordUnits = 0;
             for (let i = 0; i < unitCount; i++) {
                 const e = ends[i];
                 if (e > prev && e <= len) {
-                    prefix += decoder.decode(mem.subarray(textPtr + prev, textPtr + e));
+                    const b = mem[textPtr + prev];
+                    const ascii = e - prev === 1 && b < 0x80;
+                    if (ascii && b === 0x20) {
+                        x += asciiWidth(table, 0x20);
+                        base = x;
+                        word = "";
+                        wordUnits = 0;
+                    } else {
+                        if (wordUnits === WORD_UNITS_MAX) {
+                            base = x;
+                            word = "";
+                            wordUnits = 0;
+                        }
+                        word += ascii
+                            ? String.fromCharCode(b)
+                            : decoder.decode(mem.subarray(textPtr + prev, textPtr + e));
+                        wordUnits++;
+                        x = base + ctx.measureText(word).width;
+                    }
                     prev = e;
                 }
-                out[i] = ctx.measureText(prefix).width;
+                out[i] = x;
             }
             return unitCount;
         },
@@ -733,6 +878,7 @@ function probeCtxFilterSupported() {
         begin_scissor(x, y, w, h) {
             if (scissorActive) {
                 ctx.restore();
+                fontStateLost();
                 scissorActive = false;
             }
             ctx.save();
@@ -745,6 +891,7 @@ function probeCtxFilterSupported() {
         end_scissor() {
             if (scissorActive) {
                 ctx.restore();
+                fontStateLost();
                 scissorActive = false;
             }
         },
@@ -1414,6 +1561,7 @@ function probeCtxFilterSupported() {
             canvas.width = targetW;
             canvas.height = targetH;
             ctx.scale(dpr, dpr);
+            fontStateLost();
         }
 
         // Clear

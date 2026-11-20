@@ -67,7 +67,7 @@ PAGE_MOVE_RUNS = 20
 # name: (bound, enforced)
 BOUNDS = {
     "accuracy": (0.01, True),        # px, worst unit edge
-    "page-move": (15.0, False),      # ms, median of the page-moving frames
+    "page-move": (15.0, True),       # ms, median of the page-moving frames
     "unchanged": (0, True),          # measure crossings in a resting frame
     "scale": (0.01, True),           # px, widths at ratio 2 against ratio 1
 }
