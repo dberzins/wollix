@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **The web adapter caches text measurements.**
+  - A whole-string measure that was taken before, in the same font, size
+    and spacing, is answered in `wollix_wasm.h` without a call into the
+    host, as the Raylib and SDL3 adapters already do.
+  - On a 10 MiB log in a read-only editor, an unchanged frame went from
+    77 measuring calls to none. A page-sized move spends about a third
+    less time measuring, though most of that time is still the advances.
+  - A full table evicts the entry used longest ago, so the strings a
+    frame repeats stay cached after a long document has been paged
+    through.
+  - `WLX_WASM_TEXT_CACHE_CAP` (default 2048; 0 compiles the cache out),
+    `WLX_WASM_TEXT_CACHE_PROBE_LIMIT` and `wlx_wasm_text_cache_clear()`
+    mirror the Raylib knobs. The cache costs about 160 KiB of linear
+    memory and no module size.
+  - The C-string measure now takes the slice path, so a module built with
+    this adapter no longer imports the host's `measure_text`. The host
+    still provides it.
 - **The published demo pages can be found and previewed.** The dashboard
   and the gallery on GitHub Pages carry a description, a canonical
   address and link-preview tags that show the README screenshots, and

@@ -224,6 +224,38 @@ __attribute__((export_name("check_worst_set")))   uint32_t check_worst_set(void)
 __attribute__((export_name("check_worst_line")))  uint32_t check_worst_line(void)  { return g_worst_line; }
 __attribute__((export_name("check_worst_unit")))  uint32_t check_worst_unit(void)  { return g_worst_unit; }
 
+// The whole-line width of every line of the three sets, in set order, for a
+// driver comparing two runs (the same page at two pixel ratios). Returns the
+// address of the widths; check_units gives their count. The measurement
+// cache is cleared first, so every width is the host's answer.
+#define CHECK_LINES_MAX (CHECK_LOG_LINES + 64u)
+static float g_widths[CHECK_LINES_MAX];
+
+__attribute__((export_name("check_widths")))
+float *check_widths(uint32_t face, int32_t size) {
+    g_units = 0;
+    if (face >= CHECK_FACES || g_doc == NULL) return g_widths;
+    WLX_Text_Style style = { .font = g_faces[face], .font_size = size,
+                             .color = { 0, 0, 0, 255 }, .spacing = 0 };
+    wlx_wasm_text_cache_clear();
+    float h = 0.0f;
+    const char *line = g_doc;
+    for (uint32_t i = 0; i < (uint32_t)g_lines && g_units < CHECK_LINES_MAX; i++) {
+        size_t len = 0;
+        while (line[len] != '\n' && line[len] != '\0') len++;
+        g_ctx.backend.measure_text_slice(line, len, style, &g_widths[g_units++], &h,
+                                         g_ctx.backend.user);
+        line += len + 1;
+    }
+    for (uint32_t i = 0; i < CHECK_COUNT(UI_SET) && g_units < CHECK_LINES_MAX; i++)
+        g_ctx.backend.measure_text_slice(UI_SET[i], strlen(UI_SET[i]), style,
+                                         &g_widths[g_units++], &h, g_ctx.backend.user);
+    for (uint32_t i = 0; i < CHECK_COUNT(MIXED_SET) && g_units < CHECK_LINES_MAX; i++)
+        g_ctx.backend.measure_text_slice(MIXED_SET[i], strlen(MIXED_SET[i]), style,
+                                         &g_widths[g_units++], &h, g_ctx.backend.user);
+    return g_widths;
+}
+
 // One width, for a driver that wants to measure a string itself.
 __attribute__((export_name("check_measure")))
 float check_measure(uint32_t face, int32_t size, const char *text, uint32_t len) {

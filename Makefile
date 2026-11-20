@@ -216,9 +216,13 @@ $(WEB_CHECK_DIR):
 $(WEB_CHECK_DIR)/text_check.wasm: $(WASM_SRC_DIR)/checks/text_check.c $(WASM_SRC_DIR)/wlx_libc_shim.c $(WASM_SRC_DIR)/wlx_libc_shim.h wollix.h wollix_editor.h wollix_wasm.h | $(WEB_CHECK_DIR)
 	$(WASM_CC) $(WASM_BARE_CFLAGS) -o $@ $(WASM_SRC_DIR)/checks/text_check.c $(WASM_SRC_DIR)/wlx_libc_shim.c
 
-web-check: $(WEB_CHECK_DIR)/text_check.wasm
-	node $(WASM_SRC_DIR)/check_wasm_imports.mjs $(WASM_SRC_DIR)/wollix_wasm.js $(WEB_CHECK_DIR)/text_check.wasm
-	python3 tools/web_check.py --module $(WEB_CHECK_DIR)/text_check.wasm
+# The same module with the measurement cache compiled out: accuracy only.
+$(WEB_CHECK_DIR)/text_check_nocache.wasm: $(WASM_SRC_DIR)/checks/text_check.c $(WASM_SRC_DIR)/wlx_libc_shim.c $(WASM_SRC_DIR)/wlx_libc_shim.h wollix.h wollix_editor.h wollix_wasm.h | $(WEB_CHECK_DIR)
+	$(WASM_CC) $(WASM_BARE_CFLAGS) -DWLX_WASM_TEXT_CACHE_CAP=0 -o $@ $(WASM_SRC_DIR)/checks/text_check.c $(WASM_SRC_DIR)/wlx_libc_shim.c
+
+web-check: $(WEB_CHECK_DIR)/text_check.wasm $(WEB_CHECK_DIR)/text_check_nocache.wasm
+	node $(WASM_SRC_DIR)/check_wasm_imports.mjs $(WASM_SRC_DIR)/wollix_wasm.js $(WEB_CHECK_DIR)/text_check.wasm $(WEB_CHECK_DIR)/text_check_nocache.wasm
+	python3 tools/web_check.py --module $(WEB_CHECK_DIR)/text_check.wasm --module-nocache $(WEB_CHECK_DIR)/text_check_nocache.wasm
 
 debug: CFLAGS += -DDEBUG -O0
 debug: layout

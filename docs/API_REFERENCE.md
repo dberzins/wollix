@@ -5149,6 +5149,51 @@ is opaque and nonzero). `draw_texture` multiplies each RGB channel of the
 texture by the tint's (a white tint draws it unchanged) and applies the
 tint's alpha on every draw.
 
+### `WLX_WASM_TEXT_CACHE_CAP`, `WLX_WASM_TEXT_CACHE_PROBE_LIMIT`
+
+```c
+// #define WLX_WASM_TEXT_CACHE_CAP 2048        // before including the adapter
+// #define WLX_WASM_TEXT_CACHE_PROBE_LIMIT 8
+```
+
+Size the web adapter's measurement cache.
+- **What it answers:** whole-string measures (`measure_text`,
+  `measure_text_slice`), when the same bytes were measured before in the
+  same font, size and spacing. A frame that repeats an earlier one then
+  makes no measuring call into the host.
+- **What it leaves alone:** batched advances. The core keeps those per
+  line.
+- **The key:** font handle, size, spacing, length and a hash of the
+  bytes. The bytes are not stored, so a hash collision is a false hit,
+  as in the Raylib cache.
+- **Its memory:** the default of 2048 entries takes 4096 slots of 40
+  bytes, about 160 KiB of linear memory. The table is zero-initialised,
+  so none of it adds to the module's size.
+- **Lookups and eviction:** a lookup walks at most `PROBE_LIMIT` slots.
+  A miss whose probe window is full evicts the entry used longest ago,
+  counted in frames by `wlx_process_wasm_input`. So the strings a frame
+  repeats survive a table filled by everything measured before it, such
+  as the line numbers of a long document paged through.
+- **`0`** compiles the cache out, and every measure crosses into the
+  host.
+
+The adapter clears the table itself when the core's text environment
+changes: a style transform, or a content-scale change. The clear runs at
+the next `wlx_process_wasm_input`. A content-scale change is sampled after
+that call, so its clear lands one frame later. Canvas 2D widths are in
+CSS pixels and do not depend on the pixel ratio, so that frame measures
+the same. `make web-check` holds the host to it at ratios 1 and 2.
+
+### `wlx_wasm_text_cache_clear`
+
+```c
+static inline void wlx_wasm_text_cache_clear(void);
+```
+
+Drop every cached measurement, in O(1): the entries carry a generation,
+and this bumps it. Call it when text measures differently for a reason
+the key does not carry. `wlx_context_init_wasm` calls it.
+
 ### `WLX_WASM_CLIPBOARD_MAX`, `WLX_RAYLIB_CLIPBOARD_MAX`, `WLX_SDL3_CLIPBOARD_MAX`
 
 ```c
@@ -5295,3 +5340,7 @@ destroys/evictions/collision-rejections/heap allocations and frees/color
 mutations and skips/variant-invalidation evictions/fallback resolutions,
 texture creation and destruction, render calls, clip changes, blend-mode
 changes, font-size changes, and font char-spacing changes.
+
+`WLX_Perf_Raylib_Frame` and `WLX_Perf_Wasm_Frame` add their measurement
+cache's lookups, hits, misses, evictions and collision rejections
+(`text_cache_*`).

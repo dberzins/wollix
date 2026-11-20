@@ -110,6 +110,9 @@ static int test_span_assert_hits = 0;
 // WASM frame scheduling: the adapter hands wlx_frame_delay to the host
 #include "test_wasm_schedule.c"
 
+// WASM measurement cache: whole-string measures answered without the host
+#include "test_wasm_text_cache.c"
+
 // dyn_offsets arena isolation
 #include "test_dyn_offsets.c"
 
@@ -334,6 +337,7 @@ int main(void) {
     RUN_SUITE(wasm_clipboard);
     RUN_SUITE(wasm_pool);
     RUN_SUITE(wasm_schedule);
+    RUN_SUITE(wasm_text_cache);
     RUN_SUITE(dyn_offsets);
     RUN_SUITE(text_layout);
     RUN_SUITE(word_wrap);

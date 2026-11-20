@@ -48,7 +48,9 @@ runs one check.
 ## web_check.py - the web host's text measuring, in a browser
 
 `make web-check` builds `web/checks/text_check.c` with the published
-modules' flags, checks its imports against the host, and runs this script
+modules' flags, once as published and once with the adapter's
+measurement cache compiled out, checks their imports against the host,
+and runs this script
 from the repository root (Python 3, standard library only). It serves a
 temporary site on 127.0.0.1 and runs the module in headless Chrome over
 the DevTools protocol; Firefox, when installed, runs the accuracy
@@ -63,6 +65,11 @@ scenario as well, its page posting the results back to the script.
   frames that bring a page of lines into view.
 - **unchanged**: resting frames with the editor focused, and how many
   whole-string measures still cross into the host.
+- **scale**: every line of the three sets measured whole at pixel ratios
+  1 and 2. The widths must not differ, because the adapter's measurement
+  cache is cleared one frame after a content-scale change.
+- **nocache**: the accuracy scenario again, on the module built with
+  `-DWLX_WASM_TEXT_CACHE_CAP=0`.
 - **first-frame**: the editor's first frame and its measuring, reported
   only.
 

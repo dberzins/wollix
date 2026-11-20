@@ -16,6 +16,12 @@ Scenarios:
                bring a page of lines into view
   unchanged    resting frames with the editor focused (the caret blinks):
                whole-string measure calls that cross into the host
+  scale        every line of the three sets measured whole at pixel ratios
+               1 and 2: the widths must not depend on the ratio, because the
+               web adapter's measurement cache is cleared one frame after a
+               content-scale change
+  nocache      the accuracy scenario again on a module built with the
+               measurement cache compiled out (--module-nocache)
   first-frame  the editor's first frame, and the measuring inside it
                (reported, never bounded)
 
@@ -23,7 +29,8 @@ Every bound is listed in BOUNDS with whether it is enforced. A bound the
 host does not meet yet is reported and does not fail the run; it is
 switched on in the commit that makes the host meet it.
 
-Usage: python3 tools/web_check.py [--module PATH] [--report] [--no-firefox]
+Usage: python3 tools/web_check.py [--module PATH] [--module-nocache PATH]
+                                  [--report] [--no-firefox]
   --report      print every number, enforce no bound
   --no-firefox  skip the Firefox accuracy run
 Environment: WEB_CHECK_CHROME, WEB_CHECK_FIREFOX name the browser binaries.
@@ -61,7 +68,8 @@ PAGE_MOVE_RUNS = 20
 BOUNDS = {
     "accuracy": (0.01, True),        # px, worst unit edge
     "page-move": (15.0, False),      # ms, median of the page-moving frames
-    "unchanged": (0, False),         # measure crossings in a resting frame
+    "unchanged": (0, True),          # measure crossings in a resting frame
+    "scale": (0.01, True),           # px, widths at ratio 2 against ratio 1
 }
 
 # Installed by the page before the host loads: counts every import call per
@@ -137,7 +145,8 @@ canvas { display: block; width: 100%%; height: 100%%; }
 <body>
 <canvas id="wlx-canvas"></canvas>
 <script>%s</script>
-<script>window.WLX_WASM_FILE = "text_check.wasm";</script>
+<script>window.WLX_WASM_FILE =
+    new URLSearchParams(location.search).get("module") || "text_check.wasm";</script>
 <script type="module" src="wollix_wasm.js"></script>
 </body>
 </html>
@@ -285,10 +294,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         Handler.got.set()
 
 
-def make_site(module):
+def make_site(module, nocache=None):
     site = tempfile.mkdtemp(prefix="wlx_web_check_")
     shutil.copy(os.path.join(ROOT, "web", "wollix_wasm.js"), site)
     shutil.copy(module, os.path.join(site, "text_check.wasm"))
+    if nocache:
+        shutil.copy(nocache, os.path.join(site, "text_check_nocache.wasm"))
     with open(os.path.join(site, "index.html"), "w") as f:
         f.write(PAGE % HOOK)
     return site
@@ -357,7 +368,9 @@ class Chrome:
                deviceScaleFactor=1, mobile=False)
         self.version = c.call("Browser.getVersion").get("product", "Chrome")
 
-    def open(self, url):
+    def open(self, url, scale=1):
+        self.cdp.call("Emulation.setDeviceMetricsOverride", width=W, height=H,
+                      deviceScaleFactor=scale, mobile=False)
         self.cdp.console = []
         self.cdp.call("Page.navigate", url=url)
         self.cdp.wait_for("window.__wc && window.__wc.ready", 120, "the first frame")
@@ -481,15 +494,43 @@ def editor_scenarios(report, chrome, base_url, face):
                     max(crossings))
 
 
+def scale_scenario(report, chrome, base_url, face):
+    widths = {}
+    for scale in (1, 2):
+        chrome.open("%s?scenario=accuracy&faces=%d" % (base_url, face), scale)
+        ratio = chrome.cdp.js("window.devicePixelRatio")
+        if ratio != scale:
+            report.failure("scale", "chrome", "face %d: the page ran at pixel ratio %s, not %d"
+                           % (face, ratio, scale))
+            return
+        for size in SIZES:
+            widths[(scale, size)] = chrome.cdp.js(
+                "(() => { const ex = window.__wc.ex; const p = ex.check_widths(%d, %d);"
+                " return Array.from(new Float32Array(ex.memory.buffer, p, ex.check_units())); })()"
+                % (face, size))
+    chrome.open("%s?scenario=accuracy&faces=%d" % (base_url, face), 1)
+    for size in SIZES:
+        a, b = widths[(1, size)], widths[(2, size)]
+        if not a or len(a) != len(b):
+            report.failure("scale", "chrome", "face %d %d px: %d and %d widths measured"
+                           % (face, size, len(a or []), len(b or [])))
+            continue
+        worst = max(abs(x - y) for x, y in zip(a, b))
+        report.line("scale", "chrome", "face %d %d px: %d lines, worst difference %.4f px "
+                    "between pixel ratios 1 and 2" % (face, size, len(a), worst), worst)
+
+
 def option(name, default=None):
     return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
 
 
 def main():
     module = option("--module", os.path.join(ROOT, "dist", "web-check", "text_check.wasm"))
-    if not os.path.exists(module):
-        print("web_check: %s not found; build it with `make web-check`" % module)
-        return 2
+    nocache = option("--module-nocache")
+    for m in (module, nocache):
+        if m and not os.path.exists(m):
+            print("web_check: %s not found; build it with `make web-check`" % m)
+            return 2
     report = Report(enforce="--report" not in sys.argv)
     chrome_bin = find_binary("WEB_CHECK_CHROME", ("google-chrome", "chromium", "chromium-browser"))
     if chrome_bin is None:
@@ -498,7 +539,7 @@ def main():
     firefox_bin = None if "--no-firefox" in sys.argv else find_binary(
         "WEB_CHECK_FIREFOX", ("firefox",))
 
-    site = make_site(module)
+    site = make_site(module, nocache)
     srv = serve(site)
     base_url = "http://127.0.0.1:%d/index.html" % srv.server_address[1]
     chrome = None
@@ -509,6 +550,11 @@ def main():
         accuracy_rows(report, "chrome", chrome.cdp.js("window.__wc.result.accuracy"))
         for face in FACES:
             editor_scenarios(report, chrome, base_url, face)
+            scale_scenario(report, chrome, base_url, face)
+        if nocache:
+            chrome.open("%s?module=text_check_nocache.wasm&scenario=accuracy&faces=%s"
+                        % (base_url, ",".join(map(str, FACES))))
+            accuracy_rows(report, "nocache", chrome.cdp.js("window.__wc.result.accuracy"))
         chrome.close()
         chrome = None
         if firefox_bin:
