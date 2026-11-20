@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Fonts on the web.**
+  - `wlx_wasm_font_load(path)` loads a font file served beside the page
+    and returns its handle at once, for the theme's `font` or an option's
+    `.font`, as `wlx_font_from_raylib` and `wlx_font_from_sdl3` do on the
+    desktop. `wlx_wasm_font_unload` removes one. Until now the web host
+    drew every face in the browser's sans-serif and ignored the handle.
+  - The host fetches the file and builds the face from its bytes.
+  - The host holds the first frame until the faces requested in
+    `wlx_wasm_init` have loaded or failed, for at most three seconds. A
+    face that arrives later swaps in on the next frame, which the host
+    wakes for, and text is measured again once.
+  - A face that failed to load is reported once on the console, and draws
+    in the default face.
+  - A face whose glyph widths add up, a monospace face such as JetBrains
+    Mono, takes the fast caret path: a page-sized move through a 10 MiB
+    log spends about 1 ms measuring.
+  - A module that loads no font imports none of the three new host
+    imports (`font_load`, `font_unload`, `font_generation`).
+
 ### Changed
 
 - **The web host measures a line's caret positions in linear time.**

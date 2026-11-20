@@ -70,8 +70,23 @@ scenario as well, its page posting the results back to the script.
   cache is cleared one frame after a content-scale change.
 - **nocache**: the accuracy scenario again, on the module built with
   `-DWLX_WASM_TEXT_CACHE_CAP=0`.
+- **startup**: a face loaded in the module's init, its file served half a
+  second late, is measured from the first frame.
+- **late-load**: a face loaded on frame 10, its file served two seconds
+  late, swaps in while the loop rests. Expected: one change of the text
+  environment, frames again, then rest.
+- **failed-load**: a missing font file. Expected: one console report,
+  the default face's widths, and no frames afterwards.
+- **imports**: the published dashboard and gallery modules
+  (`--published`) take none of the host's font imports.
 - **first-frame**: the editor's first frame and its measuring, reported
   only.
+
+The accuracy, page-move, unchanged and scale scenarios run in the
+default face and in JetBrains Mono, which the module loads with
+`wlx_wasm_font_load`. The script serves the font and its licence from
+`demos/assets/`, and holds any request with a `delay` query that many
+seconds.
 
 Each bound in the script's `BOUNDS` is either enforced or reported; a
 reported bound prints whether it is met and never fails the run.

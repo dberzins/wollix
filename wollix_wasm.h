@@ -323,6 +323,19 @@ extern void wlx_wasm_import_end_scissor(void);
 WLX_WASM_IMPORT("get_frame_time")
 extern float wlx_wasm_import_get_frame_time(void);
 
+// Fonts (wlx_wasm_font_load). font_load registers a font file, a URL
+// relative to the page, and returns its nonzero handle at once (0 refuses
+// the request); font_unload removes one; font_generation counts every
+// change of a face's metrics: a face loaded, or one removed.
+WLX_WASM_IMPORT("font_load")
+extern uint32_t wlx_wasm_import_font_load(const char *path, uint32_t len);
+
+WLX_WASM_IMPORT("font_unload")
+extern void wlx_wasm_import_font_unload(uint32_t handle);
+
+WLX_WASM_IMPORT("font_generation")
+extern uint32_t wlx_wasm_import_font_generation(void);
+
 // Device pixels per CSS pixel: the host answers with window.devicePixelRatio.
 WLX_WASM_IMPORT("content_scale")
 extern float wlx_wasm_import_content_scale(void);
@@ -920,6 +933,56 @@ static inline WLX_Backend wlx_backend_wasm(void) {
 }
 
 // ============================================================================
+// Fonts
+// ============================================================================
+//
+// wlx_wasm_font_load registers a font file with the host and returns its
+// handle at once, for the theme's font or an option's .font. The host
+// fetches the file (a URL relative to the page), builds the face from its
+// bytes and works out how its widths add up. Text in a face that has not
+// loaded yet, or whose load failed, draws in the default face, the
+// browser's sans-serif; a failure is reported once on the console.
+//
+// The host holds the first frame until the faces requested inside
+// wlx_wasm_init have loaded or failed, for at most three seconds. A face
+// that arrives later swaps in at the next frame, which the host wakes for:
+// the first load installs a poll that wlx_process_wasm_input runs each
+// frame, and when the host's font count moved it bumps the context's text
+// environment, so retained text geometry and the measurement cache are
+// measured again once. A module that never loads a font imports none of the
+// font imports.
+
+// The host's font count as of the last poll, and the poll itself: set by
+// the first load, so it is reachable only from wlx_wasm_font_load.
+static uint32_t g_wlx_wasm_font_generation = 0;
+static void (*g_wlx_wasm_font_poll)(WLX_Context *ctx) = NULL;
+
+static inline void wlx_wasm_font_poll(WLX_Context *ctx) {
+    uint32_t generation = wlx_wasm_import_font_generation();
+    if (generation != g_wlx_wasm_font_generation) {
+        g_wlx_wasm_font_generation = generation;
+        ctx->text_env_generation++;
+    }
+}
+
+// Register the font file at `path` and return its handle; WLX_FONT_DEFAULT
+// for a NULL or empty path.
+static inline WLX_Font wlx_wasm_font_load(const char *path) {
+    if (path == NULL || path[0] == '\0') return WLX_FONT_DEFAULT;
+    uint32_t handle = wlx_wasm_import_font_load(path, (uint32_t)strlen(path));
+    if (handle == 0) return WLX_FONT_DEFAULT;
+    g_wlx_wasm_font_poll = wlx_wasm_font_poll;
+    return (WLX_Font)handle;
+}
+
+// Remove a face. Text still drawn with its handle draws in the default
+// face. WLX_FONT_DEFAULT is ignored.
+static inline void wlx_wasm_font_unload(WLX_Font font) {
+    if (font == WLX_FONT_DEFAULT) return;
+    wlx_wasm_import_font_unload((uint32_t)font);
+}
+
+// ============================================================================
 // Input shared memory
 // ============================================================================
 //
@@ -965,14 +1028,16 @@ static inline WLX_Input_State *wlx_wasm_get_input_ptr(void) {
 }
 
 // Copies the host's input block into the context. It also counts the frame
-// for the measurement cache's eviction order, and drops the cache when the
-// text environment changed since the last frame (a style transform, a
-// content-scale change): the core bumps ctx->text_env_generation for both.
+// for the measurement cache's eviction order, polls the host's font count
+// once a font was loaded (a face that arrived bumps the text environment),
+// and drops the cache when the text environment changed since the last
+// frame (a font, a style transform, a content-scale change).
 static inline void wlx_process_wasm_input(WLX_Context *ctx) {
     ctx->input = wlx_wasm_input_state;
 #if WLX_WASM_TEXT_CACHE_CAP > 0
     g_wlx_wasm_text_cache_frame++;
 #endif
+    if (g_wlx_wasm_font_poll != NULL) g_wlx_wasm_font_poll(ctx);
     if (ctx->text_env_generation != g_wlx_wasm_text_cache_env) {
         g_wlx_wasm_text_cache_env = ctx->text_env_generation;
         wlx_wasm_text_cache_clear();

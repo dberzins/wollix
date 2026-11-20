@@ -347,6 +347,7 @@ function probeCtxFilterSupported() {
     let inFrame = false;          // the module's frame export is running
     let frameCount = 0;           // frames run, for ?wlx_frame_stats=1
     let forceContinuous = false;  // ?wlx_continuous=1: ignore what is scheduled
+    let holdFrames = false;       // the first frame waits for start-up fonts
 
     // Texture registry: maps handle -> { canvas, w, h, variants, bypassed }.
     // Handle 0 is reserved as invalid so the C side can short-circuit on a
@@ -535,11 +536,15 @@ function probeCtxFilterSupported() {
     }
 
     // A face: the CSS family list its text is drawn in, whether its glyph
-    // widths add up (classifyFace), and its width tables by font size. Every
-    // font handle draws in the default face, the browser's sans-serif.
+    // widths add up (classifyFace), and its width tables by font size.
+    // Handle 0 is the default face, the browser's sans-serif; a registered
+    // face (font_load) draws in it too until it has loaded, and for good if
+    // its load failed or it was removed.
     const defaultFace = { family: "sans-serif", additive: false, tables: new Map() };
-    function faceFor(_handle) {
-        return defaultFace;
+    function faceFor(handle) {
+        if (handle === 0) return defaultFace;
+        const font = fonts.get(handle);
+        return font !== undefined && font.face !== null ? font.face : defaultFace;
     }
     function fontString(face, fontSize) {
         return `${fontSize}px ${face.family}`;
@@ -613,6 +618,48 @@ function probeCtxFilterSupported() {
     // Word split restarts a word that reaches this many units, so a run
     // without spaces is measured in linear time.
     const WORD_UNITS_MAX = 32;
+
+    // ========================================================================
+    // Registered fonts (font_load, font_unload, font_generation)
+    // ========================================================================
+    // handle -> { path, face (null until loaded), fontFace }. Handles count
+    // up from 1 and are never reused. fontGeneration counts every change of
+    // a face's metrics, a load or a removal; the adapter polls it once a
+    // frame and has the core measure text again when it moved.
+    const fonts = new Map();
+    let nextFontHandle = 1;
+    let fontGeneration = 0;
+    // Loads requested while the module initialises: the first frame waits
+    // for them, at most FONT_STARTUP_WAIT_MS (see the end of start-up).
+    const FONT_STARTUP_WAIT_MS = 3000;
+    let collectingStartupFonts = false;
+    const startupFonts = [];
+    let loopStarted = false;      // the first frame has been asked for
+
+    // Fetch one face, build it from its bytes, classify it, and let the
+    // module know: a later load also wakes a resting loop. A failure is
+    // reported once and leaves the handle in the default face.
+    async function loadFont(handle, font) {
+        try {
+            const response = await fetch(font.path);
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const bytes = await response.arrayBuffer();
+            const fontFace = new FontFace(`wlx-font-${handle}`, bytes);
+            await fontFace.load();
+            if (fonts.get(handle) !== font) return;      // removed meanwhile
+            document.fonts.add(fontFace);
+            const face = { family: `"wlx-font-${handle}", sans-serif`, additive: false,
+                           tables: new Map() };
+            face.additive = classifyFace(face);
+            font.fontFace = fontFace;
+            font.face = face;
+            fontGeneration++;
+            if (loopStarted) wake();
+        } catch (err) {
+            if (fonts.get(handle) !== font) return;
+            console.error(`[wollix] font load failed: ${font.path}: ${err && err.message ? err.message : err}`);
+        }
+    }
 
     // ========================================================================
     // Scissor state
@@ -806,6 +853,34 @@ function probeCtxFilterSupported() {
                 out[i] = x;
             }
             return unitCount;
+        },
+
+        // Register the font file at the UTF-8 path (relative to the page)
+        // and return its handle at once; the face loads in the background
+        // (loadFont). 0 refuses an empty path.
+        font_load(pathPtr, len) {
+            if (pathPtr === 0 || len === 0) return 0;
+            const path = decoder.decode(new Uint8Array(memory.buffer, pathPtr, len));
+            const handle = nextFontHandle++;
+            const font = { path, face: null, fontFace: null };
+            fonts.set(handle, font);
+            const loading = loadFont(handle, font);
+            if (collectingStartupFonts) startupFonts.push(loading);
+            return handle;
+        },
+
+        // Remove a face; its handle draws in the default face from now on.
+        font_unload(handle) {
+            const font = fonts.get(handle);
+            if (font === undefined) return;
+            fonts.delete(handle);
+            if (font.fontFace !== null) document.fonts.delete(font.fontFace);
+            fontGeneration++;
+            if (loopStarted) wake();
+        },
+
+        font_generation() {
+            return fontGeneration;
         },
 
         create_texture(rgbaPtr, width, height) {
@@ -1214,7 +1289,10 @@ function probeCtxFilterSupported() {
             .catch(err => console.error("[wollix] tint tests load failed:", err));
     }
 
+    collectingStartupFonts = true;
     wasmInit();
+    collectingStartupFonts = false;
+    holdFrames = startupFonts.length > 0;
 
     // ========================================================================
     // Input event listeners
@@ -1459,7 +1537,7 @@ function probeCtxFilterSupported() {
             clearTimeout(wakeTimer);
             wakeTimer = 0;
         }
-        if (framePending) return;
+        if (framePending || holdFrames) return;
         framePending = true;
         requestAnimationFrame(onFrame);
     }
@@ -1644,5 +1722,17 @@ function probeCtxFilterSupported() {
         wake();
     }, 500);
 
+    // A face requested while the module initialised is drawn from the first
+    // frame: until those loads have settled, at most FONT_STARTUP_WAIT_MS,
+    // requestFrame asks for nothing (the listeners above still collect
+    // input). A face still loading then swaps in when it arrives.
+    if (holdFrames) {
+        await Promise.race([
+            Promise.allSettled(startupFonts),
+            new Promise((resolve) => setTimeout(resolve, FONT_STARTUP_WAIT_MS)),
+        ]);
+        holdFrames = false;
+    }
+    loopStarted = true;
     wake();
 })();

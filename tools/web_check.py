@@ -22,15 +22,28 @@ Scenarios:
                content-scale change
   nocache      the accuracy scenario again on a module built with the
                measurement cache compiled out (--module-nocache)
+  startup      a face loaded in the module's init is measured from the first
+               frame: "0" at 14 px is a JetBrains Mono cell
+  late-load    a face loaded on frame 10, whose file the server delays, swaps
+               in while the loop rests: one text environment change, frames
+               again, then rest
+  failed-load  a missing font file: one console report, the default face's
+               widths, no frames afterwards
+  imports      the published modules (--published) import no font import;
+               the check module, which loads fonts, does
   first-frame  the editor's first frame, and the measuring inside it
                (reported, never bounded)
+
+Faces (text_check.c): 0 is the default face, the browser's sans-serif; 1 is
+JetBrains Mono, served beside the page with its licence. The accuracy,
+page-move, unchanged and scale scenarios run for both.
 
 Every bound is listed in BOUNDS with whether it is enforced. A bound the
 host does not meet yet is reported and does not fail the run; it is
 switched on in the commit that makes the host meet it.
 
 Usage: python3 tools/web_check.py [--module PATH] [--module-nocache PATH]
-                                  [--report] [--no-firefox]
+                                  [--published PATH,PATH] [--report] [--no-firefox]
   --report      print every number, enforce no bound
   --no-firefox  skip the Firefox accuracy run
 Environment: WEB_CHECK_CHROME, WEB_CHECK_FIREFOX name the browser binaries.
@@ -52,22 +65,35 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 W, H = 1280, 800
 EDITOR_X, EDITOR_Y = 640, 400      # a point inside the editor's text
 SIZES = (14, 16)
-FACES = (0,)                       # text_check.c face indices to check
+FACES = (0, 1)                     # text_check.c face indices to check
 PAGE_DOWNS = 60
 # A frame that measured advances for this many runs brought a page of lines
 # into view (a 1280x800 window shows about 53).
 PAGE_MOVE_RUNS = 20
+# The fonts served beside the page. A request with a "delay" query is held
+# that many seconds (DELAY_MAX at most): text_check.c delays its start-up
+# face by 0.5 s, inside the host's start-up wait, and its late face by
+# LATE_DELAY, which it asks for on LATE_FRAME.
+FONT_FILES = ("JetBrainsMono-Regular.ttf", "JetBrainsMono-Bold.ttf", "JetBrainsMono-OFL.txt")
+DELAY_MAX = 5.0
+LATE_DELAY = 2.0
+LATE_FRAME = 10
+MONO_CELL = 8.4                    # px, a JetBrains Mono cell at 14 px
+FONT_IMPORTS = ("font_load", "font_unload", "font_generation")
 
 # name: (bound, enforced)
 BOUNDS = {
     "accuracy": (0.01, True),        # px, worst unit edge
     "page-move": (15.0, True),       # ms, median of the page-moving frames
+    "page-move-mono": (5.0, True),   # the same, in JetBrains Mono (additive)
+    "startup": (0.01, True),         # px, first frame's "0" against a cell
     "unchanged": (0, True),          # measure crossings in a resting frame
     "scale": (0.01, True),           # px, widths at ratio 2 against ratio 1
 }
@@ -81,7 +107,7 @@ HOOK = r"""
   const W = window.__wc = { frames: [], ready: false, result: null, error: null,
                             scenario: q.get("scenario") || "editor",
                             face: Number(q.get("face") || 0) };
-  const SCENARIOS = { accuracy: 1, editor: 2 };
+  const SCENARIOS = { accuracy: 1, editor: 2, fonts: 3 };
   const orig = WebAssembly.instantiateStreaming;
   WebAssembly.instantiateStreaming = async (src, imports) => {
     let counts = {}, measureMs = 0;
@@ -286,6 +312,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a, **k):
         pass
 
+    def do_GET(self):
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        if "delay" in query:
+            time.sleep(min(float(query["delay"][0]), DELAY_MAX))
+        super().do_GET()
+
     def do_POST(self):
         n = int(self.headers.get("Content-Length", "0"))
         Handler.posted = json.loads(self.rfile.read(n).decode("utf-8"))
@@ -300,6 +332,8 @@ def make_site(module, nocache=None):
     shutil.copy(module, os.path.join(site, "text_check.wasm"))
     if nocache:
         shutil.copy(nocache, os.path.join(site, "text_check_nocache.wasm"))
+    for name in FONT_FILES:
+        shutil.copy(os.path.join(ROOT, "demos", "assets", name), site)
     with open(os.path.join(site, "index.html"), "w") as f:
         f.write(PAGE % HOOK)
     return site
@@ -416,8 +450,9 @@ class Report:
 
     def line(self, name, browser, detail, value=None, bound=None, higher_is_worse=True):
         verdict = ""
-        if name in BOUNDS and value is not None:
-            limit, enforced = BOUNDS[name]
+        key = bound or name
+        if key in BOUNDS and value is not None:
+            limit, enforced = BOUNDS[key]
             ok = value <= limit if higher_is_worse else value >= limit
             if not enforced or not self.enforce:
                 verdict = "  [bound %s: %s, reported]" % (limit, "met" if ok else "not met")
@@ -476,7 +511,7 @@ def editor_scenarios(report, chrome, base_url, face):
                     "face %d: %d page moves, measuring median %.1f ms, max %.1f ms "
                     "(frame median %.1f ms)" % (face, len(moves), statistics.median(ms), ms[-1],
                                                 statistics.median(f["d"] for f in moves)),
-                    statistics.median(ms))
+                    statistics.median(ms), bound="page-move-mono" if face == 1 else None)
 
     c.wait(0.5)
     mark = c.js("window.__wc.frames.length")
@@ -520,6 +555,71 @@ def scale_scenario(report, chrome, base_url, face):
                     "between pixel ratios 1 and 2" % (face, size, len(a), worst), worst)
 
 
+def fonts_scenario(report, chrome, base_url):
+    c = chrome.cdp
+    chrome.open("%s?scenario=fonts" % base_url)
+    widths = c.js("[0, 1, 3].map((i) => window.__wc.ex.check_first_width(i))")
+    report.line("startup", "chrome", "the first frame measured \"0\" at 14 px as %.3f px in "
+                "JetBrains Mono, loaded in init (a cell is %.1f px)" % (widths[1], MONO_CELL),
+                abs(widths[1] - MONO_CELL))
+
+    # The late face: frames run back to back until LATE_FRAME, which asks
+    # for it; the loop then rests until it arrives, LATE_DELAY later.
+    c.wait_for("window.__wc.ex.check_frames() >= %d" % LATE_FRAME, 10, "frame %d" % LATE_FRAME)
+    c.wait(0.8)
+    env0, frames0 = c.js("[window.__wc.ex.check_text_env(), window.__wc.ex.check_frames()]")
+    c.wait(0.6)
+    frames_rest = c.js("window.__wc.ex.check_frames()")
+    c.wait(LATE_DELAY + 1.0)
+    env1, frames1 = c.js("[window.__wc.ex.check_text_env(), window.__wc.ex.check_frames()]")
+    c.wait(2.0)
+    frames2 = c.js("window.__wc.ex.check_frames()")
+    detail = ("text environment %d -> %d; frames %d at rest, %d after the load, %d two "
+              "seconds later" % (env0, env1, frames0, frames1, frames2))
+    if frames_rest != frames0:
+        report.failure("late-load", "chrome", detail + ": the loop was not resting before the load")
+    elif env1 - env0 != 1 or frames1 <= frames0 or frames2 != frames1:
+        report.failure("late-load", "chrome", detail)
+    else:
+        report.line("late-load", "chrome", detail + ": swapped once, woke, rested")
+
+    failures = [m for m in c.console if "font load failed" in m]
+    detail = ("%d console report(s) %s; its first-frame width %.3f px against the default "
+              "face's %.3f px" % (len(failures), failures[:1], widths[2], widths[0]))
+    if (len(failures) != 1 or "missing-font.ttf" not in failures[0]
+            or abs(widths[2] - widths[0]) > 0.01):
+        report.failure("failed-load", "chrome", detail)
+    else:
+        report.line("failed-load", "chrome", detail)
+
+
+def module_imports(path):
+    node = shutil.which("node")
+    if node is None:
+        raise SetupError("node is needed to read a module's imports")
+    js = ("const m = new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));"
+          "console.log(JSON.stringify(WebAssembly.Module.imports(m).map((i) => i.name)));")
+    r = subprocess.run([node, "-e", js, path], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SetupError("could not read the imports of %s: %s" % (path, r.stderr.strip()))
+    return json.loads(r.stdout)
+
+
+def imports_scenario(report, module, published):
+    own = [n for n in module_imports(module) if n in FONT_IMPORTS]
+    if not own:
+        report.failure("imports", "-", "%s imports no font import, though it loads fonts"
+                       % os.path.relpath(module, ROOT))
+    for path in published:
+        found = [n for n in module_imports(path) if n in FONT_IMPORTS]
+        detail = "%s: %s" % (os.path.relpath(path, ROOT),
+                             "imports %s" % ", ".join(found) if found else "no font import")
+        if found:
+            report.failure("imports", "-", detail)
+        else:
+            report.line("imports", "-", detail)
+
+
 def option(name, default=None):
     return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
 
@@ -527,7 +627,8 @@ def option(name, default=None):
 def main():
     module = option("--module", os.path.join(ROOT, "dist", "web-check", "text_check.wasm"))
     nocache = option("--module-nocache")
-    for m in (module, nocache):
+    published = [p for p in (option("--published") or "").split(",") if p]
+    for m in [module, nocache] + published:
         if m and not os.path.exists(m):
             print("web_check: %s not found; build it with `make web-check`" % m)
             return 2
@@ -551,6 +652,7 @@ def main():
         for face in FACES:
             editor_scenarios(report, chrome, base_url, face)
             scale_scenario(report, chrome, base_url, face)
+        fonts_scenario(report, chrome, base_url)
         if nocache:
             chrome.open("%s?module=text_check_nocache.wasm&scenario=accuracy&faces=%s"
                         % (base_url, ",".join(map(str, FACES))))
@@ -563,6 +665,7 @@ def main():
             accuracy_rows(report, "firefox", rows)
         else:
             print("web_check: Firefox not run")
+        imports_scenario(report, module, published)
     except SetupError as e:
         print("web_check: %s" % e)
         return 2

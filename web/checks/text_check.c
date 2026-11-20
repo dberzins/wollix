@@ -17,6 +17,17 @@
 //                   a generated 10 MiB log, coloured by level, with line
 //                   numbers and no wrap: the page-sized moves and resting
 //                   frames the driver measures.
+//   CHECK_FONTS     Font loading: a face loaded in init and one whose file is
+//                   missing, both measured in the first frame; a third face
+//                   loaded on frame 10, whose file the driver's server
+//                   delays, so it arrives while the loop rests.
+//
+// Faces: 0 is the default face; 1 is JetBrains Mono, loaded in init in
+// every scenario; 2 is JetBrains Mono Bold and 3 a missing file, both only
+// in CHECK_FONTS. The font files are served beside the page; a "delay"
+// query asks the driver's server to hold the response that many seconds,
+// so CHECK_FONTS can tell a first frame that waited for its face from one
+// that did not, and have its late face arrive while the loop rests.
 //
 // Source text is ASCII; the mixed set spells its bytes as hex escapes.
 
@@ -32,6 +43,9 @@
 
 #define CHECK_ACCURACY 1u
 #define CHECK_EDITOR   2u
+#define CHECK_FONTS    3u
+
+#define CHECK_LATE_FRAME 10u     // CHECK_FONTS loads face 2 on this frame
 
 #define CHECK_DOC_BYTES  ((size_t)10 * 1024u * 1024u)
 #define CHECK_LOG_LINES  400u
@@ -304,8 +318,53 @@ void wlx_wasm_init(void) {
     wlx_context_init_ex(&g_ctx, &cfg);
     wlx_context_init_wasm(&g_ctx);
     for (uint32_t i = 0; i < CHECK_FACES; i++) g_faces[i] = WLX_FONT_DEFAULT;
-    if (g_scenario == CHECK_ACCURACY) gen_doc(CHECK_DOC_BYTES, CHECK_LOG_LINES);
-    else gen_doc(CHECK_DOC_BYTES, (size_t)-1);
+    if (g_scenario == CHECK_FONTS) {
+        g_faces[1] = wlx_wasm_font_load("JetBrainsMono-Regular.ttf?delay=0.5");
+        g_faces[3] = wlx_wasm_font_load("missing-font.ttf");
+    } else {
+        g_faces[1] = wlx_wasm_font_load("JetBrainsMono-Regular.ttf");
+    }
+    if (g_scenario == CHECK_EDITOR) gen_doc(CHECK_DOC_BYTES, (size_t)-1);
+    else gen_doc(CHECK_DOC_BYTES, CHECK_LOG_LINES);
+}
+
+// CHECK_FONTS: the width of "0" at 14 px in each face, as the first frame
+// measured it, and the core's text environment generation.
+static float g_first_widths[CHECK_FACES];
+
+__attribute__((export_name("check_first_width")))
+float check_first_width(uint32_t face) {
+    return face < CHECK_FACES ? g_first_widths[face] : -1.0f;
+}
+
+__attribute__((export_name("check_text_env")))
+uint32_t check_text_env(void) {
+    return g_ctx.text_env_generation;
+}
+
+static void fonts_frame(void) {
+    if (g_frames == 1) {
+        WLX_Text_Style style = { .font_size = 14, .color = { 0, 0, 0, 255 } };
+        for (uint32_t i = 0; i < CHECK_FACES; i++) {
+            float h = 0.0f;
+            style.font = g_faces[i];
+            g_ctx.backend.measure_text_slice("0", 1, style, &g_first_widths[i], &h,
+                                             g_ctx.backend.user);
+        }
+    }
+    if (g_frames == CHECK_LATE_FRAME)
+        g_faces[2] = wlx_wasm_font_load("JetBrainsMono-Bold.ttf?delay=2");
+    // Frames run back to back until the late load, then the loop rests.
+    if (g_frames < CHECK_LATE_FRAME) wlx_request_frame(&g_ctx);
+
+    wlx_layout_begin(&g_ctx, CHECK_FACES, WLX_VERT, .padding = 8, .gap = 4);
+    for (uint32_t i = 0; i < CHECK_FACES; i++) {
+        wlx_push_id(&g_ctx, (WLX_Id)i);
+        wlx_label(&g_ctx, "The quick brown fox -> 0123456789", .height = 28,
+                  .font = g_faces[i], .font_size = 18);
+        wlx_pop_id(&g_ctx);
+    }
+    wlx_layout_end(&g_ctx);
 }
 
 __attribute__((export_name("wlx_wasm_frame")))
@@ -327,6 +386,8 @@ void wlx_wasm_frame(float width, float height) {
                 .content_padding = 4, .read_only = true, .wrap = false,
                 .span_color = level_span, .id = "log");
         wlx_layout_end(&g_ctx);
+    } else if (g_scenario == CHECK_FONTS) {
+        fonts_frame();
     }
 
     wlx_end(&g_ctx);

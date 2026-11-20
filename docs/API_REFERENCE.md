@@ -5026,10 +5026,15 @@ dashboard showcase. Every `WLX_Backend` callback is bridged to a wasm import
 in the `"wlx"` module (`draw_rect`, `draw_text_slice`, `measure_text_advances`,
 `draw_texture`, `begin_scissor`, `get_frame_time`, `content_scale`,
 `clipboard_get_into`, `clipboard_set`, `set_cursor`, ...); structs are flattened to scalars and
-`WLX_Color` is packed as one `uint32_t` (`0xRRGGBBAA`). Two imports are
-taken only by a module that uses them: `schedule_frame`
-([`wlx_wasm_schedule_frame`](#wlx_wasm_schedule_frame)) and `perf_now_ns`
-(`WLX_WASM_PERF_TIMESTAMP`, below). The host provides both.
+`WLX_Color` is packed as one `uint32_t` (`0xRRGGBBAA`). Some imports are
+taken only by a module that uses them:
+- `schedule_frame`, by
+  [`wlx_wasm_schedule_frame`](#wlx_wasm_schedule_frame);
+- `font_load`, `font_unload` and `font_generation`, by
+  [`wlx_wasm_font_load`](#wlx_wasm_font_load--wlx_wasm_font_unload);
+- `perf_now_ns`, by `WLX_WASM_PERF_TIMESTAMP` (below).
+
+The host provides them all.
 
 ### `wlx_context_init_wasm`
 
@@ -5136,6 +5141,43 @@ the next frame.
 
 An application whose picture changes for a reason Wollix cannot see asks
 with `wlx_request_frame` or `wlx_request_frame_after` before this call.
+
+### `wlx_wasm_font_load` / `wlx_wasm_font_unload`
+
+```c
+static inline WLX_Font wlx_wasm_font_load(const char *path);
+static inline void     wlx_wasm_font_unload(WLX_Font font);
+```
+
+Load a font file on the web.
+- **The path:** a URL relative to the page, for example
+  `"fonts/JetBrainsMono-Regular.ttf"`, served beside it. An absolute URL
+  follows the browser's cross-origin rules.
+- **The handle:** returned at once and nonzero, for the theme's `font`
+  or an option's `.font`, as a native handle is. `WLX_FONT_DEFAULT` for
+  a NULL or empty path.
+- **The load:** the host fetches the file in the background and builds
+  the face from its bytes.
+
+```c
+WLX_Font mono = wlx_wasm_font_load("JetBrainsMono-Regular.ttf");  // in wlx_wasm_init
+```
+
+- **Start-up:** the host holds the first frame until every face
+  requested inside `wlx_wasm_init` has loaded or failed, for at most
+  three seconds. Text then draws in the loaded face from the first
+  frame.
+- **A face that arrives later,** or one loaded after start-up, swaps in
+  on the next frame. The host wakes a resting loop for it, and
+  `wlx_process_wasm_input` has the core measure text again once.
+- **Until a face has loaded,** and for good if its load failed, its
+  handle draws in the default face, the browser's sans-serif. A failure
+  is reported once on the console, with the path and the reason.
+- **`wlx_wasm_font_unload`** removes a face. Text still drawn with its
+  handle draws in the default face, re-measured. On native backends a
+  closed font must not be used; here it is harmless.
+- **Imports:** a module that never loads a font takes none of the three
+  font imports.
 
 ### `wlx_wasm_texture_create` / `wlx_wasm_texture_destroy`
 
