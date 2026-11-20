@@ -78,7 +78,7 @@ DEFAULT_TARGETS = $(addprefix $(DEMO_DIR)/,$(RAYLIB_DEMOS))
 WASM_SITE_TARGETS = $(WASM_SITE_DIR)/dashboard.wasm $(WASM_SITE_DIR)/index.html $(WASM_SITE_DIR)/wollix_wasm.js $(WASM_SITE_DIR)/wollix_wasm_tint_tests.js $(WASM_SITE_DIR)/sitemap.xml $(WASM_SITE_DIR)/og-image.png
 GALLERY_WASM_SITE_TARGETS = $(GALLERY_WASM_SITE_DIR)/gallery.wasm $(GALLERY_WASM_SITE_DIR)/index.html $(GALLERY_WASM_SITE_DIR)/wollix_wasm.js $(GALLERY_WASM_SITE_DIR)/wollix_wasm_tint_tests.js $(GALLERY_WASM_SITE_DIR)/og-image.png
 
-.PHONY: all clean debug release help test test-single-pass test-sdl3 test-raylib check-sdl3-ndebug docs-check perf-test test-asan test-demos wasm-bare wasm-site gallery-wasm-site pages-site dashboard dashboard_sdl3 dashboard_perf dashboard-wasm-site $(DEMO_NAMES) $(PERF_DEMOS)
+.PHONY: all clean debug release help test test-single-pass test-sdl3 test-raylib check-sdl3-ndebug docs-check perf-test test-asan test-demos wasm-bare wasm-site gallery-wasm-site pages-site web-check dashboard dashboard_sdl3 dashboard_perf dashboard-wasm-site $(DEMO_NAMES) $(PERF_DEMOS)
 
 # The dashboard is the primary showcase, so the default build includes it. It
 # keeps its own -DWLX_PERF recipe ($(DASHBOARD_BIN)) rather than joining the
@@ -203,6 +203,22 @@ pages-site: wasm-site gallery-wasm-site
 	   $(WASM_SITE_DIR)/gallery/
 	node $(WASM_SRC_DIR)/check_wasm_imports.mjs $(WASM_SRC_DIR)/wollix_wasm.js \
 	   $(WASM_SITE_DIR)/dashboard.wasm $(WASM_SITE_DIR)/gallery/gallery.wasm
+
+# ── Browser check of the web host's text measuring (opt-in) ──────────────────
+# Builds a check module with the published modules' flags and runs it in
+# headless Chrome (and Firefox, when installed) through tools/web_check.py.
+# Needs a local browser, so it is not part of `make test` or CI.
+WEB_CHECK_DIR = dist/web-check
+
+$(WEB_CHECK_DIR):
+	mkdir -p $@
+
+$(WEB_CHECK_DIR)/text_check.wasm: $(WASM_SRC_DIR)/checks/text_check.c $(WASM_SRC_DIR)/wlx_libc_shim.c $(WASM_SRC_DIR)/wlx_libc_shim.h wollix.h wollix_editor.h wollix_wasm.h | $(WEB_CHECK_DIR)
+	$(WASM_CC) $(WASM_BARE_CFLAGS) -o $@ $(WASM_SRC_DIR)/checks/text_check.c $(WASM_SRC_DIR)/wlx_libc_shim.c
+
+web-check: $(WEB_CHECK_DIR)/text_check.wasm
+	node $(WASM_SRC_DIR)/check_wasm_imports.mjs $(WASM_SRC_DIR)/wollix_wasm.js $(WEB_CHECK_DIR)/text_check.wasm
+	python3 tools/web_check.py --module $(WEB_CHECK_DIR)/text_check.wasm
 
 debug: CFLAGS += -DDEBUG -O0
 debug: layout
@@ -379,7 +395,7 @@ test-demos: $(DEFAULT_TARGETS) $(DASHBOARD_BIN)
 
 clean:
 	rm -f $(TARGETS) $(PERF_TARGETS) $(DASHBOARD_BIN) $(DASHBOARD_SDL3_BIN) $(DASHBOARD_PERF_BIN) $(TEST_BIN) $(SINGLE_PASS_BIN) $(HARD_ASSERT_BIN) $(CONFIG_OVERRIDE_BIN) $(OFFSET_STACK_OVERRIDE_BIN) $(UNDO_DISABLED_BIN) $(FRAME_CHECK_BIN) $(DEFAULTS_ONCE_BIN) $(CPP_PATH_BIN) $(TEST_SDL3_BIN) $(TEST_RAYLIB_BIN) $(PERF_TEST_BIN) $(TEST_ASAN_BIN) $(PERF_EDITOR_BIN) $(WASM_SRC_DIR)/gallery.wasm $(WASM_SRC_DIR)/index.html
-	rm -rf $(WASM_SITE_DIR) $(GALLERY_WASM_SITE_DIR)
+	rm -rf $(WASM_SITE_DIR) $(GALLERY_WASM_SITE_DIR) $(WEB_CHECK_DIR)
 
 # Help target
 help:
@@ -408,5 +424,6 @@ help:
 	@echo "  test-raylib  - Run the Raylib adapter test against a stand-in (needs raylib.h, no window)"
 	@echo "  check-sdl3-ndebug - Compile the SDL3 targets as a release build (NDEBUG, -O2, -Werror)"
 	@echo "  docs-check   - Check the docs: examples, README pair, anchors, names, registries, option defaults, identity"
+	@echo "  web-check    - Check the web host's text measuring in headless Chrome and Firefox (needs a local browser)"
 	@echo "  test-demos   - Build all Raylib demos and verify exit codes"
 	@echo "  help         - Show this help message"

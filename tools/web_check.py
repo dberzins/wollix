@@ -1,0 +1,536 @@
+#!/usr/bin/env python3
+"""The web host's text measuring, checked in a real browser.
+
+`make web-check` builds web/checks/text_check.c with the published modules'
+flags and runs this script from the repository root. It assembles a
+temporary site (the host, a generated page, the module), serves it on
+127.0.0.1, and runs each scenario in headless Chrome over the DevTools
+protocol. Firefox, when installed, runs the accuracy scenario too: its page
+posts the results back to the server, so no Firefox protocol is needed.
+
+Scenarios:
+  accuracy     measure_text_advances against whole-prefix measures at every
+               unit end of three text sets (text_check.c), per face and size
+  page-move    Page Down through a 10 MiB log in a read-only wlx_editor: the
+               time inside the host's measuring imports in the frames that
+               bring a page of lines into view
+  unchanged    resting frames with the editor focused (the caret blinks):
+               whole-string measure calls that cross into the host
+  first-frame  the editor's first frame, and the measuring inside it
+               (reported, never bounded)
+
+Every bound is listed in BOUNDS with whether it is enforced. A bound the
+host does not meet yet is reported and does not fail the run; it is
+switched on in the commit that makes the host meet it.
+
+Usage: python3 tools/web_check.py [--module PATH] [--report] [--no-firefox]
+  --report      print every number, enforce no bound
+  --no-firefox  skip the Firefox accuracy run
+Environment: WEB_CHECK_CHROME, WEB_CHECK_FIREFOX name the browser binaries.
+Exit status: 0 all enforced bounds hold, 1 a bound failed, 2 the check could
+not run. Python 3, standard library only.
+"""
+import base64
+import functools
+import http.server
+import json
+import os
+import shutil
+import signal
+import socket
+import statistics
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+W, H = 1280, 800
+EDITOR_X, EDITOR_Y = 640, 400      # a point inside the editor's text
+SIZES = (14, 16)
+FACES = (0,)                       # text_check.c face indices to check
+PAGE_DOWNS = 60
+# A frame that measured advances for this many runs brought a page of lines
+# into view (a 1280x800 window shows about 53).
+PAGE_MOVE_RUNS = 20
+
+# name: (bound, enforced)
+BOUNDS = {
+    "accuracy": (0.01, True),        # px, worst unit edge
+    "page-move": (15.0, False),      # ms, median of the page-moving frames
+    "unchanged": (0, False),         # measure crossings in a resting frame
+}
+
+# Installed by the page before the host loads: counts every import call per
+# frame, times the measuring imports, configures the module before the host
+# calls its init export, and runs the accuracy scenario after the first frame.
+HOOK = r"""
+(() => {
+  const q = new URLSearchParams(location.search);
+  const W = window.__wc = { frames: [], ready: false, result: null, error: null,
+                            scenario: q.get("scenario") || "editor",
+                            face: Number(q.get("face") || 0) };
+  const SCENARIOS = { accuracy: 1, editor: 2 };
+  const orig = WebAssembly.instantiateStreaming;
+  WebAssembly.instantiateStreaming = async (src, imports) => {
+    let counts = {}, measureMs = 0;
+    for (const k of Object.keys(imports.wlx)) {
+      const f = imports.wlx[k];
+      if (typeof f !== "function") continue;
+      imports.wlx[k] = k.startsWith("measure")
+        ? (...a) => { counts[k] = (counts[k] || 0) + 1; const t = performance.now();
+                      const v = f(...a); measureMs += performance.now() - t; return v; }
+        : (...a) => { counts[k] = (counts[k] || 0) + 1; return f(...a); };
+    }
+    const r = await orig.call(WebAssembly, src, imports);
+    const ex = r.instance.exports;
+    W.ex = ex;
+    ex.check_configure(SCENARIOS[W.scenario], W.face);
+    const wrapped = Object.assign({}, ex);   // the exports object is frozen
+    wrapped.wlx_wasm_frame = (...a) => {
+      counts = {}; measureMs = 0;
+      const t = performance.now();
+      const v = ex.wlx_wasm_frame(...a);
+      W.frames.push({ d: performance.now() - t, m: measureMs, c: counts });
+      if (W.frames.length === 1) setTimeout(afterFirstFrame, 0);
+      return v;
+    };
+    return { module: r.module, instance: { exports: wrapped } };
+  };
+  function afterFirstFrame() {
+    try {
+      if (W.scenario === "accuracy") {
+        const faces = (q.get("faces") || "0").split(",").map(Number);
+        const rows = [];
+        for (const face of faces) for (const size of [14, 16]) {
+          const worst = W.ex.check_accuracy(face, size);
+          rows.push({ face, size, worst, units: W.ex.check_units(),
+                      short: W.ex.check_short_fills(), set: W.ex.check_worst_set(),
+                      line: W.ex.check_worst_line(), unit: W.ex.check_worst_unit() });
+        }
+        W.result = { accuracy: rows };
+      }
+    } catch (e) { W.error = String(e && e.stack || e); }
+    W.ready = true;
+    if (q.get("post") === "1") {
+      fetch("/result", { method: "POST", body: JSON.stringify(
+        { result: W.result, error: W.error, ua: navigator.userAgent }) });
+    }
+  }
+})();
+"""
+
+PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wollix text check</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%%; height: 100%%; overflow: hidden; background: #121212; }
+canvas { display: block; width: 100%%; height: 100%%; }
+</style>
+</head>
+<body>
+<canvas id="wlx-canvas"></canvas>
+<script>%s</script>
+<script>window.WLX_WASM_FILE = "text_check.wasm";</script>
+<script type="module" src="wollix_wasm.js"></script>
+</body>
+</html>
+"""
+
+
+class SetupError(Exception):
+    pass
+
+
+# ---- A minimal DevTools protocol client -------------------------------------
+
+class WebSocket:
+    def __init__(self, url):
+        hostport, path = url[len("ws://"):].split("/", 1)
+        host, port = hostport.split(":")
+        self.s = socket.create_connection((host, int(port)))
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.s.sendall(("GET /%s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\n"
+                        "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
+                        "Sec-WebSocket-Version: 13\r\n\r\n" % (path, hostport, key)).encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            head += self.s.recv(4096)
+        self.buf = head.split(b"\r\n\r\n", 1)[1]
+
+    def send(self, text):
+        data = text.encode()
+        hdr = bytearray([0x81])
+        n = len(data)
+        if n < 126:
+            hdr.append(0x80 | n)
+        elif n < 65536:
+            hdr.append(0x80 | 126)
+            hdr += struct.pack(">H", n)
+        else:
+            hdr.append(0x80 | 127)
+            hdr += struct.pack(">Q", n)
+        mask = os.urandom(4)
+        hdr += mask
+        self.s.sendall(bytes(hdr) + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def _read(self, n):
+        while len(self.buf) < n:
+            chunk = self.s.recv(1 << 16)
+            if not chunk:
+                raise EOFError("websocket closed")
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def recv(self):
+        msg = b""
+        while True:
+            b0, b1 = self._read(2)
+            n = b1 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", self._read(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", self._read(8))[0]
+            if b1 & 0x80:
+                self._read(4)
+            payload = self._read(n)
+            if b0 & 0x0F in (0x9, 0xA):
+                continue
+            msg += payload
+            if b0 & 0x80:
+                return msg.decode()
+
+
+class CDP:
+    def __init__(self, ws_url):
+        self.ws = WebSocket(ws_url)
+        self.next_id = 0
+        self.console = []
+
+    def call(self, method, **params):
+        self.next_id += 1
+        mid = self.next_id
+        self.ws.send(json.dumps({"id": mid, "method": method, "params": params}))
+        while True:
+            m = json.loads(self.ws.recv())
+            if m.get("method") == "Runtime.consoleAPICalled":
+                args = m["params"].get("args", [])
+                self.console.append(" ".join(str(a.get("value", a.get("description", "")))
+                                             for a in args))
+            elif m.get("method") == "Runtime.exceptionThrown":
+                d = m["params"]["exceptionDetails"]
+                self.console.append("exception: " + d.get("exception", {}).get(
+                    "description", d.get("text", "")))
+            if m.get("id") == mid:
+                if "error" in m:
+                    raise SetupError("%s: %s" % (method, m["error"]))
+                return m.get("result", {})
+
+    def js(self, expr):
+        r = self.call("Runtime.evaluate", expression="JSON.stringify(%s)" % expr,
+                      returnByValue=True, awaitPromise=True)
+        v = r.get("result", {}).get("value")
+        return None if v is None else json.loads(v)
+
+    def wait(self, seconds):
+        end = time.time() + seconds
+        while time.time() < end:          # keep reading so events do not pile up
+            self.call("Runtime.evaluate", expression="0")
+            time.sleep(0.05)
+
+    def wait_for(self, expr, seconds, what):
+        end = time.time() + seconds
+        while time.time() < end:
+            if self.js(expr):
+                return
+            time.sleep(0.1)
+        raise SetupError("%s did not happen within %d s; console: %s"
+                         % (what, seconds, "; ".join(self.console[-5:]) or "empty"))
+
+    def key(self, key, vk):
+        for kind in ("keyDown", "keyUp"):
+            self.call("Input.dispatchKeyEvent", type=kind, key=key, code=key,
+                      windowsVirtualKeyCode=vk, nativeVirtualKeyCode=vk)
+
+    def click(self, x, y):
+        self.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+        self.call("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y,
+                  button="left", clickCount=1)
+        self.wait(0.1)
+        self.call("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y,
+                  button="left", clickCount=1)
+
+
+# ---- Site, server, browsers -----------------------------------------------------
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    posted = None
+    got = None
+
+    def log_message(self, *a, **k):
+        pass
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", "0"))
+        Handler.posted = json.loads(self.rfile.read(n).decode("utf-8"))
+        self.send_response(204)
+        self.end_headers()
+        Handler.got.set()
+
+
+def make_site(module):
+    site = tempfile.mkdtemp(prefix="wlx_web_check_")
+    shutil.copy(os.path.join(ROOT, "web", "wollix_wasm.js"), site)
+    shutil.copy(module, os.path.join(site, "text_check.wasm"))
+    with open(os.path.join(site, "index.html"), "w") as f:
+        f.write(PAGE % HOOK)
+    return site
+
+
+def serve(site):
+    Handler.got = threading.Event()
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
+                                          functools.partial(Handler, directory=site))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def find_binary(env, names):
+    if os.environ.get(env):
+        return os.environ[env]
+    for n in names:
+        p = shutil.which(n)
+        if p:
+            return p
+    return None
+
+
+def stop(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(10)
+    except ProcessLookupError:
+        pass
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+
+
+class Chrome:
+    def __init__(self, binary):
+        self.profile = tempfile.mkdtemp(prefix="wlx_web_check_chrome_")
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        self.proc = subprocess.Popen(
+            [binary, "--headless=new", "--remote-debugging-port=%d" % port,
+             "--user-data-dir=" + self.profile, "--no-first-run",
+             "--no-default-browser-check", "--window-size=%d,%d" % (W, H), "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        ws = None
+        for _ in range(150):
+            try:
+                targets = json.load(urllib.request.urlopen("http://127.0.0.1:%d/json/list" % port))
+                pages = [t for t in targets if t.get("type") == "page"]
+                if pages:
+                    ws = pages[0]["webSocketDebuggerUrl"]
+                    break
+            except OSError:
+                pass
+            time.sleep(0.1)
+        if ws is None:
+            self.close()
+            raise SetupError("Chrome did not start (%s)" % binary)
+        self.cdp = CDP(ws)
+        c = self.cdp
+        c.call("Page.enable")
+        c.call("Runtime.enable")
+        c.call("Emulation.setDeviceMetricsOverride", width=W, height=H,
+               deviceScaleFactor=1, mobile=False)
+        self.version = c.call("Browser.getVersion").get("product", "Chrome")
+
+    def open(self, url):
+        self.cdp.console = []
+        self.cdp.call("Page.navigate", url=url)
+        self.cdp.wait_for("window.__wc && window.__wc.ready", 120, "the first frame")
+        err = self.cdp.js("window.__wc.error")
+        if err:
+            raise SetupError("page error: " + err)
+
+    def close(self):
+        stop(self.proc)
+        shutil.rmtree(self.profile, ignore_errors=True)
+
+
+def run_firefox(binary, base_url, faces):
+    # A snap Firefox has a private /tmp; its own common directory is reachable.
+    snap_common = os.path.expanduser("~/snap/firefox/common")
+    profile = tempfile.mkdtemp(prefix="wlx_web_check_firefox_",
+                               dir=snap_common if os.path.isdir(snap_common) else None)
+    Handler.posted = None
+    Handler.got.clear()
+    url = "%s?scenario=accuracy&faces=%s&post=1" % (base_url, ",".join(map(str, faces)))
+    proc = subprocess.Popen([binary, "--headless", "--no-remote", "--profile", profile,
+                             "--window-size=%d,%d" % (W, H), url],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            start_new_session=True)
+    try:
+        if not Handler.got.wait(180):
+            raise SetupError("Firefox posted no result within 180 s")
+    finally:
+        stop(proc)
+        shutil.rmtree(profile, ignore_errors=True)
+    p = Handler.posted
+    if p.get("error"):
+        raise SetupError("Firefox page error: " + p["error"])
+    return p["ua"], p["result"]["accuracy"]
+
+
+# ---- Scenarios and the report -------------------------------------------------------
+
+class Report:
+    def __init__(self, enforce):
+        self.enforce = enforce
+        self.failed = 0
+
+    def line(self, name, browser, detail, value=None, bound=None, higher_is_worse=True):
+        verdict = ""
+        if name in BOUNDS and value is not None:
+            limit, enforced = BOUNDS[name]
+            ok = value <= limit if higher_is_worse else value >= limit
+            if not enforced or not self.enforce:
+                verdict = "  [bound %s: %s, reported]" % (limit, "met" if ok else "not met")
+            elif ok:
+                verdict = "  [bound %s] ok" % limit
+            else:
+                verdict = "  [bound %s] FAILED" % limit
+                self.failed += 1
+        print("%-11s %-8s %s%s" % (name, browser, detail, verdict))
+
+    def failure(self, name, browser, detail):
+        print("%-11s %-8s %s  FAILED" % (name, browser, detail))
+        self.failed += 1
+
+
+SET_NAMES = ("log", "ui", "mixed")
+
+
+def accuracy_rows(report, browser, rows):
+    for r in rows:
+        where = "" if r["worst"] <= 0 else " (at %s line %d, unit %d)" % (
+            SET_NAMES[r["set"]] if r["set"] < 3 else "?", r["line"], r["unit"])
+        detail = "face %d %d px: worst %.4f px over %d unit ends%s" % (
+            r["face"], r["size"], r["worst"], r["units"], where)
+        if r["units"] == 0 or r["worst"] < 0:
+            report.failure("accuracy", browser, detail + ": nothing was compared")
+        elif r["short"]:
+            report.failure("accuracy", browser, detail + ": %d runs not filled" % r["short"])
+        else:
+            report.line("accuracy", browser, detail, r["worst"])
+
+
+def editor_scenarios(report, chrome, base_url, face):
+    c = chrome.cdp
+    chrome.open("%s?scenario=editor&face=%d" % (base_url, face))
+    first = c.js("window.__wc.frames[0]")
+    report.line("first-frame", "chrome", "face %d: %.1f ms, %.1f ms measuring, %d advances calls"
+                % (face, first["d"], first["m"], first["c"].get("measure_text_advances", 0)))
+    c.wait(1.0)
+    c.click(EDITOR_X, EDITOR_Y)
+    c.wait(0.5)
+
+    mark = c.js("window.__wc.frames.length")
+    for _ in range(PAGE_DOWNS):
+        c.key("PageDown", 34)
+        time.sleep(0.03)
+    c.wait(0.8)
+    frames = c.js("window.__wc.frames.slice(%d)" % mark)
+    moves = [f for f in frames if f["c"].get("measure_text_advances", 0) >= PAGE_MOVE_RUNS]
+    if not moves:
+        report.failure("page-move", "chrome", "face %d: no frame brought a page into view "
+                       "(%d frames)" % (face, len(frames)))
+    else:
+        ms = sorted(f["m"] for f in moves)
+        report.line("page-move", "chrome",
+                    "face %d: %d page moves, measuring median %.1f ms, max %.1f ms "
+                    "(frame median %.1f ms)" % (face, len(moves), statistics.median(ms), ms[-1],
+                                                statistics.median(f["d"] for f in moves)),
+                    statistics.median(ms))
+
+    c.wait(0.5)
+    mark = c.js("window.__wc.frames.length")
+    c.wait(3.0)
+    frames = c.js("window.__wc.frames.slice(%d)" % mark)
+    crossings = [f["c"].get("measure_text", 0) + f["c"].get("measure_text_slice", 0)
+                 for f in frames]
+    if not frames:
+        report.failure("unchanged", "chrome", "face %d: no frame ran at rest (the caret "
+                       "should blink)" % face)
+    else:
+        report.line("unchanged", "chrome",
+                    "face %d: %d resting frames, measure crossings max %d, median %d"
+                    % (face, len(frames), max(crossings), statistics.median(crossings)),
+                    max(crossings))
+
+
+def option(name, default=None):
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
+
+
+def main():
+    module = option("--module", os.path.join(ROOT, "dist", "web-check", "text_check.wasm"))
+    if not os.path.exists(module):
+        print("web_check: %s not found; build it with `make web-check`" % module)
+        return 2
+    report = Report(enforce="--report" not in sys.argv)
+    chrome_bin = find_binary("WEB_CHECK_CHROME", ("google-chrome", "chromium", "chromium-browser"))
+    if chrome_bin is None:
+        print("web_check: no Chrome or Chromium found (set WEB_CHECK_CHROME)")
+        return 2
+    firefox_bin = None if "--no-firefox" in sys.argv else find_binary(
+        "WEB_CHECK_FIREFOX", ("firefox",))
+
+    site = make_site(module)
+    srv = serve(site)
+    base_url = "http://127.0.0.1:%d/index.html" % srv.server_address[1]
+    chrome = None
+    try:
+        chrome = Chrome(chrome_bin)
+        print("web_check: %s; module %s" % (chrome.version, os.path.relpath(module, ROOT)))
+        chrome.open("%s?scenario=accuracy&faces=%s" % (base_url, ",".join(map(str, FACES))))
+        accuracy_rows(report, "chrome", chrome.cdp.js("window.__wc.result.accuracy"))
+        for face in FACES:
+            editor_scenarios(report, chrome, base_url, face)
+        chrome.close()
+        chrome = None
+        if firefox_bin:
+            ua, rows = run_firefox(firefox_bin, base_url, FACES)
+            print("web_check: %s" % ua.split(") ", 1)[-1])
+            accuracy_rows(report, "firefox", rows)
+        else:
+            print("web_check: Firefox not run")
+    except SetupError as e:
+        print("web_check: %s" % e)
+        return 2
+    finally:
+        if chrome is not None:
+            chrome.close()
+        srv.shutdown()
+        shutil.rmtree(site, ignore_errors=True)
+    if report.failed:
+        print("web_check: %d failed" % report.failed)
+        return 1
+    print("web_check: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

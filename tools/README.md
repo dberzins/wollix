@@ -1,9 +1,10 @@
 # tools/
 
-The documentation gate, and manual regeneration tooling for gallery and
-dashboard assets. Nothing here runs on the default build, test, or demo
-paths: `make docs-check` runs the first, and contributors invoke the
-asset scripts only when the underlying asset source changes.
+The documentation gate, a browser check of the web host, and manual
+regeneration tooling for gallery and dashboard assets. Nothing here runs
+on the default build, test, or demo paths: `make docs-check` runs the
+first, `make web-check` the second, and contributors invoke the asset
+scripts only when the underlying asset source changes.
 
 ## docs_check.py - the documentation gate
 
@@ -43,6 +44,35 @@ and fails when any check finds a problem:
 `DOCS_INCLUDES` sets the backend include directories (default: Raylib,
 SDL3 and SDL3_ttf under `~/opt`); `python3 tools/docs_check.py names`
 runs one check.
+
+## web_check.py - the web host's text measuring, in a browser
+
+`make web-check` builds `web/checks/text_check.c` with the published
+modules' flags, checks its imports against the host, and runs this script
+from the repository root (Python 3, standard library only). It serves a
+temporary site on 127.0.0.1 and runs the module in headless Chrome over
+the DevTools protocol; Firefox, when installed, runs the accuracy
+scenario as well, its page posting the results back to the script.
+
+- **accuracy**: at every unit end of 400 generated log lines, short UI
+  strings and a mixed set (accents, combining marks, CJK, emoji
+  sequences, Greek, Cyrillic, tabs), the host's `measure_text_advances`
+  against its own whole-prefix `measure_text_slice`, at 14 and 16 px.
+- **page-move**: Page Down through a 10 MiB log in a read-only
+  `wlx_editor`, and the time inside the host's measuring imports in the
+  frames that bring a page of lines into view.
+- **unchanged**: resting frames with the editor focused, and how many
+  whole-string measures still cross into the host.
+- **first-frame**: the editor's first frame and its measuring, reported
+  only.
+
+Each bound in the script's `BOUNDS` is either enforced or reported; a
+reported bound prints whether it is met and never fails the run.
+`--report` enforces none, `--no-firefox` skips Firefox, and
+`WEB_CHECK_CHROME` / `WEB_CHECK_FIREFOX` name the browsers. It needs a
+local browser, so it is not part of `make test` or CI. Exit status: 0
+when every enforced bound holds, 1 when one fails, 2 when the check could
+not run.
 
 ## gen_icon_atlas.sh - icon atlas regenerator
 
