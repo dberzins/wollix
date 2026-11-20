@@ -5179,6 +5179,52 @@ WLX_Font mono = wlx_wasm_font_load("JetBrainsMono-Regular.ttf");  // in wlx_wasm
 - **Imports:** a module that never loads a font takes none of the three
   font imports.
 
+### Text on the web
+
+How the web host measures and draws text, beside the two font calls
+above.
+
+- **Faces.** Handle 0 draws in the browser's sans-serif. A loaded face
+  draws in a family of its own, with sans-serif behind it for glyphs it
+  lacks. So CJK and emoji in a monospace face come from the browser's
+  fallback faces at their own widths, and do not line up in columns.
+- **Caret positions.** The host answers `measure_text_advances` in time
+  linear in the run. It classifies each face once: the default face at
+  start-up, a loaded face when it arrives. To do so it measures a sample
+  of kerning pairs, digit pairs and ligature-prone sequences at 64 px,
+  each whole and as the sum of its characters.
+  - **A face whose widths add up** (no kerning, no ligature that changes
+    width; a monospace face such as JetBrains Mono) is answered by the
+    running sum of its units' widths, each measured once per face and
+    size. This is exact.
+  - **Any other face** is answered word by word. Inside a word, the word
+    so far is measured whole, so its kerning is the browser's own. At a
+    space, the space's width is added, and a word also restarts every 32
+    units. A kern across a space or a restart is not seen: one kerning
+    pair at one edge. A whole-prefix measure makes the same size of
+    error at its own end, where it cannot see the kern to the next unit.
+
+  On a 10 MiB log in a read-only editor (`make web-check`), a page-sized
+  move spends about 1 ms measuring in JetBrains Mono and about 7 ms in
+  the default face.
+- **Not on the web:** letter spacing (`spacing`) is not applied, and a
+  measured text height is the font size.
+- **Serving a font.** Put the file beside the page and pass its relative
+  path. A face under the SIL Open Font License, JetBrains Mono among
+  them, ships with its licence text (`demos/assets/JetBrainsMono-OFL.txt`
+  for the copy in this repository). The fetch starts when
+  `wlx_wasm_init` asks for it, after the module has loaded. A preload
+  link in the page starts it with the page instead:
+
+  ```html
+  <link rel="preload" href="JetBrainsMono-Regular.ttf" as="fetch" crossorigin>
+  ```
+
+  `as="fetch"` is the form the host's request reuses; `as="font"`
+  downloads the file a second time. On DevTools' Fast 3G profile, the
+  check module's first frame came at 5.1 s without the link and 4.0 s
+  with it.
+
 ### `wlx_wasm_texture_create` / `wlx_wasm_texture_destroy`
 
 ```c

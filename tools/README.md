@@ -90,7 +90,9 @@ seconds.
 
 Each bound in the script's `BOUNDS` is either enforced or reported; a
 reported bound prints whether it is met and never fails the run.
-`--report` enforces none, `--no-firefox` skips Firefox, and
+`--report` enforces none, `--no-firefox` skips Firefox, `--serve` runs
+no scenario but serves the check pages and prints their addresses, so
+they can be looked at in a browser, and
 `WEB_CHECK_CHROME` / `WEB_CHECK_FIREFOX` name the browsers. It needs a
 local browser, so it is not part of `make test` or CI. Exit status: 0
 when every enforced bound holds, 1 when one fails, 2 when the check could

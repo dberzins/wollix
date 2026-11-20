@@ -44,8 +44,11 @@ switched on in the commit that makes the host meet it.
 
 Usage: python3 tools/web_check.py [--module PATH] [--module-nocache PATH]
                                   [--published PATH,PATH] [--report] [--no-firefox]
+       python3 tools/web_check.py --serve [--module PATH]
   --report      print every number, enforce no bound
   --no-firefox  skip the Firefox accuracy run
+  --serve       run no scenario: serve the check pages on 127.0.0.1 and print
+                their addresses, to look at them in a browser (Ctrl-C stops)
 Environment: WEB_CHECK_CHROME, WEB_CHECK_FIREFOX name the browser binaries.
 Exit status: 0 all enforced bounds hold, 1 a bound failed, 2 the check could
 not run. Python 3, standard library only.
@@ -316,7 +319,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         if "delay" in query:
             time.sleep(min(float(query["delay"][0]), DELAY_MAX))
-        super().do_GET()
+        try:
+            super().do_GET()
+        except (BrokenPipeError, ConnectionResetError):
+            pass        # the page navigated away mid-response
 
     def do_POST(self):
         n = int(self.headers.get("Content-Length", "0"))
@@ -620,6 +626,30 @@ def imports_scenario(report, module, published):
             report.line("imports", "-", detail)
 
 
+def serve_for_a_look(module):
+    site = make_site(module)
+    srv = serve(site)
+    base = "http://127.0.0.1:%d/index.html" % srv.server_address[1]
+    print("web_check: serving the check pages; open them in a browser:")
+    print("  %s?scenario=editor&face=1   the 10 MiB log in JetBrains Mono" % base)
+    print("  %s?scenario=editor&face=0   the same in the default face" % base)
+    print("  %s?scenario=fonts           start-up face, a face that arrives %.0f s after"
+          % (base, LATE_DELAY))
+    print("      frame %d (the third line swaps to JetBrains Mono Bold), a missing file"
+          % LATE_FRAME)
+    print("Throttle the connection in DevTools (Network: Fast 3G) to see the start-up")
+    print("wait and the swap at a slower pace. Ctrl-C stops the server.")
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.shutdown()
+        shutil.rmtree(site, ignore_errors=True)
+    return 0
+
+
 def option(name, default=None):
     return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
 
@@ -632,6 +662,8 @@ def main():
         if m and not os.path.exists(m):
             print("web_check: %s not found; build it with `make web-check`" % m)
             return 2
+    if "--serve" in sys.argv:
+        return serve_for_a_look(module)
     report = Report(enforce="--report" not in sys.argv)
     chrome_bin = find_binary("WEB_CHECK_CHROME", ("google-chrome", "chromium", "chromium-browser"))
     if chrome_bin is None:

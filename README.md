@@ -299,14 +299,16 @@ layout_end(&ctx);
 
 ## Text Rendering
 
-The Raylib and SDL3 backends support real TTF font rendering:
+All three backends draw text in the font files you load:
 
 - **Raylib**: pass a `Font*` via `wlx_font_from_raylib()`
 - **SDL3**: pass a `TTF_Font*` via `wlx_font_from_sdl3()` (requires SDL3_ttf)
-- **WASM**: text rendering is handled by the JavaScript host via canvas 2D
+- **WASM**: load a font file served beside the page with
+  `wlx_wasm_font_load()`; the JavaScript host draws it through canvas 2D
 
 When no font is set (`WLX_FONT_DEFAULT`), the SDL3 backend falls back to the
-built-in 8×8 debug font. The Raylib backend uses its default font.
+built-in 8×8 debug font. The Raylib backend uses its default font, and the
+web host the browser's sans-serif.
 
 **Limitations:** Wollix provides real TTF font rendering, not a full typography
 engine. Normal fitted widget text is measured and drawn as whole visible
