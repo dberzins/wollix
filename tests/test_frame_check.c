@@ -261,6 +261,36 @@ static void test_tooltip_is_quiet(void) {
     wlx_context_destroy(&ctx);
 }
 
+// An auto-height scroll panel whose content grows by a blank spacer: the
+// frame that measures the new height draws nothing new, and the frame after
+// draws the scrollbar for it. That frame was asked for, so it is no stale
+// picture.
+static void test_scroll_panel_growth_is_quiet(void) {
+    WLX_Context ctx;
+    fc_reset(&ctx, FC_STATIC);
+    for (int i = 0; i < 12; i++) {
+        float spacer = i < 6 ? 10.0f : 610.0f;     // the content grows at frame 6
+        test_frame_begin(&ctx, 300, 250, false, false);
+        wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+        wlx_scroll_panel_begin(&ctx, WLX_SCROLL_AUTO_HEIGHT);
+        wlx_layout_begin_auto(&ctx, WLX_VERT, 0);
+        for (int r = 0; r < 12; r++) {
+            wlx_push_id(&ctx, (WLX_Id)(r + 1));
+            wlx_layout_auto_slot_px(&ctx, 30);
+            wlx_label(&ctx, "row", .height = 30);
+            wlx_pop_id(&ctx);
+        }
+        wlx_layout_auto_slot_px(&ctx, spacer);
+        wlx_widget(&ctx, .height = spacer);
+        wlx_layout_end(&ctx);
+        wlx_scroll_panel_end(&ctx);
+        wlx_layout_end(&ctx);
+        test_frame_end(&ctx);
+    }
+    assert(fc_reports(&ctx) == 0 && fc_line_count == 0);
+    wlx_context_destroy(&ctx);
+}
+
 // Nothing is compared under wlx_begin_immediate, so nothing is judged.
 static void test_immediate_mode_is_not_judged(void) {
     WLX_Context ctx;
@@ -288,7 +318,8 @@ int main(void) {
     test_style_transform_change_is_reported();
     test_caret_blink_is_quiet();
     test_tooltip_is_quiet();
+    test_scroll_panel_growth_is_quiet();
     test_immediate_mode_is_not_judged();
-    printf("test_frame_check: OK (WLX_FRAME_CHECK reports a change nobody asked for, 11 cases)\n");
+    printf("test_frame_check: OK (WLX_FRAME_CHECK reports a change nobody asked for, 12 cases)\n");
     return 0;
 }

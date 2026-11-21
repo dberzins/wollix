@@ -87,6 +87,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **An auto-height scroll panel no longer rests with a stale scrollbar.**
+  The panel draws its scrollbar from the content height the frame before
+  measured. When the frame that measured a new height drew nothing new
+  (a blank spacer added, rows culled below the viewport), a loop that
+  waits rested before the scrollbar caught up, until the next input. The
+  panel now asks for the next frame when its measured height changes.
+- **A grid's CONTENT column or row applies its new size without input.**
+  A grid lays out with its CONTENT tracks a frame late. When a widget's
+  explicit `.width` or `.height` grew past its track, it was clamped to
+  the old cell, the frame drew what the last one drew, and its neighbour
+  kept its place until the next input. The grid now asks for the next
+  frame when a track's measurement changes.
+- **A tooltip waits out its delay when its anchor comes back.** A frame
+  that skipped `wlx_tooltip_for` (another view shown for a while) left the
+  hover running, so the first frame back added its whole frame time, in a
+  loop that waits possibly many seconds, and the tip showed at once. A
+  skipped frame now ends the hover as a pointer that leaves does.
 - **An idle SDL3 application quits at once.** A loop written as the setup
   pattern showed polled the quit, drew one more frame and then called
   `wlx_sdl3_wait_frame`. That frame was unchanged and scheduled nothing,

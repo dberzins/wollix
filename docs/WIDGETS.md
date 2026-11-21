@@ -2637,7 +2637,9 @@ light its tip from under whatever covers it.
 
 **Draw-only:** the tooltip never takes part in input, so it cannot steal
 hover or a press from the widget it describes. A press hides the tip and
-restarts the delay.
+restarts the delay, and so does a frame that does not call
+`wlx_tooltip_for` for the anchor (its view was replaced, say): when the
+anchor comes back under a resting pointer, the delay starts again.
 
 ### Signature
 

@@ -3757,8 +3757,9 @@ WLXDEF bool wlx_dropdown_impl(WLX_Context *ctx, const char *label,
 
 // Persistent per-id tooltip state.
 typedef struct {
-    float hover_time;   // seconds the pointer has been over the anchor
-    bool  hovering;     // the pointer was over the anchor at the previous call
+    float    hover_time;   // seconds the pointer has been over the anchor
+    bool     hovering;     // the pointer was over the anchor at the previous call
+    uint32_t last_frame;   // the frame index of the previous call
 } WLX_Tooltip_State;
 
 // Options for wlx_tooltip_for. The tip is a single-line label on the next
@@ -8782,7 +8783,14 @@ static inline size_t wlx_alloc_content_measure_buffer(WLX_Context *ctx, size_t c
 // linear layout's per-slot measures, a grid's CONTENT row heights, and a
 // grid's CONTENT column widths (their own state).
 // No-op for a layout that tracks no CONTENT slot, row or column.
+//
+// A grid lays out with these at its next begin and corrects nothing in the
+// frame that measured them, so that frame can draw just what the last one
+// drew (a widget clamped to its old cell); a track that changed asks for
+// the frame that lays out with it. A linear layout needs no request: its
+// replay deltas move the slots in the measuring frame itself.
 static inline void wlx_write_content_measurements(WLX_Context *ctx, WLX_Layout *l) {
+    bool grid_track_changed = false;
     // A grid's CONTENT columns have their own state, whether or not it has
     // a CONTENT row.
     if (l->kind == WLX_LAYOUT_GRID && l->grid_col_content_state != NULL) {
@@ -8790,28 +8798,34 @@ static inline void wlx_write_content_measurements(WLX_Context *ctx, WLX_Layout *
         const float *ccw = wlx_grid_col_content_widths(ctx, l);
         for (size_t c = 0; c < l->grid.cols; c++) {
             if (col_sizes[c].kind == WLX_SIZE_CONTENT) {
-                l->grid_col_content_state->measured[c] = ccw[c];
+                float *m = &l->grid_col_content_state->measured[c];
+                if (*m != ccw[c]) grid_track_changed = true;
+                *m = ccw[c];
             }
         }
     }
 
     const WLX_Slot_Size *sizes = wlx_layout_content_sizes(ctx, l);
-    if (l->content_state == NULL || sizes == NULL) return;
-    if (l->kind == WLX_LAYOUT_GRID && l->has_grid_row_content_heights) {
-        const float *rch = wlx_grid_row_content_heights(ctx, l);
-        for (size_t r = 0; r < l->grid.rows; r++) {
-            if (sizes[r].kind == WLX_SIZE_CONTENT) {
-                l->content_state->measured[r] = rch[r];
+    if (l->content_state != NULL && sizes != NULL) {
+        if (l->kind == WLX_LAYOUT_GRID && l->has_grid_row_content_heights) {
+            const float *rch = wlx_grid_row_content_heights(ctx, l);
+            for (size_t r = 0; r < l->grid.rows; r++) {
+                if (sizes[r].kind == WLX_SIZE_CONTENT) {
+                    float *m = &l->content_state->measured[r];
+                    if (*m != rch[r]) grid_track_changed = true;
+                    *m = rch[r];
+                }
             }
-        }
-    } else if (l->has_content_slot_measures) {
-        const float *csm = wlx_layout_content_measures(ctx, l);
-        for (size_t i = 0; i < l->count; i++) {
-            if (sizes[i].kind == WLX_SIZE_CONTENT) {
-                l->content_state->measured[i] = csm[i];
+        } else if (l->has_content_slot_measures) {
+            const float *csm = wlx_layout_content_measures(ctx, l);
+            for (size_t i = 0; i < l->count; i++) {
+                if (sizes[i].kind == WLX_SIZE_CONTENT) {
+                    l->content_state->measured[i] = csm[i];
+                }
             }
         }
     }
+    if (grid_track_changed) wlx_request_frame(ctx);
 }
 
 // What a grid begin resolved for its CONTENT columns; tracked is false
@@ -18142,6 +18156,11 @@ static void wlx_scroll_panel_close(WLX_Context *ctx) {
     // the content_height changes, and next frame's clamp snaps the offset
     // to a different value - producing visible flicker.
     if (state_sp->auto_height && ctx->auto_scroll.total_height > 0) {
+        // The scrollbar is drawn from this height at the next begin. The
+        // frame that measures a new height can draw nothing new itself (a
+        // blank spacer, rows culled below the viewport), so it asks for the
+        // frame that draws the scrollbar for it.
+        if (ctx->auto_scroll.total_height != state_sp->content_height) wlx_request_frame(ctx);
         state_sp->content_height = ctx->auto_scroll.total_height;
     }
 
@@ -18427,6 +18446,15 @@ WLXDEF bool wlx_tooltip_for_impl(WLX_Context *ctx, WLX_Rect anchor,
     bool scope_pushed = wlx_scope_push(ctx, opt.id);
     WLX_State persistent = wlx_get_state_impl(ctx, sizeof(WLX_Tooltip_State), file, line);
     WLX_Tooltip_State *state = (WLX_Tooltip_State *)persistent.data;
+
+    // A frame that skipped this call (the anchor was not built) ends the
+    // hover as a pointer that leaves does: when the anchor comes back, its
+    // first frame is an arrival, whatever that frame's time.
+    if ((uint32_t)(ctx->frame_index - state->last_frame) > 1u) {
+        state->hover_time = 0.0f;
+        state->hovering = false;
+    }
+    state->last_frame = ctx->frame_index;
 
     // The timer runs while the pointer rests on the anchor with the button
     // up, and only when the pointer actually belongs to the anchor's layer

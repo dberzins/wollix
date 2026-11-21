@@ -431,6 +431,28 @@ TEST(frame_delay_input_asks_for_the_following_frame) {
     wlx_context_destroy(&ctx);
 }
 
+// An input event on two frames in a row, a key that auto-repeats, gives the
+// two frames identical input. The event itself asks for the next frame on
+// each: the application may act on every repeat.
+TEST(frame_delay_repeated_input_event_asks_each_time) {
+    WLX_Context ctx;
+    _fd_reset(&ctx);
+    _fd_frame(&ctx, 300, 250, false, false);
+    ASSERT_TRUE(_fd_settle(&ctx, 300, 250, 3) <= 3);
+
+    bool keys[WLX_KEY_COUNT] = {0};
+    keys[WLX_KEY_A] = true;
+    for (int i = 0; i < 2; i++) {
+        test_frame_begin_full(&ctx, 300, 250, false, false, false, 0.0f, keys, keys, NULL, 0, NULL);
+        _fd_ui(&ctx);
+        test_frame_end(&ctx);
+        ASSERT_EQ_F(0.0f, wlx_frame_delay(&ctx), 0.0f);
+    }
+    ASSERT_TRUE(_fd_settle(&ctx, 300, 250, 3) <= 3);
+    ASSERT_TRUE(wlx_frame_delay(&ctx) < 0.0f);
+    wlx_context_destroy(&ctx);
+}
+
 TEST(frame_delay_held_unmoving_button_settles) {
     WLX_Context ctx;
     _fd_reset(&ctx);
@@ -574,6 +596,48 @@ TEST(frame_delay_tooltip_waits_for_its_delay) {
     wlx_context_destroy(&ctx);
 }
 
+// The pointer rests on the anchor, leaves, and comes back in the frame that
+// ends a long rest. That frame is an arrival like the first: it adds
+// nothing, and the tip waits out its delay again.
+TEST(frame_delay_tooltip_restarts_after_the_pointer_leaves) {
+    WLX_Context ctx;
+    _fd_reset(&ctx);
+    _fd_dt = 0.2f;
+    (void)_fd_tip_frame(&ctx, 300, 200);             // off the anchor
+    ASSERT_TRUE(!_fd_tip_frame(&ctx, 50, 20));       // arrives
+    ASSERT_TRUE(!_fd_tip_frame(&ctx, 50, 20));       // 0.2 s over it
+    ASSERT_TRUE(!_fd_tip_frame(&ctx, 300, 200));     // leaves
+
+    _fd_dt = 30.0f;                                  // back after a 30 s rest
+    ASSERT_TRUE(!_fd_tip_frame(&ctx, 50, 20));
+    _fd_dt = 0.2f;
+    ASSERT_TRUE(!_fd_tip_frame(&ctx, 50, 20));       // 0.2 s: 0.3 s to go
+    ASSERT_EQ_F(0.3f, wlx_frame_delay(&ctx), 1e-4f);
+    wlx_context_destroy(&ctx);
+}
+
+// The anchor's view is replaced while the pointer rests on it, and comes
+// back long after: the frames between built no anchor, so the first frame
+// back is an arrival, whatever its frame time.
+TEST(frame_delay_tooltip_restarts_when_its_anchor_returns) {
+    WLX_Context ctx;
+    _fd_reset(&ctx);
+    _fd_dt = 0.05f;
+    (void)_fd_tip_frame(&ctx, 300, 200);
+    ASSERT_TRUE(!_fd_tip_frame(&ctx, 50, 20));       // arrives
+    ASSERT_TRUE(!_fd_tip_frame(&ctx, 50, 20));       // 0.05 s over it
+    _fd_frame(&ctx, 50, 20, false, false);           // another view: no anchor
+
+    _fd_dt = 8.0f;                                   // the anchor's view, 8 s on
+    ASSERT_TRUE(!_fd_tip_frame(&ctx, 50, 20));
+    _fd_dt = 0.2f;
+    ASSERT_TRUE(!_fd_tip_frame(&ctx, 50, 20));
+    ASSERT_EQ_F(0.3f, wlx_frame_delay(&ctx), 1e-4f);
+    ASSERT_TRUE(!_fd_tip_frame(&ctx, 50, 20));
+    ASSERT_TRUE(_fd_tip_frame(&ctx, 50, 20));        // 0.6 s: the tip draws
+    wlx_context_destroy(&ctx);
+}
+
 static void _fd_area_frame(WLX_Context *ctx, char *buf, size_t cap,
                            int mx, int my, bool down, bool clicked) {
     test_frame_begin(ctx, mx, my, down, clicked);
@@ -624,6 +688,56 @@ TEST(frame_delay_drag_autoscroll_runs_to_the_end) {
         ASSERT_TRUE(ctx.frame_digest == at_end);
     }
     _fd_area_frame(&ctx, buf, sizeof buf, 200, 100, false, false);   // release
+    wlx_context_destroy(&ctx);
+}
+
+// A drag step can leave the picture as it was while the view can still
+// move: a step too small to show, or a widget that moves only on whole
+// rows. Driven here through the shared drag handler with a view that draws
+// nothing and has room for a fixed number of steps: every held frame draws
+// what the last drew, and each still asks for the next step until the view
+// has no room left.
+static int _fd_steps_left;
+static size_t _fd_stub_hit(void *user, float x, float y) {
+    (void)user; (void)x; (void)y; return 0; }
+static void _fd_stub_words(void *user, size_t hit, size_t *start, size_t *end) {
+    (void)user; *start = *end = hit; }
+static bool _fd_stub_scroll(void *user, float over_x, float over_y, float dt) {
+    (void)user; (void)over_x; (void)over_y; (void)dt;
+    return _fd_steps_left-- > 0;
+}
+
+static void _fd_stub_drag_frame(WLX_Context *ctx, WLX_Text_Edit_State *st,
+                                int my, bool down, bool press) {
+    test_frame_begin(ctx, 200, my, down, press);
+    _fd_ui(ctx);
+    WLX_Text_Mouse_Ops ops = {
+        .hit = _fd_stub_hit, .word_bounds = _fd_stub_words, .auto_scroll = _fd_stub_scroll,
+    };
+    (void)wlx_text_edit_handle_mouse(ctx, st, (WLX_Rect){ 0, 0, 400, 80 }, 0, false, press, &ops);
+    test_frame_end(ctx);
+}
+
+TEST(frame_delay_drag_autoscroll_asks_through_an_unchanged_step) {
+    WLX_Context ctx;
+    _fd_reset(&ctx);
+    WLX_Text_Edit_State st;
+    memset(&st, 0, sizeof st);
+    _fd_steps_left = 6;
+
+    _fd_stub_drag_frame(&ctx, &st, 40, true, true);        // press in the band
+    _fd_stub_drag_frame(&ctx, &st, 200, true, false);      // dragged below it
+    uint64_t held = ctx.frame_digest;
+    int asking = 0;
+    for (int i = 0; i < 12; i++) {                         // held still
+        _fd_stub_drag_frame(&ctx, &st, 200, true, false);
+        ASSERT_TRUE(ctx.frame_digest == held);             // nothing moves on screen
+        if (wlx_frame_delay(&ctx) != 0.0f) break;
+        asking++;
+    }
+    ASSERT_EQ_INT(5, asking);                    // a step for each step of room
+    ASSERT_TRUE(wlx_frame_delay(&ctx) < 0.0f);   // then at rest
+    _fd_stub_drag_frame(&ctx, &st, 200, false, false);     // release
     wlx_context_destroy(&ctx);
 }
 
@@ -815,14 +929,16 @@ TEST(frame_digest_includes_the_focus_ring) {
     wlx_context_destroy(&ctx);
 }
 
-static WLX_Text_Style _fd_bigger(WLX_Text_Style style, void *user) {
+static WLX_Text_Style _fd_tinted(WLX_Text_Style style, void *user) {
     (void)user;
-    style.font_size += 2;
+    style.color = (WLX_Color){ 250, 20, 20, 255 };
     return style;
 }
 
 // Text leaves through the style transform: installing one changes what is
-// drawn although no command changed.
+// drawn although no command changed. A colour-only transform leaves every
+// measurement and so every recorded command as it was; only the text
+// environment the digest starts from tells the frames apart.
 TEST(frame_digest_follows_the_style_transform) {
     WLX_Context ctx;
     _fd_reset(&ctx);
@@ -830,7 +946,7 @@ TEST(frame_digest_follows_the_style_transform) {
     ASSERT_TRUE(_fd_settle(&ctx, 300, 250, 3) <= 3);
     uint64_t plain = ctx.frame_digest;
 
-    wlx_set_style_transform(&ctx, _fd_bigger, NULL);
+    wlx_set_style_transform(&ctx, _fd_tinted, NULL);
     _fd_frame(&ctx, 300, 250, false, false);
     ASSERT_TRUE(ctx.frame_digest != plain);
     ASSERT_EQ_F(0.0f, wlx_frame_delay(&ctx), 0.0f);
@@ -841,6 +957,116 @@ TEST(frame_digest_follows_the_style_transform) {
     wlx_context_destroy(&ctx);
 }
 
+// ============================================================================
+// Measurements that settle a frame late
+// ============================================================================
+
+static float _fd_spacer = 10.0f;
+static int   _fd_extra_rows = 4;
+
+// An auto-height scroll panel of twelve 30 px rows in a 400x300 root, then
+// either a blank spacer (mode 0) or colour rows past the viewport, culled
+// (mode 1): growth that draws nothing in the frame that measures it.
+static void _fd_panel_frame(WLX_Context *ctx, int mode) {
+    test_frame_begin(ctx, 300, 250, false, false);
+    wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+    wlx_scroll_panel_begin(ctx, WLX_SCROLL_AUTO_HEIGHT);
+    wlx_layout_begin_auto(ctx, WLX_VERT, 0);
+    for (int i = 0; i < 12; i++) {
+        wlx_push_id(ctx, (WLX_Id)(i + 1));
+        wlx_layout_auto_slot_px(ctx, 30);
+        wlx_label(ctx, "row", .height = 30);
+        wlx_pop_id(ctx);
+    }
+    if (mode == 0) {
+        wlx_layout_auto_slot_px(ctx, _fd_spacer);
+        wlx_widget(ctx, .height = _fd_spacer);
+    } else {
+        for (int i = 0; i < _fd_extra_rows; i++) {
+            wlx_push_id(ctx, (WLX_Id)(100 + i));
+            wlx_layout_auto_slot_px(ctx, 30);
+            wlx_widget(ctx, .height = 30, .back_color = (WLX_Color){ 90, 40, 40, 255 });
+            wlx_pop_id(ctx);
+        }
+    }
+    wlx_layout_end(ctx);
+    wlx_scroll_panel_end(ctx);
+    wlx_layout_end(ctx);
+    test_frame_end(ctx);
+}
+
+// The panel draws its scrollbar from the height the frame before measured.
+// When the frame that measures a new height draws nothing new, it asks for
+// the frame that draws the scrollbar for it.
+TEST(frame_delay_scroll_panel_growth_asks_for_its_scrollbar) {
+    for (int mode = 0; mode < 2; mode++) {
+        WLX_Context ctx;
+        _fd_reset(&ctx);
+        wlx_set_cull_offscreen(&ctx, mode == 1);
+        _fd_spacer = 10.0f;
+        _fd_extra_rows = 4;
+        int n = 0;
+        do { _fd_panel_frame(&ctx, mode); } while (wlx_frame_delay(&ctx) == 0.0f && ++n < 6);
+        ASSERT_TRUE(wlx_frame_delay(&ctx) < 0.0f);
+
+        _fd_spacer += 600.0f;                        // the application's data grew
+        _fd_extra_rows += 20;
+        uint64_t before = ctx.frame_digest;
+        _fd_panel_frame(&ctx, mode);                 // measures the new height
+        ASSERT_TRUE(ctx.frame_digest == before);     // and draws nothing new
+        ASSERT_EQ_F(0.0f, wlx_frame_delay(&ctx), 0.0f);
+        _fd_panel_frame(&ctx, mode);
+        ASSERT_TRUE(ctx.frame_digest != before);     // the thumb for the new height
+        n = 0;
+        do { _fd_panel_frame(&ctx, mode); } while (wlx_frame_delay(&ctx) == 0.0f && ++n < 6);
+        ASSERT_TRUE(wlx_frame_delay(&ctx) < 0.0f);
+        wlx_context_destroy(&ctx);
+    }
+}
+
+// A grid CONTENT column (variant 0) or row (variant 1) holding a label whose
+// explicit size the application grows: the label is clamped to last
+// frame's track, so the frame draws what the last drew, and its neighbour
+// moves only in the next.
+static void _fd_grid_frame(WLX_Context *ctx, int variant, float size) {
+    test_frame_begin(ctx, 5, 5, false, false);
+    if (variant == 0) {
+        WLX_Slot_Size cs[] = { WLX_SLOT_CONTENT, WLX_SLOT_FLEX(1) };
+        wlx_grid_begin(ctx, 1, 2, .col_sizes = cs);
+        wlx_label(ctx, "key", .font_size = 20, .width = size);
+        wlx_label(ctx, "value", .font_size = 20);
+        wlx_grid_end(ctx);
+    } else {
+        WLX_Slot_Size rs[] = { WLX_SLOT_CONTENT, WLX_SLOT_PX(40) };
+        wlx_grid_begin(ctx, 2, 1, .row_sizes = rs);
+        wlx_label(ctx, "key", .font_size = 20, .height = size, .content_align = WLX_TOP_LEFT);
+        wlx_label(ctx, "value", .font_size = 20, .content_align = WLX_TOP_LEFT);
+        wlx_grid_end(ctx);
+    }
+    test_frame_end(ctx);
+}
+
+TEST(frame_delay_grid_content_track_growth_asks_to_settle) {
+    for (int variant = 0; variant < 2; variant++) {
+        WLX_Context ctx;
+        _fd_reset(&ctx);
+        float from = variant == 0 ? 100.0f : 30.0f, to = variant == 0 ? 150.0f : 60.0f;
+        for (int i = 0; i < 6; i++) _fd_grid_frame(&ctx, variant, from);
+        ASSERT_TRUE(wlx_frame_delay(&ctx) < 0.0f);
+
+        uint64_t before = ctx.frame_digest;
+        _fd_grid_frame(&ctx, variant, to);           // measures the larger track
+        ASSERT_TRUE(ctx.frame_digest == before);
+        ASSERT_EQ_F(0.0f, wlx_frame_delay(&ctx), 0.0f);
+        _fd_grid_frame(&ctx, variant, to);
+        ASSERT_TRUE(ctx.frame_digest != before);     // the neighbour moved
+        int n = 0;
+        do { _fd_grid_frame(&ctx, variant, to); } while (wlx_frame_delay(&ctx) == 0.0f && ++n < 6);
+        ASSERT_TRUE(wlx_frame_delay(&ctx) < 0.0f);
+        wlx_context_destroy(&ctx);
+    }
+}
+
 SUITE(frame_demand) {
     RUN_TEST(frame_delay_reads_zero_before_the_first_end);
     RUN_TEST(frame_delay_static_ui_settles_to_unset);
@@ -849,11 +1075,15 @@ SUITE(frame_demand) {
     RUN_TEST(frame_digest_sees_text_bytes_and_colour);
     RUN_TEST(frame_digest_folds_every_backend_argument);
     RUN_TEST(frame_delay_input_asks_for_the_following_frame);
+    RUN_TEST(frame_delay_repeated_input_event_asks_each_time);
     RUN_TEST(frame_delay_held_unmoving_button_settles);
     RUN_TEST(frame_delay_focused_field_waits_for_the_blink_edge);
     RUN_TEST(frame_delay_caret_starts_visible_after_a_rest);
     RUN_TEST(frame_delay_tooltip_waits_for_its_delay);
+    RUN_TEST(frame_delay_tooltip_restarts_after_the_pointer_leaves);
+    RUN_TEST(frame_delay_tooltip_restarts_when_its_anchor_returns);
     RUN_TEST(frame_delay_drag_autoscroll_runs_to_the_end);
+    RUN_TEST(frame_delay_drag_autoscroll_asks_through_an_unchanged_step);
     RUN_TEST(frame_delay_drag_past_an_unscrollable_field_rests);
     RUN_TEST(frame_request_earliest_wins);
     RUN_TEST(frame_request_bounds_and_lifetime);
@@ -861,4 +1091,6 @@ SUITE(frame_demand) {
     RUN_TEST(frame_delay_immediate_mode_always_asks);
     RUN_TEST(frame_digest_includes_the_focus_ring);
     RUN_TEST(frame_digest_follows_the_style_transform);
+    RUN_TEST(frame_delay_scroll_panel_growth_asks_for_its_scrollbar);
+    RUN_TEST(frame_delay_grid_content_track_growth_asks_to_settle);
 }

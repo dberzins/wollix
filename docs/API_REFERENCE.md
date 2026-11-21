@@ -211,6 +211,12 @@ was due.
 - **Not judged:** a frame whose root rect or content scale changed (the
   window event that brought it wakes a waiting loop), the first frame,
   and frames under `wlx_begin_immediate`.
+- **Can be reported though nothing is stale:** a frame that a window event
+  other than a resize or a scale change brought, and in which the
+  application changed its picture for that event. An application that
+  dims its UI when the window loses focus is the usual case: the loop
+  that waits wakes for the focus event and draws the dimmed frame, but
+  the core sees no input and no request behind it.
 - **Not caught:** a picture that changes on every frame, such as a
   frame-rate label. Each such frame asks for the next, so the application
   never rests, and there is no stale picture to report.
@@ -623,6 +629,12 @@ can render. Every call counts as a measurement-environment change:
 retained text geometry measured under the previous transform is rebuilt
 on the next frame. Change the transform's behaviour only through this
 call; mutating `user` behind it leaves retained geometry stale.
+
+Call it when the transform changes, not on every frame. Each call is an
+environment change even when it installs the same function, and the frame
+after it differs from the one before by definition, so a call before every
+frame keeps a waiting loop from ever resting (see
+[Frames on demand](LAYOUT_MODEL.md#frames-on-demand)).
 
 ```c
 static WLX_Text_Style scale_for_raylib(WLX_Text_Style s, void *user) {
@@ -1713,7 +1725,10 @@ When the next frame is needed, read after `wlx_end`:
 | greater than `0` | No frame is needed for that many seconds unless input arrives |
 | negative (`WLX_UNSET`) | Nothing is scheduled: only input needs a frame |
 
-It reads `0` before the context's first `wlx_end`. The value is advice for
+It reads `0` before the context's first `wlx_begin`. `wlx_begin` drops the
+previous frame's requests, so from there to `wlx_end` it holds only what
+the frame has asked for so far: negative in a frame that has asked for
+nothing yet, the first frame included. The value is advice for
 the application's loop. Producing a frame sooner is always correct, and the
 library itself never waits or skips anything.
 
@@ -1733,7 +1748,11 @@ Otherwise it is the earliest timed request, or negative when there is
 none. The core requests its own frames: a focused text widget asks for the
 caret's next blink edge, a tooltip for the rest of its delay, and a drag
 held past a text widget's edge for the next frame while the view can
-still scroll toward it.
+still scroll toward it. An auto-height scroll panel that measured a new
+content height, and a grid whose CONTENT column or row measured a new
+size, ask for the next frame too: they lay out with the new size a frame
+late, and the frame that measured it can draw just what the last one
+drew.
 
 The comparison sees what Wollix sends to the backend. It cannot see pixels
 that change behind an unchanged texture handle, anything the application

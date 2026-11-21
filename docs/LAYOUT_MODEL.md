@@ -152,7 +152,11 @@ Three things set it, and the earliest wins:
   `wlx_request_frame_after(ctx, seconds)` for one no later than that.
   Wollix asks for its own timers through the same two calls: the caret's
   next blink edge, the rest of a tooltip's delay, and the next frame of
-  a drag that scrolls a text widget while the view can still move.
+  a drag that scrolls a text widget while the view can still move. It
+  also asks when an auto-height scroll panel or a grid's CONTENT column or
+  row measures a new size: those lay out with it a frame late, and the
+  frame that measured it can look just like the one before (a blank
+  spacer added, a widget still clamped to its old cell).
 
 A static UI is at rest a few frames after the last input. A focused text
 field costs about four frames a second: each blink edge is one frame that
@@ -195,6 +199,11 @@ must not take that frame's time: Wollix advances its own clocks before
 any reset and starts them from the next frame. Read it with
 [`wlx_get_frame_time`](API_REFERENCE.md#wlx_get_frame_time), and bound
 the step of an animation that a long frame would overshoot.
+
+**Install the style transform once.** `wlx_set_style_transform` changes
+the text environment on every call, the same function or not, and the
+frame after it differs by definition. Call it when the transform changes;
+a call before every frame keeps the loop drawing.
 
 **Ages count frames.** Persistent state ages in frames, not seconds
 (`WLX_STATE_MIN_AGE`). An application at rest draws few frames, so unused
