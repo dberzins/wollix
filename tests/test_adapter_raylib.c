@@ -189,6 +189,7 @@ static struct {
     int     lookups;            // GetGlyphIndex calls
     int     draw_text_ex;       // DrawTextEx calls
     char    draw_text_ex_text[64];
+    int     measure_text_ex;    // MeasureTextEx calls: measurement-cache misses
 } rt;
 
 Font GetFontDefault(void) { return rt.default_font; }
@@ -226,6 +227,16 @@ int GetCodepointNext(const char *text, int *codepointSize) {
         return ((p[0] & 0x1f) << 6) | (p[1] & 0x3f);
     }
     return (p[0] & 0x80) == 0 ? p[0] : 0x3f;
+}
+
+// A width that tells strings apart by length and last byte; the cache tests
+// count the calls.
+Vector2 MeasureTextEx(Font font, const char *text, float fontSize, float spacing) {
+    (void)font; (void)spacing;
+    rt.measure_text_ex++;
+    size_t n = text != NULL ? strlen(text) : 0;
+    float last = n > 0 ? (float)(unsigned char)text[n - 1] / 256.0f : 0.0f;
+    return (Vector2){ (float)n * fontSize * 0.5f + last, fontSize };
 }
 
 void DrawTextEx(Font font, const char *text, Vector2 position, float fontSize, float spacing, Color tint) {
@@ -876,6 +887,41 @@ TEST(raylib_text_advances_share_the_table) {
     ASSERT_EQ_INT(2, rt.lookups);
 }
 
+// A table filled well past its slots by earlier frames (a long document's
+// line numbers, paged through, or the other pages of an application) still
+// keeps the strings the current frames repeat: a miss in a full probe window
+// evicts the entry used longest ago, never one this frame used. Frames are
+// counted by the frame-time callback, which the core calls once a frame.
+TEST(raylib_text_cache_keeps_a_frames_strings_in_a_full_table) {
+    WLX_Text_Style s = { .font = WLX_FONT_DEFAULT, .font_size = 14 };
+    char buf[16];
+    float w, h;
+    rt_reset();
+    wlx_raylib_text_cache_clear();
+    (void)wlx_raylib_get_frame_time(NULL);
+
+    // Earlier frames: three tables' worth of distinct strings, 64 a frame.
+    int filler = 3 * (int)WLX_RAYLIB_TEXT_CACHE_SLOTS;
+    for (int i = 0; i < filler; i++) {
+        if (i % 64 == 0) (void)wlx_raylib_get_frame_time(NULL);
+        int n = snprintf(buf, sizeof buf, "x%d", i);
+        wlx_raylib_measure_text_slice(buf, (size_t)n, s, &w, &h, NULL);
+    }
+
+    // The current frames: 80 strings, the same each frame.
+    for (int frame = 0; frame < 4; frame++) {
+        (void)wlx_raylib_get_frame_time(NULL);
+        rt.measure_text_ex = 0;
+        for (int i = 0; i < 80; i++) {
+            int n = snprintf(buf, sizeof buf, "%d", 3150 + i);
+            wlx_raylib_measure_text_slice(buf, (size_t)n, s, &w, &h, NULL);
+            ASSERT_EQ_F((float)n * 7.0f + (float)(unsigned char)buf[n - 1] / 256.0f, w, 0.0f);
+        }
+        if (frame == 0) ASSERT_EQ_INT(80, rt.measure_text_ex);   // all new
+        else ASSERT_EQ_INT(0, rt.measure_text_ex);               // all kept
+    }
+}
+
 SUITE(adapter_raylib) {
     RUN_TEST(raylib_text_places_glyphs_like_draw_text_ex);
     RUN_TEST(raylib_text_looks_a_codepoint_up_once);
@@ -887,6 +933,7 @@ SUITE(adapter_raylib) {
     RUN_TEST(raylib_text_more_fonts_than_tables);
     RUN_TEST(raylib_text_cache_clear_releases_the_tables);
     RUN_TEST(raylib_text_advances_share_the_table);
+    RUN_TEST(raylib_text_cache_keeps_a_frames_strings_in_a_full_table);
     RUN_TEST(raylib_wait_blocks_until_an_event);
     RUN_TEST(raylib_wait_keeps_typed_text);
     RUN_TEST(raylib_wait_keeps_edges);

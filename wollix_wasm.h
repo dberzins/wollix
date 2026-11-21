@@ -473,8 +473,8 @@ static inline void wlx_perf_wasm_present_end(void) {
 // probe window is full evicts the entry used longest ago, so the strings a
 // frame repeats survive a table filled by everything measured earlier (the
 // line numbers of a long document paged through, for example). The frame
-// count advances in wlx_process_wasm_input. The adapter clears the table
-// itself whenever
+// count advances where the core asks for the frame time, exactly once per
+// frame. The adapter clears the table itself whenever
 // ctx->text_env_generation moves (a style transform, a content-scale
 // change); wlx_wasm_text_cache_clear() is for an application that changes
 // something the key cannot see. Batched advances are not cached here: the
@@ -522,8 +522,8 @@ typedef struct {
 static WLX_Wasm_Text_Cache_Entry g_wlx_wasm_text_cache[WLX_WASM_TEXT_CACHE_SLOTS];
 // The live generation; an entry holding any other value is empty.
 static uint32_t g_wlx_wasm_text_cache_generation = 1;
-// Frames seen by wlx_process_wasm_input; ages are differences, so a wrap
-// after four billion frames is harmless.
+// Frames seen, counted by the frame-time callback; ages are differences, so
+// a wrap after four billion frames is harmless.
 static uint32_t g_wlx_wasm_text_cache_frame = 0;
 // The slot the last miss chose, for the store that follows it.
 static size_t   g_wlx_wasm_text_cache_pending_slot = 0;
@@ -821,8 +821,13 @@ static inline void wlx_wasm_end_scissor(void *user) {
     WLX_WASM_SCOPE_END(scissor_ns);
 }
 
+// The core calls it exactly once per frame, so it also counts the frame for
+// the measurement cache's eviction order.
 static inline float wlx_wasm_get_frame_time(void *user) {
     WLX_UNUSED(user);
+#if WLX_WASM_TEXT_CACHE_CAP > 0
+    g_wlx_wasm_text_cache_frame++;
+#endif
     return wlx_wasm_import_get_frame_time();
 }
 
@@ -1027,16 +1032,13 @@ static inline WLX_Input_State *wlx_wasm_get_input_ptr(void) {
     return &wlx_wasm_input_state;
 }
 
-// Copies the host's input block into the context. It also counts the frame
-// for the measurement cache's eviction order, polls the host's font count
-// once a font was loaded (a face that arrived bumps the text environment),
-// and drops the cache when the text environment changed since the last
-// frame (a font, a style transform, a content-scale change).
+// Copies the host's input block into the context. It also polls the host's
+// font count once a font was loaded (a face that arrived bumps the text
+// environment), and drops the measurement cache when the text environment
+// changed since the last frame (a font, a style transform, a content-scale
+// change).
 static inline void wlx_process_wasm_input(WLX_Context *ctx) {
     ctx->input = wlx_wasm_input_state;
-#if WLX_WASM_TEXT_CACHE_CAP > 0
-    g_wlx_wasm_text_cache_frame++;
-#endif
     if (g_wlx_wasm_font_poll != NULL) g_wlx_wasm_font_poll(ctx);
     if (ctx->text_env_generation != g_wlx_wasm_text_cache_env) {
         g_wlx_wasm_text_cache_env = ctx->text_env_generation;

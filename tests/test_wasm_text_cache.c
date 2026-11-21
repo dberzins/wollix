@@ -39,6 +39,16 @@ static float tc_host_width(const char *text, uint32_t len, uintptr_t font, int f
     return (float)len * 10.0f + last + (float)font * 1000.0f + (float)font_size / 4.0f;
 }
 
+// The frame-time callback counts frames for the cache's eviction order;
+// the tests call it as the core does, once per frame.
+float wlx_wasm_import_get_frame_time(void) {
+    return 1.0f / 60.0f;
+}
+
+static void tc_next_frame(void) {
+    (void)wlx_wasm_get_frame_time(NULL);
+}
+
 void wlx_wasm_import_measure_text_slice(const char *text, uint32_t len, uintptr_t font,
                                         int font_size, float *out_w, float *out_h) {
     g_tc_host_calls++;
@@ -171,26 +181,25 @@ TEST(wasm_text_cache_clears_when_the_text_environment_changes) {
 // A table filled well past its slots by earlier frames (a long document's
 // line numbers, paged through) still keeps what the current frames repeat:
 // a miss in a full probe window evicts the entry used longest ago, never one
-// this frame used. Every answer stays the host's.
+// this frame used. Frames are counted by the frame-time callback, whatever
+// input handler runs. Every answer stays the host's.
 TEST(wasm_text_cache_keeps_a_frames_strings_in_a_full_table) {
-    WLX_Context ctx;
-    test_ctx_init(&ctx, 400, 300);
     tc_reset();
-    wlx_process_wasm_input(&ctx);
+    tc_next_frame();
     WLX_Text_Style s = tc_style(0, 14, 0);
     char buf[16];
 
     // Earlier frames: three tables' worth of distinct strings, 64 a frame.
     int filler = 3 * (int)WLX_WASM_TEXT_CACHE_SLOTS;
     for (int i = 0; i < filler; i++) {
-        if (i % 64 == 0) wlx_process_wasm_input(&ctx);
+        if (i % 64 == 0) tc_next_frame();
         int n = snprintf(buf, sizeof buf, "x%d", i);
         tc_measure(buf, (size_t)n, s);
     }
 
     // The current frames: 80 strings, the same each frame.
     for (int frame = 0; frame < 4; frame++) {
-        wlx_process_wasm_input(&ctx);
+        tc_next_frame();
         g_tc_host_calls = 0;
         for (int i = 0; i < 80; i++) {
             int n = snprintf(buf, sizeof buf, "%d", 3150 + i);
@@ -200,7 +209,6 @@ TEST(wasm_text_cache_keeps_a_frames_strings_in_a_full_table) {
         if (frame == 0) ASSERT_EQ_INT(80, g_tc_host_calls);   // all new
         else ASSERT_EQ_INT(0, g_tc_host_calls);               // all kept
     }
-    wlx_context_destroy(&ctx);
 }
 
 SUITE(wasm_text_cache) {

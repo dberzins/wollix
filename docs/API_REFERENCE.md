@@ -4539,6 +4539,12 @@ Linear-probe window length for the open-addressed Raylib measurement cache.
 Default `8`. Lookups walk up to this many slots starting at
 `text_hash & (slots - 1)` before declaring a miss.
 
+A miss whose window holds no free slot evicts the entry used longest ago.
+Entries carry the frame of their last use, counted by the adapter's
+frame-time callback, which the core calls once per frame. So the strings
+a frame repeats survive a table filled by everything measured before
+them: other pages of an application, or a long document paged through.
+
 ### `WLX_RAYLIB_GLYPH_TABLE_CODEPOINTS`, `WLX_RAYLIB_GLYPH_TABLE_FONTS`
 
 ```c
@@ -5259,7 +5265,8 @@ Size the web adapter's measurement cache.
   so none of it adds to the module's size.
 - **Lookups and eviction:** a lookup walks at most `PROBE_LIMIT` slots.
   A miss whose probe window is full evicts the entry used longest ago,
-  counted in frames by `wlx_process_wasm_input`. So the strings a frame
+  counted in frames by the adapter's frame-time callback, which the core
+  calls once per frame. So the strings a frame
   repeats survive a table filled by everything measured before it, such
   as the line numbers of a long document paged through.
 - **`0`** compiles the cache out, and every measure crosses into the

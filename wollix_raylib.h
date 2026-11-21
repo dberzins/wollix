@@ -38,7 +38,9 @@ extern "C" {
 
 // Linear-probe window for the open-addressed measurement table. Lookups walk
 // up to this many slots starting at (text_hash & (N-1)) before declaring a
-// miss. 8 slots is the locked default.
+// miss. 8 slots is the locked default. A miss whose window holds no free
+// slot evicts the entry used longest ago, so the strings a frame repeats
+// survive a table filled by everything measured before them.
 #ifndef WLX_RAYLIB_TEXT_CACHE_PROBE_LIMIT
 #define WLX_RAYLIB_TEXT_CACHE_PROBE_LIMIT 8
 #endif
@@ -68,6 +70,7 @@ typedef struct {
     float     w;
     float     h;
     uint32_t  generation;
+    uint32_t  used;         // the frame of its last hit or store
 } WLX_Raylib_Text_Cache_Entry;
 
 static WLX_Raylib_Text_Cache_Entry
@@ -78,6 +81,10 @@ static uint32_t g_wlx_raylib_text_cache_generation = 1;
 // Slot chosen by the most recent lookup miss; consumed by the next store.
 static size_t   g_wlx_raylib_text_cache_pending_slot = 0;
 static bool     g_wlx_raylib_text_cache_pending_valid = false;
+// Frames seen, counted where the core asks for the frame time (exactly once
+// per frame, whichever input handler the application uses). Ages are
+// differences, so a wrap after four billion frames is harmless.
+static uint32_t g_wlx_raylib_text_cache_frame = 0;
 #endif
 
 // Codepoints below this get a per-font table from codepoint to glyph index,
@@ -633,9 +640,11 @@ static inline void wlx_raylib_draw_text(const char *text, float x, float y, WLX_
 }
 
 // Probe the open-addressed measurement cache for the given key. On hit,
-// writes (w, h) and returns true. On miss, picks the displacement target
-// for the next store, increments text_cache_misses (and text_cache_evictions
-// if displacing a live entry), and returns false. On every call increments
+// writes (w, h), stamps the entry with the current frame and returns true.
+// On miss, picks the displacement target for the next store (the first
+// stale slot in the probe window, else the live entry used longest ago),
+// increments text_cache_misses (and text_cache_evictions if displacing a
+// live entry), and returns false. On every call increments
 // text_cache_lookups. When CAP=0 the helper is a forced miss with no counter
 // activity. The pending slot index is stashed in a backend-local global,
 // consumed by the next wlx_raylib_text_cache_store call.
@@ -648,11 +657,13 @@ static inline bool wlx_raylib_text_cache_lookup(uintptr_t font_handle,
     uint32_t font_size_bits = wlx_raylib_text_cache_float_bits((float)style.font_size);
     uint32_t spacing_bits   = wlx_raylib_text_cache_float_bits((float)style.spacing);
     uint32_t generation     = g_wlx_raylib_text_cache_generation;
+    uint32_t frame          = g_wlx_raylib_text_cache_frame;
     size_t   mask  = (size_t)WLX_RAYLIB_TEXT_CACHE_SLOTS - 1u;
     size_t   start = (size_t)(text_hash & (uint64_t)mask);
 
-    size_t target = start;
-    bool   target_is_stale = false;
+    size_t   target = start;
+    bool     target_is_stale = false;
+    uint32_t target_age = 0;
 
     for (size_t step = 0; step < WLX_RAYLIB_TEXT_CACHE_PROBE_LIMIT; ++step) {
         size_t slot = (start + step) & mask;
@@ -668,6 +679,7 @@ static inline bool wlx_raylib_text_cache_lookup(uintptr_t font_handle,
                 WLX_RAYLIB_PERF_INC(text_cache_hits);
                 *out_w = e->w;
                 *out_h = e->h;
+                e->used = frame;
                 g_wlx_raylib_text_cache_pending_valid = false;
                 return true;
             }
@@ -682,6 +694,14 @@ static inline bool wlx_raylib_text_cache_lookup(uintptr_t font_handle,
                     && e->text_len == (uint32_t)len) {
                 WLX_RAYLIB_PERF_INC(text_cache_collision_rejections);
             }
+            // While no stale slot has turned up, the oldest live entry is
+            // the displacement target: never one this frame used, unless all
+            // were.
+            uint32_t age = frame - e->used;
+            if (!target_is_stale && age > target_age) {
+                target = slot;
+                target_age = age;
+            }
         } else if (!target_is_stale) {
             // First stale slot in probe window: prefer it as displacement
             // target so live entries near the start slot survive.
@@ -692,9 +712,8 @@ static inline bool wlx_raylib_text_cache_lookup(uintptr_t font_handle,
 
     WLX_RAYLIB_PERF_INC(text_cache_misses);
     if (!target_is_stale) {
-        // Probe window is full of live entries with different keys: displace
-        // the slot at the natural hash position.
-        target = start;
+        // Probe window is full of live entries with different keys: the
+        // target is the one used longest ago (the hash's own slot on a tie).
         WLX_RAYLIB_PERF_INC(text_cache_evictions);
     }
     g_wlx_raylib_text_cache_pending_slot  = target;
@@ -724,6 +743,7 @@ static inline void wlx_raylib_text_cache_store(uintptr_t font_handle,
     e->w              = w;
     e->h              = h;
     e->generation     = g_wlx_raylib_text_cache_generation;
+    e->used           = g_wlx_raylib_text_cache_frame;
     g_wlx_raylib_text_cache_pending_valid = false;
 #else
     (void)font_handle; (void)style; (void)len; (void)text_hash; (void)w; (void)h;
@@ -924,9 +944,14 @@ static inline void wlx_raylib_end_scissor(void *user) {
 // Real time since the previous frame. From the first wlx_raylib_wait_frame
 // call on it is the adapter's own reading, the wait included, whether or not
 // a later iteration calls the helper; in a loop that never calls the helper
-// it is GetFrameTime(), as it always was.
+// it is GetFrameTime(), as it always was. The core calls it exactly once per
+// frame, so it also counts the frame for the measurement cache's eviction
+// order.
 static inline float wlx_raylib_get_frame_time(void *user) {
     WLX_UNUSED(user);
+#if WLX_RAYLIB_TEXT_CACHE_CAP > 0
+    g_wlx_raylib_text_cache_frame++;
+#endif
     return g_wlx_raylib_frame.frame_timed ? g_wlx_raylib_frame.frame_time : GetFrameTime();
 }
 

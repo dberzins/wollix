@@ -87,6 +87,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **The Raylib adapter's measurement cache no longer re-measures a frame's
+  strings once it is full.**
+  - When a lookup's 8-slot probe window was full, the miss evicted the
+    slot its hash named, even an entry the current frame had just used.
+  - After a session had measured more distinct strings than the table
+    holds (other pages of an application, a long document paged
+    through), the strings a frame repeats evicted one another on every
+    frame.
+  - Measured with the adapter's code: a 1,700-string frame (about the
+    dashboard's Theme Lab) after 2,000 to 8,000 earlier strings
+    re-measured 178 to 506 strings every frame. That cost about 1 ms of
+    text measuring a frame at `-O2`, against 0.12 ms now.
+  - A miss now evicts the entry used longest ago in its window, as the
+    web adapter's cache does, so it re-measures 0 to 2 strings.
+  - Both adapters count frames for that order in their frame-time
+    callback, which the core calls once per frame, so the order holds
+    whatever input handler an application uses.
+  - The SDL3 adapter's cache, a least-recently-used table, was not
+    affected.
+
 - **The CMake target links the C maths library.** `wollix::wollix` did not
   carry `libm`, so a program that linked the target alone failed on Linux
   with undefined `roundf`, `floorf`, `ceilf` and `fmodf`; one that also
