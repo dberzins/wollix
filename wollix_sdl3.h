@@ -63,6 +63,10 @@ typedef struct {
     // not through the polled keyboard state, so we record it here and drain
     // it in the pump.
     bool key_repeated[WLX_KEY_COUNT];
+    // Set by the event watch when a quit or a window's close request is
+    // queued, and taken by the next wlx_sdl3_wait_frame. Atomic: the watch
+    // runs on whichever thread pushes the event.
+    SDL_AtomicInt close_pending;
 } WLX_SDL3_State;
 
 #define WLX_SDL3_STATE_DEFAULT { .scale = 1.0f, .preedit_cursor = -1, .preedit_sel = -1 }
@@ -394,6 +398,14 @@ static bool wlx_sdl3_event_watch(void *userdata, SDL_Event *event) {
         case SDL_EVENT_WINDOW_MOVED: {
             // Acted on in the pump, once per frame however many arrive.
             g_wlx_sdl3.area_moved = true;
+            break;
+        }
+        case SDL_EVENT_QUIT:
+        case SDL_EVENT_WINDOW_CLOSE_REQUESTED: {
+            // The loop stops for these without its picture changing, so the
+            // frame it draws on the way out schedules nothing; the wait
+            // after it must not block (wlx_sdl3_wait_frame).
+            SDL_SetAtomicInt(&g_wlx_sdl3.close_pending, 1);
             break;
         }
         case SDL_EVENT_KEY_DOWN: {
@@ -1819,16 +1831,25 @@ static inline WLX_Rect wlx_sdl3_root_rect(void) {
 // queue for the application's own SDL_PollEvent loop, and the adapter's
 // event watch sees it as it arrives, so no input is lost.
 //
+// A quit or a window's close request queued since its previous call makes
+// it return at once. A loop told to stop draws an unchanged frame on the way
+// out, which schedules nothing, so without this an idle application would
+// sit in the wait until some other event came. The note is used up by the
+// call that returns for it: a loop that cancels the quit waits normally
+// from the next call on.
+//
 // Calling it is the whole opt-in: a loop that never calls it produces every
 // frame, as before. An application whose picture changes for a reason
 // Wollix cannot see (its own animation, data arriving from elsewhere) asks
 // with wlx_request_frame or wlx_request_frame_after, or pushes an SDL event
-// to end the wait. In a WLX_FRAME_CHECK build it never waits.
+// to end the wait. In a WLX_FRAME_CHECK build it never waits, and under
+// Emscripten, where the browser owns the loop, it returns at once.
 static inline void wlx_sdl3_wait_frame(WLX_Context *ctx) {
     assert(ctx != NULL);
-#ifdef WLX_FRAME_CHECK
+#if defined(WLX_FRAME_CHECK) || defined(__EMSCRIPTEN__)
     WLX_UNUSED(ctx);
 #else
+    if (SDL_SetAtomicInt(&g_wlx_sdl3.close_pending, 0) != 0) return;
     float delay = wlx_frame_delay(ctx);
     if (delay < 0.0f) {
         (void)SDL_WaitEvent(NULL);

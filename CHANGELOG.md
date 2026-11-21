@@ -87,6 +87,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **An idle SDL3 application quits at once.** A loop written as the setup
+  pattern showed polled the quit, drew one more frame and then called
+  `wlx_sdl3_wait_frame`. That frame was unchanged and scheduled nothing,
+  so the helper waited for an event and the window stayed open until the
+  mouse moved or a key was pressed. The adapter now notes a quit or a
+  window's close request as it is queued, and the next wait returns at
+  once; the call that returns uses the note up, so a loop that cancels the
+  quit waits normally after it. The pattern and `demos/sdl3_demo.c` skip
+  the wait once the loop is ending. Under Emscripten the helper returns at
+  once, as the Raylib helper does on the web.
 - **The Raylib adapter's measurement cache no longer re-measures a frame's
   strings once it is full.**
   - When a lookup's 8-slot probe window was full, the miss evicted the

@@ -13,6 +13,7 @@
 #include "wollix_sdl3.h"
 #include "tests.h"
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -785,6 +786,140 @@ TEST(sdl3_wait_frame_returns_at_once_when_a_frame_is_due) {
     sa_close(win);
 }
 
+// Pushes the user event whose code is the timer's userdata, once. SDL runs
+// it on its timer thread, as an application's worker would push.
+static Uint32 SDLCALL sa_timer_push(void *userdata, SDL_TimerID id, Uint32 interval) {
+    (void)id;
+    (void)interval;
+    sa_push_user((Sint32)(intptr_t)userdata);
+    return 0;
+}
+
+// Pushes a quit from the timer thread, as a signal's would arrive while the
+// loop is idle in the wait.
+static Uint32 SDLCALL sa_timer_push_quit(void *userdata, SDL_TimerID id, Uint32 interval) {
+    (void)userdata;
+    (void)id;
+    (void)interval;
+    SDL_Event q;
+    SDL_zero(q);
+    q.type = SDL_EVENT_QUIT;
+    SDL_PushEvent(&q);
+    return 0;
+}
+
+// Milliseconds one wait takes while a timer pushes the user event `code`
+// after `after_ms`; the timer is gone when it returns.
+static Uint64 sa_timed_wait(WLX_Context *ctx, Uint32 after_ms, Sint32 code) {
+    SDL_TimerID timer = SDL_AddTimer(after_ms, sa_timer_push, (void *)(intptr_t)code);
+    Uint64 t0 = SDL_GetTicks();
+    wlx_sdl3_wait_frame(ctx);
+    Uint64 waited = SDL_GetTicks() - t0;
+    SDL_RemoveTimer(timer);
+    return waited;
+}
+
+// The application's loop as the setup pattern writes it, on the frame a
+// close arrives: its poll takes the event, and the frame it then draws is
+// the same picture, so nothing is scheduled.
+static void sa_close_arrives_polled(WLX_Context *ctx) {
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) {}
+    sa_static_frame(ctx);
+}
+
+static void sa_close_arrives(WLX_Context *ctx, SDL_Window *win, Uint32 type) {
+    sa_drain_events();
+    SDL_Event q;
+    SDL_zero(q);
+    q.type = type;
+    if (type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) q.window.windowID = SDL_GetWindowID(win);
+    SDL_PushEvent(&q);
+    sa_close_arrives_polled(ctx);
+}
+
+// With nothing scheduled the wait lasts until an event arrives, here one
+// pushed from another thread 150 ms in.
+TEST(sdl3_wait_frame_blocks_until_an_event_arrives) {
+    SDL_Window *win = sa_open(200, 100);
+    ASSERT_TRUE(win != NULL);
+    WLX_Context *ctx = calloc(1, sizeof *ctx);
+    wlx_context_init_sdl3(ctx, win, SDL_GetRenderer(win));
+    for (int i = 0; i < 4; i++) { sa_drain_events(); sa_static_frame(ctx); }
+    ASSERT_TRUE(wlx_frame_delay(ctx) < 0.0f);
+
+    sa_drain_events();
+    Uint64 waited = sa_timed_wait(ctx, 150, 515);
+    ASSERT_TRUE(waited >= 120);       // the event ended it, less timer slop
+    ASSERT_TRUE(waited < 2000);
+    ASSERT_TRUE(sa_poll_user(515));
+
+    wlx_context_destroy(ctx);
+    free(ctx);
+    sa_close(win);
+}
+
+// A quit, or a window's close request, that the loop's poll took before it
+// drew an unchanged frame ends the wait that follows at once: otherwise an
+// idle application would sit in that wait, with its loop already told to
+// stop, until some other event arrived. A guard timer bounds the test.
+TEST(sdl3_wait_frame_returns_at_once_after_a_quit) {
+    SDL_Window *win = sa_open(200, 100);
+    ASSERT_TRUE(win != NULL);
+    WLX_Context *ctx = calloc(1, sizeof *ctx);
+    wlx_context_init_sdl3(ctx, win, SDL_GetRenderer(win));
+    for (int i = 0; i < 4; i++) { sa_drain_events(); sa_static_frame(ctx); }
+
+    const Uint32 types[2] = { SDL_EVENT_QUIT, SDL_EVENT_WINDOW_CLOSE_REQUESTED };
+    for (int k = 0; k < 2; k++) {
+        sa_close_arrives(ctx, win, types[k]);
+        ASSERT_TRUE(wlx_frame_delay(ctx) < 0.0f);
+        ASSERT_TRUE(sa_timed_wait(ctx, 2000, 516) < 200);
+        sa_drain_events();
+    }
+
+    // The quit arrives while the loop is idle in the wait. That wait
+    // returns for the event; the one after the loop's last frame returns at
+    // once as well.
+    sa_static_frame(ctx);
+    ASSERT_TRUE(wlx_frame_delay(ctx) < 0.0f);
+    sa_drain_events();
+    SDL_TimerID quit = SDL_AddTimer(100, sa_timer_push_quit, NULL);
+    ASSERT_TRUE(sa_timed_wait(ctx, 2000, 519) < 1000);
+    SDL_RemoveTimer(quit);
+    sa_close_arrives_polled(ctx);
+    ASSERT_TRUE(wlx_frame_delay(ctx) < 0.0f);
+    ASSERT_TRUE(sa_timed_wait(ctx, 2000, 520) < 200);
+
+    wlx_context_destroy(ctx);
+    free(ctx);
+    sa_close(win);
+}
+
+// An application may cancel the quit ("save changes?"). The wait that
+// returned for it has used it up: the one after waits for an event again.
+TEST(sdl3_wait_frame_waits_again_after_a_cancelled_quit) {
+    SDL_Window *win = sa_open(200, 100);
+    ASSERT_TRUE(win != NULL);
+    WLX_Context *ctx = calloc(1, sizeof *ctx);
+    wlx_context_init_sdl3(ctx, win, SDL_GetRenderer(win));
+    for (int i = 0; i < 4; i++) { sa_drain_events(); sa_static_frame(ctx); }
+
+    sa_close_arrives(ctx, win, SDL_EVENT_QUIT);
+    (void)sa_timed_wait(ctx, 2000, 517);
+    sa_drain_events();
+    sa_static_frame(ctx);
+    ASSERT_TRUE(wlx_frame_delay(ctx) < 0.0f);
+    sa_drain_events();
+    Uint64 waited = sa_timed_wait(ctx, 150, 518);
+    ASSERT_TRUE(waited >= 120);
+    ASSERT_TRUE(sa_poll_user(518));
+
+    wlx_context_destroy(ctx);
+    free(ctx);
+    sa_close(win);
+}
+
 // ============================================================================
 // Suite
 // ============================================================================
@@ -806,6 +941,9 @@ SUITE(adapter_sdl3) {
     RUN_TEST(sdl3_wait_frame_ends_on_an_event_and_leaves_it_queued);
     RUN_TEST(sdl3_wait_frame_waits_out_a_timed_request);
     RUN_TEST(sdl3_wait_frame_returns_at_once_when_a_frame_is_due);
+    RUN_TEST(sdl3_wait_frame_blocks_until_an_event_arrives);
+    RUN_TEST(sdl3_wait_frame_returns_at_once_after_a_quit);
+    RUN_TEST(sdl3_wait_frame_waits_again_after_a_cancelled_quit);
 }
 
 int main(void) {

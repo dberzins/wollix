@@ -4792,12 +4792,22 @@ sees wheel, text and key events as they arrive, whoever pumps.
 **Frame time** needs nothing: the adapter's frame time is already the
 real time between frames, the wait included.
 
+**A quit ends the wait.** A quit (`SDL_EVENT_QUIT`) or a window's close
+request queued since the helper's previous call makes it return at once.
+A loop told to stop draws an unchanged frame on its way out, which
+schedules nothing, so an idle application would otherwise sit in the wait
+until some other event came. The call that returns for the quit uses it
+up: an application that cancels the quit ("save changes?") waits normally
+from the next call on. A loop that skips the helper once it is ending,
+`if (running) wlx_sdl3_wait_frame(ctx);`, needs none of this.
+
 **Waking from elsewhere.** Any SDL event ends the wait, a window event or
 one the application pushes (`SDL_PushEvent`, from any thread) included.
 An application whose picture changes for a reason Wollix cannot see asks
 with `wlx_request_frame` or `wlx_request_frame_after` on the loop's
 thread, or pushes an event. In a
-[`WLX_FRAME_CHECK`](#wlx_frame_check) build the helper never waits.
+[`WLX_FRAME_CHECK`](#wlx_frame_check) build the helper never waits, and
+under Emscripten, where the browser owns the loop, it returns at once.
 
 ### `wlx_texture_from_sdl3`
 
@@ -5011,7 +5021,7 @@ int main(void) {
             // ... widgets ...
         wlx_end(&ctx);
             SDL_RenderPresent(ren);
-        wlx_sdl3_wait_frame(&ctx);   // optional: rest until a frame is needed
+        if (running) wlx_sdl3_wait_frame(&ctx);   // optional: rest until a frame is needed
     }
 
     wlx_context_destroy(&ctx);
