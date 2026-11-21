@@ -180,8 +180,10 @@ TEST(frame_digest_sees_text_bytes_and_colour) {
 // backend's shadow, glow and gradient callbacks and once without, where the
 // core draws them through plain rects; that pass flips only the low three
 // bits of each byte, since a flipped high bit in a layer count or a height
-// asks the fallback for billions of rects. The replay offsets are varied
-// too.
+// asks the fallback for billions of rects. In the shadow's layer count and
+// the glow's ring count it flips only the least significant byte: a low bit
+// of an upper byte still asks for thousands to millions of rects a flip.
+// The replay offsets are varied too.
 static uint64_t _fd_rec_h;
 static size_t   _fd_rec_n;
 static void _fd_rec(const void *p, size_t n) {
@@ -234,15 +236,27 @@ static uint64_t _fd_replay(WLX_Context *ctx, WLX_Cmd *c, float dx, float dy) {
 
 typedef struct { int flips, effective, misses; } _Fd_Sweep;
 
-// Flip the low `bits` bits of every byte in [lo, hi) of the command, and
-// each replay offset; count the flips that change the recording without
-// changing the digest.
+// A count field whose upper bytes stay put: only its least significant byte
+// is flipped. A zero size names no field.
+typedef struct { size_t off, size; } _Fd_Count;
+
+static bool _fd_count_upper_byte(size_t b, _Fd_Count count) {
+    if (count.size == 0 || b < count.off || b >= count.off + count.size) return false;
+    const uint16_t one = 1;
+    size_t lsb = (*(const uint8_t *)&one == 1) ? count.off : count.off + count.size - 1;
+    return b != lsb;
+}
+
+// Flip the low `bits` bits of every byte in [lo, hi) of the command, except
+// the upper bytes of `count`, and each replay offset; count the flips that
+// change the recording without changing the digest.
 static void _fd_sweep(WLX_Context *ctx, const char *name, WLX_Cmd base,
-                      size_t lo, size_t hi, int bits, _Fd_Sweep *sw) {
+                      size_t lo, size_t hi, int bits, _Fd_Count count, _Fd_Sweep *sw) {
     uint64_t d0 = _fd_replay(ctx, &base, 3.0f, 5.0f);
     uint64_t h0 = _fd_rec_h;
     size_t   n0 = _fd_rec_n;
     for (size_t b = lo; b < hi; b++) {
+        if (_fd_count_upper_byte(b, count)) continue;
         for (int bit = 0; bit < bits; bit++) {
             WLX_Cmd m = base;
             ((uint8_t *)&m)[b] ^= (uint8_t)(1u << bit);
@@ -269,8 +283,10 @@ static void _fd_sweep(WLX_Context *ctx, const char *name, WLX_Cmd base,
     }
 }
 #define _FD_SWEEP(ctx, name, cmd, member, sw) \
+    _FD_SWEEP_COUNT(ctx, name, cmd, member, ((_Fd_Count){ 0, 0 }), sw)
+#define _FD_SWEEP_COUNT(ctx, name, cmd, member, count, sw) \
     _fd_sweep((ctx), (name), (cmd), offsetof(WLX_Cmd, data), \
-        offsetof(WLX_Cmd, data) + sizeof(((WLX_Cmd *)0)->data.member), bits, (sw))
+        offsetof(WLX_Cmd, data) + sizeof(((WLX_Cmd *)0)->data.member), bits, (count), (sw))
 
 TEST(frame_digest_folds_every_backend_argument) {
     WLX_Context ctx;
@@ -278,6 +294,11 @@ TEST(frame_digest_folds_every_backend_argument) {
     _Fd_Sweep sw = {0};
     for (int fallback = 0; fallback < 2; fallback++) {
         int bits = fallback ? 3 : 8;
+        // The core's fallback draws one rect per layer and per ring.
+        _Fd_Count layers = { offsetof(WLX_Cmd, data.shadow.layers),
+                             fallback ? sizeof(((WLX_Cmd *)0)->data.shadow.layers) : 0 };
+        _Fd_Count rings  = { offsetof(WLX_Cmd, data.glow.rings),
+                             fallback ? sizeof(((WLX_Cmd *)0)->data.glow.rings) : 0 };
         ctx.backend.draw_rect = _fd_r_rect;
         ctx.backend.draw_rect_lines = _fd_r_rect_lines;
         ctx.backend.draw_rect_rounded = _fd_r_rounded;
@@ -335,11 +356,11 @@ TEST(frame_digest_folds_every_backend_argument) {
         c.data.shadow.rect = r; c.data.shadow.color = c1; c.data.shadow.offset_x = 3;
         c.data.shadow.offset_y = 4; c.data.shadow.blur = 6; c.data.shadow.layers = 4;
         c.data.shadow.roundness = 0.2f; c.data.shadow.rounded_segs = 6;
-        _FD_SWEEP(&ctx, "shadow", c, shadow, &sw);
+        _FD_SWEEP_COUNT(&ctx, "shadow", c, shadow, layers, &sw);
         memset(&c, 0, sizeof c); c.type = WLX_CMD_GLOW;
         c.data.glow.rect = r; c.data.glow.color = c1; c.data.glow.spread = 6; c.data.glow.rings = 4;
         c.data.glow.roundness = 0.2f; c.data.glow.rounded_segs = 6;
-        _FD_SWEEP(&ctx, "glow", c, glow, &sw);
+        _FD_SWEEP_COUNT(&ctx, "glow", c, glow, rings, &sw);
         memset(&c, 0, sizeof c); c.type = WLX_CMD_GRADIENT_V;
         c.data.gradient_v.rect = r; c.data.gradient_v.top = c1; c.data.gradient_v.bottom = c2;
         c.data.gradient_v.roundness = 0.2f; c.data.gradient_v.rounded_segs = 6;
@@ -354,7 +375,8 @@ TEST(frame_digest_folds_every_backend_argument) {
         WLX_Cmd t = wlx_pool_commands(&ctx)[ctx.arena.commands.count - 1];
         ASSERT_TRUE(t.type == WLX_CMD_TEXT);
         _fd_sweep(&ctx, "text", t, offsetof(WLX_Cmd, data.text.x),
-                  offsetof(WLX_Cmd, data) + sizeof(t.data.text), bits, &sw);
+                  offsetof(WLX_Cmd, data) + sizeof(t.data.text), bits,
+                  (_Fd_Count){ 0, 0 }, &sw);
         uint64_t d0 = _fd_replay(&ctx, &t, 0, 0);
         wlx_pool_scratch(&ctx)[t.data.text.text_off + 3] ^= 0x20;
         ASSERT_TRUE(_fd_replay(&ctx, &t, 0, 0) != d0);
