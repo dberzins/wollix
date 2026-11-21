@@ -30,6 +30,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **A CONTENT slot holds its content: rounded up, padding and minimum
+  included.** A measured CONTENT size, of a linear slot or a grid row or
+  column, is now rounded up to the device-pixel grid, so CONTENT slots
+  can grow by up to one device pixel where a measure had a fraction.
+  Before, a 36.25 px label got a 36 px column and wrapped its last letter
+  onto a clipped second line. A widget also offers its slot padding and
+  its minimum to a CONTENT track: a label with `.padding = 8` gets its
+  text width plus 16 px, a button's `min_width` holds in a CONTENT column,
+  and a widget with `.height = 30` and `.padding = 8` gets a 46 px slot
+  instead of being squeezed to 14 px. A widget in a fixed or flexible
+  slot contributes as before, so scroll panel heights do not change.
 - **The web host measures a line's caret positions in linear time.**
   - It used to measure each unit of a run on the whole prefix so far, so
     the time grew with the square of the line's length. A page-sized move
@@ -87,6 +98,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A grid with a flexible row no longer grows on every frame.** In a
+  grid with a `PX` row and a `FLEX` row, a cell taller than the `PX` row
+  made the grid report its overflow as content; inside a CONTENT slot or
+  an auto-height scroll panel the grid grew by that much, the `FLEX` row
+  took the growth, and the same happened on the next frame. Beside a
+  flexible row a fixed row now counts at most its own height, the taller
+  cell draws past its row, and a `WLX_DEBUG` build reports the row once.
 - **An auto-height scroll panel no longer rests with a stale scrollbar.**
   The panel draws its scrollbar from the content height the frame before
   measured. When the frame that measured a new height drew nothing new

@@ -592,9 +592,11 @@ TEST(widget_zero_size_is_zero) {
                    ((WLX_Rect){ 10, 20, 30, 0 }), 0.0001f);
 }
 
-// A CONTENT slot measures what its widget contributes: a zero width or
-// height contributes 0 (no intrinsic text measure), unset contributes the
-// widget's own size. Read through where the next (FLEX) slot starts.
+// A CONTENT slot measures what its widget contributes: a zero width
+// contributes 0 (no intrinsic text measure), a zero height the widget's
+// minimum, the height it draws at (a label's minimum is its line, 10 px at
+// font size 10), and unset contributes the widget's own size. Read through
+// where the next (FLEX) slot starts.
 static float sentinel_content_slot_extent(WLX_Orient orient, float size) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
@@ -618,9 +620,9 @@ static float sentinel_content_slot_extent(WLX_Orient orient, float size) {
     return extent;
 }
 
-TEST(widget_zero_size_contributes_zero) {
+TEST(widget_zero_size_contributes_its_minimum) {
     ASSERT_EQ_F(sentinel_content_slot_extent(WLX_HORZ, 0.0f), 0.0f, 0.0001f);
-    ASSERT_EQ_F(sentinel_content_slot_extent(WLX_VERT, 0.0f), 0.0f, 0.0001f);
+    ASSERT_EQ_F(sentinel_content_slot_extent(WLX_VERT, 0.0f), 10.0f, 0.0001f);
     ASSERT_TRUE(sentinel_content_slot_extent(WLX_HORZ, WLX_UNSET) > 0.0f);
     ASSERT_TRUE(sentinel_content_slot_extent(WLX_VERT, WLX_UNSET) > 0.0f);
 }
@@ -966,7 +968,7 @@ SUITE(sentinel) {
     RUN_TEST(tooltip_content_padding);
     RUN_TEST(align_fields_place_content_and_rect);
     RUN_TEST(widget_zero_size_is_zero);
-    RUN_TEST(widget_zero_size_contributes_zero);
+    RUN_TEST(widget_zero_size_contributes_its_minimum);
     RUN_TEST(submenu_width_rule_u);
     RUN_TEST(scroll_panel_zero_height_is_zero);
     RUN_TEST(text_field_zero_height_takes_min);

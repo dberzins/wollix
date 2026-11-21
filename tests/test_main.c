@@ -49,6 +49,7 @@ static int test_span_assert_hits = 0;
 #include "test_cursor_shape.c"
 #include "test_tab_traversal.c"
 #include "test_content_axis.c"
+#include "test_content_fit.c"
 #include "test_overlay.c"
 #include "test_dropdown.c"
 #include "test_tooltip.c"
@@ -390,6 +391,7 @@ int main(void) {
     RUN_SUITE(cursor_shape);
     RUN_SUITE(tab_traversal);
     RUN_SUITE(content_axis);
+    RUN_SUITE(content_fit);
     RUN_SUITE(overlay);
     RUN_SUITE(dropdown);
     RUN_SUITE(tooltip);

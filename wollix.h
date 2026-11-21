@@ -1240,6 +1240,13 @@ typedef struct WLX_Layout {
     WLX_Content_Slot_State *grid_col_content_state;  // persistent column widths
     WLX_Id grid_col_content_state_id;       // that state's id (keys the debug oscillation check)
 
+    // A grid with a flexible row (AUTO, FLEX or FILL) beside a fixed one
+    // (pixels or a percentage): one byte per row, nonzero for a fixed row,
+    // so the grid's content height counts each fixed row at no more than
+    // its track. Absent for every other grid.
+    size_t grid_fixed_rows_off;             // byte offset into ctx->scratch
+    bool   has_grid_fixed_rows;
+
     WLX_Pending_Slot_Style pending_style;
 
     union {
@@ -2548,6 +2555,15 @@ static inline bool wlx_grid_col_is_content(const WLX_Context *ctx, const WLX_Lay
     if (l->kind != WLX_LAYOUT_GRID || !l->has_grid_col_content_widths) return false;
     if (col >= l->grid.cols || col >= WLX_CONTENT_SLOTS_MAX) return false;
     return wlx_grid_col_content_sizes(ctx, l)[col].kind == WLX_SIZE_CONTENT;
+}
+
+// True when row `row` of grid l is a tracked CONTENT row (a grid retains
+// its row sizes only when it tracks one).
+static inline bool wlx_grid_row_is_content(const WLX_Context *ctx, const WLX_Layout *l, size_t row) {
+    if (l->kind != WLX_LAYOUT_GRID || l->content_state == NULL) return false;
+    if (row >= l->grid.rows || row >= WLX_CONTENT_SLOTS_MAX) return false;
+    const WLX_Slot_Size *sizes = wlx_layout_content_sizes(ctx, l);
+    return sizes != NULL && sizes[row].kind == WLX_SIZE_CONTENT;
 }
 
 // Debug hook macros - expand to helper calls under WLX_DEBUG, no-ops otherwise.
@@ -6024,16 +6040,51 @@ static inline WLX_Widget_Rect wlx_widget_begin(WLX_Context *ctx, WLX_Widget_Layo
     if (ctx->arena.layouts.count > 0
         && !wlx_layout_top(ctx)->slot_clamped) {
         WLX_Layout *parent_l = wlx_layout_top(ctx);
-        float h_contrib = !wlx_is_negative_unset(ly.height) ? ly.height
-                       : (ly.min_h > cell.h) ? ly.min_h : cell.h;
-        // The fetch above recorded the first slot it served (fetch_first):
-        // a spanning widget credits the first slot of its span.
+        // A CONTENT track holds the widget's own size plus its slot padding,
+        // which sits outside that size, and at least its minimum. The slot
+        // padding is the widget's, not the cell's: the cell is already inset
+        // by it.
+        WLX_Resolved_Padding sp = wlx_resolve_padding(ly.padding, ly.padding_top,
+            ly.padding_right, ly.padding_bottom, ly.padding_left);
+        float pad_x = (sp.left > 0.0f ? sp.left : 0.0f) + (sp.right > 0.0f ? sp.right : 0.0f);
+        float pad_y = (sp.top > 0.0f ? sp.top : 0.0f) + (sp.bottom > 0.0f ? sp.bottom : 0.0f);
+
+        // Height. A widget with no height of its own offers its cell, the
+        // height the slot gave it last frame, which is inside the padding:
+        // padding it would offer back the whole slot, and any earlier size
+        // would then hold for ever. Its padded minimum is the floor instead.
+        // Where the height sizes no CONTENT track (a fixed or flexible slot,
+        // a fixed grid row) the slot, not the widget, sets the height, and
+        // the plain value keeps the parent's content total what its slots
+        // add up to: an auto-height scroll panel scrolls by that total.
+        bool has_h = !wlx_is_negative_unset(ly.height);
+        float h_contrib = has_h ? ly.height : (ly.min_h > cell.h) ? ly.min_h : cell.h;
+        bool h_track = (parent_l->kind == WLX_LAYOUT_GRID)
+            ? wlx_grid_row_is_content(ctx, parent_l, parent_l->grid.last_placed_row)
+            : wlx_layout_is_vert(parent_l)
+              && wlx_layout_slot_is_content(ctx, parent_l, parent_l->fetch_first);
+        if (h_track) {
+            float own = (has_h && ly.height > ly.min_h) ? ly.height : ly.min_h;
+            h_contrib = (has_h || own + pad_y > cell.h) ? own + pad_y : cell.h;
+        }
+
         // Width: explicit size wins, else the widget's intrinsic width; no
         // cell fallback - for a CONTENT slot the provisional cell width is
         // last frame's measurement, and feeding it back would be circular.
+        // A widget with neither offers nothing, its padding included. The
+        // width reaches only CONTENT tracks (a HORZ slot, a grid column).
+        bool has_w = !wlx_is_negative_unset(ly.width);
+        float w_contrib = 0.0f;
+        if (has_w || ly.intrinsic_w > 0.0f) {
+            float own = has_w ? ly.width : ly.intrinsic_w;
+            if (ly.min_w > own) own = ly.min_w;
+            w_contrib = own + pad_x;
+        }
+        // The fetch above recorded the first slot it served (fetch_first):
+        // a spanning widget credits the first slot of its span.
         wlx_contribute_to_parent_layout(ctx, parent_l, (WLX_Parent_Contribution){
             .h_contrib  = h_contrib,
-            .w_contrib  = !wlx_is_negative_unset(ly.width) ? ly.width : ly.intrinsic_w,
+            .w_contrib  = w_contrib,
             .slot_index = parent_l->fetch_first,
             .grid_row   = parent_l->grid.last_placed_row,
             .grid_col   = parent_l->grid.last_placed_col,
@@ -6493,6 +6544,18 @@ static inline float wlx_content_scale_of(const WLX_Context *ctx) {
 // floorf(v + 0.5f) bit for bit.
 static inline float wlx_snap_unit(float v, float scale) {
     return floorf(v * scale + 0.5f) / scale;
+}
+
+// A CONTENT measure as a size for the solver: rounded up to the device-pixel
+// grid. The solver snaps track boundaries to the nearest grid point, which
+// keeps a whole number of device pixels exactly, so the track is never
+// smaller than what it measured. A measure already on the grid, to within
+// float noise, stays where it is.
+static inline float wlx_content_size_on_grid(float m, float scale) {
+    float px = m * scale;
+    float whole = floorf(px + 0.5f);
+    if (fabsf(px - whole) <= 1.0f / 1024.0f) return whole / scale;
+    return ceilf(px) / scale;
 }
 
 // AUTO and FLEX slots share the remainder by weight: AUTO weighs 1, FLEX
@@ -8758,6 +8821,7 @@ static inline bool wlx_prepare_content_sizes(
             // Last frame's main-axis measure (a height in VERT, a width in HORZ).
             float m = state->measured[i];
             if (m <= 0) m = (sizes[i].min > 0.0f) ? 0.0f : 1.0f;
+            else        m = wlx_content_size_on_grid(m, wlx_content_scale_of(ctx));
             resolved[i].kind  = WLX_SIZE_PIXELS;
             resolved[i].value = m;
         }
@@ -9095,6 +9159,29 @@ WLXDEF void wlx_layout_begin_auto_impl(WLX_Context *ctx, WLX_Orient orient, floa
     if (opt.clip) wlx_layout_clip_begin(ctx);
 }
 
+// Record a grid's fixed rows when it also has a flexible one. Such a grid's
+// flexible row takes whatever height the grid is given, so a fixed row
+// whose cell is taller than the row would grow the grid by that overflow
+// on every frame if its cell counted in full (wlx_layout_close).
+static void wlx_grid_note_fixed_rows(WLX_Context *ctx, WLX_Layout *l,
+                                     const WLX_Slot_Size *row_sizes, size_t rows) {
+    if (row_sizes == NULL) return;
+    bool flexible = false, fixed = false;
+    for (size_t r = 0; r < rows; r++) {
+        WLX_Size_Kind k = row_sizes[r].kind;
+        if (k == WLX_SIZE_AUTO || k == WLX_SIZE_FLEX || k == WLX_SIZE_FILL) flexible = true;
+        else if (k == WLX_SIZE_PIXELS || k == WLX_SIZE_PERCENT) fixed = true;
+    }
+    if (!flexible || !fixed) return;
+    uint8_t *mask = (uint8_t *)wlx_scratch_alloc_bytes(ctx, rows, 1);
+    for (size_t r = 0; r < rows; r++) {
+        WLX_Size_Kind k = row_sizes[r].kind;
+        mask[r] = (uint8_t)(k == WLX_SIZE_PIXELS || k == WLX_SIZE_PERCENT);
+    }
+    l->grid_fixed_rows_off = (size_t)(mask - wlx_pool_scratch(ctx));
+    l->has_grid_fixed_rows = true;
+}
+
 WLXDEF void wlx_grid_begin_impl(WLX_Context *ctx, size_t rows, size_t cols, WLX_Grid_Opt opt,
                                 const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_grid_begin", "wlx_grid_opt_defaults", file, line);
@@ -9144,6 +9231,7 @@ WLXDEF void wlx_grid_begin_impl(WLX_Context *ctx, size_t rows, size_t cols, WLX_
         l.grid_row_content_heights_off = wlx_alloc_content_measure_buffer(ctx, rows);
         l.has_grid_row_content_heights = true;
     }
+    wlx_grid_note_fixed_rows(ctx, &l, opt.row_sizes, rows);
 
     l.pushed_scope = frame.pushed_scope;
     wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
@@ -9291,12 +9379,34 @@ static void wlx_layout_close(WLX_Context *ctx) {
     // Must run before parent contribution so parent CONTENT slots see the
     // corrected value.
     if (l->kind == WLX_LAYOUT_GRID && l->grid.rows > 0) {
-        float row_total = wlx_grid_row_offsets(ctx, l)[l->grid.rows];
+        const float *row_off = wlx_grid_row_offsets(ctx, l);
+        float row_total = row_off[l->grid.rows];
         float intrinsic = 0.0f;
         if (l->has_grid_row_content_heights) {
             const float *rch = wlx_grid_row_content_heights(ctx, l);
+            const uint8_t *fixed = l->has_grid_fixed_rows
+                ? wlx_pool_scratch(ctx) + l->grid_fixed_rows_off : NULL;
             for (size_t r = 0; r < l->grid.rows; r++) {
-                intrinsic += rch[r];
+                float h = rch[r];
+                // Beside a flexible row a fixed row counts at most its
+                // track: the flexible row would take the overflow as growth,
+                // and the grid would grow by it again on the next frame. The
+                // taller cell draws past its row instead.
+                if (fixed != NULL && fixed[r]) {
+                    float track = row_off[r + 1] - row_off[r]
+                        - ((r + 1 < l->grid.rows) ? l->gap : 0.0f);
+                    if (h > track) {
+#ifdef WLX_DEBUG
+                        wlx_dbg_warn_once(ctx, l->file, l->line,
+                            "grid row %zu: its content (%.0f px) is taller than the fixed "
+                            "row (%.0f px) beside a flexible row; the grid does not grow "
+                            "for it, and the content draws past the row",
+                            r, (double)h, (double)track);
+#endif
+                        h = track;
+                    }
+                }
+                intrinsic += h;
             }
             if (l->gap > 0.0f && l->grid.rows > 1) {
                 intrinsic += l->gap * (float)(l->grid.rows - 1);
@@ -9414,8 +9524,11 @@ static void wlx_layout_close(WLX_Context *ctx) {
         for (size_t i = 0; i < l->count; i++) {
             resolved[i] = own_sizes[i];
             if (own_sizes[i].kind == WLX_SIZE_CONTENT) {
+                // As the next frame's resolve will size it, so the shift
+                // applied now is the one that frame keeps.
                 resolved[i].kind = WLX_SIZE_PIXELS;
-                resolved[i].value = csm[i];
+                resolved[i].value = (csm[i] > 0.0f)
+                    ? wlx_content_size_on_grid(csm[i], wlx_content_scale_of(ctx)) : csm[i];
             }
         }
         float new_offsets[WLX_CONTENT_SLOTS_MAX + 1];

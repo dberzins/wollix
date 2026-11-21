@@ -384,6 +384,12 @@ the measurement stays stable):
 | `wlx_slider`, `wlx_progress`, `wlx_inputbox`, `wlx_textarea`, `wlx_editor`, `wlx_scroll_panel`, `wlx_widget` | none — these fill their slot; explicit `.width` or the slot's `MIN` clamp only |
 | nested layouts | none — place the width-defining widget directly in the slot, or give the slot an explicit size or `MIN` clamp |
 
+The slot or column takes the offered width at least at the widget's
+`min_width`, plus its slot padding (`.padding` and the per-side fields),
+and rounds it up to the device-pixel grid. So a label whose text measures
+36.25 px gets a 37 px slot and draws unwrapped, and a padded label keeps
+its text inside the padding.
+
 The measured width settles one frame after content changes (use
 `WLX_SLOT_CONTENT_MIN` to avoid the first-frame pop, exactly as with
 vertical CONTENT slots), and on the measuring frame the deferred replay
