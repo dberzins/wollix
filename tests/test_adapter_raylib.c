@@ -639,6 +639,33 @@ TEST(raylib_wait_ends_on_every_edge) {
     wlx_context_destroy(&ctx);
 }
 
+// The watch covers the far ends of what it watches as well: a wheel step
+// that is horizontal only, the last mouse button (BACK) and the last key
+// (KB_MENU), and a function key past F1. Each ends a ten-second wait at
+// once; a watch narrowed to the vertical wheel, the first buttons or the
+// keys up to F1 would sleep through them.
+TEST(raylib_wait_ends_on_the_watch_edges) {
+    WLX_Context ctx;
+    RA_App app = { .call_helper = true, .request = 10.0f };
+    rl_reset();
+    ra_ctx_init(&ctx);
+    static const double at[] = { 1.0, 1.5, 2.0, 2.5, 3.0, 3.5 };
+    rl_push(at[0], EV_WHEEL, 0, 1.0f, 0.0f);
+    rl_push(at[1], EV_BUTTON_DOWN, MOUSE_BUTTON_BACK, 0, 0);
+    rl_push(at[2], EV_BUTTON_UP,   MOUSE_BUTTON_BACK, 0, 0);
+    rl_push(at[3], EV_KEY_DOWN, KEY_KB_MENU, 0, 0);
+    rl_push(at[4], EV_KEY_UP,   KEY_KB_MENU, 0, 0);
+    rl_push(at[5], EV_KEY_DOWN, KEY_F12, 0, 0);
+    rl_push(5.0, EV_CLOSE, 0, 0, 0);
+
+    ra_run(&ctx, &app, 20.0, RA_FRAMES);
+
+    for (size_t i = 0; i < sizeof at / sizeof at[0]; i++) ASSERT_TRUE(ra_frame_soon_after(&app, at[i]));
+    ASSERT_TRUE(app.closed);
+    ASSERT_TRUE(app.frames < 40);            // it rested between them
+    wlx_context_destroy(&ctx);
+}
+
 // A loop that calls the helper while idle and skips it while it animates
 // (if (!animating) wlx_raylib_wait_frame(ctx);). Raylib's GetFrameTime
 // takes a wait in at the EndDrawing after it, so a frame that fell back to
@@ -759,8 +786,12 @@ TEST(raylib_text_table_follows_a_font_changed_in_place) {
     rt_draw(&f, "A");
     ASSERT_EQ_INT(1, rt_quad_glyph(2));
 
-    // Fewer glyphs than the remembered index: it is not read.
-    rt_font_set(&f, (int[]){ 'B' }, 1);
+    // The font shrunk in place to one glyph, 'B' now first, with the old
+    // glyphs still in the array past the new count: 'B' is still at the
+    // remembered index 2 there, but past glyphCount it is not read.
+    f.glyphs[0].value = 'B';
+    f.font.glyphCount = 1;
+    ASSERT_EQ_INT('B', f.glyphs[2].value);
     rt_draw(&f, "B");
     ASSERT_EQ_INT(0, rt_quad_glyph(3));
 }
@@ -922,6 +953,75 @@ TEST(raylib_text_cache_keeps_a_frames_strings_in_a_full_table) {
     }
 }
 
+// The measurement half of wlx_raylib_text_cache_clear: a measure kept in
+// the table is taken from MeasureTextEx again after a clear.
+TEST(raylib_text_cache_clear_drops_the_measurements) {
+    RT_Font f;
+    float w, h;
+    rt_reset();
+    rt_font_set(&f, (int[]){ 'A' }, 1);
+    WLX_Text_Style s = rt_style(&f);
+    wlx_raylib_measure_text_slice("abc", 3, s, &w, &h, NULL);
+    wlx_raylib_measure_text_slice("abc", 3, s, &w, &h, NULL);
+    ASSERT_EQ_INT(1, rt.measure_text_ex);
+    wlx_raylib_text_cache_clear();
+    wlx_raylib_measure_text_slice("abc", 3, s, &w, &h, NULL);
+    ASSERT_EQ_INT(2, rt.measure_text_ex);
+}
+
+// The font, the size and the spacing are each in the measurement key: the
+// same text in another of any of them is measured on its own, and each is
+// then kept.
+TEST(raylib_text_cache_key_tells_font_size_and_spacing_apart) {
+    RT_Font f, g;
+    float w, h;
+    rt_reset();
+    rt_font_set(&f, (int[]){ 'A' }, 1);
+    rt_font_set(&g, (int[]){ 'A' }, 1);
+    WLX_Text_Style styles[4];
+    styles[0] = rt_style(&f);
+    styles[1] = rt_style(&g);                      // font
+    styles[2] = rt_style(&f);
+    styles[2].font_size = 30;                      // size
+    styles[3] = rt_style(&f);
+    styles[3].spacing = 0;                         // spacing
+    for (int i = 0; i < 4; i++) {
+        wlx_raylib_measure_text_slice("abc", 3, styles[i], &w, &h, NULL);
+        ASSERT_EQ_INT(i + 1, rt.measure_text_ex);
+    }
+    for (int i = 0; i < 4; i++) wlx_raylib_measure_text_slice("abc", 3, styles[i], &w, &h, NULL);
+    ASSERT_EQ_INT(4, rt.measure_text_ex);
+}
+
+// A string measured on every frame stays in the table however many new
+// strings pass beside it: each hit stamps the entry with the current frame,
+// so the eviction that makes room takes entries used longest ago. 80
+// strings a frame beside 64 new ones, for six tables' worth of new strings:
+// after the first frame the 80 never reach MeasureTextEx. An eviction by
+// age of storage alone would drop them once the table had filled.
+TEST(raylib_text_cache_keeps_strings_used_every_frame_beside_new_ones) {
+    WLX_Text_Style s = { .font = WLX_FONT_DEFAULT, .font_size = 14 };
+    char buf[16];
+    float w, h;
+    rt_reset();
+    int frames = 6 * (int)WLX_RAYLIB_TEXT_CACHE_SLOTS / 64;
+    int hot_misses = 0;
+    for (int frame = 0; frame < frames; frame++) {
+        (void)wlx_raylib_get_frame_time(NULL);
+        int before = rt.measure_text_ex;
+        for (int i = 0; i < 80; i++) {
+            int n = snprintf(buf, sizeof buf, "hot%d", i);
+            wlx_raylib_measure_text_slice(buf, (size_t)n, s, &w, &h, NULL);
+        }
+        if (frame > 0) hot_misses += rt.measure_text_ex - before;
+        for (int i = 0; i < 64; i++) {
+            int n = snprintf(buf, sizeof buf, "new%d", frame * 64 + i);
+            wlx_raylib_measure_text_slice(buf, (size_t)n, s, &w, &h, NULL);
+        }
+    }
+    ASSERT_EQ_INT(0, hot_misses);
+}
+
 SUITE(adapter_raylib) {
     RUN_TEST(raylib_text_places_glyphs_like_draw_text_ex);
     RUN_TEST(raylib_text_looks_a_codepoint_up_once);
@@ -934,10 +1034,14 @@ SUITE(adapter_raylib) {
     RUN_TEST(raylib_text_cache_clear_releases_the_tables);
     RUN_TEST(raylib_text_advances_share_the_table);
     RUN_TEST(raylib_text_cache_keeps_a_frames_strings_in_a_full_table);
+    RUN_TEST(raylib_text_cache_clear_drops_the_measurements);
+    RUN_TEST(raylib_text_cache_key_tells_font_size_and_spacing_apart);
+    RUN_TEST(raylib_text_cache_keeps_strings_used_every_frame_beside_new_ones);
     RUN_TEST(raylib_wait_blocks_until_an_event);
     RUN_TEST(raylib_wait_keeps_typed_text);
     RUN_TEST(raylib_wait_keeps_edges);
     RUN_TEST(raylib_wait_ends_on_every_edge);
+    RUN_TEST(raylib_wait_ends_on_the_watch_edges);
     RUN_TEST(raylib_wait_keeps_resize_and_close);
     RUN_TEST(raylib_wait_ends_on_focus_and_scale);
     RUN_TEST(raylib_wait_returns_when_the_delay_passes);

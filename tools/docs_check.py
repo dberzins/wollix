@@ -47,9 +47,11 @@ when any check finds a problem.
               "`WLX_UNSET` (10)". Any other cell is prose: skipped, counted.
   identity    The tagline and the sentence that say what Wollix is
               (IDENTITY_TAGLINE and IDENTITY_SENTENCE below) appear, word
-              for word, at each site that states them: README.md, the
-              wollix.h header comment, docs/API_REFERENCE.md and the vcpkg
-              port's description. No tracked file except CHANGELOG.md
+              for word, at each site that states them (IDENTITY_SITES):
+              README.md, the wollix.h header comment,
+              docs/API_REFERENCE.md, the vcpkg port's description and the
+              two published pages, web/wollix_dashboard.html and
+              web/wollix_wasm.html. No tracked file except CHANGELOG.md
               carries a description the project has retired.
 
 Environment:
