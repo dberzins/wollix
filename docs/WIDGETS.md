@@ -1690,6 +1690,9 @@ position — clicking there places the caret at the next row's start.
   band or font changes cost nothing.
 - The vertical scrollbar is exact when unwrapped: content height is
   `line_count * line_h` from the line index.
+- Caret-follow scrolls the least distance that shows the caret's line
+  (its row, under `.wrap`) whole. In an editor shorter than one line it
+  shows the line's top and stays there while you type.
 - Thumbs never draw shorter than 20px on either axis: a 30k-line document's
   proportional thumb would be a fraction of a pixel, so the length floors and
   the thumb's travel maps the scroll range onto the remaining track (the

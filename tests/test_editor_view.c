@@ -1168,6 +1168,46 @@ TEST(editor_gutter_press_is_inert) {
     wlx_context_destroy(&ctx);
 }
 
+// A band shorter than one row (8 px of a 10 px row), unwrapped: the follow
+// shows the top of the caret's line and stops there. It used to alternate
+// between that and aligning the line's bottom, moving the text 2 px on
+// every keystroke and arrow key.
+static void ev_frame_text(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
+                          const char *text) {
+    test_frame_begin_full(ctx, 200, 50, false, false, false, 0.0f, NULL, NULL, NULL, 0, text);
+    wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+    (void)ev_editor(ctx, buf, cap, len, 0);
+    wlx_layout_end(ctx);
+    test_frame_end(ctx);
+}
+
+TEST(editor_view_band_shorter_than_a_row_holds_still) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 16);
+    static char buf[256] = "hello world\nsecond\nthird\n";
+    size_t len = strlen(buf);
+    ev_frame(&ctx, buf, sizeof(buf), &len, 0);
+    WLX_Editor_State *state = ev_state(&ctx);
+    ASSERT_TRUE(state != NULL);
+    ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, 30, 8, true, true, 0.0f, 0, NULL);
+    ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, 30, 8, false, false, 0.0f, 0, NULL);
+    ASSERT_EQ_F(0.0f, state->y_frac, 0.0f);
+    const char *typed[] = { "a", "b", "c", "d", "e", "f" };
+    for (int i = 0; i < 6; i++) {
+        ev_frame_text(&ctx, buf, sizeof(buf), &len, typed[i]);
+        ASSERT_EQ_INT(0, (long)state->first_line);
+        ASSERT_EQ_F(0.0f, state->y_frac, 0.0f);
+    }
+    for (int i = 0; i < 4; i++) {
+        ev_frame_key(&ctx, buf, sizeof(buf), &len, 0, WLX_KEY_RIGHT);
+        ASSERT_EQ_F(0.0f, state->y_frac, 0.0f);
+    }
+    ev_frame_key(&ctx, buf, sizeof(buf), &len, 0, WLX_KEY_DOWN);
+    ASSERT_EQ_INT(1, (long)state->first_line);
+    ASSERT_EQ_F(0.0f, state->y_frac, 0.0f);
+    wlx_context_destroy(&ctx);
+}
+
 SUITE(editor_view) {
     RUN_TEST(editor_index_matches_build_ground_truth);
     RUN_TEST(editor_index_idle_frames_never_rebuild);
@@ -1196,4 +1236,5 @@ SUITE(editor_view) {
     RUN_TEST(editor_gutter_numbers_and_band_shift);
     RUN_TEST(editor_gutter_width_ignores_digit_kerning);
     RUN_TEST(editor_gutter_press_is_inert);
+    RUN_TEST(editor_view_band_shorter_than_a_row_holds_still);
 }

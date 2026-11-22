@@ -728,6 +728,83 @@ static bool ew_frame_text(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
     return focused;
 }
 
+// Hold the pointer `overshoot` px above the band (which starts at y = 4)
+// for 30 stepping frames of an upward drag through a long document, and
+// return how many lines the view moved. The press lands mid band after
+// Ctrl+End, so the anchor row is partly hidden as the drag begins.
+static long ew_upward_drag_lines(int overshoot) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 100);
+    static char buf[4096];
+    size_t len = ev_fill_lines(buf, sizeof(buf), 300);
+    ew_frame(&ctx, buf, sizeof(buf), &len, 0);
+    WLX_Editor_State *state = ev_state(&ctx);
+    ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 20, 8, true, true, 0.0f);
+    ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 20, 8, false, false, 0.0f);
+    ew_frame_key(&ctx, buf, sizeof(buf), &len, WLX_KEY_END, test_command_mod());
+    ew_frame(&ctx, buf, sizeof(buf), &len, 0);
+    ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 20, 50, true, true, 0.0f);
+    size_t start_line = state->first_line;
+    // The first frame past the edge steps nothing; 30 frames step after it.
+    for (int i = 0; i < 31; i++) {
+        ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 20, 4 - overshoot,
+                      true, false, 0.0f);
+    }
+    long moved = (long)start_line - (long)state->first_line;
+    wlx_context_destroy(&ctx);
+    return moved;
+}
+
+// The speed of a drag's auto-scroll follows how far past the band the
+// pointer is held: 15 px a second per px of overshoot, so with 10 px rows
+// and 1/60 s frames, 1, 4 and 20 px move about 0, 3 and 15 rows in 30
+// frames. An upward drag keeps the caret on the partly hidden anchor row,
+// which a keyboard move there reveals; done on a drag frame, that snapped
+// the fraction away and the view moved a whole row every frame (30 rows at
+// any overshoot).
+TEST(editor_wrap_upward_drag_speed_follows_the_overshoot) {
+    long slow = ew_upward_drag_lines(1);
+    long mid = ew_upward_drag_lines(4);
+    long fast = ew_upward_drag_lines(20);
+    ASSERT_TRUE(slow <= 1);
+    ASSERT_TRUE(mid >= 2 && mid <= 4);
+    ASSERT_TRUE(fast >= 13 && fast <= 17);
+}
+
+// A band shorter than one row (8 px of a 10 px row) cannot show the caret's
+// row whole. The follow shows the top of the caret's row and stops there.
+// It used to alternate between that and bottom-aligning the row, moving
+// the text 2 px on every keystroke and arrow key.
+TEST(editor_wrap_band_shorter_than_a_row_holds_still) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 16);
+    static char buf[256] = "hello world\nsecond\nthird\n";
+    size_t len = strlen(buf);
+    ew_frame(&ctx, buf, sizeof(buf), &len, 0);
+    WLX_Editor_State *state = ev_state(&ctx);
+    ASSERT_TRUE(state != NULL);
+    ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 30, 8, true, true, 0.0f);
+    ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 30, 8, false, false, 0.0f);
+    ASSERT_EQ_F(0.0f, state->y_frac, 0.0f);
+    const char *typed[] = { "a", "b", "c", "d", "e", "f" };
+    for (int i = 0; i < 6; i++) {
+        ew_frame_text(&ctx, buf, sizeof(buf), &len, typed[i]);
+        ASSERT_EQ_INT(0, (long)state->first_line);
+        ASSERT_EQ_INT(0, (long)state->first_row);
+        ASSERT_EQ_F(0.0f, state->y_frac, 0.0f);
+    }
+    for (int i = 0; i < 4; i++) {
+        ew_frame_key(&ctx, buf, sizeof(buf), &len, WLX_KEY_RIGHT, 0);
+        ASSERT_EQ_F(0.0f, state->y_frac, 0.0f);
+    }
+    // Down onto the next line shows that row's top.
+    ew_frame_key(&ctx, buf, sizeof(buf), &len, WLX_KEY_DOWN, 0);
+    ASSERT_EQ_INT(1, (long)state->first_line);
+    ASSERT_EQ_F(0.0f, state->y_frac, 0.0f);
+    wlx_context_destroy(&ctx);
+}
+
+
 TEST(editor_wrap_typing_inserts_at_row_caret) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
@@ -1105,6 +1182,8 @@ SUITE(editor_wrap) {
     RUN_TEST(editor_wrap_ctrl_end_bottom_aligns_and_home_returns);
     RUN_TEST(editor_wrap_home_reveals_partly_hidden_first_row);
     RUN_TEST(editor_wrap_drag_select_auto_scrolls_rows);
+    RUN_TEST(editor_wrap_upward_drag_speed_follows_the_overshoot);
+    RUN_TEST(editor_wrap_band_shorter_than_a_row_holds_still);
     RUN_TEST(editor_wrap_caret_draws_on_its_row);
     RUN_TEST(editor_wrap_typing_inserts_at_row_caret);
     RUN_TEST(editor_wrap_enter_splits_wrapped_line);

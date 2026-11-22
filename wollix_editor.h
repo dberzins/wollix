@@ -1581,7 +1581,14 @@ static void wlx_editor_scroll_resolve(const WLX_Editor_Frame *f, WLX_Editor_Scro
 // the walk O(viewport). The anchor row itself counts as above while
 // y_frac hides part of it: the bottom anchor of a document a fraction of
 // a row taller than the band is (0, 0, y_frac), and a Ctrl+Home onto
-// that row left the first line cut off for good.
+// that row left the first line cut off for good. Two cases skip that:
+// - a band shorter than a row can show no row whole; it shows the top of
+//   the caret's row. Revealing the top and bottom-aligning undid each
+//   other there on every caret move.
+// - a drag's auto-scroll moves the view toward the pointer through
+//   y_frac, with the caret on the partly hidden anchor row; snapping the
+//   fraction away made every drag frame step a whole row, whatever the
+//   overshoot.
 static void wlx_editor_caret_follow_wrapped(const WLX_Editor_Frame *f)
 {
     const WLX_Text_Build_Inputs *wrap_inputs = f->wrap_inputs;
@@ -1595,11 +1602,19 @@ static void wlx_editor_caret_follow_wrapped(const WLX_Editor_Frame *f)
         state->caret.cursor_pos, &crec);
     size_t band_rows = (size_t)(band_h / line_h);
     if (band_rows < 1) band_rows = 1;
+    bool whole_row = band_h + WLX_EDITOR_ROW_EPSILON >= line_h;
+    bool drag_scroll = state->caret.drag_scrolling;
+    if (!whole_row && !drag_scroll) {
+        state->first_line = caret_line;
+        state->first_row = caret_row;
+        state->y_frac = 0.0f;
+        return;
+    }
 
     bool above = caret_line < state->first_line
         || (caret_line == state->first_line
             && (caret_row < state->first_row
-                || (caret_row == state->first_row
+                || (caret_row == state->first_row && whole_row && !drag_scroll
                     && state->y_frac * line_h > WLX_EDITOR_ROW_EPSILON)));
     if (above) {
         state->first_line = caret_line;
@@ -1616,7 +1631,7 @@ static void wlx_editor_caret_follow_wrapped(const WLX_Editor_Frame *f)
         }
         if (!far) rows_between = rows_between + caret_row - state->first_row;
         float caret_bottom = ((float)rows_between + 1.0f - state->y_frac) * line_h;
-        if (far || caret_bottom > band_h + WLX_EDITOR_ROW_EPSILON) {
+        if (far || (whole_row && caret_bottom > band_h + WLX_EDITOR_ROW_EPSILON)) {
             size_t need = (size_t)ceilf(band_h / line_h);
             size_t a_line = 0, a_row = 0;
             size_t got = wlx_editor_wrap_fill_backward(wrap_inputs, idx,
@@ -1637,7 +1652,9 @@ static void wlx_editor_caret_follow_wrapped(const WLX_Editor_Frame *f)
 
 // Linear caret-follow, both axes: the vertical from index arithmetic
 // against the pixel scroll, the horizontal from a cap-bounded prefix
-// measure of the caret's line against scroll_x.
+// measure of the caret's line against scroll_x. A band shorter than a row
+// shows the top of the caret's line, as the wrapped follow does: aligning
+// the line's top and its bottom undid each other on every caret move.
 static void wlx_editor_caret_follow_linear(const WLX_Editor_Frame *f,
     WLX_Editor_Scroll *scr)
 {
@@ -1655,9 +1672,12 @@ static void wlx_editor_caret_follow_linear(const WLX_Editor_Frame *f,
     float *scroll_y = &scr->scroll_y;
     size_t caret_line = wlx_editor_index_line_of(idx, state->caret.cursor_pos);
     float caret_top = (float)caret_line * line_h;
-    if (caret_top < *scroll_y) {
+    bool whole_row = band.h + WLX_EDITOR_ROW_EPSILON >= line_h;
+    if (!whole_row && !state->caret.drag_scrolling) {
         *scroll_y = caret_top;
-    } else if (caret_top + line_h > *scroll_y + band.h) {
+    } else if (caret_top < *scroll_y) {
+        *scroll_y = caret_top;
+    } else if (whole_row && caret_top + line_h > *scroll_y + band.h) {
         *scroll_y = caret_top + line_h - band.h;
     }
     *scroll_y = wlx_clampf(*scroll_y, 0.0f, max_scroll_y);

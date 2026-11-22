@@ -200,6 +200,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   partly hidden after Ctrl+End: the caret on that row counted as visible
   because the row was the window's top row, so no key brought the top of
   the document back into view.
+- **An editor shorter than one line no longer jumps on every caret move.**
+  With the band a few pixels shorter than a line, caret-follow
+  alternated between showing the top and the bottom of the caret's line.
+  The text moved 2 px on every keystroke and arrow key. It now shows the
+  line's top and stays there.
 
 ## [0.10.0] - 2026-11-18
 
