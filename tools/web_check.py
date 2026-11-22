@@ -23,7 +23,12 @@ Scenarios:
   nocache      the accuracy scenario again on a module built with the
                measurement cache compiled out (--module-nocache)
   startup      a face loaded in the module's init is measured from the first
-               frame: "0" at 14 px is a JetBrains Mono cell
+               frame: "0" at 14 px is a JetBrains Mono cell. Also with the
+               face held 1.5 s while init asks for a frame, and while the
+               driver presses Ctrl+C (the clipboard runs a frame of its own)
+  zoom         the page at pixel ratio 1, then at ratio 1.25 with the same
+               canvas backing size (1024x640 CSS px): the canvas transform
+               must scale by the new ratio, though the canvas was not resized
   late-load    a face loaded on frame 10, whose file the server delays, swaps
                in while the loop rests: one text environment change, frames
                again, then rest
@@ -89,6 +94,7 @@ DELAY_MAX = 5.0
 LATE_DELAY = 2.0
 LATE_FRAME = 10
 MONO_CELL = 8.4                    # px, a JetBrains Mono cell at 14 px
+SOCKET_TIMEOUT = 120.0             # s, one DevTools read or write
 FONT_IMPORTS = ("font_load", "font_unload", "font_generation")
 
 # name: (bound, enforced)
@@ -97,6 +103,7 @@ BOUNDS = {
     "page-move": (15.0, True),       # ms, median of the page-moving frames
     "page-move-mono": (5.0, True),   # the same, in JetBrains Mono (additive)
     "startup": (0.01, True),         # px, first frame's "0" against a cell
+    "zoom": (0.001, True),           # the canvas transform's scale against the ratio
     "unchanged": (0, True),          # measure crossings in a resting frame
     "scale": (0.01, True),           # px, widths at ratio 2 against ratio 1
 }
@@ -110,7 +117,7 @@ HOOK = r"""
   const W = window.__wc = { frames: [], ready: false, result: null, error: null,
                             scenario: q.get("scenario") || "editor",
                             face: Number(q.get("face") || 0) };
-  const SCENARIOS = { accuracy: 1, editor: 2, fonts: 3 };
+  const SCENARIOS = { accuracy: 1, editor: 2, fonts: 3, "fonts-schedule": 4, "fonts-copy": 5 };
   const orig = WebAssembly.instantiateStreaming;
   WebAssembly.instantiateStreaming = async (src, imports) => {
     let counts = {}, measureMs = 0;
@@ -192,7 +199,9 @@ class WebSocket:
     def __init__(self, url):
         hostport, path = url[len("ws://"):].split("/", 1)
         host, port = hostport.split(":")
-        self.s = socket.create_connection((host, int(port)))
+        # A page stuck in script must not hang the check: every read and
+        # write gives up after SOCKET_TIMEOUT.
+        self.s = socket.create_connection((host, int(port)), timeout=SOCKET_TIMEOUT)
         key = base64.b64encode(os.urandom(16)).decode()
         self.s.sendall(("GET /%s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\n"
                         "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
@@ -386,6 +395,15 @@ class Chrome:
              "--user-data-dir=" + self.profile, "--no-first-run",
              "--no-default-browser-check", "--window-size=%d,%d" % (W, H), "about:blank"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        # The caller holds no reference until this returns: whatever fails
+        # from here on stops the browser and removes its profile first.
+        try:
+            self._connect(port, binary)
+        except BaseException:
+            self.close()
+            raise
+
+    def _connect(self, port, binary):
         ws = None
         for _ in range(150):
             try:
@@ -398,7 +416,6 @@ class Chrome:
                 pass
             time.sleep(0.1)
         if ws is None:
-            self.close()
             raise SetupError("Chrome did not start (%s)" % binary)
         self.cdp = CDP(ws)
         c = self.cdp
@@ -599,6 +616,56 @@ def fonts_scenario(report, chrome, base_url):
         report.line("failed-load", "chrome", detail)
 
 
+def startup_variant(report, chrome, base_url, scenario, what, press_copy):
+    """The init face, held 1.5 s, must still be what the first frame measures
+    when a frame is asked for before the hold ends."""
+    c = chrome.cdp
+    chrome.cdp.call("Emulation.setDeviceMetricsOverride", width=W, height=H,
+                    deviceScaleFactor=1, mobile=False)
+    c.console = []
+    c.call("Page.navigate", url="%s?scenario=%s" % (base_url, scenario))
+    # The host installs its listeners in the same task that runs init, so
+    # once the module's exports are visible the keys reach the host.
+    c.wait_for("window.__wc && window.__wc.ex", 30, "the module's init")
+    held = c.js("window.__wc.frames.length") == 0
+    if press_copy:
+        for kind in ("keyDown", "keyUp"):
+            c.call("Input.dispatchKeyEvent", type=kind, key="c", code="KeyC",
+                   modifiers=2, windowsVirtualKeyCode=67, nativeVirtualKeyCode=67)
+    c.wait_for("window.__wc.ready", 30, "the first frame")
+    width = c.js("window.__wc.ex.check_first_width(1)")
+    detail = ("%s: the first frame measured \"0\" at 14 px as %.3f px (a cell is %.1f px)"
+              % (what, width, MONO_CELL))
+    if press_copy and not held:
+        report.failure("startup", "chrome", detail + ": a frame ran before the key was sent")
+    else:
+        report.line("startup", "chrome", detail, abs(width - MONO_CELL))
+
+
+def zoom_scenario(report, chrome, base_url):
+    """A browser zoom can change the pixel ratio and the CSS size together so
+    that the canvas backing size stays the same: the transform must follow
+    the ratio anyway."""
+    c = chrome.cdp
+    chrome.open("%s?scenario=accuracy&faces=0" % base_url, 1)
+    transform = "document.getElementById('wlx-canvas').getContext('2d').getTransform().a"
+    before = c.js(transform)
+    frames = c.js("window.__wc.frames.length")
+    c.call("Emulation.setDeviceMetricsOverride", width=1024, height=640,
+           deviceScaleFactor=1.25, mobile=False)
+    c.wait_for("window.__wc.frames.length > %d" % frames, 10, "a frame after the zoom")
+    c.wait(0.2)
+    ratio, after, backing = c.js(
+        "[window.devicePixelRatio, %s, [document.getElementById('wlx-canvas').width,"
+        " document.getElementById('wlx-canvas').height]]" % transform)
+    detail = ("ratio 1 -> %s at a %dx%d canvas: transform scale %.3f -> %.3f"
+              % (ratio, backing[0], backing[1], before, after))
+    if ratio != 1.25 or backing != [W, H]:
+        report.failure("zoom", "chrome", detail + ": the page did not take the zoom as set up")
+    else:
+        report.line("zoom", "chrome", detail, abs(after - ratio))
+
+
 def module_imports(path):
     node = shutil.which("node")
     if node is None:
@@ -685,6 +752,11 @@ def main():
             editor_scenarios(report, chrome, base_url, face)
             scale_scenario(report, chrome, base_url, face)
         fonts_scenario(report, chrome, base_url)
+        startup_variant(report, chrome, base_url, "fonts-schedule",
+                        "init asks for a frame during the hold", False)
+        startup_variant(report, chrome, base_url, "fonts-copy",
+                        "Ctrl+C during the hold", True)
+        zoom_scenario(report, chrome, base_url)
         if nocache:
             chrome.open("%s?module=text_check_nocache.wasm&scenario=accuracy&faces=%s"
                         % (base_url, ",".join(map(str, FACES))))
@@ -700,6 +772,10 @@ def main():
         imports_scenario(report, module, published)
     except SetupError as e:
         print("web_check: %s" % e)
+        return 2
+    except Exception as e:
+        # Exit 1 means a bound failed; anything unexpected is "could not run".
+        print("web_check: the check could not run: %s: %s" % (type(e).__name__, e))
         return 2
     finally:
         if chrome is not None:

@@ -5207,7 +5207,9 @@ WLX_Font mono = wlx_wasm_font_load("JetBrainsMono-Regular.ttf");  // in wlx_wasm
 - **Start-up:** the host holds the first frame until every face
   requested inside `wlx_wasm_init` has loaded or failed, for at most
   three seconds. Text then draws in the loaded face from the first
-  frame.
+  frame. No frame runs during the hold: not one that init asks for
+  (`wlx_wasm_schedule_frame`), nor the one a Ctrl+C or Ctrl+X runs for
+  the clipboard. A frame asked for during the hold runs when it ends.
 - **A face that arrives later,** or one loaded after start-up, swaps in
   on the next frame. The host wakes a resting loop for it, and
   `wlx_process_wasm_input` has the core measure text again once.

@@ -1337,6 +1337,9 @@ function probeCtxFilterSupported() {
             .catch(err => console.error("[wollix] tint tests load failed:", err));
     }
 
+    // Frames are held from before init: a frame init asks for
+    // (schedule_frame) waits like any other, and runs when the hold ends.
+    holdFrames = true;
     collectingStartupFonts = true;
     wasmInit();
     collectingStartupFonts = false;
@@ -1418,6 +1421,9 @@ function probeCtxFilterSupported() {
     // (and fires the async clipboard write) while the browser is still inside
     // the user gesture, before the native copy/cut event below reads the cache.
     function pumpClipboardFrame() {
+        // No frame runs before the start-up hold ends, this one included:
+        // it would draw and measure in a face still loading.
+        if (holdFrames) return;
         const displayW = canvas.clientWidth;
         const displayH = canvas.clientHeight;
         const savedFrameTime = frameTime;
@@ -1686,9 +1692,12 @@ function probeCtxFilterSupported() {
         if (canvas.width !== targetW || canvas.height !== targetH) {
             canvas.width = targetW;
             canvas.height = targetH;
-            ctx.scale(dpr, dpr);
             fontStateLost();
         }
+        // The transform follows the ratio on every frame, not only on a
+        // resize: a browser zoom can change the ratio and the CSS size
+        // together and leave the backing size as it was.
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
         // Clear
         ctx.clearRect(0, 0, displayW, displayH);

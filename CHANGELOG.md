@@ -17,7 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     drew every face in the browser's sans-serif and ignored the handle.
   - The host fetches the file and builds the face from its bytes.
   - The host holds the first frame until the faces requested in
-    `wlx_wasm_init` have loaded or failed, for at most three seconds. A
+    `wlx_wasm_init` have loaded or failed, for at most three seconds,
+    including a frame init asks for and one a Ctrl+C or Ctrl+X runs for
+    the clipboard. A
     face that arrives later swaps in on the next frame, which the host
     wakes for, and text is measured again once.
   - A face that failed to load is reported once on the console, and draws
@@ -111,6 +113,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **The web canvas keeps its scale after a browser zoom.**
+  - The bug: the host scaled the canvas drawing to the pixel ratio only
+    when it resized the canvas. A zoom can change the ratio and the
+    canvas's CSS size together and leave its pixel size as it was, as
+    from 1280x800 at ratio 1 to 1024x640 at 1.25. Drawing then kept the
+    old scale, and no longer matched the pointer or filled the canvas.
+  - Now: the transform follows the ratio on every frame.
 - **A grid with a flexible row no longer grows on every frame.** In a
   grid with a `PX` row and a `FLEX` row, a cell taller than the `PX` row
   made the grid report its overflow as content; inside a CONTENT slot or

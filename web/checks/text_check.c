@@ -22,6 +22,12 @@
 //                   missing, both measured in the first frame; a third face
 //                   loaded on frame 10, whose file the driver's server
 //                   delays, so it arrives while the loop rests.
+//   CHECK_FONTS_SCHEDULE, CHECK_FONTS_COPY
+//                   CHECK_FONTS with the init face held longer, for two
+//                   ways a frame could run before the start-up hold ends:
+//                   init asks for a frame (wlx_wasm_schedule_frame), or the
+//                   driver presses Ctrl+C while the face is held. The first
+//                   frame must still measure in the init face.
 //
 // Faces: 0 is the default face; 1 is JetBrains Mono, loaded in init in
 // every scenario; 2 is JetBrains Mono Bold and 3 a missing file, both only
@@ -45,6 +51,9 @@
 #define CHECK_ACCURACY 1u
 #define CHECK_EDITOR   2u
 #define CHECK_FONTS    3u
+#define CHECK_FONTS_SCHEDULE 4u
+#define CHECK_FONTS_COPY     5u
+#define CHECK_IS_FONTS(s) ((s) >= CHECK_FONTS && (s) <= CHECK_FONTS_COPY)
 
 #define CHECK_LATE_FRAME 10u     // CHECK_FONTS loads face 2 on this frame
 
@@ -357,11 +366,20 @@ void wlx_wasm_init(void) {
     if (g_scenario == CHECK_FONTS) {
         g_faces[1] = wlx_wasm_font_load("JetBrainsMono-Regular.ttf?delay=0.5");
         g_faces[3] = wlx_wasm_font_load("missing-font.ttf");
+    } else if (CHECK_IS_FONTS(g_scenario)) {
+        // A URL of its own per scenario: the browser caches the response,
+        // and a cached face would end the hold before the driver acts.
+        g_faces[1] = wlx_wasm_font_load(g_scenario == CHECK_FONTS_SCHEDULE
+            ? "JetBrainsMono-Regular.ttf?delay=1.5&case=schedule"
+            : "JetBrainsMono-Regular.ttf?delay=1.5&case=copy");
+        g_faces[3] = wlx_wasm_font_load("missing-font.ttf");
     } else {
         g_faces[1] = wlx_wasm_font_load("JetBrainsMono-Regular.ttf");
     }
     if (g_scenario == CHECK_EDITOR) gen_doc(CHECK_DOC_BYTES, (size_t)-1);
     else gen_doc(CHECK_DOC_BYTES, CHECK_LOG_LINES);
+    // Before its first frame the context asks for one at once.
+    if (g_scenario == CHECK_FONTS_SCHEDULE) wlx_wasm_schedule_frame(&g_ctx);
 }
 
 // CHECK_FONTS: the width of "0" at 14 px in each face, as the first frame
@@ -422,7 +440,7 @@ void wlx_wasm_frame(float width, float height) {
                 .content_padding = 4, .read_only = true, .wrap = false,
                 .span_color = level_span, .id = "log");
         wlx_layout_end(&g_ctx);
-    } else if (g_scenario == CHECK_FONTS) {
+    } else if (CHECK_IS_FONTS(g_scenario)) {
         fonts_frame();
     }
 
