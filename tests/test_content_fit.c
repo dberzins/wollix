@@ -3,7 +3,8 @@
 // never cut into it; a widget offers its slot padding and its minimum to a
 // CONTENT track; and in a grid with a flexible row, a pixel row counts its
 // own height whether its content is taller or shorter, so the grid settles
-// and the flexible row gets its content.
+// and the flexible row gets its content. A widget in a pixel slot of a
+// vertical layout counts its slot the same way.
 // Included from test_main.c (single TU build).
 #ifndef WOLLIX_H_
 #define WOLLIX_IMPLEMENTATION
@@ -670,6 +671,190 @@ TEST(content_fit_overflowing_rows_are_reported) {
     wlx_context_destroy(&ctx);
 }
 
+// ============================================================================
+// A widget in a fixed slot of a vertical layout
+// ============================================================================
+
+// What the first slot holds.
+enum {
+    _CF_FIRST_LABEL,     // a label of `h0` px
+    _CF_FIRST_PADDED,    // the same, with .padding = 4
+    _CF_FIRST_DEFAULT,   // a label of its default height
+    _CF_FIRST_WIDGET,    // a plain widget, which reports its cell
+    _CF_FIRST_NESTED,    // a nested layout holding a label of `h0` px
+    _CF_FIRST_PANEL,     // a scroll panel with .height = `h0`
+    _CF_FIRST_SPANNING   // a label of `h0` px over two `s0` slots
+};
+
+// A VERT layout { s0, FLEX } (or { s0, s0, FLEX } for a spanning label),
+// its first slot holding `first` and its last a label of `fill` px, or a
+// plain widget when `fill` is 0. The layout sits in slot 0 of a VERT
+// { CONTENT, PX(10) } (panel = false) or is an auto-height scroll panel's
+// body (panel = true). By frame: the CONTENT slot's height, or the panel's
+// content height; and the FLEX slot's height.
+static void _cf_linear_beside(WLX_Context *ctx, bool panel, WLX_Slot_Size s0, int first,
+                              float h0, float fill, float heights[], float flex_h[], int frames) {
+    WLX_Slot_Size outer[] = { WLX_SLOT_CONTENT, WLX_SLOT_PX(10) };
+    WLX_Slot_Size slots[3];
+    size_t n = (first == _CF_FIRST_SPANNING) ? 3 : 2;
+    for (size_t i = 0; i + 1 < n; i++) slots[i] = s0;
+    slots[n - 1] = WLX_SLOT_FLEX(1);
+    for (int f = 0; f < frames; f++) {
+        test_frame_begin(ctx, 0, 0, false, false);
+        if (!panel) {
+            wlx_layout_begin(ctx, 2, WLX_VERT, .sizes = outer, .padding = 0, .gap = 0);
+            heights[f] = _cf_slot_w(ctx, _cf_top(ctx), 0);
+        } else {
+            wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+            wlx_scroll_panel_begin(ctx, WLX_SCROLL_AUTO_HEIGHT);
+            heights[f] = wlx_pool_scroll_panels(ctx)[ctx->arena.scroll_panels.count - 1]->content_height;
+        }
+        wlx_layout_begin(ctx, n, WLX_VERT, .sizes = slots, .padding = 0, .gap = 0);
+        if (flex_h != NULL) flex_h[f] = _cf_slot_w(ctx, _cf_top(ctx), n - 1);
+        switch (first) {
+        case _CF_FIRST_LABEL:   wlx_label(ctx, "a", .height = h0); break;
+        case _CF_FIRST_PADDED:  wlx_label(ctx, "a", .height = h0, .padding = 4); break;
+        case _CF_FIRST_DEFAULT: wlx_label(ctx, "a"); break;
+        case _CF_FIRST_WIDGET:  wlx_widget(ctx); break;
+        case _CF_FIRST_NESTED:
+            wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+            wlx_label(ctx, "a", .height = h0);
+            wlx_layout_end(ctx);
+            break;
+        case _CF_FIRST_PANEL:
+            wlx_scroll_panel_begin(ctx, 100, .height = h0);
+            wlx_label(ctx, "a");
+            wlx_scroll_panel_end(ctx);
+            break;
+        case _CF_FIRST_SPANNING: wlx_label(ctx, "a", .height = h0, .span = 2); break;
+        }
+        if (fill > 0.0f) wlx_label(ctx, "b", .height = fill);
+        else             wlx_widget(ctx);
+        wlx_layout_end(ctx);
+        if (!panel) { wlx_label(ctx, "tail"); wlx_layout_end(ctx); }
+        else        { wlx_scroll_panel_end(ctx); wlx_layout_end(ctx); }
+        test_frame_end(ctx);
+    }
+}
+
+// A 20 px label in a 25 px slot left the rest of the slot out of the
+// layout's height, so the FLEX slot beside it got 195 px of its 200 px
+// label. The slot now counts its 25 px: the layout is 225 px and the FLEX
+// slot holds its label, padded or not, in a CONTENT slot or an auto-height
+// panel.
+TEST(content_fit_short_widget_leaves_the_flex_slot_whole) {
+    struct { bool panel; int first; } cases[] = {
+        { false, _CF_FIRST_LABEL }, { false, _CF_FIRST_PADDED }, { true, _CF_FIRST_LABEL },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        WLX_Context ctx;
+        _cf_init(&ctx, 400, 2000);
+        float h[8], flex[8];
+        _cf_linear_beside(&ctx, cases[i].panel, WLX_SLOT_PX(25), cases[i].first, 20.0f, 200.0f,
+                          h, flex, 8);
+        for (int f = 1; f < 8; f++) {
+            ASSERT_EQ_F(225.0f, h[f], 0.0f);
+            if (!cases[i].panel) ASSERT_EQ_F(200.0f, flex[f], 0.0f);
+        }
+        wlx_context_destroy(&ctx);
+    }
+}
+
+// A 30 px label in a 25 px slot, beside a plain widget that reports its
+// FLEX slot, grew the layout by the label's 5 px of overflow on every
+// frame, in a CONTENT slot and in an auto-height panel. The slot counts
+// its 25 px, so the layout holds: 25 px with an empty FLEX slot, and the
+// panel at its viewport. Beside a 200 px label the layout is 225 px, not
+// 230: the overflow draws past the slot and adds nothing.
+TEST(content_fit_tall_widget_in_a_px_slot_settles) {
+    WLX_Context ctx;
+    _cf_init(&ctx, 400, 2000);
+    float h[8], flex[8];
+    _cf_linear_beside(&ctx, false, WLX_SLOT_PX(25), _CF_FIRST_LABEL, 30.0f, 0.0f, h, flex, 8);
+    for (int f = 1; f < 8; f++) {
+        ASSERT_EQ_F(25.0f, h[f], 0.0f);
+        ASSERT_EQ_F(0.0f, flex[f], 0.0f);
+    }
+    wlx_context_destroy(&ctx);
+
+    _cf_init(&ctx, 400, 2000);
+    _cf_linear_beside(&ctx, true, WLX_SLOT_PX(25), _CF_FIRST_LABEL, 30.0f, 0.0f, h, NULL, 8);
+    for (int f = 2; f < 8; f++) ASSERT_EQ_F(h[1], h[f], 0.0f);
+    wlx_context_destroy(&ctx);
+
+    _cf_init(&ctx, 400, 2000);
+    _cf_linear_beside(&ctx, false, WLX_SLOT_PX(25), _CF_FIRST_LABEL, 30.0f, 200.0f, h, flex, 8);
+    for (int f = 1; f < 8; f++) {
+        ASSERT_EQ_F(225.0f, h[f], 0.0f);
+        ASSERT_EQ_F(200.0f, flex[f], 0.0f);
+    }
+    wlx_context_destroy(&ctx);
+}
+
+// A 20 px label in a 25 px slot beside a plain widget sized the layout to
+// 20 px, so the slot drew 5 px past it. The layout is now its 25 px slot.
+TEST(content_fit_px_slot_keeps_its_height_in_a_content_slot) {
+    WLX_Context ctx;
+    _cf_init(&ctx, 400, 2000);
+    float h[8], flex[8];
+    _cf_linear_beside(&ctx, false, WLX_SLOT_PX(25), _CF_FIRST_LABEL, 20.0f, 0.0f, h, flex, 8);
+    for (int f = 1; f < 8; f++) {
+        ASSERT_EQ_F(25.0f, h[f], 0.0f);
+        ASSERT_EQ_F(0.0f, flex[f], 0.0f);
+    }
+    wlx_context_destroy(&ctx);
+}
+
+// A scroll panel 20 px tall in a 25 px slot counts the slot, as a widget
+// does.
+TEST(content_fit_panel_in_a_px_slot_counts_the_slot) {
+    WLX_Context ctx;
+    _cf_init(&ctx, 400, 2000);
+    float h[8], flex[8];
+    _cf_linear_beside(&ctx, false, WLX_SLOT_PX(25), _CF_FIRST_PANEL, 20.0f, 200.0f, h, flex, 8);
+    for (int f = 1; f < 8; f++) {
+        ASSERT_EQ_F(225.0f, h[f], 0.0f);
+        ASSERT_EQ_F(200.0f, flex[f], 0.0f);
+    }
+    wlx_context_destroy(&ctx);
+}
+
+// What the rule leaves alone. A child that reports its slot already (a
+// default-height label, a plain widget, a nested layout) reads as before.
+// A percentage slot is a share of the layout's own height, so its label
+// counts its own 20 px and the FLEX slot comes up short, as in a grid. A
+// label over two slots counts its own 40 px: 140 px beside a 100 px label,
+// not the slots' 150.
+TEST(content_fit_vertical_slots_that_report_as_before) {
+    int same[] = { _CF_FIRST_DEFAULT, _CF_FIRST_WIDGET, _CF_FIRST_NESTED };
+    for (size_t i = 0; i < sizeof same / sizeof same[0]; i++) {
+        WLX_Context ctx;
+        _cf_init(&ctx, 400, 2000);
+        float h[8], flex[8];
+        _cf_linear_beside(&ctx, false, WLX_SLOT_PX(25), same[i], 20.0f, 200.0f, h, flex, 8);
+        for (int f = 1; f < 8; f++) {
+            ASSERT_EQ_F(225.0f, h[f], 0.0f);
+            ASSERT_EQ_F(200.0f, flex[f], 0.0f);
+        }
+        wlx_context_destroy(&ctx);
+    }
+
+    WLX_Context ctx;
+    _cf_init(&ctx, 400, 2000);
+    float h[8], flex[8];
+    _cf_linear_beside(&ctx, false, WLX_SLOT_PCT(25), _CF_FIRST_LABEL, 20.0f, 200.0f, h, flex, 8);
+    for (int f = 2; f < 8; f++) {
+        ASSERT_EQ_F(220.0f, h[f], 0.0f);
+        ASSERT_EQ_F(165.0f, flex[f], 0.0f);
+    }
+    wlx_context_destroy(&ctx);
+
+    _cf_init(&ctx, 400, 2000);
+    _cf_linear_beside(&ctx, false, WLX_SLOT_PX(25), _CF_FIRST_SPANNING, 40.0f, 100.0f, h, NULL, 8);
+    for (int f = 1; f < 8; f++) ASSERT_EQ_F(140.0f, h[f], 0.0f);
+    wlx_context_destroy(&ctx);
+}
+
 SUITE(content_fit) {
     RUN_TEST(content_fit_fractional_column_draws_whole);
     RUN_TEST(content_fit_fractional_horz_slot_draws_whole);
@@ -686,4 +871,9 @@ SUITE(content_fit) {
     RUN_TEST(content_fit_flexible_rows_release_their_height);
     RUN_TEST(content_fit_grids_that_report_as_before);
     RUN_TEST(content_fit_overflowing_rows_are_reported);
+    RUN_TEST(content_fit_short_widget_leaves_the_flex_slot_whole);
+    RUN_TEST(content_fit_tall_widget_in_a_px_slot_settles);
+    RUN_TEST(content_fit_px_slot_keeps_its_height_in_a_content_slot);
+    RUN_TEST(content_fit_panel_in_a_px_slot_counts_the_slot);
+    RUN_TEST(content_fit_vertical_slots_that_report_as_before);
 }

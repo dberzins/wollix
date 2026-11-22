@@ -5870,14 +5870,27 @@ typedef struct {
     size_t grid_col;
 } WLX_Parent_Contribution;
 
+// The height of slot `slot` of a vertical linear layout, without the gap
+// after it. The offsets are slot boundaries, so a slot that is not the last
+// spans the gap after it too; the layout's close adds the gaps once
+// (l->gap * (l->index - 1)).
+static inline float wlx_layout_vert_slot_height(const WLX_Context *ctx, const WLX_Layout *l,
+                                                size_t slot) {
+    const float *off = wlx_layout_offsets(ctx, l);
+    float h = off[slot + 1] - off[slot];
+    if (slot + 1 < l->count) h -= l->gap;
+    return h;
+}
+
 // Single entry point for "child contributes its measured extents to parent
 // content tracking". Updates the parent's accumulated_content_height
 // (HORZ max, VERT/grid sum; height-only by design - it feeds auto-height
-// scroll panels), the per-slot CONTENT bucket (which stores the parent's
-// MAIN-AXIS extent: child heights for VERT parents, child widths for HORZ
-// parents), and a grid parent's per-row and per-column buckets (the
-// tallest one-row cell of each row, the widest one-column cell of each
-// tracked CONTENT column).
+// scroll panels; a child in one pixel slot of a vertical linear layout
+// counts the slot's height there), the per-slot CONTENT bucket (which
+// stores the parent's MAIN-AXIS extent: child heights for VERT parents,
+// child widths for HORZ parents), and a grid parent's per-row and
+// per-column buckets (the tallest one-row cell of each row, the widest
+// one-column cell of each tracked CONTENT column).
 static inline void wlx_contribute_to_parent_layout(
     WLX_Context *ctx, WLX_Layout *parent, WLX_Parent_Contribution c)
 {
@@ -5885,7 +5898,23 @@ static inline void wlx_contribute_to_parent_layout(
         if (c.h_contrib > parent->accumulated_content_height)
             parent->accumulated_content_height = c.h_contrib;
     } else {
-        parent->accumulated_content_height += c.h_contrib;
+        // A child in one pixel slot of a vertical layout occupies the slot,
+        // as a nested layout does (wlx_layout_close): one shorter than its
+        // slot leaves the rest of it, which the layout still draws, and one
+        // taller draws past it, which adds nothing. Any other slot counts
+        // the child's own height: a percentage, FLEX or FILL slot follows
+        // the layout's height, a CONTENT slot is the child's measure, and a
+        // span of slots is left to the child. The per-slot and grid buckets
+        // below keep the child's own height. The override in
+        // wlx_layout_close passes WLX_SLOT_SKIP and is already the slot's.
+        float h = c.h_contrib;
+        if (parent->kind == WLX_LAYOUT_LINEAR && !parent->linear.dynamic
+            && c.slot_index < parent->count && parent->index == c.slot_index + 1) {
+            const WLX_Slot_Size *sizes = wlx_layout_content_sizes(ctx, parent);
+            if (sizes != NULL && sizes[c.slot_index].kind == WLX_SIZE_PIXELS)
+                h = wlx_layout_vert_slot_height(ctx, parent, c.slot_index);
+        }
+        parent->accumulated_content_height += h;
     }
 
     if (parent->has_content_slot_measures
@@ -9622,6 +9651,8 @@ static void wlx_layout_close(WLX_Context *ctx) {
         // height (which the auto-height scroll panel uses to compute
         // max_scroll), and so children that overflow their slot do
         // not overcount it (overflow is overdraw, not extra content).
+        // A widget or scroll panel in a PX slot counts its slot the same
+        // way (wlx_contribute_to_parent_layout).
         // FLEX/FILL slots keep child_h (size depends on parent rect, would
         // create runaway feedback inside auto-height scroll panels).
         float contrib = child_h;
@@ -9630,17 +9661,8 @@ static void wlx_layout_close(WLX_Context *ctx) {
             && parent_sizes != NULL
             && parent->index > 0 && parent->index <= parent->count) {
             WLX_Size_Kind k = parent_sizes[parent->index - 1].kind;
-            if (k == WLX_SIZE_PIXELS || k == WLX_SIZE_CONTENT) {
-                const float *poff = wlx_layout_offsets(ctx, parent);
-                float slot_h = poff[parent->index] - poff[parent->index - 1];
-                // wlx_compute_offsets stores boundary positions, so the
-                // delta between adjacent boundaries includes the trailing
-                // inter-slot gap for non-last slots. Strip it here - the
-                // parent adds total_gap once via the gap accumulation
-                // step above (l->gap * (l->index - 1)).
-                if (parent->index < parent->count) slot_h -= parent->gap;
-                contrib = slot_h;
-            }
+            if (k == WLX_SIZE_PIXELS || k == WLX_SIZE_CONTENT)
+                contrib = wlx_layout_vert_slot_height(ctx, parent, parent->index - 1);
         }
         // Accumulated-only contribution: per-slot and per-row buckets were
         // already updated earlier with the pre-gap, non-overridden child_h.

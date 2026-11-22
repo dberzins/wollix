@@ -42,12 +42,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   text width plus 16 px, a button's `min_width` holds in a CONTENT column,
   and a widget with `.height = 30` and `.padding = 8` gets a 46 px slot
   instead of being squeezed to 14 px. A widget in a fixed or flexible
-  slot contributes as before, so scroll panel heights do not change.
+  slot offers no padding, so this does not change scroll panel heights.
 - **A grid with a flexible row as an auto-height scroll panel's body takes
   its content's height.** It filled the panel's viewport before, only
   because its rows' total held the height the panel started with (see the
   grid fix under Fixed). A linear body already takes its content's
   height.
+- **A widget in a fixed slot of a vertical layout counts the whole slot.**
+  A widget or scroll panel in one `PX` slot of a vertical layout now adds
+  the slot's height to the layout's content height, whatever its own
+  height, as a nested layout already did (see the fix under Fixed). Where
+  that layout is an auto-height scroll panel's body, or sits in one, a
+  widget shorter than its slot now lets the panel scroll to the slot's
+  end. A widget over several slots, or in a slot of any other kind,
+  counts its own height as before.
 - **The web host measures a line's caret positions in linear time.**
   - It used to measure each unit of a run on the whole prefix so far, so
     the time grew with the square of the line's length. A page-sized move
@@ -146,6 +154,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     grid's height in any slot.
   - `FILL` in a grid has always been a share of the grid, not of the
     viewport, and the docs now say so.
+- **A vertical layout sized by its content keeps its fixed slots.** This
+  was in every release since v0.8.0.
+  - The bug: a widget in a `PX` slot added its own height to the layout's
+    content height, not the slot's. A layout in a CONTENT slot or an
+    auto-height scroll panel is sized from that height.
+  - A widget shorter than its slot (a 20 px label in a 25 px slot) left a
+    `FLEX` slot beside it short by the difference, or, with nothing else
+    to size the layout, drew the slot past the layout's end.
+  - A widget taller than its slot, beside a widget that fills its `FLEX`
+    slot, grew the layout by the overflow on every frame.
+  - Now: the slot counts its own height, the `FLEX` slot gets its
+    content, and a taller widget draws past its slot, as in a grid's
+    pixel rows.
 - **An auto-height scroll panel no longer rests with a stale scrollbar.**
   The panel draws its scrollbar from the content height the frame before
   measured. When the frame that measured a new height drew nothing new
