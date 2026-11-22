@@ -5237,17 +5237,32 @@ above.
   - **A face whose widths add up** (no kerning, no ligature that changes
     width; a monospace face such as JetBrains Mono) is answered by the
     running sum of its units' widths, each measured once per face and
-    size. This is exact.
+    size. The classification proves the sum for the face's own ASCII, so
+    an all-ASCII run takes the sum as it is.
+
+    Other text can take its width from its neighbours: glyphs from a
+    fallback face (the browser picks one per run, so CJK punctuation is
+    wider beside CJK), joining forms, conjuncts, jamo. So a run with any
+    other unit is also measured whole once. If that agrees with the sum
+    within 0.01 px, the sum stands. Otherwise each position is the run
+    so far measured whole: exact, at a cost that grows with the square
+    of the run's length. The one residual is a run whose context-dependent
+    widths cancel exactly in its total; it would keep summed positions
+    inside it, though none has been seen.
   - **Any other face** is answered word by word. Inside a word, the word
     so far is measured whole, so its kerning is the browser's own. At a
-    space, the space's width is added, and a word also restarts every 32
-    units. A kern across a space or a restart is not seen: one kerning
-    pair at one edge. A whole-prefix measure makes the same size of
-    error at its own end, where it cannot see the kern to the next unit.
+    space, the space's width is added. A word that reaches 32 units also
+    restarts, but only between two ASCII units, so other text is always
+    measured with its neighbours. A kern across a space or an ASCII
+    restart is not seen: one kerning pair at one edge. A whole-prefix
+    measure makes the same size of error at its own end, where it cannot
+    see the kern to the next unit.
 
   On a 10 MiB log in a read-only editor (`make web-check`), a page-sized
-  move spends about 1 ms measuring in JetBrains Mono and about 7 ms in
-  the default face.
+  move spends about 1 ms measuring in JetBrains Mono and about 8 ms in
+  the default face. Text that fails the whole-run check costs more: on a
+  document of Japanese prose with punctuation, a page-sized move spends
+  about 20 ms in either face.
 - **Not on the web:** letter spacing (`spacing`) is not applied, and a
   measured text height is the font size.
 - **Serving a font.** Put the file beside the page and pass its relative

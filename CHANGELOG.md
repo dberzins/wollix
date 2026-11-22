@@ -56,15 +56,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   - A face whose widths add up (no kerning, no width-changing ligatures)
     is answered by summing unit widths, each measured once per face and
     size.
+    - An all-ASCII run takes the sum as it is.
+    - A run with any other text is also measured whole once. Where the
+      two differ, the run is measured prefix by prefix, as before. That
+      happens where a glyph's width depends on its neighbours: CJK
+      punctuation from a fallback face, Devanagari, Arabic, Hangul jamo.
   - Any other face is answered by measuring each word as it grows, adding
-    the space at each space, and restarting a word every 32 units.
+    the space at each space, and restarting a word every 32 units between
+    two ASCII units.
   - Caret positions are unchanged: they match the old answer within
-    0.01 px in Chrome and Firefox, and the dashboard's editor and the
-    gallery draw pixel for pixel as before.
+    0.01 px in Chrome and Firefox, CJK punctuation, Hindi, Arabic and
+    jamo included. The dashboard's editor and the gallery draw pixel for
+    pixel as before.
   - On a 10 MiB log in the default face, a page-sized move spends a
     median of 7 ms measuring, down from 31 to 35 ms, and the first frame
     9 ms, down from 34 to 46. A face whose widths add up takes under 1 ms
-    a page.
+    a page. Japanese prose with punctuation still takes about 20 ms a
+    page, in either face.
   - `ctx.font` is now assigned only when it changes.
 - **The web adapter caches text measurements.**
   - A whole-string measure that was taken before, in the same font, size

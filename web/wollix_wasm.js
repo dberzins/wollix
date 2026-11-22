@@ -615,8 +615,9 @@ function probeCtxFilterSupported() {
         return w;
     }
 
-    // Word split restarts a word that reaches this many units, so a run
-    // without spaces is measured in linear time.
+    // Word split restarts a word that reaches this many units at the next
+    // boundary between two ASCII units, so an ASCII run without spaces is
+    // measured in linear time.
     const WORD_UNITS_MAX = 32;
 
     // ========================================================================
@@ -782,17 +783,28 @@ function probeCtxFilterSupported() {
         // Batched cumulative advances: one crossing fills the width of every
         // run prefix [0, unit_ends[i]), always all of them (a partial fill
         // would send the core to one crossing per unit). The answer depends
-        // on the face's class (classifyFace), and is linear in the run:
+        // on the face's class (classifyFace):
         // - additive: the running sum of the units' widths, each measured
-        //   once per face and size and kept (widthTable). Exact, since the
-        //   face neither kerns nor changes width in a ligature.
+        //   once per face and size and kept (widthTable). classifyFace
+        //   proves the sum for the face's own ASCII, so an all-ASCII run is
+        //   answered by it. Any other unit can take its width from its
+        //   neighbours: a glyph from a fallback face (the browser picks one
+        //   per run, so CJK punctuation is wider beside CJK), a joining form,
+        //   a conjunct, jamo. Such a run is measured whole once; when that
+        //   agrees with the sum within CLASSIFY_TOLERANCE the sum stands,
+        //   and otherwise every advance is the prefix so far measured whole,
+        //   exact at a cost quadratic in the run. A run whose
+        //   context-dependent widths cancel in its total keeps summed
+        //   intermediate edges; none has been seen.
         // - otherwise, word split: inside a word, the word so far measured
         //   whole, so its kerning is the browser's own; at a space, the
-        //   space's width added and the word restarted after it; a word that
-        //   reaches WORD_UNITS_MAX units restarts as well. A kern across a
-        //   space or a restart is not seen: one kerning pair at one edge, the
-        //   size of error a whole-prefix measure also makes at its own end,
-        //   where it cannot see the kern to the next unit.
+        //   space's width added and the word restarted after it. A word that
+        //   reaches WORD_UNITS_MAX units restarts as well, but only between
+        //   two ASCII units, so a stretch of other units is always measured
+        //   with its neighbours (the run's unit cap bounds the word). A kern
+        //   across a space or an ASCII restart is not seen: one kerning pair
+        //   at one edge, the size of error a whole-prefix measure also makes
+        //   at its own end, where it cannot see the kern to the next unit.
         // An ASCII unit is never decoded; any other unit is decoded once.
         // Malformed bytes decode to U+FFFD per unit, while a whole-prefix
         // decode may merge a truncated sequence into one: a bounded,
@@ -810,22 +822,56 @@ function probeCtxFilterSupported() {
             let x = 0;
             let prev = 0;
             if (face.additive) {
+                // The decoded units by index, kept for the check below;
+                // null while the run is all ASCII.
+                let others = null;
                 for (let i = 0; i < unitCount; i++) {
                     const e = ends[i];
                     if (e > prev && e <= len) {
                         const b = mem[textPtr + prev];
-                        x += (e - prev === 1 && b < 0x80)
-                            ? asciiWidth(table, b)
-                            : unitWidth(table, decoder.decode(mem.subarray(textPtr + prev, textPtr + e)));
+                        if (e - prev === 1 && b < 0x80) {
+                            x += asciiWidth(table, b);
+                        } else {
+                            const unit = decoder.decode(mem.subarray(textPtr + prev, textPtr + e));
+                            if (others === null) others = [];
+                            others[i] = unit;
+                            x += unitWidth(table, unit);
+                        }
                         prev = e;
                     }
                     out[i] = x;
+                }
+                if (others === null) return unitCount;
+                const parts = new Array(unitCount);
+                prev = 0;
+                for (let i = 0; i < unitCount; i++) {
+                    const e = ends[i];
+                    if (e > prev && e <= len) {
+                        parts[i] = others[i] !== undefined
+                            ? others[i] : String.fromCharCode(mem[textPtr + prev]);
+                        prev = e;
+                    } else {
+                        parts[i] = "";
+                    }
+                }
+                if (Math.abs(ctx.measureText(parts.join("")).width - x) <= CLASSIFY_TOLERANCE) {
+                    return unitCount;
+                }
+                let prefix = "";
+                let w = 0;
+                for (let i = 0; i < unitCount; i++) {
+                    if (parts[i] !== "") {
+                        prefix += parts[i];
+                        w = ctx.measureText(prefix).width;
+                    }
+                    out[i] = w;
                 }
                 return unitCount;
             }
             let base = 0;
             let word = "";
             let wordUnits = 0;
+            let prevAscii = false;      // the word's last unit is ASCII
             for (let i = 0; i < unitCount; i++) {
                 const e = ends[i];
                 if (e > prev && e <= len) {
@@ -836,12 +882,14 @@ function probeCtxFilterSupported() {
                         base = x;
                         word = "";
                         wordUnits = 0;
+                        prevAscii = false;
                     } else {
-                        if (wordUnits === WORD_UNITS_MAX) {
+                        if (wordUnits >= WORD_UNITS_MAX && ascii && prevAscii) {
                             base = x;
                             word = "";
                             wordUnits = 0;
                         }
+                        prevAscii = ascii;
                         word += ascii
                             ? String.fromCharCode(b)
                             : decoder.decode(mem.subarray(textPtr + prev, textPtr + e));
