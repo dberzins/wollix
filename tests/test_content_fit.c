@@ -1,8 +1,9 @@
 // test_content_fit.c - a CONTENT track holds its content. A measure with a
 // fraction rounds up to the device grid, so the solver's snapped boundaries
 // never cut into it; a widget offers its slot padding and its minimum to a
-// CONTENT track; and a grid with a flexible row settles beside a fixed row
-// whose content is taller than the row.
+// CONTENT track; and in a grid with a flexible row, a pixel row counts its
+// own height whether its content is taller or shorter, so the grid settles
+// and the flexible row gets its content.
 // Included from test_main.c (single TU build).
 #ifndef WOLLIX_H_
 #define WOLLIX_IMPLEMENTATION
@@ -329,13 +330,17 @@ TEST(content_fit_fixed_slots_keep_the_panel_height) {
 // A grid with a flexible row
 // ============================================================================
 
-// The reviewer's grid: rows PX(25) and FLEX(1), a label of `tall` px in
-// row 0. In a CONTENT slot (panel = false) the slot's height by frame; in
-// an auto-height scroll panel (panel = true) the grid's row total.
-static void _cf_flex_grid(WLX_Context *ctx, bool panel, float tall, float fill,
-                          float heights[], int frames) {
+// The reviewer's grid: rows `r0` and a flexible row `flex`, a label of
+// `tall` px in row 0 and one of `fill` px (or a default 16 px label) in
+// row 1. In a CONTENT slot (panel = false) the slot's height by frame; in
+// an auto-height scroll panel (panel = true) the grid's row total. The
+// flexible row's track by frame goes to `flex_rows` when it is not NULL.
+static void _cf_grid_beside(WLX_Context *ctx, bool panel, WLX_Slot_Size r0, WLX_Slot_Size flex,
+                            float tall, float fill, float heights[], float flex_rows[], int frames) {
     WLX_Slot_Size outer[] = { WLX_SLOT_CONTENT, WLX_SLOT_PX(10) };
-    WLX_Slot_Size rows[]  = { WLX_SLOT_PX(25), WLX_SLOT_FLEX(1) };
+    WLX_Slot_Size rows[2];
+    rows[0] = r0;
+    rows[1] = flex;
     for (int f = 0; f < frames; f++) {
         test_frame_begin(ctx, 0, 0, false, false);
         if (!panel) {
@@ -346,7 +351,9 @@ static void _cf_flex_grid(WLX_Context *ctx, bool panel, float tall, float fill,
             wlx_scroll_panel_begin(ctx, WLX_SCROLL_AUTO_HEIGHT);
         }
         wlx_grid_begin(ctx, 2, 1, .row_sizes = rows);
-        if (panel) heights[f] = wlx_grid_row_offsets(ctx, _cf_top(ctx))[2];
+        const float *ro = wlx_grid_row_offsets(ctx, _cf_top(ctx));
+        if (panel) heights[f] = ro[2];
+        if (flex_rows != NULL) flex_rows[f] = ro[2] - ro[1];
         wlx_label(ctx, "tall", .height = tall);
         if (fill > 0.0f) wlx_label(ctx, "fill", .height = fill);
         else             wlx_label(ctx, "fill");
@@ -357,39 +364,91 @@ static void _cf_flex_grid(WLX_Context *ctx, bool panel, float tall, float fill,
     }
 }
 
+// Rows PX(25) and FLEX(1).
+static void _cf_flex_grid(WLX_Context *ctx, bool panel, float tall, float fill,
+                          float heights[], float flex_rows[], int frames) {
+    _cf_grid_beside(ctx, panel, WLX_SLOT_PX(25), WLX_SLOT_FLEX(1), tall, fill,
+                    heights, flex_rows, frames);
+}
+
 // A 30 px label in the 25 px row grew the grid by 5 px on every frame (the
-// FLEX row took the growth). The fixed row now offers at most its track:
-// the height holds from the second frame on, and WLX_DEBUG names the row
-// once.
+// FLEX row took the growth). The fixed row now offers its track: the
+// height holds from the second frame on, and WLX_DEBUG names the row once.
 TEST(content_fit_flex_row_grid_settles) {
     for (int panel = 0; panel < 2; panel++) {
         WLX_Context ctx;
         _cf_init(&ctx, 400, 2000);
         float h[10];
-        _cf_flex_grid(&ctx, panel != 0, 30.0f, 0.0f, h, 10);
+        _cf_flex_grid(&ctx, panel != 0, 30.0f, 0.0f, h, NULL, 10);
         for (int f = 2; f < 10; f++) ASSERT_EQ_F(h[1], h[f], 0.0f);
         ASSERT_EQ_INT(1, _cf_grid_row_warns);
         wlx_context_destroy(&ctx);
     }
 }
 
-// A label that fits its fixed row changes nothing: 36 px as before, no
-// report. A FLEX row with taller content (200 px) grows the grid once, by
-// its content and the fixed row's, and settles.
+// A label shorter than its 25 px row still leaves the row its full 25 px,
+// so the grid counts the row, not the label: 41 px, and the FLEX row gets
+// its 16 px label (it got 11 of them when the grid counted 20 + 16). A
+// FLEX row with taller content (200 px) gets all of it: 225 px, not 220.
+// Both settle from the second frame, with no report.
 TEST(content_fit_flex_row_grid_fitting_and_flex_content) {
     WLX_Context ctx;
     _cf_init(&ctx, 400, 2000);
-    float h[10];
-    _cf_flex_grid(&ctx, false, 20.0f, 0.0f, h, 10);
-    for (int f = 1; f < 10; f++) ASSERT_EQ_F(36.0f, h[f], 0.0f);
+    float h[10], flex[10];
+    _cf_flex_grid(&ctx, false, 20.0f, 0.0f, h, flex, 10);
+    for (int f = 1; f < 10; f++) {
+        ASSERT_EQ_F(41.0f, h[f], 0.0f);
+        ASSERT_EQ_F(16.0f, flex[f], 0.0f);
+    }
     ASSERT_EQ_INT(0, _cf_grid_row_warns);
     wlx_context_destroy(&ctx);
 
     _cf_init(&ctx, 400, 2000);
-    _cf_flex_grid(&ctx, false, 20.0f, 200.0f, h, 10);
-    for (int f = 2; f < 10; f++) ASSERT_EQ_F(h[1], h[f], 0.0f);
-    ASSERT_EQ_F(20.0f + 200.0f, h[9], 0.0f);
+    _cf_flex_grid(&ctx, false, 20.0f, 200.0f, h, flex, 10);
+    for (int f = 1; f < 10; f++) {
+        ASSERT_EQ_F(25.0f + 200.0f, h[f], 0.0f);
+        ASSERT_EQ_F(200.0f, flex[f], 0.0f);
+    }
     ASSERT_EQ_INT(0, _cf_grid_row_warns);
+    wlx_context_destroy(&ctx);
+}
+
+// An AUTO row takes a share of what the grid is given, as FLEX does, so
+// the fixed row beside it counts its track the same way.
+TEST(content_fit_auto_row_beside_a_px_row) {
+    WLX_Context ctx;
+    _cf_init(&ctx, 400, 2000);
+    float h[10], flex[10];
+    _cf_grid_beside(&ctx, false, WLX_SLOT_PX(25), WLX_SLOT_AUTO, 20.0f, 200.0f, h, flex, 10);
+    for (int f = 1; f < 10; f++) {
+        ASSERT_EQ_F(25.0f + 200.0f, h[f], 0.0f);
+        ASSERT_EQ_F(200.0f, flex[f], 0.0f);
+    }
+    ASSERT_EQ_INT(0, _cf_grid_row_warns);
+    wlx_context_destroy(&ctx);
+}
+
+// A percentage row's track is a share of the grid's own height, so it
+// keeps the cap alone: counted at its track, it would feed the grid's
+// height back into itself. A row that fits settles (the FLEX row short by
+// the row's spare height) and is not reported, though on the grid's first
+// frame its track is a share of the 1 px the slot starts with. A row whose
+// content stays taller than its track once the grid has settled is
+// reported once.
+TEST(content_fit_percent_row_keeps_the_cap) {
+    WLX_Context ctx;
+    _cf_init(&ctx, 400, 2000);
+    float h[10];
+    _cf_grid_beside(&ctx, false, WLX_SLOT_PCT(25), WLX_SLOT_FLEX(1), 20.0f, 200.0f, h, NULL, 10);
+    for (int f = 2; f < 10; f++) ASSERT_EQ_F(220.0f, h[f], 0.0f);
+    ASSERT_EQ_INT(0, _cf_grid_row_warns);
+    wlx_context_destroy(&ctx);
+
+    _cf_init(&ctx, 400, 2000);
+    _cf_grid_beside(&ctx, false, WLX_SLOT_PCT(10), WLX_SLOT_FLEX(1), 30.0f, 200.0f, h, NULL, 10);
+    for (int f = 3; f < 10; f++) ASSERT_EQ_F(h[9], h[f], 0.0f);
+    ASSERT_EQ_F(222.0f, h[9], 0.0f);
+    ASSERT_EQ_INT(1, _cf_grid_row_warns);
     wlx_context_destroy(&ctx);
 }
 
@@ -403,4 +462,6 @@ SUITE(content_fit) {
     RUN_TEST(content_fit_fixed_slots_keep_the_panel_height);
     RUN_TEST(content_fit_flex_row_grid_settles);
     RUN_TEST(content_fit_flex_row_grid_fitting_and_flex_content);
+    RUN_TEST(content_fit_auto_row_beside_a_px_row);
+    RUN_TEST(content_fit_percent_row_keeps_the_cap);
 }

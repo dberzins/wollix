@@ -572,12 +572,20 @@ So a grid whose every cell spans rows reports its rows alone. When a
 parent sizes to such a grid, give the rows a size.
 
 A grid with a flexible row (`AUTO`, `FLEX` or `FILL`) beside a fixed one
-(pixels or a percentage) counts each fixed row at most at its own height
-in that sum. The flexible row takes whatever height the grid is given, so
-a cell taller than its fixed row would otherwise grow the grid by its
-overflow on every frame. The taller cell draws past its row instead, as
-it does in a grid with only fixed rows, and a `WLX_DEBUG` build reports
-the row once.
+(pixels or a percentage) counts its fixed rows by their own heights in
+that sum, since the flexible row takes whatever height the grid is given:
+
+- A cell taller than its fixed row counts only the row; it would
+  otherwise grow the grid by its overflow on every frame. The taller cell
+  draws past its row instead, as it does in a grid with only fixed rows,
+  and a `WLX_DEBUG` build reports the row once.
+- A pixel row whose cells are shorter still counts its whole height,
+  which it draws, so the flexible row gets all of its own content.
+- A percentage row whose cells are shorter counts only its cells. Its
+  height is a share of the grid's, so counting it would grow the grid
+  toward it frame after frame. The flexible row then comes up short by
+  the row's spare height, so beside a flexible row in a CONTENT slot,
+  size the row in pixels.
 
 ### Widget Contribution Rule
 
@@ -695,7 +703,7 @@ the value.
 | `wlx_layout_begin` | Slot count must be known at begin time. Max 32 slots when using CONTENT (`WLX_CONTENT_SLOTS_MAX`). CONTENT measures the main axis: child heights in VERT layouts, children's intrinsic or explicit widths in HORZ layouts (see WIDGETS.md § Intrinsic widths). Measured extents settle one frame after content changes; on the measuring frame the deferred replay shifts recorded commands to the corrected offsets on both axes (dy in VERT, dx in HORZ), scissors included, so drawn positions land correct within the frame. Nested layouts contribute no intrinsic width — give the slot an explicit size or MIN clamp, or place the width-defining widget directly in the slot. |
 | `wlx_layout_begin_s` | Same as `wlx_layout_begin`; count derived from `WLX_SIZES()` macro. |
 | `wlx_layout_begin_auto` | Sequential access only (no `pos`). Any layout nests inside the body, dynamic ones (`wlx_layout_begin_auto`, `wlx_grid_begin_auto`, a list clipper) included. When `slot_px=0`, every child must call `wlx_layout_auto_slot` before use. CONTENT via `auto_slot` is not auto-measured (caller-supplied value, or 1px after the floor). |
-| `wlx_grid_begin` | Row and column count fixed at begin time. CONTENT supported in `row_sizes` (per-row max height) and in `col_sizes` (per-column max intrinsic or explicit width), both with a one-frame delay and no same-frame correction. A cell that spans several tracks on an axis sizes no CONTENT track on that axis. Beside a flexible row, a fixed row counts at most its own height toward the grid's content height: a taller cell draws past it rather than growing the grid. With a CONTENT row, at most 32 rows; with a CONTENT column, at most 32 columns (`WLX_CONTENT_SLOTS_MAX`). Max `WLX_MAX_SLOT_COUNT` rows/cols. |
+| `wlx_grid_begin` | Row and column count fixed at begin time. CONTENT supported in `row_sizes` (per-row max height) and in `col_sizes` (per-column max intrinsic or explicit width), both with a one-frame delay and no same-frame correction. A cell that spans several tracks on an axis sizes no CONTENT track on that axis. Beside a flexible row, a pixel row counts exactly its own height toward the grid's content height and a percentage row at most its own height: a taller cell draws past its row rather than growing the grid. With a CONTENT row, at most 32 rows; with a CONTENT column, at most 32 columns (`WLX_CONTENT_SLOTS_MAX`). Max `WLX_MAX_SLOT_COUNT` rows/cols. |
 | `wlx_grid_begin_auto` | Column count fixed; rows grow dynamically, also to a row a `wlx_grid_cell` placement names. Requires `row_px > 0` (no zero or content-sized rows). Per-row override via `wlx_grid_auto_row_px` consumed once. CONTENT supported in `col_sizes` (the widest cell among the rows laid out in the frame, one-frame delay; at most 32 columns). |
 | `wlx_grid_begin_auto_tile` | Same as `wlx_grid_begin_auto`. Column count derived from `floor(width / tile_w)`, minimum 1. `col_sizes` in opt is accepted but column count is computed from tile width. CONTENT in `col_sizes` is not measured (it takes its minimum). |
 | All layouts | CONTENT sizing uses one-frame delay (0px first frame, measured on second). Use `WLX_SLOT_CONTENT_MIN()` to avoid visual pop. |

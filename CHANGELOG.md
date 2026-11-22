@@ -105,6 +105,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   took the growth, and the same happened on the next frame. Beside a
   flexible row a fixed row now counts at most its own height, the taller
   cell draws past its row, and a `WLX_DEBUG` build reports the row once.
+  A `PX` row whose cells are shorter than it now counts its whole height
+  as well, so the flexible row beside it gets all of its content instead
+  of coming up short by the difference.
 - **An auto-height scroll panel no longer rests with a stale scrollbar.**
   The panel draws its scrollbar from the content height the frame before
   measured. When the frame that measured a new height drew nothing new

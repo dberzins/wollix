@@ -9159,10 +9159,14 @@ WLXDEF void wlx_layout_begin_auto_impl(WLX_Context *ctx, WLX_Orient orient, floa
     if (opt.clip) wlx_layout_clip_begin(ctx);
 }
 
-// Record a grid's fixed rows when it also has a flexible one. Such a grid's
-// flexible row takes whatever height the grid is given, so a fixed row
-// whose cell is taller than the row would grow the grid by that overflow
-// on every frame if its cell counted in full (wlx_layout_close).
+// A grid's fixed rows beside a flexible row, one byte a row.
+enum { WLX_GRID_ROW_PX = 1, WLX_GRID_ROW_PERCENT = 2 };
+
+// Record a grid's fixed rows when it also has a flexible one: each row's
+// byte is WLX_GRID_ROW_PX, WLX_GRID_ROW_PERCENT or 0. Such a grid's
+// flexible row takes whatever height the grid is given, so the row total
+// says nothing about the content, and the grid's content height counts its
+// fixed rows by their tracks instead (wlx_layout_close).
 static void wlx_grid_note_fixed_rows(WLX_Context *ctx, WLX_Layout *l,
                                      const WLX_Slot_Size *row_sizes, size_t rows) {
     if (row_sizes == NULL) return;
@@ -9176,7 +9180,8 @@ static void wlx_grid_note_fixed_rows(WLX_Context *ctx, WLX_Layout *l,
     uint8_t *mask = (uint8_t *)wlx_scratch_alloc_bytes(ctx, rows, 1);
     for (size_t r = 0; r < rows; r++) {
         WLX_Size_Kind k = row_sizes[r].kind;
-        mask[r] = (uint8_t)(k == WLX_SIZE_PIXELS || k == WLX_SIZE_PERCENT);
+        mask[r] = (uint8_t)(k == WLX_SIZE_PIXELS  ? WLX_GRID_ROW_PX
+                          : k == WLX_SIZE_PERCENT ? WLX_GRID_ROW_PERCENT : 0);
     }
     l->grid_fixed_rows_off = (size_t)(mask - wlx_pool_scratch(ctx));
     l->has_grid_fixed_rows = true;
@@ -9386,31 +9391,62 @@ static void wlx_layout_close(WLX_Context *ctx) {
             const float *rch = wlx_grid_row_content_heights(ctx, l);
             const uint8_t *fixed = l->has_grid_fixed_rows
                 ? wlx_pool_scratch(ctx) + l->grid_fixed_rows_off : NULL;
+#ifdef WLX_DEBUG
+            // A percentage row over its track, reported after the sum.
+            size_t pct_row = 0;
+            float pct_h = 0.0f, pct_track = 0.0f;
+            bool pct_over = false;
+#endif
             for (size_t r = 0; r < l->grid.rows; r++) {
                 float h = rch[r];
-                // Beside a flexible row a fixed row counts at most its
-                // track: the flexible row would take the overflow as growth,
-                // and the grid would grow by it again on the next frame. The
-                // taller cell draws past its row instead.
+                // Beside a flexible row a fixed row counts its track: the
+                // flexible row takes whatever the grid is given.
+                // - A cell taller than the row would grow the grid by its
+                //   overflow on every frame, so it counts the track and
+                //   draws past its row instead.
+                // - A pixel row with a shorter cell still draws its whole
+                //   track, so it counts the track; counting the cell would
+                //   leave the flexible row that much short.
+                // - A percentage row keeps its shorter cell: its track is a
+                //   share of the grid's height, and counting it would feed
+                //   that height back into itself frame after frame.
                 if (fixed != NULL && fixed[r]) {
                     float track = row_off[r + 1] - row_off[r]
                         - ((r + 1 < l->grid.rows) ? l->gap : 0.0f);
-                    if (h > track) {
 #ifdef WLX_DEBUG
+                    if (h > track && fixed[r] == WLX_GRID_ROW_PX) {
                         wlx_dbg_warn_once(ctx, l->file, l->line,
                             "grid row %zu: its content (%.0f px) is taller than the fixed "
                             "row (%.0f px) beside a flexible row; the grid does not grow "
                             "for it, and the content draws past the row",
                             r, (double)h, (double)track);
-#endif
-                        h = track;
                     }
+                    if (h > track && fixed[r] == WLX_GRID_ROW_PERCENT && !pct_over) {
+                        pct_row = r;
+                        pct_h = h;
+                        pct_track = track;
+                        pct_over = true;
+                    }
+#endif
+                    if (h > track || fixed[r] == WLX_GRID_ROW_PX) h = track;
                 }
                 intrinsic += h;
             }
             if (l->gap > 0.0f && l->grid.rows > 1) {
                 intrinsic += l->gap * (float)(l->grid.rows - 1);
             }
+#ifdef WLX_DEBUG
+            // A percentage track is a share of the grid's height, which on
+            // the grid's first frames is still short of its content; only a
+            // grid that holds its content has the track for good.
+            if (pct_over && row_total + 1.0f / 1024.0f >= intrinsic) {
+                wlx_dbg_warn_once(ctx, l->file, l->line,
+                    "grid row %zu: its content (%.0f px) is taller than the fixed "
+                    "row (%.0f px) beside a flexible row; the grid does not grow "
+                    "for it, and the content draws past the row",
+                    pct_row, (double)pct_h, (double)pct_track);
+            }
+#endif
         }
         l->accumulated_content_height = (intrinsic > row_total) ? intrinsic : row_total;
     }
