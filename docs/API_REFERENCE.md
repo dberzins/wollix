@@ -2305,6 +2305,12 @@ and clang accept the literal there as an extension, MSVC does not.
 | `WLX_SLOT_FILL_MAX(hi)` | Fill viewport with maximum |
 | `WLX_SLOT_FILL_MINMAX(lo, hi)` | Fill viewport with both min and max |
 
+In a grid's `row_sizes` and `col_sizes` the viewport is the grid itself:
+`WLX_SLOT_FILL` is the grid's whole height (or width), gaps included, and
+`WLX_SLOT_FILL_PCT(pct)` that share of it. A `FILL` row beside any other row
+therefore overflows the grid or leaves the others nothing; `WLX_DEBUG`
+reports it.
+
 ### Content variants
 
 | Macro | Description |

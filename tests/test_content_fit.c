@@ -44,10 +44,14 @@ static float _cf_get_scale(void *user) { (void)user; return _cf_scale; }
 
 static int  _cf_warns;
 static int  _cf_grid_row_warns;
+static char _cf_last_grid_warn[512];
 static void _cf_warn_sink(const char *file, int line, const char *msg, void *user) {
     (void)file; (void)line; (void)user;
     _cf_warns++;
-    if (strstr(msg, "grid row") != NULL) _cf_grid_row_warns++;
+    if (strstr(msg, "grid row") != NULL) {
+        _cf_grid_row_warns++;
+        snprintf(_cf_last_grid_warn, sizeof _cf_last_grid_warn, "%s", msg);
+    }
 }
 
 // The mock measurer (font_size / 2 a character), the text draws recorded,
@@ -59,6 +63,7 @@ static void _cf_init(WLX_Context *ctx, float w, float h) {
     ctx->dbg->warn_cb = _cf_warn_sink;
     _cf_warns = 0;
     _cf_grid_row_warns = 0;
+    _cf_last_grid_warn[0] = '\0';
     _cf_char_w = 7.25f;
 }
 
@@ -452,6 +457,219 @@ TEST(content_fit_percent_row_keeps_the_cap) {
     wlx_context_destroy(&ctx);
 }
 
+// ============================================================================
+// A grid sized from its own report
+// ============================================================================
+
+// Where the grid sits. Each place but the fixed slot gives the grid the
+// height it reported the frame before.
+enum {
+    _CF_IN_CONTENT_SLOT,   // slot 0 of a VERT { CONTENT, PX(10) }
+    _CF_IN_PANEL_SLOT,     // the same, inside an auto-height scroll panel
+    _CF_ONE_LEVEL_DOWN,    // the FLEX slot of a VERT { PX(10), FLEX } in that CONTENT slot
+    _CF_AS_PANEL_BODY,     // the body of an auto-height scroll panel
+    _CF_IN_FIXED_SLOT      // a PX(300) slot
+};
+
+// A grid of rows `r0, r1` (or `r1` alone when `one_row`), holding labels of
+// `a` px and `b` px; `b` becomes `b_after` from frame `drop_at` on. By
+// frame: the CONTENT or fixed slot's height, the outer CONTENT slot's height
+// one level down, or the panel's content height for a panel body.
+static void _cf_report_grid(WLX_Context *ctx, int where, bool one_row,
+                            WLX_Slot_Size r0, WLX_Slot_Size r1, float a, float b,
+                            float b_after, int drop_at, float heights[], int frames) {
+    WLX_Slot_Size rows[2];
+    rows[0] = r0;
+    rows[1] = r1;
+    for (int f = 0; f < frames; f++) {
+        test_frame_begin(ctx, 0, 0, false, false);
+        bool panel = (where == _CF_IN_PANEL_SLOT || where == _CF_AS_PANEL_BODY);
+        if (panel) {
+            wlx_layout_begin(ctx, 1, WLX_VERT);
+            wlx_scroll_panel_begin(ctx, WLX_SCROLL_AUTO_HEIGHT);
+        }
+        if (where == _CF_AS_PANEL_BODY) {
+            heights[f] = wlx_pool_scroll_panels(ctx)[ctx->arena.scroll_panels.count - 1]->content_height;
+        } else {
+            WLX_Slot_Size outer[2];
+            outer[0] = (where == _CF_IN_FIXED_SLOT) ? WLX_SLOT_PX(300) : WLX_SLOT_CONTENT;
+            outer[1] = WLX_SLOT_PX(10);
+            wlx_layout_begin(ctx, 2, WLX_VERT, .sizes = outer);
+            heights[f] = _cf_slot_w(ctx, _cf_top(ctx), 0);
+        }
+        if (where == _CF_ONE_LEVEL_DOWN) {
+            WLX_Slot_Size mid[] = { WLX_SLOT_PX(10), WLX_SLOT_FLEX(1) };
+            wlx_layout_begin(ctx, 2, WLX_VERT, .sizes = mid);
+            wlx_label(ctx, "m", .height = 10);
+        }
+        wlx_grid_begin(ctx, one_row ? 1 : 2, 1, .row_sizes = one_row ? &rows[1] : rows);
+        if (!one_row) wlx_label(ctx, "a", .height = a);
+        wlx_label(ctx, "b", .height = (f < drop_at) ? b : b_after);
+        wlx_grid_end(ctx);
+        if (where == _CF_ONE_LEVEL_DOWN) wlx_layout_end(ctx);
+        if (where != _CF_AS_PANEL_BODY) {
+            wlx_label(ctx, "tail");
+            wlx_layout_end(ctx);
+        }
+        if (panel) {
+            wlx_scroll_panel_end(ctx);
+            wlx_layout_end(ctx);
+        }
+        test_frame_end(ctx);
+    }
+}
+
+static void _cf_expect_from(const float h[], int from, int frames, float want) {
+    for (int f = from; f < frames; f++) ASSERT_EQ_F(want, h[f], 0.0f);
+}
+
+// Rows that add up to more than the grid, each resolved from the grid's own
+// height, grew a grid sized from its own report on every frame: its row
+// total was always taller than the height it was given. It now reports its
+// rows' content, and settles from the second frame. The rows that do not fit
+// draw past the grid.
+TEST(content_fit_overcommitted_rows_settle) {
+    struct { WLX_Slot_Size r0, r1; float want; } shapes[] = {
+        { WLX_SLOT_PX(25),  WLX_SLOT_FILL,     125.0f },  // +25 px a frame before
+        { WLX_SLOT_PCT(50), WLX_SLOT_FILL,     120.0f },  // x1.5 a frame
+        { WLX_SLOT_PCT(60), WLX_SLOT_PCT(60),  120.0f },  // x1.2 a frame
+        { WLX_SLOT_PX(25),  WLX_SLOT_PCT(100), 125.0f },  // +25 px a frame
+    };
+    for (size_t i = 0; i < sizeof shapes / sizeof shapes[0]; i++) {
+        WLX_Context ctx;
+        _cf_init(&ctx, 400, 2000);
+        float h[10];
+        _cf_report_grid(&ctx, _CF_IN_CONTENT_SLOT, false, shapes[i].r0, shapes[i].r1,
+                        20.0f, 100.0f, 100.0f, 10, h, 10);
+        _cf_expect_from(h, 1, 10, shapes[i].want);
+        wlx_context_destroy(&ctx);
+    }
+    WLX_Context ctx;
+    _cf_init(&ctx, 400, 2000);
+    float h[10];
+    _cf_report_grid(&ctx, _CF_IN_PANEL_SLOT, false, WLX_SLOT_PX(25), WLX_SLOT_FILL,
+                    20.0f, 100.0f, 100.0f, 10, h, 10);
+    _cf_expect_from(h, 1, 10, 125.0f);
+    wlx_context_destroy(&ctx);
+}
+
+// A flexible row takes whatever the grid is given, so the row total was
+// exactly last frame's height, and the grid never shrank: content going
+// from 200 px to 50 px left it at 225. It now follows its content, here,
+// one layout further down, and as an auto-height panel's body.
+TEST(content_fit_flexible_rows_release_their_height) {
+    struct { int where; WLX_Slot_Size r0; float before, after; } cases[] = {
+        { _CF_IN_CONTENT_SLOT, WLX_SLOT_PX(25),  225.0f,  75.0f },
+        { _CF_IN_CONTENT_SLOT, WLX_SLOT_FLEX(1), 220.0f,  70.0f },
+        { _CF_ONE_LEVEL_DOWN,  WLX_SLOT_PX(25),  235.0f,  85.0f },
+        { _CF_AS_PANEL_BODY,   WLX_SLOT_PX(25),  225.0f,  75.0f },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        WLX_Context ctx;
+        _cf_init(&ctx, 400, 2000);
+        float h[10];
+        _cf_report_grid(&ctx, cases[i].where, false, cases[i].r0, WLX_SLOT_FLEX(1),
+                        20.0f, 200.0f, 50.0f, 5, h, 10);
+        for (int f = 1; f < 6; f++) ASSERT_EQ_F(cases[i].before, h[f], 0.0f);
+        _cf_expect_from(h, 6, 10, cases[i].after);
+        wlx_context_destroy(&ctx);
+    }
+}
+
+// Guards. A grid whose height does not come from its own report still
+// reports its rows: five grids in 300 px slots of an auto layout keep an
+// auto-height panel at 1500 px. Grids whose rows add up to the grid, and an
+// all-pixel grid whose cell is taller than its rows, report as before.
+TEST(content_fit_grids_that_report_as_before) {
+    WLX_Context ctx;
+    _cf_init(&ctx, 400, 2000);
+    float measured = 0.0f;
+    for (int f = 0; f < 6; f++) {
+        test_frame_begin(&ctx, 0, 0, false, false);
+        wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+        wlx_scroll_panel_begin(&ctx, WLX_SCROLL_AUTO_HEIGHT);
+        measured = wlx_pool_scroll_panels(&ctx)[ctx.arena.scroll_panels.count - 1]->content_height;
+        wlx_layout_begin_auto(&ctx, WLX_VERT, 0, .padding = 0, .gap = 0);
+        for (int i = 0; i < 5; i++) {
+            WLX_Slot_Size rows[] = { WLX_SLOT_PX(25), WLX_SLOT_FLEX(1) };
+            wlx_push_id(&ctx, (WLX_Id)(i + 1));
+            wlx_layout_auto_slot_px(&ctx, 300);
+            wlx_grid_begin(&ctx, 2, 1, .row_sizes = rows);
+            wlx_label(&ctx, "a", .height = 20);
+            wlx_label(&ctx, "b", .height = 50);
+            wlx_grid_end(&ctx);
+            wlx_pop_id(&ctx);
+        }
+        wlx_layout_end(&ctx);
+        wlx_scroll_panel_end(&ctx);
+        wlx_layout_end(&ctx);
+        test_frame_end(&ctx);
+    }
+    ASSERT_EQ_F(1500.0f, measured, 0.0f);
+    wlx_context_destroy(&ctx);
+
+    struct { bool one_row; WLX_Slot_Size r0, r1; float a, b, want; } shapes[] = {
+        { false, WLX_SLOT_FILL_PCT(50), WLX_SLOT_FILL_PCT(50), 20.0f, 100.0f, 120.0f },
+        { true,  WLX_SLOT_PX(0),        WLX_SLOT_FILL,         20.0f, 100.0f, 100.0f },
+        { false, WLX_SLOT_PX(25),       WLX_SLOT_FLEX(1),      20.0f, 100.0f, 125.0f },
+        { false, WLX_SLOT_PX(25),       WLX_SLOT_FILL_PCT(80), 20.0f, 100.0f, 125.0f },
+        { false, WLX_SLOT_PX(25),       WLX_SLOT_PX(25),      100.0f,  20.0f, 120.0f },
+    };
+    for (size_t i = 0; i < sizeof shapes / sizeof shapes[0]; i++) {
+        _cf_init(&ctx, 400, 2000);
+        float h[10];
+        _cf_report_grid(&ctx, _CF_IN_CONTENT_SLOT, shapes[i].one_row, shapes[i].r0, shapes[i].r1,
+                        shapes[i].a, shapes[i].b, shapes[i].b, 10, h, 10);
+        _cf_expect_from(h, 1, 10, shapes[i].want);
+        wlx_context_destroy(&ctx);
+    }
+
+    // A FILL row is the whole grid, so a FLEX row beside it gets nothing.
+    // It still settles.
+    _cf_init(&ctx, 400, 2000);
+    float h[10];
+    _cf_report_grid(&ctx, _CF_IN_CONTENT_SLOT, false, WLX_SLOT_FLEX(1), WLX_SLOT_FILL,
+                    20.0f, 100.0f, 100.0f, 10, h, 10);
+    _cf_expect_from(h, 8, 10, 120.0f);
+    wlx_context_destroy(&ctx);
+}
+
+// WLX_DEBUG reports rows that overflow the grid, once per grid. Rows whose
+// sizes alone take the whole grid beside another row are reported when the
+// grid begins; rows that resolve past the grid's height, when it closes on a
+// frame it holds its content. A grid's first frame, when its slot has not
+// yet taken its height, reports nothing.
+TEST(content_fit_overflowing_rows_are_reported) {
+    WLX_Context ctx;
+    float h[10];
+    _cf_init(&ctx, 400, 2000);
+    _cf_report_grid(&ctx, _CF_IN_FIXED_SLOT, false, WLX_SLOT_PX(25), WLX_SLOT_FILL,
+                    20.0f, 100.0f, 100.0f, 10, h, 10);
+    ASSERT_EQ_INT(1, _cf_grid_row_warns);
+    ASSERT_TRUE(strstr(_cf_last_grid_warn, "percentage and FILL rows") != NULL);
+    wlx_context_destroy(&ctx);
+
+    _cf_init(&ctx, 400, 2000);
+    _cf_report_grid(&ctx, _CF_IN_FIXED_SLOT, false, WLX_SLOT_PX(200), WLX_SLOT_PX(200),
+                    20.0f, 100.0f, 100.0f, 10, h, 10);
+    ASSERT_EQ_INT(1, _cf_grid_row_warns);
+    ASSERT_TRUE(strstr(_cf_last_grid_warn, "resolve to 400 px in a grid 300 px tall") != NULL);
+    wlx_context_destroy(&ctx);
+
+    _cf_init(&ctx, 400, 2000);
+    _cf_report_grid(&ctx, _CF_IN_CONTENT_SLOT, false, WLX_SLOT_FLEX(1), WLX_SLOT_FILL,
+                    20.0f, 100.0f, 100.0f, 10, h, 10);
+    ASSERT_EQ_INT(1, _cf_grid_row_warns);
+    ASSERT_TRUE(strstr(_cf_last_grid_warn, "percentage and FILL rows") != NULL);
+    wlx_context_destroy(&ctx);
+
+    _cf_init(&ctx, 400, 2000);
+    _cf_report_grid(&ctx, _CF_IN_CONTENT_SLOT, false, WLX_SLOT_PX(25), WLX_SLOT_FLEX(1),
+                    20.0f, 100.0f, 100.0f, 10, h, 10);
+    ASSERT_EQ_INT(0, _cf_warns);
+    wlx_context_destroy(&ctx);
+}
+
 SUITE(content_fit) {
     RUN_TEST(content_fit_fractional_column_draws_whole);
     RUN_TEST(content_fit_fractional_horz_slot_draws_whole);
@@ -464,4 +682,8 @@ SUITE(content_fit) {
     RUN_TEST(content_fit_flex_row_grid_fitting_and_flex_content);
     RUN_TEST(content_fit_auto_row_beside_a_px_row);
     RUN_TEST(content_fit_percent_row_keeps_the_cap);
+    RUN_TEST(content_fit_overcommitted_rows_settle);
+    RUN_TEST(content_fit_flexible_rows_release_their_height);
+    RUN_TEST(content_fit_grids_that_report_as_before);
+    RUN_TEST(content_fit_overflowing_rows_are_reported);
 }

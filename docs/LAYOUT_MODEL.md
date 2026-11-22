@@ -344,8 +344,8 @@ wlx_layout_end(ctx);
 |------|---------------------------|
 | `WLX_SLOT_PX(px)` | Exact value in units |
 | `WLX_SLOT_PCT(pct)` | Percentage of the layout rect |
-| `WLX_SLOT_FILL` | Full viewport height/width |
-| `WLX_SLOT_FILL_PCT(pct)` | Percentage of viewport |
+| `WLX_SLOT_FILL` | Full viewport height/width (in a grid, the grid's own) |
+| `WLX_SLOT_FILL_PCT(pct)` | Percentage of viewport (in a grid, of the grid) |
 | `WLX_SLOT_FLEX(w)` | **Greedy** — takes all remaining space |
 | `WLX_SLOT_AUTO` | Same as FLEX (greedy remaining) |
 | `WLX_SLOT_CONTENT` | Uses `size.value` as pre-resolved pixels (0 if unset, then normal 1px floor) |
@@ -411,8 +411,8 @@ wlx_layout_begin(ctx, 4, WLX_HORZ, .sizes = sizes);
 | `WLX_SLOT_PX(px)` | `WLX_SIZE_PIXELS` | Fixed size in units |
 | `WLX_SLOT_PCT(pct)` | `WLX_SIZE_PERCENT` | Percentage of parent size |
 | `WLX_SLOT_FLEX(w)` | `WLX_SIZE_FLEX` | Weighted share of remaining space |
-| `WLX_SLOT_FILL` | `WLX_SIZE_FILL` | Fill entire viewport (the layer's innermost scroll panel, else the window, or an overlay's body) |
-| `WLX_SLOT_FILL_PCT(pct)` | `WLX_SIZE_FILL` | Fill percentage of viewport |
+| `WLX_SLOT_FILL` | `WLX_SIZE_FILL` | Fill entire viewport (the layer's innermost scroll panel, else the window, or an overlay's body); in a grid, the grid's own height or width |
+| `WLX_SLOT_FILL_PCT(pct)` | `WLX_SIZE_FILL` | Fill percentage of viewport (in a grid, of the grid) |
 | `WLX_SLOT_CONTENT` | `WLX_SIZE_CONTENT` | Measured from child content (frame-delayed): main-axis extent in linear layouts (heights in VERT, intrinsic/explicit widths in HORZ), row heights and column widths in grids |
 
 **Resolution order:** pixels and percents are subtracted from the total first.
@@ -562,18 +562,39 @@ content overflows or clips by the widget's own options. Give one of the
 spanned tracks `WLX_SLOT_CONTENT_MIN` or a fixed size to make room.
 
 A row-spanning cell does not make the grid taller either. A grid tells
-its parent how tall its content is: the larger of its rows' total and the
-sum of the tallest one-row cell of each row. A CONTENT slot or an
-auto-height scroll panel around the grid sizes to that. Cells that span
-rows are left out of the sum, since a widget with no height reports the
-height of its cell, which over a span already includes the other rows.
+its parent how tall its content is, and a CONTENT slot or an auto-height
+scroll panel around the grid sizes to that. It reports the sum of the
+tallest one-row cell of each row, or its rows' total when that is larger
+(except in the case below). Cells that span rows are left out of the sum,
+since a widget with no height reports the height of its cell, which over
+a span already includes the other rows.
 
-So a grid whose every cell spans rows reports its rows alone. When a
-parent sizes to such a grid, give the rows a size.
+So a grid whose every cell spans rows reports at most its rows' total.
+When a parent sizes to such a grid, give the rows a pixel size.
 
-A grid with a flexible row (`AUTO`, `FLEX` or `FILL`) beside a fixed one
-(pixels or a percentage) counts its fixed rows by their own heights in
-that sum, since the flexible row takes whatever height the grid is given:
+A percentage, `FILL`, `FLEX` or `AUTO` row resolves from the grid's own
+height. In a grid, `FILL` is a share of the grid, not of the viewport: a
+`FILL` row is the grid's whole height, gaps included, and
+`WLX_SLOT_FILL_PCT(p)` that share of it. Some grids get their height from
+their own last report:
+- a grid in a CONTENT slot or a CONTENT row;
+- a grid that is an auto-height scroll panel's body;
+- a grid in a percentage, `FILL`, flexible or equal slot of a layout
+  that itself gets its height that way.
+
+There, the rows' total would feed the height back: rows adding up to more
+than the grid would grow it every frame, and a flexible row would hold it
+at its largest, so it never shrank. Such a grid reports the sum alone, in
+which a pixel row counts at least its whole height. It follows its
+content both ways. Rows that add up to more than the grid (a `FILL` row
+beside any other row, or percentages over 100 %) then draw past it, as
+they do in a fixed slot. A `WLX_DEBUG` build reports them once, as it
+reports rows that resolve past a grid's height in any slot.
+
+A grid with a flexible row (`AUTO` or `FLEX`) beside a fixed one (pixels,
+or a share: a percentage or `FILL`) counts its fixed rows by their own
+heights in that sum, since the flexible row takes whatever height the
+grid is given:
 
 - A cell taller than its fixed row counts only the row; it would
   otherwise grow the grid by its overflow on every frame. The taller cell
@@ -581,11 +602,12 @@ that sum, since the flexible row takes whatever height the grid is given:
   and a `WLX_DEBUG` build reports the row once.
 - A pixel row whose cells are shorter still counts its whole height,
   which it draws, so the flexible row gets all of its own content.
-- A percentage row whose cells are shorter counts only its cells. Its
-  height is a share of the grid's, so counting it would grow the grid
-  toward it frame after frame. The flexible row then comes up short by
-  the row's spare height, so beside a flexible row in a CONTENT slot,
-  size the row in pixels.
+- A percentage or `FILL` row whose cells are shorter counts only its
+  cells. Its height is a share of the grid's, so counting it would grow
+  the grid toward it frame after frame. The flexible row then comes up
+  short by the row's spare height, so beside a flexible row in a CONTENT
+  slot, size the row in pixels. A `FILL` row leaves a flexible row beside
+  it nothing at all.
 
 ### Widget Contribution Rule
 
@@ -696,6 +718,9 @@ If no value is supplied it starts at 0 and then follows the normal dynamic-slot
 1px floor. No persistent measurement loop exists here - the caller must supply
 the value.
 
+In a grid, FILL resolves against the grid itself: a `FILL` row is the grid's
+height and a `FILL` column its width, gaps included.
+
 ### Restrictions
 
 | Layout | Restrictions |
@@ -703,7 +728,7 @@ the value.
 | `wlx_layout_begin` | Slot count must be known at begin time. Max 32 slots when using CONTENT (`WLX_CONTENT_SLOTS_MAX`). CONTENT measures the main axis: child heights in VERT layouts, children's intrinsic or explicit widths in HORZ layouts (see WIDGETS.md § Intrinsic widths). Measured extents settle one frame after content changes; on the measuring frame the deferred replay shifts recorded commands to the corrected offsets on both axes (dy in VERT, dx in HORZ), scissors included, so drawn positions land correct within the frame. Nested layouts contribute no intrinsic width — give the slot an explicit size or MIN clamp, or place the width-defining widget directly in the slot. |
 | `wlx_layout_begin_s` | Same as `wlx_layout_begin`; count derived from `WLX_SIZES()` macro. |
 | `wlx_layout_begin_auto` | Sequential access only (no `pos`). Any layout nests inside the body, dynamic ones (`wlx_layout_begin_auto`, `wlx_grid_begin_auto`, a list clipper) included. When `slot_px=0`, every child must call `wlx_layout_auto_slot` before use. CONTENT via `auto_slot` is not auto-measured (caller-supplied value, or 1px after the floor). |
-| `wlx_grid_begin` | Row and column count fixed at begin time. CONTENT supported in `row_sizes` (per-row max height) and in `col_sizes` (per-column max intrinsic or explicit width), both with a one-frame delay and no same-frame correction. A cell that spans several tracks on an axis sizes no CONTENT track on that axis. Beside a flexible row, a pixel row counts exactly its own height toward the grid's content height and a percentage row at most its own height: a taller cell draws past its row rather than growing the grid. With a CONTENT row, at most 32 rows; with a CONTENT column, at most 32 columns (`WLX_CONTENT_SLOTS_MAX`). Max `WLX_MAX_SLOT_COUNT` rows/cols. |
+| `wlx_grid_begin` | Row and column count fixed at begin time. CONTENT supported in `row_sizes` (per-row max height) and in `col_sizes` (per-column max intrinsic or explicit width), both with a one-frame delay and no same-frame correction. A cell that spans several tracks on an axis sizes no CONTENT track on that axis. Beside a flexible row, a pixel row counts exactly its own height toward the grid's content height and a percentage or `FILL` row at most its own height: a taller cell draws past its row rather than growing the grid. `FILL` resolves against the grid, not the viewport. A grid that gets its height from its own content report counts its rows' content, never their total; rows over the grid's height draw past it, and `WLX_DEBUG` reports them. With a CONTENT row, at most 32 rows; with a CONTENT column, at most 32 columns (`WLX_CONTENT_SLOTS_MAX`). Max `WLX_MAX_SLOT_COUNT` rows/cols. |
 | `wlx_grid_begin_auto` | Column count fixed; rows grow dynamically, also to a row a `wlx_grid_cell` placement names. Requires `row_px > 0` (no zero or content-sized rows). Per-row override via `wlx_grid_auto_row_px` consumed once. CONTENT supported in `col_sizes` (the widest cell among the rows laid out in the frame, one-frame delay; at most 32 columns). |
 | `wlx_grid_begin_auto_tile` | Same as `wlx_grid_begin_auto`. Column count derived from `floor(width / tile_w)`, minimum 1. `col_sizes` in opt is accepted but column count is computed from tile width. CONTENT in `col_sizes` is not measured (it takes its minimum). |
 | All layouts | CONTENT sizing uses one-frame delay (0px first frame, measured on second). Use `WLX_SLOT_CONTENT_MIN()` to avoid visual pop. |

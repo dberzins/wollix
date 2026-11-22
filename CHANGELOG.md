@@ -41,6 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and a widget with `.height = 30` and `.padding = 8` gets a 46 px slot
   instead of being squeezed to 14 px. A widget in a fixed or flexible
   slot contributes as before, so scroll panel heights do not change.
+- **A grid with a flexible row as an auto-height scroll panel's body takes
+  its content's height.** It filled the panel's viewport before, only
+  because its rows' total held the height the panel started with (see the
+  grid fix under Fixed). A linear body already takes its content's
+  height.
 - **The web host measures a line's caret positions in linear time.**
   - It used to measure each unit of a run on the whole prefix so far, so
     the time grew with the square of the line's length. A page-sized move
@@ -108,6 +113,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   A `PX` row whose cells are shorter than it now counts its whole height
   as well, so the flexible row beside it gets all of its content instead
   of coming up short by the difference.
+- **A grid sized by its own content no longer grows without bound or
+  holds its height.** This was in every release since v0.8.0.
+  - Which grids: one in a CONTENT slot or row, one that is an auto-height
+    scroll panel's body, or one inside a layout sized that way.
+  - It reported the larger of its rows' content and their resolved total.
+    Percentage, `FILL`, `FLEX` and `AUTO` rows resolve from the grid's own
+    height, so the total fed that height back.
+  - Rows adding up to more than the grid (a `FILL` row beside another row,
+    or percentages over 100 %) grew it on every frame. A flexible row held
+    it at its largest, so it never shrank when its content did.
+  - Such a grid now reports its rows' content alone. Rows that add up to
+    more than the grid draw past it.
+  - A `WLX_DEBUG` build reports them, and also rows that resolve past a
+    grid's height in any slot.
+  - `FILL` in a grid has always been a share of the grid, not of the
+    viewport, and the docs now say so.
 - **An auto-height scroll panel no longer rests with a stale scrollbar.**
   The panel draws its scrollbar from the content height the frame before
   measured. When the frame that measured a new height drew nothing new
