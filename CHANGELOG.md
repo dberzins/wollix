@@ -200,6 +200,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   partly hidden after Ctrl+End: the caret on that row counted as visible
   because the row was the window's top row, so no key brought the top of
   the document back into view.
+- **Drag-select scrolls at the speed the pointer's distance sets.**
+  - The bug: a drag held past the edge of an editor or an inputbox moved
+    the view a whole line, or a character, on every frame, whatever the
+    distance. That was 60 lines a second on a 60 Hz display and 144 on a
+    144 Hz one, and the view moved even when no time passed.
+  - The cause: the caret-follow scrolled to show the caret's partly
+    visible edge line on top of the auto-scroll. A drag past the bottom
+    or right edge also placed the caret on the line just out of view.
+  - Now: the view moves 15 px a second for each pixel past the edge (up
+    to 60 px), in every direction, as documented. Affected were the
+    editor (wrapped downward, unwrapped both ways), the multi-line
+    inputbox, and the single-line inputbox sideways.
 - **An editor shorter than one line no longer jumps on every caret move.**
   With the band a few pixels shorter than a line, caret-follow
   alternated between showing the top and the bottom of the caret's line.

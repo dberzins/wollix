@@ -728,31 +728,45 @@ static bool ew_frame_text(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
     return focused;
 }
 
-// Hold the pointer `overshoot` px above the band (which starts at y = 4)
-// for 30 stepping frames of an upward drag through a long document, and
-// return how many lines the view moved. The press lands mid band after
-// Ctrl+End, so the anchor row is partly hidden as the drag begins.
-static long ew_upward_drag_lines(int overshoot) {
+// Hold the pointer `overshoot` px past the band (y 4 to 96) for 30
+// stepping frames of a drag through a long document, at frame time `dt`,
+// and return how many lines the view moved. Upward, the press lands mid
+// band after Ctrl+End, so the anchor row is partly hidden as the drag
+// begins; downward, it starts from the top.
+static float _ew_dt = 1.0f / 60.0f;
+static float _ew_frame_time(void *user) { (void)user; return _ew_dt; }
+
+static long ew_drag_lines(bool down, int overshoot, float dt) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
+    ctx.backend.get_frame_time = _ew_frame_time;
+    _ew_dt = 1.0f / 60.0f;
     static char buf[4096];
     size_t len = ev_fill_lines(buf, sizeof(buf), 300);
     ew_frame(&ctx, buf, sizeof(buf), &len, 0);
     WLX_Editor_State *state = ev_state(&ctx);
     ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 20, 8, true, true, 0.0f);
     ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 20, 8, false, false, 0.0f);
-    ew_frame_key(&ctx, buf, sizeof(buf), &len, WLX_KEY_END, test_command_mod());
-    ew_frame(&ctx, buf, sizeof(buf), &len, 0);
+    if (!down) {
+        ew_frame_key(&ctx, buf, sizeof(buf), &len, WLX_KEY_END, test_command_mod());
+        ew_frame(&ctx, buf, sizeof(buf), &len, 0);
+    }
     ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 20, 50, true, true, 0.0f);
-    size_t start_line = state->first_line;
+    long start = (long)state->first_line;
+    _ew_dt = dt;
+    int hold_y = down ? 96 + overshoot : 4 - overshoot;
     // The first frame past the edge steps nothing; 30 frames step after it.
     for (int i = 0; i < 31; i++) {
-        ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 20, 4 - overshoot,
+        ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 20, hold_y,
                       true, false, 0.0f);
     }
-    long moved = (long)start_line - (long)state->first_line;
+    long moved = (long)state->first_line - start;
     wlx_context_destroy(&ctx);
-    return moved;
+    return moved < 0 ? -moved : moved;
+}
+
+static long ew_upward_drag_lines(int overshoot) {
+    return ew_drag_lines(false, overshoot, 1.0f / 60.0f);
 }
 
 // The speed of a drag's auto-scroll follows how far past the band the
@@ -769,6 +783,21 @@ TEST(editor_wrap_upward_drag_speed_follows_the_overshoot) {
     ASSERT_TRUE(slow <= 1);
     ASSERT_TRUE(mid >= 2 && mid <= 4);
     ASSERT_TRUE(fast >= 13 && fast <= 17);
+}
+
+// Downward too: the drag's hit sits on the partly visible bottom row, and
+// revealing that row on every drag frame stepped a whole row a frame (30
+// rows at any overshoot, and at a frame time of 0). The drag owns the view
+// while it scrolls; with no time passing, nothing moves either way.
+TEST(editor_wrap_downward_drag_speed_follows_the_overshoot) {
+    long slow = ew_drag_lines(true, 1, 1.0f / 60.0f);
+    long mid = ew_drag_lines(true, 4, 1.0f / 60.0f);
+    long fast = ew_drag_lines(true, 20, 1.0f / 60.0f);
+    ASSERT_TRUE(slow <= 1);
+    ASSERT_TRUE(mid >= 2 && mid <= 4);
+    ASSERT_TRUE(fast >= 13 && fast <= 17);
+    ASSERT_EQ_INT(0, ew_drag_lines(true, 20, 0.0f));
+    ASSERT_EQ_INT(0, ew_drag_lines(false, 20, 0.0f));
 }
 
 // A band shorter than one row (8 px of a 10 px row) cannot show the caret's
@@ -1183,6 +1212,7 @@ SUITE(editor_wrap) {
     RUN_TEST(editor_wrap_home_reveals_partly_hidden_first_row);
     RUN_TEST(editor_wrap_drag_select_auto_scrolls_rows);
     RUN_TEST(editor_wrap_upward_drag_speed_follows_the_overshoot);
+    RUN_TEST(editor_wrap_downward_drag_speed_follows_the_overshoot);
     RUN_TEST(editor_wrap_band_shorter_than_a_row_holds_still);
     RUN_TEST(editor_wrap_caret_draws_on_its_row);
     RUN_TEST(editor_wrap_typing_inserts_at_row_caret);

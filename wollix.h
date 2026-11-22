@@ -16677,12 +16677,15 @@ static bool wlx_text_edit_handle_mouse(WLX_Context *ctx, WLX_Text_Edit_State *st
             // scroll, asks for nothing.
             if (st->drag_scrolling) wlx_request_frame(ctx);
 
+            // The band's far edges map to the line or character past the
+            // window, as for a press: clamp to the last pixel inside, so
+            // the caret stays on what the band shows.
             float hit_x = mx;
             if (ops->clamp_drag_x) {
-                hit_x = wlx_clampf(hit_x, band.x, band.x + band.w);
+                hit_x = wlx_clampf(hit_x, band.x, band.x + band.w - 1.0f);
             }
             float hit_y = my;
-            hit_y = wlx_clampf(hit_y, band.y, band.y + band.h);
+            hit_y = wlx_clampf(hit_y, band.y, band.y + band.h - 1.0f);
             size_t hit = ops->hit(ops->user, hit_x, hit_y);
             if (hit != st->cursor_pos) {
                 st->cursor_pos = hit;
@@ -17231,7 +17234,10 @@ static void wlx_inputbox_caret_resolve(WLX_Context *ctx, const WLX_Inputbox_Opt 
         }
     }
 
-    bool follow_due = inter.focused
+    // A drag that is auto-scrolling owns the view for the frame: its step
+    // follows the overshoot, and revealing the caret's partly visible edge
+    // line on top of it would move the view a line a frame instead.
+    bool follow_due = inter.focused && !state->caret.drag_scrolling
         && (inter.just_focused || wlx_text_edit_caret_moved(&state->caret, changed));
     if (follow_due && il->max_scroll > 0.0f) {
         float follow = 0.0f;

@@ -1330,10 +1330,10 @@ horizontally, the model of a browser's single-line `<input>`:
   so deleting text while scrolled slides the row back and the field never
   shows empty space at its right edge once the text fits again.
 - **Drag-select.** A drag held past the left or right edge auto-scrolls
-  toward the pointer and extends the selection beyond the visible part of
-  the row; the hit stays at the field edge while the view moves, so the
-  auto-scroll speed, not the pointer's distance past the edge, carries the
-  selection on.
+  toward the pointer, at a speed that grows with the distance past the
+  edge, and extends the selection beyond the visible part of the row. The
+  hit stays at the field's last visible character while the view moves, so
+  the scrolling, not the pointer's position, carries the selection on.
 - **Horizontal wheel.** While the field is hovered, focused, and its row
   overflows, `wheel_delta_x` scrolls the row without moving the caret and
   the delta is consumed; otherwise it is left to the enclosing panel. A

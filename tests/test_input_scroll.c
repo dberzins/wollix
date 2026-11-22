@@ -383,6 +383,56 @@ TEST(scroll_drag_select_autoscrolls) {
     wlx_context_destroy(&ctx);
 }
 
+// Hold the pointer `overshoot` px past the band (y 4 to 56) of a multi-line
+// field holding 300 lines, for 30 stepping frames at frame time `dt`, and
+// return how far scroll_y moved. Upward starts from Ctrl+End.
+static float _sc_dt = 1.0f / 60.0f;
+static float _sc_frame_time(void *user) { (void)user; return _sc_dt; }
+
+static float sc_drag_px(bool down, int overshoot, float dt) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 60);
+    ctx.backend.get_frame_time = _sc_frame_time;
+    _sc_dt = 1.0f / 60.0f;
+    static char buf[2048];
+    size_t len = 0;
+    for (int i = 0; i < 300; i++) {
+        buf[len++] = 'l';
+        buf[len++] = (char)('0' + (i / 10) % 10);
+        buf[len++] = (char)('0' + i % 10);
+        buf[len++] = '\n';
+    }
+    buf[len] = '\0';
+    sc_frame_mouse(&ctx, buf, sizeof(buf), 200, 30, true, true);
+    sc_frame_mouse(&ctx, buf, sizeof(buf), 200, 30, false, false);
+    if (!down) sc_frame_key(&ctx, buf, sizeof(buf), WLX_KEY_END, test_command_mod());
+    WLX_Inputbox_State *st = sc_state(&ctx);
+    sc_frame_mouse(&ctx, buf, sizeof(buf), 20, 30, true, true);
+    float start = st->scroll_y;
+    _sc_dt = dt;
+    int hold_y = down ? 56 + overshoot : 4 - overshoot;
+    for (int i = 0; i < 31; i++) sc_frame_mouse(&ctx, buf, sizeof(buf), 20, hold_y, true, false);
+    float moved = st->scroll_y - start;
+    wlx_context_destroy(&ctx);
+    return moved < 0.0f ? -moved : moved;
+}
+
+// A drag held past the top or bottom edge scrolls at 15 px a second per px
+// past the edge: 7.5, 30 and 150 px in 30 frames of 1/60 s for 1, 4 and
+// 20 px, and nothing when no time passes. Revealing the caret's partly
+// visible edge line on every drag frame moved the view a line a frame
+// instead, whatever the overshoot and the frame time.
+TEST(scroll_drag_speed_follows_the_overshoot) {
+    const int over[] = { 1, 4, 20 };
+    const float want[] = { 7.5f, 30.0f, 150.0f };
+    for (int down = 0; down < 2; down++) {
+        for (int i = 0; i < 3; i++) {
+            ASSERT_EQ_F(want[i], sc_drag_px(down != 0, over[i], 1.0f / 60.0f), 0.01f);
+        }
+        ASSERT_EQ_F(0.0f, sc_drag_px(down != 0, 20, 0.0f), 0.0f);
+    }
+}
+
 // ============================================================================
 // Content-fits identity
 // ============================================================================
@@ -607,6 +657,7 @@ SUITE(input_scroll) {
     RUN_TEST(scroll_thumb_press_keeps_caret_and_focus);
     RUN_TEST(scroll_hidden_scrollbar_keeps_wheel);
     RUN_TEST(scroll_drag_select_autoscrolls);
+    RUN_TEST(scroll_drag_speed_follows_the_overshoot);
     RUN_TEST(scroll_content_fits_never_scrolls);
     RUN_TEST(scroll_geometry_past_old_unit_cap);
     RUN_TEST(scroll_freeze_at_multiline_cap_is_bounded);

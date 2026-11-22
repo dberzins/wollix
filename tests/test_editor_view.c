@@ -1208,6 +1208,74 @@ TEST(editor_view_band_shorter_than_a_row_holds_still) {
     wlx_context_destroy(&ctx);
 }
 
+// Hold the pointer `overshoot` px past the band of an unwrapped editor in a
+// window `win_h` tall (band from y 4 to win_h - 4) for 30 stepping frames
+// of a drag through 300 lines, at frame time `dt`; return the lines the
+// view moved. Upward starts from Ctrl+End, downward from the top.
+static float _ev_dt = 1.0f / 60.0f;
+static float _ev_frame_time(void *user) { (void)user; return _ev_dt; }
+
+static long ev_drag_lines(bool down, int overshoot, float dt, int win_h,
+                          size_t *out_caret_line) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, (float)win_h);
+    ctx.backend.get_frame_time = _ev_frame_time;
+    _ev_dt = 1.0f / 60.0f;
+    static char buf[4096];
+    size_t len = ev_fill_lines(buf, sizeof(buf), 300);
+    ev_frame(&ctx, buf, sizeof(buf), &len, 0);
+    WLX_Editor_State *state = ev_state(&ctx);
+    ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, 20, 8, true, true, 0.0f, 0, NULL);
+    ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, 20, 8, false, false, 0.0f, 0, NULL);
+    if (!down) {
+        bool keys[WLX_KEY_COUNT] = {0};
+        keys[WLX_KEY_END] = true;
+        ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, 20, 8, false, false, 0.0f,
+                      test_command_mod(), keys);
+        ev_frame(&ctx, buf, sizeof(buf), &len, 0);
+    }
+    ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, 20, 30, true, true, 0.0f, 0, NULL);
+    long start = (long)state->first_line;
+    _ev_dt = dt;
+    int hold_y = down ? win_h - 4 + overshoot : 4 - overshoot;
+    for (int i = 0; i < 31; i++) {
+        ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, 20, hold_y, true, false, 0.0f, 0, NULL);
+    }
+    long moved = (long)state->first_line - start;
+    // Each fill line is 4 bytes.
+    if (out_caret_line != NULL) *out_caret_line = state->caret.cursor_pos / 4;
+    wlx_context_destroy(&ctx);
+    return moved < 0 ? -moved : moved;
+}
+
+// A drag held past the top or bottom edge auto-scrolls at 15 px a second
+// per px past the edge: 1, 4 and 20 px move about 0, 3 and 15 lines of
+// 10 px in 30 frames at 1/60 s, and nothing when no time passes. Revealing
+// the caret's partly visible edge line on every drag frame stepped a whole
+// line a frame instead (30 lines at any overshoot, and at a frame time of
+// 0 downward). The drag owns the view while it scrolls.
+TEST(editor_view_drag_speed_follows_the_overshoot) {
+    for (int down = 0; down < 2; down++) {
+        long slow = ev_drag_lines(down != 0, 1, 1.0f / 60.0f, 100, NULL);
+        long mid = ev_drag_lines(down != 0, 4, 1.0f / 60.0f, 100, NULL);
+        long fast = ev_drag_lines(down != 0, 20, 1.0f / 60.0f, 100, NULL);
+        ASSERT_TRUE(slow <= 1);
+        ASSERT_TRUE(mid >= 2 && mid <= 4);
+        ASSERT_TRUE(fast >= 13 && fast <= 17);
+        ASSERT_EQ_INT(0, ev_drag_lines(down != 0, 20, 0.0f, 100, NULL));
+    }
+}
+
+// A 90 px band shows lines 0 to 8 whole. A drag held below it puts the
+// caret on line 8, the last line inside the band, as a press there would:
+// the drag's hit was clamped to the band's bottom edge, one pixel past it,
+// and landed on line 9, out of view.
+TEST(editor_view_downward_drag_keeps_the_caret_on_a_visible_line) {
+    size_t caret_line = 0;
+    ASSERT_EQ_INT(0, ev_drag_lines(true, 5, 0.0f, 98, &caret_line));
+    ASSERT_EQ_INT(8, (long)caret_line);
+}
+
 SUITE(editor_view) {
     RUN_TEST(editor_index_matches_build_ground_truth);
     RUN_TEST(editor_index_idle_frames_never_rebuild);
@@ -1236,5 +1304,7 @@ SUITE(editor_view) {
     RUN_TEST(editor_gutter_numbers_and_band_shift);
     RUN_TEST(editor_gutter_width_ignores_digit_kerning);
     RUN_TEST(editor_gutter_press_is_inert);
+    RUN_TEST(editor_view_drag_speed_follows_the_overshoot);
+    RUN_TEST(editor_view_downward_drag_keeps_the_caret_on_a_visible_line);
     RUN_TEST(editor_view_band_shorter_than_a_row_holds_still);
 }

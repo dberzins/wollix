@@ -400,11 +400,18 @@ The anchor, the rows, and the band:
   least one row.
 - Caret-follow shows the caret's row whole. The anchor row counts as
   above the band while `y_frac` hides part of it, so a key that lands
-  the caret there reveals the row. Two cases skip that:
-  - a frame on which a drag is auto-scrolling: the drag moves the view
-    through `y_frac`, so the overshoot, not a row snap, sets its speed;
-  - a band shorter than one row, which can show no row whole: the follow
-    shows the top of the caret's row (unwrapped too).
+  the caret there reveals the row. A band shorter than one row can show
+  no row whole, so the follow shows the top of the caret's row (unwrapped
+  too).
+- A gesture that moves the view owns it for the frame, and caret-follow
+  does not run:
+  - an active thumb drag;
+  - a drag-select that is auto-scrolling. It steps the view by the
+    pointer's distance past the edge, through `y_frac` when wrapped.
+    Revealing the caret's partly visible edge row on top of it would
+    move the view a row a frame, whatever the distance. The drag's hit
+    is clamped to the band's last pixel, so the caret stays on a row the
+    band shows.
 - The bottom clamp is structural, not arithmetic: when the window shows
   the document tail ending above the band's bottom edge, the anchor
   moves to the **bottom anchor** — the `(line, row, y_frac)` that

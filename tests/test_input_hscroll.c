@@ -554,9 +554,59 @@ static bool hs_frame_wheel_x(WLX_Context *ctx, char *buf, size_t buf_size, HS_Op
     return focused;
 }
 
+// Hold the pointer `overshoot` px past the right (or left) edge of the
+// single-line field holding 200 characters (1000 px), for 30 stepping
+// frames at frame time `dt`, and return how far scroll_x moved. Rightward
+// starts from Home, leftward from End.
+static float _hs_dt = 1.0f / 60.0f;
+static float _hs_frame_time(void *user) { (void)user; return _hs_dt; }
+
+static float hs_drag_px(bool right, int overshoot, float dt) {
+    WLX_Context ctx;
+    hs_ctx_init(&ctx);
+    ctx.backend.get_frame_time = _hs_frame_time;
+    _hs_dt = 1.0f / 60.0f;
+    static char buf[256];
+    HS_Opt o = HS_DEFAULT;
+    buf[0] = '\0';
+    hs_frame_mouse(&ctx, buf, sizeof(buf), o, 60, 20, true, true);
+    static char text[201];
+    for (int i = 0; i < 200; i++) text[i] = (char)('a' + i % 26);
+    text[200] = '\0';
+    hs_frame_type(&ctx, buf, sizeof(buf), o, text);
+    hs_frame_key(&ctx, buf, sizeof(buf), o, right ? WLX_KEY_HOME : WLX_KEY_END, 0);
+    WLX_Inputbox_State *st = hs_state(&ctx);
+    WLX_Rect band = hs_band();
+    hs_frame_mouse(&ctx, buf, sizeof(buf), o, (int)(band.x + band.w * 0.5f), 20, true, true);
+    float start = st->scroll_x;
+    _hs_dt = dt;
+    int hold_x = right ? (int)(band.x + band.w) + overshoot : (int)band.x - overshoot;
+    for (int i = 0; i < 31; i++) hs_frame_mouse(&ctx, buf, sizeof(buf), o, hold_x, 20, true, false);
+    float moved = st->scroll_x - start;
+    wlx_context_destroy(&ctx);
+    return moved < 0.0f ? -moved : moved;
+}
+
+// A drag held past either edge scrolls the row at 15 px a second per px
+// past the edge: 7.5, 30 and 150 px in 30 frames of 1/60 s for 1, 4 and
+// 20 px, and nothing when no time passes. The drag's hit, clamped one
+// pixel past the band and kept in view by the caret follow, moved the row
+// a character a frame instead, whatever the overshoot and the frame time.
+TEST(hscroll_drag_speed_follows_the_overshoot) {
+    const int over[] = { 1, 4, 20 };
+    const float want[] = { 7.5f, 30.0f, 150.0f };
+    for (int right = 0; right < 2; right++) {
+        for (int i = 0; i < 3; i++) {
+            ASSERT_EQ_F(want[i], hs_drag_px(right != 0, over[i], 1.0f / 60.0f), 0.01f);
+        }
+        ASSERT_EQ_F(0.0f, hs_drag_px(right != 0, 20, 0.0f), 0.0f);
+    }
+}
+
 // A drag held past the right edge auto-scrolls the row and grows the
 // selection to the end; held past the left edge it scrolls back to the
-// start. The anchor never moves.
+// start. The anchor never moves. The row moves at the speed its overshoot
+// sets (a few px past each edge here), so each way takes 120 frames.
 TEST(hscroll_drag_past_edges_autoscrolls) {
     WLX_Context ctx;
     hs_ctx_init(&ctx);
@@ -574,7 +624,7 @@ TEST(hscroll_drag_past_edges_autoscrolls) {
     hs_frame_mouse(&ctx, buf, sizeof(buf), o, (int)hs_band().x + 10, 20, true, true);
     ASSERT_EQ_INT(2, (int)st->caret.cursor_pos);
     ASSERT_EQ_INT(2, (int)st->caret.selection_anchor);
-    for (int i = 0; i < 60; i++) {
+    for (int i = 0; i < 120; i++) {
         hs_frame_mouse(&ctx, buf, sizeof(buf), o, 118, 20, true, false);
         ASSERT_EQ_INT(2, (int)st->caret.selection_anchor);
     }
@@ -845,6 +895,7 @@ SUITE(input_hscroll) {
     RUN_TEST(hscroll_composition_anchor_inside_band);
     RUN_TEST(hscroll_unit_cap_row_end_reachable_then_frozen);
     RUN_TEST(hscroll_drag_past_edges_autoscrolls);
+    RUN_TEST(hscroll_drag_speed_follows_the_overshoot);
     RUN_TEST(hscroll_wheel_focused_overflow_consumes);
     RUN_TEST(hscroll_wheel_left_alone_when_nothing_can_move);
     RUN_TEST(hscroll_home_end_on_scrolled_row);
