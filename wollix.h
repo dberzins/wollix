@@ -5899,7 +5899,7 @@ typedef struct {
 // The height of slot `slot` of a vertical linear layout, without the gap
 // after it. The offsets are slot boundaries, so a slot that is not the last
 // spans the gap after it too; the layout's close adds the gaps once
-// (l->gap * (l->index - 1)).
+// (l->gap * (l->placed - 1)).
 static inline float wlx_layout_vert_slot_height(const WLX_Context *ctx, const WLX_Layout *l,
                                                 size_t slot) {
     const float *off = wlx_layout_offsets(ctx, l);
@@ -9673,6 +9673,14 @@ static void wlx_layout_close(WLX_Context *ctx) {
             : (intrinsic > row_total) ? intrinsic : row_total;
     }
 
+    // A VERT linear layout's own gaps: one between each two placed children.
+    // A child over several slots is one placement, and the gaps inside its
+    // span are in its slot already. They are part of this layout's height,
+    // so they go in before any report to the parent below.
+    if (wlx_layout_is_vert(l) && l->gap > 0.0f && l->placed > 1) {
+        l->accumulated_content_height += l->gap * (float)(l->placed - 1);
+    }
+
     // --- Contribute this layout's content height to parent CONTENT tracking ---
     // Overlay roots float outside the slot tree and contribute nothing.
     // A layout whose own slot fetch reported an overrun (parent->slot_clamped,
@@ -9711,12 +9719,6 @@ static void wlx_layout_close(WLX_Context *ctx) {
         }
     }
 
-    // For VERT linear layouts, add gap contribution to content height.
-    // Gap is between children, so total gap = gap * (children - 1).
-    if (wlx_layout_is_vert(l) && l->gap > 0.0f && l->index > 1) {
-        l->accumulated_content_height += l->gap * (float)(l->index - 1);
-    }
-
     // --- Propagate content height to parent layout ---
     // Instead of contributing to auto_scroll.total_height per-layout (which
     // caused double-counting for nested layouts), fold this layout's content
@@ -9739,18 +9741,20 @@ static void wlx_layout_close(WLX_Context *ctx) {
         // A widget or scroll panel in a PX slot counts its slot the same
         // way (wlx_contribute_to_parent_layout).
         // FLEX/FILL slots keep child_h (size depends on parent rect, would
-        // create runaway feedback inside auto-height scroll panels).
+        // create runaway feedback inside auto-height scroll panels). The
+        // slot is the one this layout's own fetch served; a layout over
+        // several slots reports its own height, as a spanning widget does.
         float contrib = child_h;
         const WLX_Slot_Size *parent_sizes = wlx_layout_content_sizes(ctx, parent);
-        if (wlx_layout_is_vert(parent)
-            && parent_sizes != NULL
-            && parent->index > 0 && parent->index <= parent->count) {
-            WLX_Size_Kind k = parent_sizes[parent->index - 1].kind;
+        size_t slot = parent->fetch_first;
+        if (wlx_layout_is_vert(parent) && parent_sizes != NULL
+            && parent->fetch_class != WLX_SLOT_CLASS_SPAN && slot < parent->count) {
+            WLX_Size_Kind k = parent_sizes[slot].kind;
             if (k == WLX_SIZE_PIXELS || k == WLX_SIZE_CONTENT)
-                contrib = wlx_layout_vert_slot_height(ctx, parent, parent->index - 1);
+                contrib = wlx_layout_vert_slot_height(ctx, parent, slot);
         }
         // Accumulated-only contribution: per-slot and per-row buckets were
-        // already updated earlier with the pre-gap, non-overridden child_h.
+        // already updated above with the non-overridden child_h.
         wlx_contribute_to_parent_layout(ctx, parent, (WLX_Parent_Contribution){
             .h_contrib  = contrib,
             .slot_index = WLX_SLOT_SKIP,

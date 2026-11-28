@@ -121,6 +121,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A vertical layout counts its gaps once, and a nested layout reports
+  them.**
+  - A layout added one gap per slot its children consumed, so a child over
+    two slots added the gap inside its span a second time. In an
+    auto-height scroll panel whose children report their slots, the
+    content then grew by one gap every frame and the UI never rested. A
+    layout now adds one gap between each two children it placed.
+  - A nested layout reported its height to a CONTENT slot before adding
+    its own gaps, so the slot came up short and the next sibling
+    overlapped its last row (60 px for three 20 px rows 10 px apart). It
+    now reports the whole height.
+  - A nested layout over several pixel slots credited only the last of
+    them; it now reports its own height over the span, as a widget over
+    the same slots does.
 - **An inputbox no longer reads or writes past a buffer that has no NUL
   inside `buffer_size`.**
   - The bug: the widget took the buffer's length with an unbounded

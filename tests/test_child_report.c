@@ -199,12 +199,16 @@ TEST(child_report_grid_rows_classify) {
 // ============================================================================
 
 // An auto-height panel holding a VERT layout of three equal slots with a
-// 10 px gap: a widget over two slots, then one more. The layout adds one
-// gap per slot consumed, two here, while one gap lies between the two
-// children, so the content grows by 10 px every frame and never rests.
-// Three one-slot widgets report 300 and rest from frame 2.
+// 10 px gap: a widget over two slots, then one more, each reporting its
+// slot. The layout adds one gap between each two placed children; the gap
+// inside the span is in the spanning widget's slot already. So the content
+// is 300 px and rests from frame 2, as three one-slot widgets do, with or
+// without the layout's 10 px padding. Counting one gap per slot consumed
+// grew it by 10 px every frame.
 TEST(child_report_shape_span_in_an_auto_height_panel) {
-    for (int span = 2; span >= 1; span--) {
+    for (int c = 0; c < 4; c++) {
+        int span = (c & 1) ? 1 : 2;
+        float pad = (c & 2) ? 10.0f : 0.0f;
         WLX_Context ctx;
         cr_init(&ctx, 400, 300);
         float h[8], delay[8];
@@ -213,7 +217,7 @@ TEST(child_report_shape_span_in_an_auto_height_panel) {
             wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
             wlx_scroll_panel_begin(&ctx, WLX_SCROLL_AUTO_HEIGHT);
             h[f] = cr_panel_content(&ctx);
-            wlx_layout_begin(&ctx, 3, WLX_VERT, .padding = 0, .gap = 10);
+            wlx_layout_begin(&ctx, 3, WLX_VERT, .padding = pad, .gap = 10);
             wlx_widget(&ctx, .span = (size_t)span);
             wlx_widget(&ctx);
             if (span == 1) wlx_widget(&ctx);
@@ -224,13 +228,8 @@ TEST(child_report_shape_span_in_an_auto_height_panel) {
             delay[f] = ctx.frame_delay;
         }
         for (int f = 0; f < 8; f++) {
-            if (span == 2) {
-                ASSERT_EQ_F(300.0f + 10.0f * (float)f, h[f], 0.0f);
-                ASSERT_EQ_F(0.0f, delay[f], 0.0f);
-            } else {
-                ASSERT_EQ_F(300.0f, h[f], 0.0f);
-                if (f >= 1) ASSERT_TRUE(delay[f] < 0.0f);
-            }
+            ASSERT_EQ_F(300.0f, h[f], 0.0f);
+            if (f >= 1) ASSERT_TRUE(delay[f] < 0.0f);
         }
         wlx_context_destroy(&ctx);
     }
@@ -268,10 +267,13 @@ TEST(child_report_shape_auto_px_slot_in_an_auto_height_panel) {
 }
 
 // A VERT { CONTENT, FLEX } whose CONTENT slot holds a nested VERT layout of
-// three 20 px slots with a 10 px gap. The nested layout reports before its
-// own gaps are added, so the slot settles at 60 px while the content is
-// 80 px tall.
+// three 20 px slots with a 10 px gap. The nested layout adds its own gaps
+// before it reports, so the slot is the content's 80 px, or 100 px with
+// the nested layout's 10 px padding. Reporting before the gaps left the
+// slot at 60 px, and the sibling overlapped the last row.
 TEST(child_report_shape_nested_layout_gaps_in_a_content_slot) {
+    for (int c = 0; c < 2; c++) {
+    float pad = c ? 10.0f : 0.0f;
     WLX_Context ctx;
     cr_init(&ctx, 400, 300);
     WLX_Slot_Size outer[] = { WLX_SLOT_CONTENT, WLX_SLOT_FLEX(1) };
@@ -281,7 +283,7 @@ TEST(child_report_shape_nested_layout_gaps_in_a_content_slot) {
         test_frame_begin(&ctx, 0, 0, false, false);
         wlx_layout_begin(&ctx, 2, WLX_VERT, .sizes = outer, .padding = 0, .gap = 0);
         h[f] = cr_slot_h(&ctx, cr_top(&ctx), 0);
-        wlx_layout_begin(&ctx, 3, WLX_VERT, .sizes = px20, .padding = 0, .gap = 10);
+        wlx_layout_begin(&ctx, 3, WLX_VERT, .sizes = px20, .padding = pad, .gap = 10);
         wlx_label(&ctx, "a");
         wlx_label(&ctx, "b");
         wlx_label(&ctx, "c");
@@ -290,16 +292,20 @@ TEST(child_report_shape_nested_layout_gaps_in_a_content_slot) {
         wlx_layout_end(&ctx);
         test_frame_end(&ctx);
     }
-    for (int f = 1; f < 6; f++) ASSERT_EQ_F(60.0f, h[f], 0.0f);
+    for (int f = 1; f < 6; f++) ASSERT_EQ_F(80.0f + 2.0f * pad, h[f], 0.0f);
     wlx_context_destroy(&ctx);
+    }
 }
 
 // A VERT { CONTENT, FLEX } whose CONTENT slot holds a VERT layout of three
 // 30 px slots: a nested layout over the first two, then a widget. The
-// nested layout credits the last slot of its span (30 px), so the CONTENT
-// slot reads 60 px; a spanning widget in its place reads 90 px.
+// nested layout reports its own height over the span, as a spanning widget
+// does, so the CONTENT slot reads 90 px either way, and with the nested
+// layout's 10 px padding. Crediting the last slot of the span read 60 px.
 TEST(child_report_shape_spanning_nested_layout) {
-    for (int nested = 1; nested >= 0; nested--) {
+    for (int c = 0; c < 3; c++) {
+        int nested = c < 2;
+        float pad = (c == 1) ? 10.0f : 0.0f;
         WLX_Context ctx;
         cr_init(&ctx, 400, 300);
         WLX_Slot_Size outer[] = { WLX_SLOT_CONTENT, WLX_SLOT_FLEX(1) };
@@ -311,7 +317,7 @@ TEST(child_report_shape_spanning_nested_layout) {
             h[f] = cr_slot_h(&ctx, cr_top(&ctx), 0);
             wlx_layout_begin(&ctx, 3, WLX_VERT, .sizes = px30, .padding = 0, .gap = 0);
             if (nested) {
-                wlx_layout_begin(&ctx, 1, WLX_VERT, .span = 2, .padding = 0, .gap = 0);
+                wlx_layout_begin(&ctx, 1, WLX_VERT, .span = 2, .padding = pad, .gap = 0);
                 wlx_widget(&ctx);
                 wlx_layout_end(&ctx);
             } else {
@@ -323,7 +329,7 @@ TEST(child_report_shape_spanning_nested_layout) {
             wlx_layout_end(&ctx);
             test_frame_end(&ctx);
         }
-        for (int f = 1; f < 6; f++) ASSERT_EQ_F(nested ? 60.0f : 90.0f, h[f], 0.0f);
+        for (int f = 1; f < 6; f++) ASSERT_EQ_F(90.0f, h[f], 0.0f);
         wlx_context_destroy(&ctx);
     }
 }
