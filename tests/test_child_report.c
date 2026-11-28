@@ -236,10 +236,14 @@ TEST(child_report_shape_span_in_an_auto_height_panel) {
 }
 
 // An auto-height panel holding an auto layout: a 30 px label in a 25 px
-// auto slot, then a FLEX auto slot holding a widget. The pixel slot does
-// not count as its slot, so the 5 px the label draws past it are added
-// every frame.
+// auto slot, then a FLEX auto slot holding a widget. The pixel auto slot
+// counts as its 25 px, as a pixel slot of a fixed layout does, so the 5 px
+// the label draws past it add nothing: the panel holds 300 px and rests
+// from frame 2, also with a 10 px gap and padding. Counting the label's
+// own 30 px grew the content by 5 px every frame.
 TEST(child_report_shape_auto_px_slot_in_an_auto_height_panel) {
+    for (int c = 0; c < 2; c++) {
+    float sp = c ? 10.0f : 0.0f;
     WLX_Context ctx;
     cr_init(&ctx, 400, 300);
     float h[8], delay[8];
@@ -248,7 +252,7 @@ TEST(child_report_shape_auto_px_slot_in_an_auto_height_panel) {
         wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
         wlx_scroll_panel_begin(&ctx, WLX_SCROLL_AUTO_HEIGHT);
         h[f] = cr_panel_content(&ctx);
-        wlx_layout_begin_auto(&ctx, WLX_VERT, 0, .padding = 0, .gap = 0);
+        wlx_layout_begin_auto(&ctx, WLX_VERT, 0, .padding = sp, .gap = sp);
         wlx_layout_auto_slot_px(&ctx, 25);
         wlx_label(&ctx, "a", .height = 30);
         wlx_layout_auto_slot(&ctx, WLX_SLOT_FLEX(1));
@@ -260,10 +264,11 @@ TEST(child_report_shape_auto_px_slot_in_an_auto_height_panel) {
         delay[f] = ctx.frame_delay;
     }
     for (int f = 0; f < 8; f++) {
-        ASSERT_EQ_F(300.0f + 5.0f * (float)f, h[f], 0.0f);
-        ASSERT_EQ_F(0.0f, delay[f], 0.0f);
+        ASSERT_EQ_F(300.0f, h[f], 0.0f);
+        if (f >= 1) ASSERT_TRUE(delay[f] < 0.0f);
     }
     wlx_context_destroy(&ctx);
+    }
 }
 
 // A VERT { CONTENT, FLEX } whose CONTENT slot holds a nested VERT layout of
@@ -366,10 +371,14 @@ TEST(child_report_shape_scroll_panel_padding_in_a_content_slot) {
 
 // A 300 px auto-height panel holding ten 20 px labels in an auto layout of
 // 40 px slots, or a VERT { FILL, PX(40) } with a 20 px label in the FILL
-// slot. The slots count the labels, not themselves, so the panel's content
-// height stays under its viewport (200 px; 60 px) and the rows that lie past
-// it (to 400 px; the pixel row at 300 px) cannot be scrolled to.
+// slot. Both slot kinds are fixed, so each counts its slot: the auto layout
+// is 400 px (510 px with a 10 px gap and padding) and the FILL layout
+// 340 px, and the panel scrolls to the rows past its viewport. Counting the
+// labels kept the content at 200 px and 60 px, under the viewport, and the
+// rows past it (the pixel row at 300 px) could not be reached.
 TEST(child_report_shape_auto_and_fill_rows_in_a_panel) {
+    for (int c = 0; c < 2; c++) {
+    float sp = c ? 10.0f : 0.0f;
     WLX_Context ctx;
     cr_init(&ctx, 400, 300);
     float h[6];
@@ -378,7 +387,7 @@ TEST(child_report_shape_auto_and_fill_rows_in_a_panel) {
         wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
         wlx_scroll_panel_begin(&ctx, WLX_SCROLL_AUTO_HEIGHT);
         h[f] = cr_panel_content(&ctx);
-        wlx_layout_begin_auto(&ctx, WLX_VERT, 40, .padding = 0, .gap = 0);
+        wlx_layout_begin_auto(&ctx, WLX_VERT, 40, .padding = sp, .gap = sp);
         for (int i = 0; i < 10; i++) {
             wlx_push_id(&ctx, (WLX_Id)(i + 1));
             wlx_label(&ctx, "r", .height = 20);
@@ -389,12 +398,14 @@ TEST(child_report_shape_auto_and_fill_rows_in_a_panel) {
         wlx_layout_end(&ctx);
         test_frame_end(&ctx);
     }
-    for (int f = 1; f < 6; f++) ASSERT_EQ_F(200.0f, h[f], 0.0f);
+    for (int f = 1; f < 6; f++) ASSERT_EQ_F(400.0f + 11.0f * sp, h[f], 0.0f);
     wlx_context_destroy(&ctx);
+    }
 
+    WLX_Context ctx;
     cr_init(&ctx, 400, 300);
     WLX_Slot_Size fill_px[] = { WLX_SLOT_FILL, WLX_SLOT_PX(40) };
-    float px_y[6];
+    float h[6], px_y[6];
     for (int f = 0; f < 6; f++) {
         test_frame_begin(&ctx, 0, 0, false, false);
         wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
@@ -410,7 +421,7 @@ TEST(child_report_shape_auto_and_fill_rows_in_a_panel) {
         test_frame_end(&ctx);
     }
     for (int f = 1; f < 6; f++) {
-        ASSERT_EQ_F(60.0f, h[f], 0.0f);
+        ASSERT_EQ_F(340.0f, h[f], 0.0f);
         ASSERT_EQ_F(300.0f, px_y[f], 0.0f);
     }
     wlx_context_destroy(&ctx);

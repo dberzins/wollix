@@ -121,6 +121,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A child in an auto layout's slot, or in a vertical FILL slot, counts
+  the slot.**
+  - A child in a pixel slot of a vertical layout already counted the
+    slot's height toward the layout's content height. Children of auto
+    layouts (`wlx_layout_begin_auto`) and of FILL slots counted their own
+    height instead.
+  - In an auto-height scroll panel, a label taller than its auto slot then
+    added its overflow every frame and the panel never rested.
+  - Rows shorter than their auto or FILL slot left the content short, and
+    the rows past the viewport could not be scrolled to: ten 20 px labels
+    in 40 px auto slots reported 200 px of a 400 px list.
+  - Every fixed slot now counts its height: pixel slots, vertical FILL
+    slots (which take the visible height) and auto slots, whether sized by
+    the layout or by `wlx_layout_auto_slot`. A PERCENT or FLEX auto slot
+    still counts the child, since its size follows the layout's.
 - **A vertical layout counts its gaps once, and a nested layout reports
   them.**
   - A layout added one gap per slot its children consumed, so a child over
