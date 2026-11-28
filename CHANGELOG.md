@@ -121,6 +121,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **SDL3 text no longer gets slower with every page an application
+  shows.**
+  - The bug: the SDL3 adapter found a retained text by walking its cache
+    from the first entry. The cache fills in the order strings are first
+    drawn, so the strings of a page opened later sat behind those of every
+    page before it, and each text measure and draw read all of them.
+  - On the dashboard's Editor page, opened after the Overview, a frame cost
+    about 12 ms in the demo build, where Raylib took about 4 ms. After every
+    other page had been visited it cost about 28 ms.
+  - Now: a hashed index finds an entry in one or two reads at any fill. The
+    same page costs 4.7 to 5.9 ms, whatever was shown before (3.1 to 3.7 ms
+    at `-O2`).
+  - Which entry a full cache evicts is unchanged, the one used longest ago.
+  - `WLX_Perf_SDL3_Frame` gains `text_cache_probe_steps`, the slots and
+    entries the cache read.
 - **The web canvas keeps its scale after a browser zoom.**
   - The bug: the host scaled the canvas drawing to the pixel ratio only
     when it resized the canvas. A zoom can change the ratio and the

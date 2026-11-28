@@ -4901,7 +4901,11 @@ collapsed to viewport-line scale, so lowering it back is a candidate).
 Each live entry owns a
 `TTF_CreateText`-derived `TTF_Text *` keyed by `(variant, slice_len,
 fnv1a64(text bytes))` with stored `text_len` plus the bytes themselves for
-collision-rejecting hit verification. Setting the cap to `0` disables retention
+collision-rejecting hit verification. A hashed index with twice as many slots
+as entries finds an entry, so a lookup reads one or two slots whatever the
+fill (the `text_cache_probe_steps` perf counter); only a new string arriving at
+a full table scans the entries for the one used longest ago, which it evicts.
+Setting the cap to `0` disables retention
 at compile time; every measurement and draw then falls back to the Stage 1
 per-call `TTF_CreateText` path against the resolved variant. The retained cache
 also depends on backend-owned font variants — if `WLX_SDL3_FONT_VARIANT_CAP` is
@@ -5482,8 +5486,8 @@ All three backend snapshot types share the same high-level shape:
 
 `WLX_Perf_SDL3_Frame` adds SDL3-specific counters for TTF size queries, text
 surface renders, renderer text-engine activity, font-variant lookups and
-lifecycle events, retained `TTF_Text` cache lookups/hits/misses/creates/
-destroys/evictions/collision-rejections/heap allocations and frees/color
+lifecycle events, retained `TTF_Text` cache lookups/probe steps/hits/misses/
+creates/destroys/evictions/collision-rejections/heap allocations and frees/color
 mutations and skips/variant-invalidation evictions/fallback resolutions,
 texture creation and destruction, render calls, clip changes, blend-mode
 changes, font-size changes, and font char-spacing changes.

@@ -112,6 +112,10 @@ typedef struct {
     uint64_t font_variant_fallback_resolutions;
     uint64_t ttf_set_font_char_spacing_calls;
     uint64_t text_cache_lookups;
+    // Index slots the lookups read, plus entries the eviction scan read when
+    // a full table took a new string: the work of finding an entry or a
+    // place for one, about one or two per lookup at any fill.
+    uint64_t text_cache_probe_steps;
     uint64_t text_cache_hits;
     uint64_t text_cache_misses;
     uint64_t text_cache_creates;
@@ -1003,6 +1007,11 @@ static uint64_t g_wlx_sdl3_font_variant_cursor = 0;
 // TTF_Text *, the dimensions returned by TTF_GetTextSize at create time, and
 // an LRU stamp drawn from g_wlx_sdl3_text_cache_cursor.
 //
+// A hashed index finds an entry, so a lookup reads one or two slots however
+// full the table is. The table fills in order of first use, so a walk from
+// its first entry would cost each lookup one compare per entry in front of
+// it: every string a page shows would slow every page shown after it.
+//
 // Retained TTF_Text * objects are renderer-bound through the text engine and
 // variant-bound through the variant pointer. Eviction rules
 // destroy entries before the renderer text engine, before variants, and on
@@ -1050,6 +1059,24 @@ typedef struct {
 
 static WLX_SDL3_Text_Cache_Entry g_wlx_sdl3_text_cache[WLX_SDL3_TEXT_CACHE_CAP] = {0};
 static uint64_t g_wlx_sdl3_text_cache_cursor = 0;
+
+// The index over the entries: open addressing with linear probing, twice as
+// many slots as entries, so it is never more than half full and a probe
+// always ends at an empty slot. A slot holds an entry's position plus one (0
+// is empty). The key is the entry's (variant, text hash); entries are unique
+// by (variant, length, hash), since a miss inserts only after the probe found
+// no such entry. The slot count is not a setting: it follows
+// WLX_SDL3_TEXT_CACHE_CAP, and it must stay above the entry count, or a probe
+// for an absent key in a full cache never meets an empty slot.
+#define WLX_SDL3_TEXT_INDEX_SLOTS (2 * WLX_SDL3_TEXT_CACHE_CAP)
+_Static_assert(WLX_SDL3_TEXT_INDEX_SLOTS > WLX_SDL3_TEXT_CACHE_CAP,
+               "the text index needs an empty slot to end every probe");
+static int g_wlx_sdl3_text_index[WLX_SDL3_TEXT_INDEX_SLOTS] = {0};
+
+// Entries from this position on have not been used since the cache was last
+// cleared. A new string takes the next one, and only a full table looks for
+// a free or least recently used entry.
+static int g_wlx_sdl3_text_cache_high_water = 0;
 #endif
 
 // Resolve a stable TTF_Font* for (base_font, font_size, spacing, scale) -
@@ -1180,6 +1207,54 @@ static inline void wlx_sdl3_text_cache_release_bytes(WLX_SDL3_Text_Cache_Entry *
     }
 }
 
+// The index slot a key's probe starts at. The variant pointer is mixed in so
+// that one string at several sizes does not share a start.
+static inline size_t wlx_sdl3_text_index_home(const TTF_Font *variant, uint64_t text_hash) {
+    uint64_t k = text_hash ^ ((uint64_t)(uintptr_t)variant * 0x9E3779B97F4A7C15ull);
+    k ^= k >> 29;
+    return (size_t)(k % (uint64_t)WLX_SDL3_TEXT_INDEX_SLOTS);
+}
+
+static inline size_t wlx_sdl3_text_index_next(size_t s) {
+    return (s + 1) % (size_t)WLX_SDL3_TEXT_INDEX_SLOTS;
+}
+
+// Index a live entry: the first empty slot from its key's home.
+static inline void wlx_sdl3_text_index_insert(int pos) {
+    const WLX_SDL3_Text_Cache_Entry *e = &g_wlx_sdl3_text_cache[pos];
+    size_t s = wlx_sdl3_text_index_home(e->font_variant, e->text_hash);
+    while (g_wlx_sdl3_text_index[s] != 0) s = wlx_sdl3_text_index_next(s);
+    g_wlx_sdl3_text_index[s] = pos + 1;
+}
+
+// Unindex a live entry, before its key fields are cleared. Linear probing
+// cannot simply empty the slot, since that would end the probe of any later
+// entry that passed it; each following entry of the run moves back into the
+// hole unless its home lies after the hole (cyclically, up to its slot).
+static inline void wlx_sdl3_text_index_remove(int pos) {
+    const WLX_SDL3_Text_Cache_Entry *e = &g_wlx_sdl3_text_cache[pos];
+    size_t hole = wlx_sdl3_text_index_home(e->font_variant, e->text_hash);
+    while (g_wlx_sdl3_text_index[hole] != pos + 1) {
+        if (g_wlx_sdl3_text_index[hole] == 0) return;   // not indexed
+        hole = wlx_sdl3_text_index_next(hole);
+    }
+    size_t s = hole;
+    for (;;) {
+        s = wlx_sdl3_text_index_next(s);
+        int v = g_wlx_sdl3_text_index[s];
+        if (v == 0) break;
+        const WLX_SDL3_Text_Cache_Entry *m = &g_wlx_sdl3_text_cache[v - 1];
+        size_t home = wlx_sdl3_text_index_home(m->font_variant, m->text_hash);
+        bool stays = (hole <= s) ? (home > hole && home <= s)
+                                 : (home > hole || home <= s);
+        if (!stays) {
+            g_wlx_sdl3_text_index[hole] = v;
+            hole = s;
+        }
+    }
+    g_wlx_sdl3_text_index[hole] = 0;
+}
+
 // Destroy the retained TTF_Text and any heap-owned bytes for an entry, then
 // zero it. Bumps both text_cache_destroys counter and the
 // ttf_text_destroys counter so totals stay consistent. Callers that need
@@ -1187,6 +1262,7 @@ static inline void wlx_sdl3_text_cache_release_bytes(WLX_SDL3_Text_Cache_Entry *
 // before calling.
 static inline void wlx_sdl3_text_cache_destroy_entry(WLX_SDL3_Text_Cache_Entry *e) {
     if (e->text != NULL) {
+        wlx_sdl3_text_index_remove((int)(e - g_wlx_sdl3_text_cache));
         WLX_SDL3_PERF_INC(text_cache_destroys);
         WLX_SDL3_PERF_INC(ttf_text_destroys);
         TTF_DestroyText(e->text);
@@ -1212,6 +1288,8 @@ static inline void wlx_sdl3_destroy_text_cache(void) {
         }
     }
     g_wlx_sdl3_text_cache_cursor = 0;
+    memset(g_wlx_sdl3_text_index, 0, sizeof(g_wlx_sdl3_text_index));
+    g_wlx_sdl3_text_cache_high_water = 0;
 #endif
 }
 
@@ -1250,8 +1328,8 @@ static inline void wlx_sdl3_evict_text_cache_for_variant(TTF_Font *variant) {
 //
 // On hit, verifies stored text bytes against the request (collision-rejecting)
 // and re-checks TTF_GetFontGeneration on the variant; mismatches evict and
-// follow the miss path. On miss, evicts the LRU entry (or reuses a free slot
-// or a slot freed by collision/generation eviction) and publishes a new
+// follow the miss path. On miss, takes an unused entry while there is one,
+// else a free one, else evicts the least recently used, and publishes a new
 // retained entry with snapshotted variant pointer, size, spacing, generation,
 // hash, length, owned bytes, TTF_GetTextSize dimensions, and a forced-color
 // state so the next draw sets TTF_SetTextColor.
@@ -1277,51 +1355,53 @@ static inline WLX_SDL3_Text_Cache_Entry *wlx_sdl3_get_text_cache_entry(
     uint64_t text_hash   = wlx_hash_fnv1a64(text, effective_len);
     Uint32   variant_gen = TTF_GetFontGeneration(variant);
 
-    int      free_slot = -1;
-    int      lru_slot  = 0;
-    uint64_t lru_stamp = g_wlx_sdl3_text_cache[0].last_use;
-
-    // A collision (same hash, different text or font generation) evicts the
-    // colliding entry, so a slot is empty, a verified match, or free; a
-    // set-associative table would cut collisions if they ever show in the
-    // perf counters.
-    for (int i = 0; i < WLX_SDL3_TEXT_CACHE_CAP; ++i) {
-        WLX_SDL3_Text_Cache_Entry *e = &g_wlx_sdl3_text_cache[i];
-
-        if (e->text != NULL
-            && e->font_variant == variant
-            && e->slice_len == effective_len
-            && e->text_hash == text_hash)
-        {
-            const char *stored = wlx_sdl3_text_cache_entry_bytes(e);
-            if (e->text_len != effective_len
-                    || memcmp(stored, text, effective_len) != 0) {
-                WLX_SDL3_PERF_INC(text_cache_collision_rejections);
-                wlx_sdl3_text_cache_destroy_entry(e);
-                if (free_slot < 0) free_slot = i;
-                continue;
-            }
-            if (e->font_generation != variant_gen) {
-                wlx_sdl3_text_cache_destroy_entry(e);
-                if (free_slot < 0) free_slot = i;
-                continue;
-            }
+    // At most one entry can match the key. A match whose bytes differ (a
+    // hash collision) or whose font generation moved on is destroyed, and the
+    // lookup goes on as a miss.
+    for (size_t s = wlx_sdl3_text_index_home(variant, text_hash);
+            g_wlx_sdl3_text_index[s] != 0; s = wlx_sdl3_text_index_next(s)) {
+        WLX_SDL3_PERF_INC(text_cache_probe_steps);
+        WLX_SDL3_Text_Cache_Entry *e = &g_wlx_sdl3_text_cache[g_wlx_sdl3_text_index[s] - 1];
+        if (e->font_variant != variant || e->slice_len != effective_len
+                || e->text_hash != text_hash) {
+            continue;
+        }
+        if (memcmp(wlx_sdl3_text_cache_entry_bytes(e), text, effective_len) != 0) {
+            WLX_SDL3_PERF_INC(text_cache_collision_rejections);
+            wlx_sdl3_text_cache_destroy_entry(e);
+        } else if (e->font_generation != variant_gen) {
+            wlx_sdl3_text_cache_destroy_entry(e);
+        } else {
             WLX_SDL3_PERF_INC(text_cache_hits);
             e->last_use = ++g_wlx_sdl3_text_cache_cursor;
             return e;
         }
-
-        if (e->text == NULL) {
-            if (free_slot < 0) free_slot = i;
-        } else if (e->last_use < lru_stamp) {
-            lru_stamp = e->last_use;
-            lru_slot  = i;
-        }
+        break;
     }
 
     WLX_SDL3_PERF_INC(text_cache_misses);
 
-    int slot = (free_slot >= 0) ? free_slot : lru_slot;
+    // The new string takes the next unused entry. Once every entry has been
+    // used, it takes the first free one (an invalidation or a failed create
+    // leaves those), else the least recently used, which is evicted.
+    int slot;
+    if (g_wlx_sdl3_text_cache_high_water < WLX_SDL3_TEXT_CACHE_CAP) {
+        slot = g_wlx_sdl3_text_cache_high_water++;
+    } else {
+        int      lru_slot  = 0;
+        uint64_t lru_stamp = UINT64_MAX;
+        slot = -1;
+        for (int i = 0; i < WLX_SDL3_TEXT_CACHE_CAP; ++i) {
+            const WLX_SDL3_Text_Cache_Entry *c = &g_wlx_sdl3_text_cache[i];
+            WLX_SDL3_PERF_INC(text_cache_probe_steps);
+            if (c->text == NULL) { slot = i; break; }
+            if (c->last_use < lru_stamp) {
+                lru_stamp = c->last_use;
+                lru_slot  = i;
+            }
+        }
+        if (slot < 0) slot = lru_slot;
+    }
     WLX_SDL3_Text_Cache_Entry *e = &g_wlx_sdl3_text_cache[slot];
     if (e->text != NULL) {
         WLX_SDL3_PERF_INC(text_cache_evictions);
@@ -1373,6 +1453,7 @@ static inline WLX_SDL3_Text_Cache_Entry *wlx_sdl3_get_text_cache_entry(
     e->last_color_rgba32 = 0;
     e->last_color_set    = false;
     e->last_use          = ++g_wlx_sdl3_text_cache_cursor;
+    wlx_sdl3_text_index_insert(slot);
     return e;
 }
 #endif
