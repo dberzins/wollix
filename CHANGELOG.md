@@ -136,6 +136,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **`make test-asan` stops at undefined behaviour.** The sanitizer run
   printed a runtime error and went on to pass. It now halts there, so a
   defect of that kind fails the gate.
+- **The web build's `calloc` and `malloc` return NULL for a size that
+  would wrap.** The bare-WASM libc shim multiplied and added sizes
+  unchecked, so a huge request from application code could hand back a
+  block smaller than asked for. The core already bounds its own sizes.
 - **SDL3 text no longer gets slower with every page an application
   shows.**
   - The bug: the SDL3 adapter found a retained text by walking its cache
