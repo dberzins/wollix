@@ -601,6 +601,59 @@ TEST(required_null_pointers_are_inert) {
     wlx_context_destroy(&ctx);
 }
 
+// Drives one inputbox over `buf` for two frames: a click that focuses it,
+// then one Backspace at the caret (the end of the text). The widget is
+// called from one line, so both frames address the same widget id.
+static void es_inputbox_focus_then_backspace(WLX_Context *ctx, char *buf, size_t size) {
+    bool keys[WLX_KEY_COUNT] = {0};
+    for (int frame = 0; frame < 2; frame++) {
+        if (frame == 0) {
+            test_frame_begin(ctx, 200, 150, true, true);
+        } else {
+            keys[WLX_KEY_BACKSPACE] = true;
+            test_frame_begin_ex(ctx, 200, 150, false, false, false, 0.0f, NULL, keys, NULL);
+        }
+        wlx_layout_begin(ctx, 1, WLX_VERT);
+        (void)wlx_inputbox(ctx, "in", buf, size);
+        wlx_layout_end(ctx);
+        test_frame_end(ctx);
+    }
+}
+
+// A buffer with no NUL inside buffer_size is reported once and terminated
+// at its last byte; the edit stays inside it, so the bytes after it (here
+// the struct's next member) are untouched. Without the bound, the length
+// ran into `tail` and the Backspace overwrote tail[6].
+TEST(inputbox_unterminated_buffer_is_reported_and_kept_in_bounds) {
+    WLX_Context ctx;
+    es_init(&ctx);
+    struct { char buf[8]; char tail[8]; } mem;
+    memset(mem.buf, 'A', sizeof mem.buf);
+    memcpy(mem.tail, "TAILTAI", sizeof mem.tail);
+    es_inputbox_focus_then_backspace(&ctx, mem.buf, sizeof mem.buf);
+    ASSERT_EQ_INT(1, es_count);
+    ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_first.code);
+    ASSERT_TRUE(es_same_file(es_first.file));
+    ASSERT_EQ_STR("AAAAAA", mem.buf);
+    ASSERT_TRUE(memcmp(mem.tail, "TAILTAI", sizeof mem.tail) == 0);
+    wlx_context_destroy(&ctx);
+}
+
+// The same misuse on a heap block of exactly buffer_size bytes: under
+// `make test-asan` any read past the block is reported.
+TEST(inputbox_unterminated_heap_buffer_is_read_in_bounds) {
+    WLX_Context ctx;
+    es_init(&ctx);
+    char *buf = (char *)malloc(8);
+    ASSERT_TRUE(buf != NULL);
+    memset(buf, 'B', 8);
+    es_inputbox_focus_then_backspace(&ctx, buf, 8);
+    ASSERT_EQ_INT(1, es_count);
+    ASSERT_TRUE(memcmp(buf, "BBBBBB", 7) == 0);
+    free(buf);
+    wlx_context_destroy(&ctx);
+}
+
 TEST(content_limit_reports_through_channel) {
     enum { OVER_MAX = WLX_CONTENT_SLOTS_MAX + 1 };
     WLX_Context ctx;
@@ -1317,6 +1370,8 @@ SUITE(error_surface) {
     RUN_TEST(zero_and_negative_counts_clamp_to_one);
     RUN_TEST(non_positive_pixel_sizes_clamp);
     RUN_TEST(required_null_pointers_are_inert);
+    RUN_TEST(inputbox_unterminated_buffer_is_reported_and_kept_in_bounds);
+    RUN_TEST(inputbox_unterminated_heap_buffer_is_read_in_bounds);
     RUN_TEST(content_limit_reports_through_channel);
     RUN_TEST(span_wrapped_reports_and_takes_one_slot);
     RUN_TEST(span_zero_takes_one_slot);

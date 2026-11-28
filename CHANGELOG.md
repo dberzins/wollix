@@ -121,6 +121,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **An inputbox no longer reads or writes past a buffer that has no NUL
+  inside `buffer_size`.**
+  - The bug: the widget took the buffer's length with an unbounded
+    `strlen`. A buffer filled to `buffer_size` with no terminator was read
+    into the memory after it, and a Backspace or Delete then wrote there.
+    Nothing was reported.
+  - Now: the widget reads at most `buffer_size` bytes. A buffer with no
+    NUL among them is reported as `WLX_ERR_BAD_ARGUMENT` and terminated at
+    its last byte, and the edit stays inside it.
 - **SDL3 text no longer gets slower with every page an application
   shows.**
   - The bug: the SDL3 adapter found a retained text by walking its cache

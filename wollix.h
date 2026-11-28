@@ -16732,13 +16732,15 @@ static bool wlx_text_edit_handle_mouse(WLX_Context *ctx, WLX_Text_Edit_State *st
 // insert. The trailing NUL is restored only when the text mutated, so a
 // frame that changes no byte (an unfocused frame that adopts nothing, any
 // frame of a read-only field) never writes to the caller's buffer.
+// *io_len carries the buffer's length in, already bounded by buffer_size
+// at the widget's entry, and the length after the edit out.
 // Returns true when the buffer text was mutated (insert or delete);
 // cursor-only movement resets the blink but reports false.
 static bool wlx_inputbox_edit(WLX_Context *ctx, const WLX_Inputbox_Opt *opt,
     WLX_Inputbox_State *state, WLX_Interaction inter, char *buffer, size_t buffer_size,
-    size_t *out_len)
+    size_t *io_len)
 {
-    size_t len = strlen(buffer);
+    size_t len = *io_len;
     if (inter.focused && inter.just_focused) {
         state->caret.cursor_pos = len;
         state->caret.selection_anchor = len;
@@ -16753,7 +16755,7 @@ static bool wlx_inputbox_edit(WLX_Context *ctx, const WLX_Inputbox_Opt *opt,
     };
     bool changed = wlx_text_edit_phase(ctx, &edit, inter, opt->password);
     if (changed) buffer[len] = '\0';
-    *out_len = len;
+    *io_len = len;
     return changed;
 }
 
@@ -17396,6 +17398,16 @@ WLXDEF bool wlx_inputbox_impl(WLX_Context *ctx, const char *label, char *buffer,
             "wlx_inputbox: buffer must not be NULL; the widget is skipped", file, line))
         return false;
     WLX_HARD_ASSERT(buffer_size >= 2, "buffer_size must hold at least 1 char + null terminator");
+    // Every later read and write stops at the buffer's NUL. A buffer with no
+    // NUL inside buffer_size is the caller's error: it is terminated at its
+    // last byte, so nothing reads or writes past the end.
+    size_t buf_len = wlx_input_field_len(buffer, buffer_size);
+    if (!WLX_CONTRACT_AT(ctx, buf_len < buffer_size, WLX_ERR_BAD_ARGUMENT,
+            "wlx_inputbox: buffer is not NUL-terminated within buffer_size; "
+            "it is terminated at its last byte", file, line)) {
+        buf_len = buffer_size - 1;
+        buffer[buf_len] = '\0';
+    }
     wlx_resolve_opt_inputbox(ctx, &opt);
 
     WLX_Resolved_Padding rp = WLX_RESOLVE_CONTENT_PADDING_EX(ctx, opt, WLX_INPUTBOX_CONTENT_PADDING);
@@ -17428,7 +17440,6 @@ WLXDEF bool wlx_inputbox_impl(WLX_Context *ctx, const char *label, char *buffer,
     wlx_text_edit_tick_click_clock(ctx, &state->caret);
     if (inter.focused) wlx_text_edit_tick_blink(ctx, &state->caret);
 
-    size_t buf_len = 0;
     bool changed = wlx_inputbox_edit(ctx, &opt, state, inter, buffer, buffer_size, &buf_len);
     if (opt.out_focused != NULL) *opt.out_focused = inter.focused;
 
