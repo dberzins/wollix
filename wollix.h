@@ -5894,6 +5894,9 @@ typedef struct {
     size_t slot_index;
     size_t grid_row;
     size_t grid_col;
+    // A nested layout: in a CONTENT slot of a vertical layout it counts the
+    // slot toward the content height, where a widget counts its own height.
+    bool   counts_content_slot;
 } WLX_Parent_Contribution;
 
 // The height of slot `slot` of a vertical linear layout, without the gap
@@ -5932,11 +5935,13 @@ static inline void wlx_contribute_to_parent_layout(
         // height: a percentage or FLEX slot follows the layout's height, a
         // CONTENT slot is the child's measure, and a span of slots is left
         // to the child. The per-slot and grid buckets below keep the child's
-        // own height. The override in wlx_layout_close passes WLX_SLOT_SKIP
-        // and is already the slot's.
+        // own height. A nested layout (counts_content_slot) counts a CONTENT
+        // slot whole too: its measure is the layout's, padding and gaps in.
         float h = c.h_contrib;
-        if (parent->kind == WLX_LAYOUT_LINEAR && parent->fetch_class == WLX_SLOT_CLASS_FIXED
-            && c.slot_index == parent->fetch_first && c.slot_index < parent->count) {
+        if (parent->kind == WLX_LAYOUT_LINEAR
+            && c.slot_index == parent->fetch_first && c.slot_index < parent->count
+            && (parent->fetch_class == WLX_SLOT_CLASS_FIXED
+                || (c.counts_content_slot && parent->fetch_class == WLX_SLOT_CLASS_CONTENT))) {
             h = wlx_layout_vert_slot_height(ctx, parent, c.slot_index);
         }
         parent->accumulated_content_height += h;
@@ -9668,7 +9673,14 @@ static void wlx_layout_close(WLX_Context *ctx) {
         l->accumulated_content_height += l->gap * (float)(l->placed - 1);
     }
 
-    // --- Contribute this layout's content height to parent CONTENT tracking ---
+    // --- Report this layout's height to its parent ---
+    // Through the one contribution path a widget and a scroll panel take:
+    // its height (content, gaps and padding) goes to the parent's CONTENT
+    // bucket for the first slot its own fetch served, to a grid parent's row
+    // unless the cell spans rows, and to the parent's content height, where
+    // a fixed or CONTENT slot of a VERT parent counts whole. A nested layout
+    // offers no width (elastic layouts cannot report a natural width), so a
+    // HORZ parent's bucket and a grid column take nothing.
     // Overlay roots float outside the slot tree and contribute nothing.
     // A layout whose own slot fetch reported an overrun (parent->slot_clamped,
     // still set: nothing fetches from the parent while its child is open)
@@ -9676,76 +9688,12 @@ static void wlx_layout_close(WLX_Context *ctx) {
     if (l->owner != WLX_OWNER_OVERLAY && ctx->arena.layouts.count > 1
         && !wlx_layout_parent(ctx)->slot_clamped) {
         WLX_Layout *parent = wlx_layout_parent(ctx);
-        // VERT parents only: the bucket stores the parent's main-axis extent,
-        // and a nested layout has no intrinsic width to offer a HORZ parent
-        // (elastic layouts cannot report a natural width).
-        // The slot is the first one this layout's own fetch served (a
-        // spanning layout credits the first slot of its span, as a widget
-        // does); WLX_SLOT_SKIP fails the bound.
-        bool parent_horz = wlx_layout_is_horz(parent);
-        if (parent->has_content_slot_measures && !parent_horz) {
-            size_t slot_idx = parent->fetch_first;
-            if (slot_idx < WLX_CONTENT_SLOTS_MAX && slot_idx < parent->count) {
-                wlx_layout_content_measures(ctx, parent)[slot_idx] +=
-                    l->accumulated_content_height + l->padding_top + l->padding_bottom;
-            }
-        }
-        // Grid parent: contribute to per-row max content height, unless
-        // this layout's cell spans several rows (see
-        // wlx_contribute_to_parent_layout). A nested layout offers no
-        // width, so no column is credited.
-        if (parent->has_grid_row_content_heights
-            && parent->grid.last_placed_row_span <= 1) {
-            size_t row = parent->grid.last_placed_row;
-            if (row < parent->grid.rows) {
-                float child_h = l->accumulated_content_height + l->padding_top + l->padding_bottom;
-                float *rch = wlx_grid_row_content_heights(ctx, parent);
-                if (child_h > rch[row])
-                    rch[row] = child_h;
-            }
-        }
-    }
-
-    // --- Propagate content height to parent layout ---
-    // Instead of contributing to auto_scroll.total_height per-layout (which
-    // caused double-counting for nested layouts), fold this layout's content
-    // height into the parent's accumulated_content_height.  The wrapper
-    // layout in wlx_scroll_panel_end reads the fully-aggregated tree total.
-    // Overlay roots float outside the slot tree and contribute nothing.
-    if (l->owner != WLX_OWNER_OVERLAY && ctx->arena.layouts.count > 1
-        && !wlx_layout_parent(ctx)->slot_clamped) {
-        WLX_Layout *parent = wlx_layout_parent(ctx);
-        float child_h = l->accumulated_content_height + l->padding_top + l->padding_bottom;
-        // For VERT linear parents, a child in a fixed slot (pixels, linear
-        // FILL, an auto slot) or a CONTENT slot occupies exactly the slot's
-        // allocated height in the parent rect, regardless of how tall the
-        // child actually rendered. Use the slot height as the contribution
-        // so siblings placed in fixed-size slots that render shorter
-        // than their slot do not undercount the parent's total content
-        // height (which the auto-height scroll panel uses to compute
-        // max_scroll), and so children that overflow their slot do
-        // not overcount it (overflow is overdraw, not extra content).
-        // A widget or scroll panel in a fixed slot counts its slot the same
-        // way (wlx_contribute_to_parent_layout).
-        // PERCENT and FLEX slots keep child_h (their size depends on the
-        // parent rect, and would feed back inside auto-height scroll
-        // panels). The slot is the one this layout's own fetch served; a
-        // layout over several slots reports its own height, as a spanning
-        // widget does.
-        float contrib = child_h;
-        size_t slot = parent->fetch_first;
-        WLX_Slot_Class cls = parent->fetch_class;
-        if (wlx_layout_is_vert(parent) && slot < parent->count
-            && (cls == WLX_SLOT_CLASS_FIXED || cls == WLX_SLOT_CLASS_CONTENT)) {
-            contrib = wlx_layout_vert_slot_height(ctx, parent, slot);
-        }
-        // Accumulated-only contribution: per-slot and per-row buckets were
-        // already updated above with the non-overridden child_h.
         wlx_contribute_to_parent_layout(ctx, parent, (WLX_Parent_Contribution){
-            .h_contrib  = contrib,
-            .slot_index = WLX_SLOT_SKIP,
-            .grid_row   = WLX_SLOT_SKIP,
+            .h_contrib  = l->accumulated_content_height + l->padding_top + l->padding_bottom,
+            .slot_index = parent->fetch_first,
+            .grid_row   = parent->grid.last_placed_row,
             .grid_col   = WLX_SLOT_SKIP,
+            .counts_content_slot = true,
         });
     }
 

@@ -195,6 +195,43 @@ TEST(child_report_grid_rows_classify) {
     wlx_context_destroy(&ctx);
 }
 
+// A CONTENT slot with a 100 px minimum, in an auto-height panel, holding
+// 60 px of content: a nested layout of three 20 px slots counts the slot
+// (100 px), a 60 px label its own height (60 px). Both go through the one
+// contribution path; the nested layout's report says it counts a CONTENT
+// slot whole.
+TEST(child_report_nested_layout_counts_its_content_slot) {
+    for (int nested = 1; nested >= 0; nested--) {
+        WLX_Context ctx;
+        cr_init(&ctx, 400, 300);
+        WLX_Slot_Size slot[] = { WLX_SLOT_CONTENT_MIN(100) };
+        WLX_Slot_Size px20[] = { WLX_SLOT_PX(20), WLX_SLOT_PX(20), WLX_SLOT_PX(20) };
+        float h[6];
+        for (int f = 0; f < 6; f++) {
+            test_frame_begin(&ctx, 0, 0, false, false);
+            wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+            wlx_scroll_panel_begin(&ctx, WLX_SCROLL_AUTO_HEIGHT);
+            h[f] = cr_panel_content(&ctx);
+            wlx_layout_begin(&ctx, 1, WLX_VERT, .sizes = slot, .padding = 0, .gap = 0);
+            if (nested) {
+                wlx_layout_begin(&ctx, 3, WLX_VERT, .sizes = px20, .padding = 0, .gap = 0);
+                wlx_widget(&ctx);
+                wlx_widget(&ctx);
+                wlx_widget(&ctx);
+                wlx_layout_end(&ctx);
+            } else {
+                wlx_label(&ctx, "a", .height = 60);
+            }
+            wlx_layout_end(&ctx);
+            wlx_scroll_panel_end(&ctx);
+            wlx_layout_end(&ctx);
+            test_frame_end(&ctx);
+        }
+        for (int f = 2; f < 6; f++) ASSERT_EQ_F(nested ? 100.0f : 60.0f, h[f], 0.0f);
+        wlx_context_destroy(&ctx);
+    }
+}
+
 // ============================================================================
 // The walkers read the class
 // ============================================================================
@@ -551,6 +588,7 @@ SUITE(child_report) {
     RUN_TEST(child_report_equal_slots_spans_and_overruns_classify);
     RUN_TEST(child_report_auto_slots_classify);
     RUN_TEST(child_report_grid_rows_classify);
+    RUN_TEST(child_report_nested_layout_counts_its_content_slot);
     RUN_TEST(child_report_own_report_walker_reads_the_class);
     RUN_TEST(child_report_debug_bounded_walk_reads_the_class);
     RUN_TEST(child_report_shape_span_in_an_auto_height_panel);
