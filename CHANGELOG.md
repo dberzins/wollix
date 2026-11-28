@@ -121,6 +121,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A scroll panel in a CONTENT slot counts its slot padding.** The panel
+  reported its height without the padding around it, so a CONTENT slot
+  holding a 100 px panel with `.padding = 10` was 100 px: the panel's
+  viewport was cut to 80 px and the next sibling overlapped it. The panel
+  now reports as a widget does, padding included, on both axes (an
+  explicit `.width` in a horizontal CONTENT slot offers its padding too).
 - **A child in an auto layout's slot, or in a vertical FILL slot, counts
   the slot.**
   - A child in a pixel slot of a vertical layout already counted the

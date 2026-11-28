@@ -340,31 +340,39 @@ TEST(child_report_shape_spanning_nested_layout) {
 }
 
 // A VERT { CONTENT, FLEX } whose CONTENT slot holds a 100 px child with
-// 10 px of slot padding. After a label the next sibling starts at 120 px;
-// after a scroll panel at 100 px, since the panel reports its height
-// without the padding.
+// 10 px of slot padding: the next sibling starts at 120 px, after a label
+// and after a scroll panel alike, since the panel reports as a widget
+// does. Across a HORZ { CONTENT, FLEX } the same holds for a 100 px wide
+// child. The panel reported its height without the padding, so its
+// sibling started at 100 px and the 100 px viewport was cut to 80.
 TEST(child_report_shape_scroll_panel_padding_in_a_content_slot) {
-    for (int panel = 0; panel < 2; panel++) {
+    for (int c = 0; c < 4; c++) {
+        int panel = c & 1;
+        bool horz = (c & 2) != 0;
         WLX_Context ctx;
         cr_init(&ctx, 400, 400);
         WLX_Slot_Size outer[] = { WLX_SLOT_CONTENT, WLX_SLOT_FLEX(1) };
-        float y[6];
+        float at[6];
         for (int f = 0; f < 6; f++) {
             test_frame_begin(&ctx, 0, 0, false, false);
-            wlx_layout_begin(&ctx, 2, WLX_VERT, .sizes = outer, .padding = 0, .gap = 0);
+            wlx_layout_begin(&ctx, 2, horz ? WLX_HORZ : WLX_VERT, .sizes = outer,
+                             .padding = 0, .gap = 0);
             if (panel) {
-                wlx_scroll_panel_begin(&ctx, 50, .height = 100, .padding = 10);
+                if (horz) wlx_scroll_panel_begin(&ctx, 50, .width = 100, .padding = 10);
+                else      wlx_scroll_panel_begin(&ctx, 50, .height = 100, .padding = 10);
                 wlx_label(&ctx, "x");
                 wlx_scroll_panel_end(&ctx);
+            } else if (horz) {
+                wlx_label(&ctx, "x", .width = 100, .padding = 10);
             } else {
                 wlx_label(&ctx, "x", .height = 100, .padding = 10);
             }
             wlx_widget(&ctx);
-            y[f] = wlx_last_rect(&ctx).y;
+            at[f] = horz ? wlx_last_rect(&ctx).x : wlx_last_rect(&ctx).y;
             wlx_layout_end(&ctx);
             test_frame_end(&ctx);
         }
-        for (int f = 1; f < 6; f++) ASSERT_EQ_F(panel ? 100.0f : 120.0f, y[f], 0.0f);
+        for (int f = 1; f < 6; f++) ASSERT_EQ_F(120.0f, at[f], 0.0f);
         wlx_context_destroy(&ctx);
     }
 }

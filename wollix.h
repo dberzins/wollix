@@ -6077,21 +6077,13 @@ static inline float wlx_intrinsic_text_image_width(WLX_Context *ctx,
     return text_w + ((text_w > 0.0f) ? image_text_gap : 0.0f) + img_w;
 }
 
-static inline WLX_Widget_Rect wlx_widget_begin(WLX_Context *ctx, WLX_Widget_Layout ly,
-                                               const char *file, int line)
-{
-    WLX_Rect cell = wlx_get_widget_cell_rect(ctx, ly.pos, ly.span, ly.padding,
-        ly.padding_top, ly.padding_right, ly.padding_bottom, ly.padding_left, file, line);
-
-    wlx_cmd_close_sibling_range(ctx);
-    wlx_cmd_open_range(ctx);
-
-    // Contribute to the parent layout: height always (`wlx_layout_end()`
-    // folds the accumulated total into auto_scroll_total_height, so widgets
-    // never need to know about scroll panels), width when explicit or
-    // intrinsic.
-    // A widget whose slot fetch reported an overrun occupies no slot and
-    // contributes nothing (the collapsed cell is not content).
+// A widget's report to its parent layout, for a widget whose slot fetch
+// gave it `cell`: height always (the parent folds it into its content
+// height, so widgets never need to know about scroll panels), width when
+// explicit or intrinsic. A scroll panel reports through it too.
+// A widget whose slot fetch reported an overrun occupies no slot and
+// contributes nothing (the collapsed cell is not content).
+static inline void wlx_widget_report(WLX_Context *ctx, WLX_Widget_Layout ly, WLX_Rect cell) {
     if (ctx->arena.layouts.count > 0
         && !wlx_layout_top(ctx)->slot_clamped) {
         WLX_Layout *parent_l = wlx_layout_top(ctx);
@@ -6145,6 +6137,17 @@ static inline WLX_Widget_Rect wlx_widget_begin(WLX_Context *ctx, WLX_Widget_Layo
             .grid_col   = parent_l->grid.last_placed_col,
         });
     }
+}
+
+static inline WLX_Widget_Rect wlx_widget_begin(WLX_Context *ctx, WLX_Widget_Layout ly,
+                                               const char *file, int line)
+{
+    WLX_Rect cell = wlx_get_widget_cell_rect(ctx, ly.pos, ly.span, ly.padding,
+        ly.padding_top, ly.padding_right, ly.padding_bottom, ly.padding_left, file, line);
+
+    wlx_cmd_close_sibling_range(ctx);
+    wlx_cmd_open_range(ctx);
+    wlx_widget_report(ctx, ly, cell);
 
     // --- Widget rect resolution ---
     WLX_Rect rect = wlx_resolve_widget_rect(cell, ly.width, ly.height, ly.min_w, ly.min_h, ly.max_w, ly.max_h, ly.align, ly.overflow);
@@ -18265,39 +18268,6 @@ static void wlx_resolve_opt_scroll_panel(const WLX_Context *ctx, WLX_Scroll_Pane
     opt->rounded_segments = 0;
 }
 
-// Helper: resolve cell rect and widget rect for a scroll panel.
-static inline void wlx_scroll_panel_resolve_rect(
-    WLX_Context *ctx, const WLX_Scroll_Panel_Opt *opt,
-    WLX_Rect *out_cell, WLX_Rect *out_widget, const char *file, int line)
-{
-    *out_cell = wlx_get_widget_cell_rect(ctx, opt->pos, opt->span, opt->padding,
-        opt->padding_top, opt->padding_right, opt->padding_bottom, opt->padding_left, file, line);
-    *out_widget = wlx_resolve_widget_rect(*out_cell, opt->width, opt->height,
-        opt->min_width, opt->min_height, opt->max_width, opt->max_height,
-        opt->slot_align, opt->overflow);
-}
-
-// Helper: contribute the scroll panel's viewport height - and its explicit
-// width, when one was given - to the parent layout's content tracking. A
-// panel without .width contributes no width (the viewport rect would be
-// circular for a CONTENT-sized slot).
-static inline void wlx_scroll_panel_contribute_to_parent(WLX_Context *ctx, float vp_contrib,
-                                                         float w_contrib) {
-    if (ctx->arena.layouts.count == 0) return;
-    WLX_Layout *parent_l = wlx_layout_top(ctx);
-    // A panel whose slot fetch reported an overrun occupies no slot and
-    // contributes nothing, like a widget or a nested layout.
-    if (parent_l->slot_clamped) return;
-    // The panel's own fetch recorded the first slot it served.
-    wlx_contribute_to_parent_layout(ctx, parent_l, (WLX_Parent_Contribution){
-        .h_contrib  = vp_contrib,
-        .w_contrib  = w_contrib,
-        .slot_index = parent_l->fetch_first,
-        .grid_row   = parent_l->grid.last_placed_row,
-        .grid_col   = parent_l->grid.last_placed_col,
-    });
-}
-
 // Helper: process scrollbar drag interaction and update scroll_offset in state.
 static inline void wlx_scrollbar_handle_drag(
     WLX_Context *ctx, WLX_Scroll_Panel_State *state, WLX_Rect panel_rect,
@@ -18379,10 +18349,13 @@ static inline WLX_Scroll_Panel_Frame wlx_scroll_panel_frame_begin(
 
     wlx_resolve_opt_scroll_panel(ctx, opt);
 
-    // NOTE: scroll_panel does NOT use wlx_widget_begin() because its scroll-height
-    // tracking is conditional (only for non-auto-height panels) and deferred.
-    WLX_Rect r, wr;
-    wlx_scroll_panel_resolve_rect(ctx, opt, &r, &wr, file, line);
+    // The panel takes its slot as a widget does. It skips the widget
+    // prologue's command range: its content gets ranges of its own.
+    WLX_Widget_Layout ly = WLX_WIDGET_LAYOUT(*opt);
+    WLX_Rect r = wlx_get_widget_cell_rect(ctx, ly.pos, ly.span, ly.padding,
+        ly.padding_top, ly.padding_right, ly.padding_bottom, ly.padding_left, file, line);
+    WLX_Rect wr = wlx_resolve_widget_rect(r, ly.width, ly.height, ly.min_w, ly.min_h,
+        ly.max_w, ly.max_h, ly.align, ly.overflow);
 
     WLX_State persistent = wlx_get_state_impl(ctx, sizeof(WLX_Scroll_Panel_State), file, line);
     WLX_Scroll_Panel_State *state = (WLX_Scroll_Panel_State *)persistent.data;
@@ -18396,11 +18369,12 @@ static inline WLX_Scroll_Panel_Frame wlx_scroll_panel_frame_begin(
     state->panel_rect = wr;
     state->wheel_scroll_speed = opt->wheel_scroll_speed;
 
-    // Contribute this panel's viewport height - and its explicit width,
-    // if any - to the parent layout's content tracking.
-    float vp_contrib = !wlx_is_negative_unset(opt->height) ? (float)opt->height : r.h;
-    wlx_scroll_panel_contribute_to_parent(ctx, vp_contrib,
-        !wlx_is_negative_unset(opt->width) ? (float)opt->width : 0.0f);
+    // The panel reports its viewport to its parent as a widget reports
+    // itself: its height, or its cell, with its slot padding where the
+    // height sizes a CONTENT slot; its explicit width, if any (a panel
+    // without .width offers none, since its viewport width would be
+    // circular for a CONTENT-sized slot).
+    wlx_widget_report(ctx, ly, r);
 
     // Save outer auto-scroll tracking context before potentially changing it.
     state->saved_auto_scroll_panel_id = ctx->auto_scroll.panel_id;
