@@ -1109,6 +1109,26 @@ typedef enum {
     WLX_LAYOUT_GRID,
 } WLX_Layout_Kind;
 
+// What decides the size of the slot a layout's last fetch served, along the
+// layout's main axis (a grid: the row). The slot fetch writes it; the child
+// that fetched reads it to know what it reports to its parent.
+//   NONE     no slot fetched yet (zero, so a fresh record reads as nothing)
+//   FIXED    the size depends neither on the child nor on the layout's own
+//            size: a pixel slot, a linear FILL slot (it resolves against the
+//            visible rect), an auto slot sized in pixels, by its CONTENT
+//            value or by the layout's slot size, a pixel row, an auto grid row
+//   CONTENT  a CONTENT slot or row: the size is the child's measure
+//   FOLLOWS  a share of the layout's own size: PERCENT, FLEX, AUTO, a grid
+//            share or flexible row, or slots that divide the layout equally
+//   SPAN     the child covers more than one slot or cell
+typedef enum {
+    WLX_SLOT_CLASS_NONE,
+    WLX_SLOT_CLASS_FIXED,
+    WLX_SLOT_CLASS_CONTENT,
+    WLX_SLOT_CLASS_FOLLOWS,
+    WLX_SLOT_CLASS_SPAN,
+} WLX_Slot_Class;
+
 // Which end call closes a layout record: the plain layout end (zero, so every
 // begin and wlx_create_* constructor gets it by default), wlx_overlay_end for
 // an overlay root, or wlx_scroll_panel_end for a scroll panel's content
@@ -1143,6 +1163,7 @@ typedef struct {
     float  slot_size;
     size_t slot_size_offsets_base;
     float  next_slot_size;
+    WLX_Size_Kind next_slot_kind;  // the kind wlx_layout_auto_slot resolved next_slot_size from
 } WLX_Layout_Linear;
 
 typedef struct {
@@ -1163,6 +1184,7 @@ typedef struct {
     size_t row_offsets_base;    // index in scratch buffer where row_offsets starts
     size_t col_offsets_base;    // index in scratch buffer where col_offsets starts
     float  next_row_size;       // per-row override
+    bool   rows_equal;          // no row sizes: the rows divide the grid's height
     // The most recently placed cell: its first row and column, and its
     // spans. A child reads them to credit this grid's content tracking.
     size_t last_placed_row;
@@ -1187,8 +1209,12 @@ typedef struct WLX_Layout {
     size_t index;
     // First slot the last successful fetch served (WLX_SLOT_SKIP before
     // any). The child that fetched reads it to credit its parent's
-    // CONTENT bucket; an overrun fetch leaves it alone (slot_clamped).
+    // CONTENT bucket; an overrun fetch leaves it alone (slot_clamped), as
+    // it leaves the three fields after it.
     size_t fetch_first;
+    size_t fetch_span;          // slots that fetch served (a grid: the columns of its cell)
+    size_t placed;              // children placed so far: successful fetches
+    WLX_Slot_Class fetch_class; // what sizes that fetch's slot (WLX_Slot_Class)
     // Call site of the begin that opened this layout; NULL/0 for a layout
     // built through wlx_create_* directly. Contract-error reports name it.
     const char *file;
@@ -6937,6 +6963,7 @@ WLXDEF WLX_Layout wlx_create_grid(WLX_Context *ctx, WLX_Rect r,
         .grid = {
             .rows             = rows,
             .cols             = cols,
+            .rows_equal       = (row_sizes == NULL),
             .row_offsets_base = row_base,
             .col_offsets_base = col_base,
         },
@@ -7080,6 +7107,47 @@ static void wlx_layout_draw_slot_decor(WLX_Context *ctx, WLX_Layout *l, WLX_Rect
     wlx_draw_layout_background(ctx, slot_rect, bg, bc, bw, 0, 0);
 }
 
+// A grid row's kind, one byte a row: pixels, a share of the grid's height
+// (PERCENT, and FILL, which in a grid resolves against the grid itself), or
+// flexible (FLEX and AUTO take what the other rows leave); 0 for CONTENT.
+enum { WLX_GRID_ROW_PX = 1, WLX_GRID_ROW_SHARE = 2, WLX_GRID_ROW_FLEXIBLE = 3 };
+
+// The class of one slot of a linear layout with slot sizes: pixels and FILL
+// (which resolves against the visible rect) are fixed, CONTENT is the
+// child's measure, and PERCENT, FLEX and AUTO are shares of the layout.
+static inline WLX_Slot_Class wlx_slot_class_of_kind(WLX_Size_Kind kind) {
+    switch (kind) {
+        case WLX_SIZE_PIXELS:
+        case WLX_SIZE_FILL:    return WLX_SLOT_CLASS_FIXED;
+        case WLX_SIZE_CONTENT: return WLX_SLOT_CLASS_CONTENT;
+        default:               return WLX_SLOT_CLASS_FOLLOWS;
+    }
+}
+
+// The class of one-row cell `row` of grid l.
+static WLX_Slot_Class wlx_grid_row_class(const WLX_Context *ctx, const WLX_Layout *l, size_t row) {
+    if (l->grid.dynamic) return WLX_SLOT_CLASS_FIXED;
+    if (wlx_grid_row_is_content(ctx, l, row)) return WLX_SLOT_CLASS_CONTENT;
+    if (l->grid.rows_equal) return WLX_SLOT_CLASS_FOLLOWS;
+    if (l->has_grid_row_kinds && row < l->grid.rows) {
+        uint8_t k = wlx_pool_scratch(ctx)[l->grid_row_kinds_off + row];
+        if (k == WLX_GRID_ROW_SHARE || k == WLX_GRID_ROW_FLEXIBLE) return WLX_SLOT_CLASS_FOLLOWS;
+        if (k == 0) return WLX_SLOT_CLASS_CONTENT;
+    }
+    // A grid that recorded no row kinds has only pixel and CONTENT rows.
+    return WLX_SLOT_CLASS_FIXED;
+}
+
+// Record a successful fetch: its first slot, its span, its class, and one
+// more child placed.
+static inline void wlx_layout_note_fetch(WLX_Layout *l, size_t first, size_t span,
+                                         WLX_Slot_Class cls) {
+    l->fetch_first = first;
+    l->fetch_span  = span;
+    l->fetch_class = cls;
+    l->placed     += 1;
+}
+
 // The grid arm of the slot fetch: the explicit placement of wlx_grid_cell
 // or the cursor's cell (a span counts columns), rows grown on demand in an
 // auto grid, the cell's decor drawn and the cursor advanced row-major.
@@ -7144,7 +7212,8 @@ static WLX_Rect wlx_grid_slot_rect(WLX_Context *ctx, WLX_Layout *l, size_t span)
     l->grid.last_placed_col      = col;
     l->grid.last_placed_row_span = rspan;
     l->grid.last_placed_col_span = cspan;
-    l->fetch_first = row * l->grid.cols + col;
+    wlx_layout_note_fetch(l, row * l->grid.cols + col, cspan,
+        (rspan > 1 || cspan > 1) ? WLX_SLOT_CLASS_SPAN : wlx_grid_row_class(ctx, l, row));
 
     // Advance cursor past this cell (row-major order)
     l->grid.cursor_col = col + cspan;
@@ -7165,12 +7234,22 @@ static WLX_Rect wlx_grid_slot_rect(WLX_Context *ctx, WLX_Layout *l, size_t span)
 // fixed layout, offsets[i] is where slot i starts: a slot after the first
 // moves the boundary in front of it past the gap, so the trailing-gap rule
 // of wlx_calc_layout_slot_rect holds. A position is reported and dropped
-// (the slot is taken in sequence); returns the position to use.
-static int wlx_layout_grow_dynamic(WLX_Context *ctx, WLX_Layout *l, int pos, size_t span) {
+// (the slot is taken in sequence); returns the position to use. *cls gets
+// the class of the size the slots took: a pending auto slot's kind
+// (pixels, CONTENT and FILL resolve to a fixed size; PERCENT, FLEX and AUTO
+// to a share of the layout), else the layout's fixed slot size.
+static int wlx_layout_grow_dynamic(WLX_Context *ctx, WLX_Layout *l, int pos, size_t span,
+                                   WLX_Slot_Class *cls) {
     if (!WLX_CONTRACT(ctx, pos < 0, WLX_ERR_BAD_ARGUMENT,
             "positional slot access on a dynamic layout: the slot is taken in sequence"))
         pos = -1;
 
+    *cls = WLX_SLOT_CLASS_FIXED;
+    if (l->linear.next_slot_size > 0.0f) {
+        WLX_Size_Kind k = l->linear.next_slot_kind;
+        if (k == WLX_SIZE_PERCENT || k == WLX_SIZE_FLEX || k == WLX_SIZE_AUTO)
+            *cls = WLX_SLOT_CLASS_FOLLOWS;
+    }
     float effective = (l->linear.next_slot_size > 0.0f) ? l->linear.next_slot_size : l->linear.slot_size;
     effective = wlx_contract_positive_px(ctx, effective,
         "auto layout in variable-size mode: no wlx_layout_auto_slot_px before this child; using 1 px",
@@ -7204,7 +7283,8 @@ WLXDEF WLX_Rect wlx_get_slot_rect(WLX_Context *ctx, WLX_Layout *l, int pos, size
         span = 1;
 
     if (l->kind == WLX_LAYOUT_GRID) return wlx_grid_slot_rect(ctx, l, span);
-    if (l->linear.dynamic) pos = wlx_layout_grow_dynamic(ctx, l, pos, span);
+    WLX_Slot_Class dyn_class = WLX_SLOT_CLASS_NONE;
+    if (l->linear.dynamic) pos = wlx_layout_grow_dynamic(ctx, l, pos, span, &dyn_class);
 
     size_t cell_index = (pos < 0) ? l->index : (size_t)pos;
     if (!l->linear.dynamic
@@ -7219,7 +7299,17 @@ WLXDEF WLX_Rect wlx_get_slot_rect(WLX_Context *ctx, WLX_Layout *l, int pos, size
     wlx_layout_draw_slot_decor(ctx, l, slot_rect);
 
     l->index = cell_index + span;
-    l->fetch_first = cell_index;
+    WLX_Slot_Class cls;
+    if (span > 1) {
+        cls = WLX_SLOT_CLASS_SPAN;
+    } else if (l->linear.dynamic) {
+        cls = dyn_class;
+    } else {
+        const WLX_Slot_Size *sizes = wlx_layout_content_sizes(ctx, l);
+        cls = (sizes != NULL) ? wlx_slot_class_of_kind(sizes[cell_index].kind)
+                              : WLX_SLOT_CLASS_FOLLOWS;
+    }
+    wlx_layout_note_fetch(l, cell_index, span, cls);
 
     return slot_rect;
 }
@@ -9189,11 +9279,6 @@ WLXDEF void wlx_layout_begin_auto_impl(WLX_Context *ctx, WLX_Orient orient, floa
     if (opt.clip) wlx_layout_clip_begin(ctx);
 }
 
-// A grid row's kind, one byte a row: pixels, a share of the grid's height
-// (PERCENT, and FILL, which in a grid resolves against the grid itself), or
-// flexible (FLEX and AUTO take what the other rows leave); 0 for CONTENT.
-enum { WLX_GRID_ROW_PX = 1, WLX_GRID_ROW_SHARE = 2, WLX_GRID_ROW_FLEXIBLE = 3 };
-
 // Record a grid's row kinds when one of its rows resolves from the grid's
 // own height. The row total of such a grid follows the height it was
 // given, so wlx_layout_close counts its content height from the rows'
@@ -9834,6 +9919,7 @@ WLXDEF void wlx_layout_auto_slot(WLX_Context *ctx, WLX_Slot_Size size) {
     }
 
     l->linear.next_slot_size = px;
+    l->linear.next_slot_kind = size.kind;
 }
 
 // Convenience wrapper: set the next slot to a fixed pixel size.

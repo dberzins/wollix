@@ -1,0 +1,424 @@
+// test_child_report.c - what a child reports to its parent. Each slot fetch
+// records the slot it served, the span, the children placed so far, and a
+// class saying what sizes that slot; the report path reads them. The
+// shapes at the end pin the reports of six layouts, each with a non-zero
+// gap or padding where the rule touches it.
+// Included from test_main.c (single TU build).
+#ifndef WOLLIX_H_
+#define WOLLIX_IMPLEMENTATION
+#include "wollix.h"
+#endif
+#ifndef TESTS_H_
+#include "tests.h"
+#endif
+#ifndef TEST_MOCK_BACKEND_H_
+#include "test_mock_backend.h"
+#endif
+
+static const WLX_Layout *cr_top(const WLX_Context *ctx) {
+    return &wlx_pool_layouts(ctx)[ctx->arena.layouts.count - 1];
+}
+
+static float cr_slot_h(const WLX_Context *ctx, const WLX_Layout *l, size_t i) {
+    const float *off = wlx_layout_offsets(ctx, l);
+    return off[i + 1] - off[i] - ((i + 1 < l->count) ? l->gap : 0.0f);
+}
+
+static float cr_panel_content(const WLX_Context *ctx) {
+    return wlx_pool_scroll_panels(ctx)[ctx->arena.scroll_panels.count - 1]->content_height;
+}
+
+static int cr_errors;
+static void cr_count_error(const WLX_Error *e, void *user) {
+    (void)e; (void)user;
+    cr_errors++;
+}
+
+// The frame-1 bootstrap of a CONTENT slot (1 px) and a FILL slot beside
+// others over-allocate on purpose here; their debug warnings are counted,
+// not printed.
+static int cr_warns;
+static void cr_warn_sink(const char *file, int line, const char *msg, void *user) {
+    (void)file; (void)line; (void)msg; (void)user;
+    cr_warns++;
+}
+
+static void cr_init(WLX_Context *ctx, float w, float h) {
+    test_ctx_init(ctx, w, h);
+    wlx_dbg_init(ctx);
+    ctx->dbg->warn_cb = cr_warn_sink;
+}
+
+// ============================================================================
+// The class each fetch records
+// ============================================================================
+
+// One widget in each slot of a VERT layout with one slot of every kind.
+// Pixels and FILL are fixed, CONTENT is the child's measure, PERCENT, FLEX
+// and AUTO follow the layout; each fetch counts one more child.
+TEST(child_report_linear_slot_kinds_classify) {
+    WLX_Context ctx;
+    cr_init(&ctx, 400, 600);
+    WLX_Slot_Size sizes[] = {
+        WLX_SLOT_PX(20), WLX_SLOT_FILL, WLX_SLOT_CONTENT,
+        WLX_SLOT_PCT(10), WLX_SLOT_FLEX(1), WLX_SLOT_AUTO,
+    };
+    WLX_Slot_Class want[] = {
+        WLX_SLOT_CLASS_FIXED, WLX_SLOT_CLASS_FIXED, WLX_SLOT_CLASS_CONTENT,
+        WLX_SLOT_CLASS_FOLLOWS, WLX_SLOT_CLASS_FOLLOWS, WLX_SLOT_CLASS_FOLLOWS,
+    };
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 6, WLX_VERT, .sizes = sizes, .gap = 4);
+    ASSERT_EQ_INT(WLX_SLOT_CLASS_NONE, (int)cr_top(&ctx)->fetch_class);
+    ASSERT_EQ_INT(0, (int)cr_top(&ctx)->placed);
+    for (int i = 0; i < 6; i++) {
+        wlx_push_id(&ctx, (WLX_Id)(i + 1));
+        wlx_widget(&ctx);
+        wlx_pop_id(&ctx);
+        ASSERT_EQ_INT((int)want[i], (int)cr_top(&ctx)->fetch_class);
+        ASSERT_EQ_INT(i, (int)cr_top(&ctx)->fetch_first);
+        ASSERT_EQ_INT(1, (int)cr_top(&ctx)->fetch_span);
+        ASSERT_EQ_INT(i + 1, (int)cr_top(&ctx)->placed);
+    }
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
+}
+
+// Slots with no sizes divide the layout: they follow it. A child over two
+// slots is a span, one placement of two slots; an overrun fetch changes
+// none of the four fields.
+TEST(child_report_equal_slots_spans_and_overruns_classify) {
+    WLX_Context ctx;
+    cr_init(&ctx, 400, 300);
+    wlx_set_error_handler(&ctx, cr_count_error, NULL);
+    cr_errors = 0;
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 3, WLX_VERT, .gap = 10);
+    wlx_widget(&ctx);
+    ASSERT_EQ_INT(WLX_SLOT_CLASS_FOLLOWS, (int)cr_top(&ctx)->fetch_class);
+    wlx_widget(&ctx, .span = 2);
+    ASSERT_EQ_INT(WLX_SLOT_CLASS_SPAN, (int)cr_top(&ctx)->fetch_class);
+    ASSERT_EQ_INT(1, (int)cr_top(&ctx)->fetch_first);
+    ASSERT_EQ_INT(2, (int)cr_top(&ctx)->fetch_span);
+    ASSERT_EQ_INT(2, (int)cr_top(&ctx)->placed);
+    wlx_widget(&ctx);                                   // a fourth child: overrun
+    ASSERT_EQ_INT(1, cr_errors);
+    ASSERT_TRUE(cr_top(&ctx)->slot_clamped);
+    ASSERT_EQ_INT(WLX_SLOT_CLASS_SPAN, (int)cr_top(&ctx)->fetch_class);
+    ASSERT_EQ_INT(1, (int)cr_top(&ctx)->fetch_first);
+    ASSERT_EQ_INT(2, (int)cr_top(&ctx)->fetch_span);
+    ASSERT_EQ_INT(2, (int)cr_top(&ctx)->placed);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
+}
+
+// An auto layout's slot takes the class of the size it took: the layout's
+// slot size, a pixel, CONTENT or FILL auto slot are fixed; a PERCENT, FLEX
+// or AUTO auto slot follows the layout.
+TEST(child_report_auto_slots_classify) {
+    WLX_Context ctx;
+    cr_init(&ctx, 400, 600);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin_auto(&ctx, WLX_VERT, 30, .gap = 4);
+    struct { bool set; WLX_Slot_Size size; WLX_Slot_Class want; } cases[] = {
+        { false, WLX_SLOT_PX(0), WLX_SLOT_CLASS_FIXED },
+        { true, WLX_SLOT_PX(25), WLX_SLOT_CLASS_FIXED },
+        { true, WLX_SLOT_LIT(WLX_SIZE_CONTENT, 40, 0, 0), WLX_SLOT_CLASS_FIXED },
+        { true, WLX_SLOT_FILL_PCT(10), WLX_SLOT_CLASS_FIXED },
+        { true, WLX_SLOT_PCT(10), WLX_SLOT_CLASS_FOLLOWS },
+        { true, WLX_SLOT_FLEX(1), WLX_SLOT_CLASS_FOLLOWS },
+        { false, WLX_SLOT_PX(0), WLX_SLOT_CLASS_FIXED },  // the pending kind was used up
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        if (cases[i].set) wlx_layout_auto_slot(&ctx, cases[i].size);
+        wlx_push_id(&ctx, (WLX_Id)(i + 1));
+        wlx_widget(&ctx);
+        wlx_pop_id(&ctx);
+        ASSERT_EQ_INT((int)cases[i].want, (int)cr_top(&ctx)->fetch_class);
+        ASSERT_EQ_INT((int)i + 1, (int)cr_top(&ctx)->placed);
+    }
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
+}
+
+// A grid classifies by the cell's row: pixel rows and the rows of an auto
+// grid are fixed, a CONTENT row is the measure, share and flexible rows and
+// rows with no sizes follow the grid; a cell over two rows or two columns
+// is a span, with the columns as its span.
+TEST(child_report_grid_rows_classify) {
+    WLX_Context ctx;
+    cr_init(&ctx, 400, 600);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 3, WLX_VERT);
+
+    WLX_Slot_Size rows[] = { WLX_SLOT_PX(30), WLX_SLOT_CONTENT, WLX_SLOT_PCT(20), WLX_SLOT_FLEX(1) };
+    WLX_Slot_Class want[] = {
+        WLX_SLOT_CLASS_FIXED, WLX_SLOT_CLASS_CONTENT, WLX_SLOT_CLASS_FOLLOWS, WLX_SLOT_CLASS_FOLLOWS,
+    };
+    wlx_grid_begin(&ctx, 4, 2, .row_sizes = rows);
+    for (int r = 0; r < 4; r++) {
+        wlx_push_id(&ctx, (WLX_Id)(r + 1));
+        wlx_widget(&ctx);
+        ASSERT_EQ_INT((int)want[r], (int)cr_top(&ctx)->fetch_class);
+        ASSERT_EQ_INT(r * 2, (int)cr_top(&ctx)->fetch_first);
+        wlx_widget(&ctx);
+        wlx_pop_id(&ctx);
+    }
+    ASSERT_EQ_INT(8, (int)cr_top(&ctx)->placed);
+    wlx_grid_end(&ctx);
+
+    wlx_grid_begin(&ctx, 2, 2);                       // no row sizes
+    wlx_grid_cell(&ctx, 0, 0, .col_span = 2);
+    wlx_widget(&ctx);
+    ASSERT_EQ_INT(WLX_SLOT_CLASS_SPAN, (int)cr_top(&ctx)->fetch_class);
+    ASSERT_EQ_INT(2, (int)cr_top(&ctx)->fetch_span);
+    wlx_widget(&ctx);
+    ASSERT_EQ_INT(WLX_SLOT_CLASS_FOLLOWS, (int)cr_top(&ctx)->fetch_class);
+    ASSERT_EQ_INT(1, (int)cr_top(&ctx)->fetch_span);
+    wlx_grid_end(&ctx);
+
+    wlx_grid_begin_auto(&ctx, 2, 30);
+    wlx_widget(&ctx);
+    ASSERT_EQ_INT(WLX_SLOT_CLASS_FIXED, (int)cr_top(&ctx)->fetch_class);
+    wlx_grid_cell(&ctx, 1, 0, .row_span = 2);
+    wlx_widget(&ctx);
+    ASSERT_EQ_INT(WLX_SLOT_CLASS_SPAN, (int)cr_top(&ctx)->fetch_class);
+    ASSERT_EQ_INT(1, (int)cr_top(&ctx)->fetch_span);
+    wlx_grid_end(&ctx);
+
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
+}
+
+// ============================================================================
+// Six shapes and what they report
+// ============================================================================
+
+// An auto-height panel holding a VERT layout of three equal slots with a
+// 10 px gap: a widget over two slots, then one more. The layout adds one
+// gap per slot consumed, two here, while one gap lies between the two
+// children, so the content grows by 10 px every frame and never rests.
+// Three one-slot widgets report 300 and rest from frame 2.
+TEST(child_report_shape_span_in_an_auto_height_panel) {
+    for (int span = 2; span >= 1; span--) {
+        WLX_Context ctx;
+        cr_init(&ctx, 400, 300);
+        float h[8], delay[8];
+        for (int f = 0; f < 8; f++) {
+            test_frame_begin(&ctx, 0, 0, false, false);
+            wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+            wlx_scroll_panel_begin(&ctx, WLX_SCROLL_AUTO_HEIGHT);
+            h[f] = cr_panel_content(&ctx);
+            wlx_layout_begin(&ctx, 3, WLX_VERT, .padding = 0, .gap = 10);
+            wlx_widget(&ctx, .span = (size_t)span);
+            wlx_widget(&ctx);
+            if (span == 1) wlx_widget(&ctx);
+            wlx_layout_end(&ctx);
+            wlx_scroll_panel_end(&ctx);
+            wlx_layout_end(&ctx);
+            test_frame_end(&ctx);
+            delay[f] = ctx.frame_delay;
+        }
+        for (int f = 0; f < 8; f++) {
+            if (span == 2) {
+                ASSERT_EQ_F(300.0f + 10.0f * (float)f, h[f], 0.0f);
+                ASSERT_EQ_F(0.0f, delay[f], 0.0f);
+            } else {
+                ASSERT_EQ_F(300.0f, h[f], 0.0f);
+                if (f >= 1) ASSERT_TRUE(delay[f] < 0.0f);
+            }
+        }
+        wlx_context_destroy(&ctx);
+    }
+}
+
+// An auto-height panel holding an auto layout: a 30 px label in a 25 px
+// auto slot, then a FLEX auto slot holding a widget. The pixel slot does
+// not count as its slot, so the 5 px the label draws past it are added
+// every frame.
+TEST(child_report_shape_auto_px_slot_in_an_auto_height_panel) {
+    WLX_Context ctx;
+    cr_init(&ctx, 400, 300);
+    float h[8], delay[8];
+    for (int f = 0; f < 8; f++) {
+        test_frame_begin(&ctx, 0, 0, false, false);
+        wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+        wlx_scroll_panel_begin(&ctx, WLX_SCROLL_AUTO_HEIGHT);
+        h[f] = cr_panel_content(&ctx);
+        wlx_layout_begin_auto(&ctx, WLX_VERT, 0, .padding = 0, .gap = 0);
+        wlx_layout_auto_slot_px(&ctx, 25);
+        wlx_label(&ctx, "a", .height = 30);
+        wlx_layout_auto_slot(&ctx, WLX_SLOT_FLEX(1));
+        wlx_widget(&ctx);
+        wlx_layout_end(&ctx);
+        wlx_scroll_panel_end(&ctx);
+        wlx_layout_end(&ctx);
+        test_frame_end(&ctx);
+        delay[f] = ctx.frame_delay;
+    }
+    for (int f = 0; f < 8; f++) {
+        ASSERT_EQ_F(300.0f + 5.0f * (float)f, h[f], 0.0f);
+        ASSERT_EQ_F(0.0f, delay[f], 0.0f);
+    }
+    wlx_context_destroy(&ctx);
+}
+
+// A VERT { CONTENT, FLEX } whose CONTENT slot holds a nested VERT layout of
+// three 20 px slots with a 10 px gap. The nested layout reports before its
+// own gaps are added, so the slot settles at 60 px while the content is
+// 80 px tall.
+TEST(child_report_shape_nested_layout_gaps_in_a_content_slot) {
+    WLX_Context ctx;
+    cr_init(&ctx, 400, 300);
+    WLX_Slot_Size outer[] = { WLX_SLOT_CONTENT, WLX_SLOT_FLEX(1) };
+    WLX_Slot_Size px20[] = { WLX_SLOT_PX(20), WLX_SLOT_PX(20), WLX_SLOT_PX(20) };
+    float h[6];
+    for (int f = 0; f < 6; f++) {
+        test_frame_begin(&ctx, 0, 0, false, false);
+        wlx_layout_begin(&ctx, 2, WLX_VERT, .sizes = outer, .padding = 0, .gap = 0);
+        h[f] = cr_slot_h(&ctx, cr_top(&ctx), 0);
+        wlx_layout_begin(&ctx, 3, WLX_VERT, .sizes = px20, .padding = 0, .gap = 10);
+        wlx_label(&ctx, "a");
+        wlx_label(&ctx, "b");
+        wlx_label(&ctx, "c");
+        wlx_layout_end(&ctx);
+        wlx_label(&ctx, "tail");
+        wlx_layout_end(&ctx);
+        test_frame_end(&ctx);
+    }
+    for (int f = 1; f < 6; f++) ASSERT_EQ_F(60.0f, h[f], 0.0f);
+    wlx_context_destroy(&ctx);
+}
+
+// A VERT { CONTENT, FLEX } whose CONTENT slot holds a VERT layout of three
+// 30 px slots: a nested layout over the first two, then a widget. The
+// nested layout credits the last slot of its span (30 px), so the CONTENT
+// slot reads 60 px; a spanning widget in its place reads 90 px.
+TEST(child_report_shape_spanning_nested_layout) {
+    for (int nested = 1; nested >= 0; nested--) {
+        WLX_Context ctx;
+        cr_init(&ctx, 400, 300);
+        WLX_Slot_Size outer[] = { WLX_SLOT_CONTENT, WLX_SLOT_FLEX(1) };
+        WLX_Slot_Size px30[] = { WLX_SLOT_PX(30), WLX_SLOT_PX(30), WLX_SLOT_PX(30) };
+        float h[6];
+        for (int f = 0; f < 6; f++) {
+            test_frame_begin(&ctx, 0, 0, false, false);
+            wlx_layout_begin(&ctx, 2, WLX_VERT, .sizes = outer, .padding = 0, .gap = 0);
+            h[f] = cr_slot_h(&ctx, cr_top(&ctx), 0);
+            wlx_layout_begin(&ctx, 3, WLX_VERT, .sizes = px30, .padding = 0, .gap = 0);
+            if (nested) {
+                wlx_layout_begin(&ctx, 1, WLX_VERT, .span = 2, .padding = 0, .gap = 0);
+                wlx_widget(&ctx);
+                wlx_layout_end(&ctx);
+            } else {
+                wlx_widget(&ctx, .span = 2);
+            }
+            wlx_widget(&ctx);
+            wlx_layout_end(&ctx);
+            wlx_label(&ctx, "tail");
+            wlx_layout_end(&ctx);
+            test_frame_end(&ctx);
+        }
+        for (int f = 1; f < 6; f++) ASSERT_EQ_F(nested ? 60.0f : 90.0f, h[f], 0.0f);
+        wlx_context_destroy(&ctx);
+    }
+}
+
+// A VERT { CONTENT, FLEX } whose CONTENT slot holds a 100 px child with
+// 10 px of slot padding. After a label the next sibling starts at 120 px;
+// after a scroll panel at 100 px, since the panel reports its height
+// without the padding.
+TEST(child_report_shape_scroll_panel_padding_in_a_content_slot) {
+    for (int panel = 0; panel < 2; panel++) {
+        WLX_Context ctx;
+        cr_init(&ctx, 400, 400);
+        WLX_Slot_Size outer[] = { WLX_SLOT_CONTENT, WLX_SLOT_FLEX(1) };
+        float y[6];
+        for (int f = 0; f < 6; f++) {
+            test_frame_begin(&ctx, 0, 0, false, false);
+            wlx_layout_begin(&ctx, 2, WLX_VERT, .sizes = outer, .padding = 0, .gap = 0);
+            if (panel) {
+                wlx_scroll_panel_begin(&ctx, 50, .height = 100, .padding = 10);
+                wlx_label(&ctx, "x");
+                wlx_scroll_panel_end(&ctx);
+            } else {
+                wlx_label(&ctx, "x", .height = 100, .padding = 10);
+            }
+            wlx_widget(&ctx);
+            y[f] = wlx_last_rect(&ctx).y;
+            wlx_layout_end(&ctx);
+            test_frame_end(&ctx);
+        }
+        for (int f = 1; f < 6; f++) ASSERT_EQ_F(panel ? 100.0f : 120.0f, y[f], 0.0f);
+        wlx_context_destroy(&ctx);
+    }
+}
+
+// A 300 px auto-height panel holding ten 20 px labels in an auto layout of
+// 40 px slots, or a VERT { FILL, PX(40) } with a 20 px label in the FILL
+// slot. The slots count the labels, not themselves, so the panel's content
+// height stays under its viewport (200 px; 60 px) and the rows that lie past
+// it (to 400 px; the pixel row at 300 px) cannot be scrolled to.
+TEST(child_report_shape_auto_and_fill_rows_in_a_panel) {
+    WLX_Context ctx;
+    cr_init(&ctx, 400, 300);
+    float h[6];
+    for (int f = 0; f < 6; f++) {
+        test_frame_begin(&ctx, 0, 0, false, false);
+        wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+        wlx_scroll_panel_begin(&ctx, WLX_SCROLL_AUTO_HEIGHT);
+        h[f] = cr_panel_content(&ctx);
+        wlx_layout_begin_auto(&ctx, WLX_VERT, 40, .padding = 0, .gap = 0);
+        for (int i = 0; i < 10; i++) {
+            wlx_push_id(&ctx, (WLX_Id)(i + 1));
+            wlx_label(&ctx, "r", .height = 20);
+            wlx_pop_id(&ctx);
+        }
+        wlx_layout_end(&ctx);
+        wlx_scroll_panel_end(&ctx);
+        wlx_layout_end(&ctx);
+        test_frame_end(&ctx);
+    }
+    for (int f = 1; f < 6; f++) ASSERT_EQ_F(200.0f, h[f], 0.0f);
+    wlx_context_destroy(&ctx);
+
+    cr_init(&ctx, 400, 300);
+    WLX_Slot_Size fill_px[] = { WLX_SLOT_FILL, WLX_SLOT_PX(40) };
+    float px_y[6];
+    for (int f = 0; f < 6; f++) {
+        test_frame_begin(&ctx, 0, 0, false, false);
+        wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+        wlx_scroll_panel_begin(&ctx, WLX_SCROLL_AUTO_HEIGHT);
+        h[f] = cr_panel_content(&ctx);
+        wlx_layout_begin(&ctx, 2, WLX_VERT, .sizes = fill_px, .padding = 0, .gap = 0);
+        wlx_label(&ctx, "a", .height = 20);
+        wlx_widget(&ctx);
+        px_y[f] = wlx_last_rect(&ctx).y;
+        wlx_layout_end(&ctx);
+        wlx_scroll_panel_end(&ctx);
+        wlx_layout_end(&ctx);
+        test_frame_end(&ctx);
+    }
+    for (int f = 1; f < 6; f++) {
+        ASSERT_EQ_F(60.0f, h[f], 0.0f);
+        ASSERT_EQ_F(300.0f, px_y[f], 0.0f);
+    }
+    wlx_context_destroy(&ctx);
+}
+
+SUITE(child_report) {
+    RUN_TEST(child_report_linear_slot_kinds_classify);
+    RUN_TEST(child_report_equal_slots_spans_and_overruns_classify);
+    RUN_TEST(child_report_auto_slots_classify);
+    RUN_TEST(child_report_grid_rows_classify);
+    RUN_TEST(child_report_shape_span_in_an_auto_height_panel);
+    RUN_TEST(child_report_shape_auto_px_slot_in_an_auto_height_panel);
+    RUN_TEST(child_report_shape_nested_layout_gaps_in_a_content_slot);
+    RUN_TEST(child_report_shape_spanning_nested_layout);
+    RUN_TEST(child_report_shape_scroll_panel_padding_in_a_content_slot);
+    RUN_TEST(child_report_shape_auto_and_fill_rows_in_a_panel);
+}
