@@ -146,8 +146,9 @@ TEST(child_report_auto_slots_classify) {
 
 // A grid classifies by the cell's row: pixel rows and the rows of an auto
 // grid are fixed, a CONTENT row is the measure, share and flexible rows and
-// rows with no sizes follow the grid; a cell over two rows or two columns
-// is a span, with the columns as its span.
+// rows with no sizes follow the grid. A cell over two rows is a span; a
+// cell over two columns only takes its row's class, with the columns as
+// its span.
 TEST(child_report_grid_rows_classify) {
     WLX_Context ctx;
     cr_init(&ctx, 400, 600);
@@ -173,7 +174,7 @@ TEST(child_report_grid_rows_classify) {
     wlx_grid_begin(&ctx, 2, 2);                       // no row sizes
     wlx_grid_cell(&ctx, 0, 0, .col_span = 2);
     wlx_widget(&ctx);
-    ASSERT_EQ_INT(WLX_SLOT_CLASS_SPAN, (int)cr_top(&ctx)->fetch_class);
+    ASSERT_EQ_INT(WLX_SLOT_CLASS_FOLLOWS, (int)cr_top(&ctx)->fetch_class);
     ASSERT_EQ_INT(2, (int)cr_top(&ctx)->fetch_span);
     wlx_widget(&ctx);
     ASSERT_EQ_INT(WLX_SLOT_CLASS_FOLLOWS, (int)cr_top(&ctx)->fetch_class);
@@ -192,6 +193,116 @@ TEST(child_report_grid_rows_classify) {
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
     wlx_context_destroy(&ctx);
+}
+
+// ============================================================================
+// The walkers read the class
+// ============================================================================
+
+// Whether a layout takes its height from its own report, asked of a
+// nested VERT layout in each kind of parent slot inside an auto-height
+// panel. CONTENT is its own report; a fixed slot (pixels, linear FILL, a
+// pixel auto slot) is not; a share (FLEX, a FLEX auto slot, an equal grid
+// row) asks its parent, here the panel, which is. A span sizes none of its
+// slots. A grid cell over two columns of a CONTENT row is that row's.
+// Linear FILL answered "follows", and equal grid rows and FLEX auto slots
+// "fixed", before the walker read the class.
+typedef enum { CRW_PX, CRW_FILL, CRW_CONTENT, CRW_FLEX, CRW_EQUAL_GRID, CRW_AUTO_FLEX,
+               CRW_AUTO_PX, CRW_SPAN_FROM_CONTENT, CRW_GRID_COLUMN_SPAN, CRW_COUNT } CR_Where;
+
+static bool cr_sized_by_own_report(CR_Where where) {
+    WLX_Context ctx;
+    cr_init(&ctx, 400, 300);
+    bool answer = false;
+    WLX_Slot_Size kinds[] = { WLX_SLOT_PX(40), WLX_SLOT_FILL, WLX_SLOT_CONTENT, WLX_SLOT_FLEX(1) };
+    WLX_Slot_Size content_rows[] = { WLX_SLOT_CONTENT, WLX_SLOT_PX(20) };
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+    wlx_scroll_panel_begin(&ctx, WLX_SCROLL_AUTO_HEIGHT);
+    switch (where) {
+    case CRW_PX: case CRW_FILL: case CRW_CONTENT: case CRW_FLEX:
+        wlx_layout_begin(&ctx, 4, WLX_VERT, .sizes = kinds, .padding = 0, .gap = 0);
+        wlx_layout_begin(&ctx, 1, WLX_VERT, .pos = (int)where);
+        break;
+    case CRW_EQUAL_GRID:
+        wlx_grid_begin(&ctx, 2, 2);
+        wlx_layout_begin(&ctx, 1, WLX_VERT);
+        break;
+    case CRW_AUTO_FLEX: case CRW_AUTO_PX:
+        wlx_layout_begin_auto(&ctx, WLX_VERT, 0, .padding = 0, .gap = 0);
+        if (where == CRW_AUTO_FLEX) wlx_layout_auto_slot(&ctx, WLX_SLOT_FLEX(1));
+        else                        wlx_layout_auto_slot_px(&ctx, 40);
+        wlx_layout_begin(&ctx, 1, WLX_VERT);
+        break;
+    case CRW_SPAN_FROM_CONTENT:
+        wlx_layout_begin(&ctx, 4, WLX_VERT, .sizes = kinds, .padding = 0, .gap = 0);
+        wlx_layout_begin(&ctx, 1, WLX_VERT, .pos = 2, .span = 2);
+        break;
+    case CRW_GRID_COLUMN_SPAN:
+        wlx_grid_begin(&ctx, 2, 2, .row_sizes = content_rows);
+        wlx_grid_cell(&ctx, 0, 0, .col_span = 2);
+        wlx_layout_begin(&ctx, 1, WLX_VERT);
+        break;
+    default: break;
+    }
+    answer = wlx_layout_sized_by_own_report(&ctx, ctx.arena.layouts.count - 1);
+    wlx_widget(&ctx);
+    wlx_layout_end(&ctx);
+    if (where == CRW_EQUAL_GRID || where == CRW_GRID_COLUMN_SPAN) wlx_grid_end(&ctx);
+    else wlx_layout_end(&ctx);
+    wlx_scroll_panel_end(&ctx);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
+    return answer;
+}
+
+TEST(child_report_own_report_walker_reads_the_class) {
+    bool want[CRW_COUNT] = {
+        [CRW_PX] = false, [CRW_FILL] = false, [CRW_CONTENT] = true, [CRW_FLEX] = true,
+        [CRW_EQUAL_GRID] = true, [CRW_AUTO_FLEX] = true, [CRW_AUTO_PX] = false,
+        [CRW_SPAN_FROM_CONTENT] = false, [CRW_GRID_COLUMN_SPAN] = true,
+    };
+    int wrong = 0;
+    for (int w = 0; w < CRW_COUNT; w++) {
+        if (cr_sized_by_own_report((CR_Where)w) != want[w]) {
+            printf("    where %d: want %d\n", w, (int)want[w]);
+            wrong++;
+        }
+    }
+    ASSERT_EQ_INT(0, wrong);
+}
+
+// The WLX_DEBUG bounded-height walk reads the same class: a nested layout
+// in a pixel auto slot inside an auto-height panel is bounded, so its FLEX
+// slot draws no "FLEX in an auto-height panel" warning. Before, an auto
+// layout's slots were never read and the warning fired. In a FLEX auto
+// slot the layout still follows the panel and the warning stands.
+TEST(child_report_debug_bounded_walk_reads_the_class) {
+    for (int px = 1; px >= 0; px--) {
+        WLX_Context ctx;
+        cr_init(&ctx, 400, 300);
+        cr_warns = 0;
+        WLX_Slot_Size flex_slot[] = { WLX_SLOT_FLEX(1) };
+        bool bounded = false;
+        test_frame_begin(&ctx, 0, 0, false, false);
+        wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+        wlx_scroll_panel_begin(&ctx, WLX_SCROLL_AUTO_HEIGHT);
+        wlx_layout_begin_auto(&ctx, WLX_VERT, 0, .padding = 0, .gap = 0);
+        if (px) wlx_layout_auto_slot_px(&ctx, 40);
+        else    wlx_layout_auto_slot(&ctx, WLX_SLOT_FLEX(1));
+        wlx_layout_begin(&ctx, 1, WLX_VERT, .sizes = flex_slot);
+        bounded = ctx.dbg->layout_shadow[ctx.arena.layouts.count - 1].vert_bounded;
+        wlx_widget(&ctx);
+        wlx_layout_end(&ctx);
+        wlx_layout_end(&ctx);
+        wlx_scroll_panel_end(&ctx);
+        wlx_layout_end(&ctx);
+        test_frame_end(&ctx);
+        ASSERT_EQ_INT(px, (int)bounded);
+        ASSERT_EQ_INT(px ? 0 : 1, cr_warns);
+        wlx_context_destroy(&ctx);
+    }
 }
 
 // ============================================================================
@@ -440,6 +551,8 @@ SUITE(child_report) {
     RUN_TEST(child_report_equal_slots_spans_and_overruns_classify);
     RUN_TEST(child_report_auto_slots_classify);
     RUN_TEST(child_report_grid_rows_classify);
+    RUN_TEST(child_report_own_report_walker_reads_the_class);
+    RUN_TEST(child_report_debug_bounded_walk_reads_the_class);
     RUN_TEST(child_report_shape_span_in_an_auto_height_panel);
     RUN_TEST(child_report_shape_auto_px_slot_in_an_auto_height_panel);
     RUN_TEST(child_report_shape_nested_layout_gaps_in_a_content_slot);

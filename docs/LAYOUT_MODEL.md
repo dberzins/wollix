@@ -631,16 +631,29 @@ by that padding.
   padding (`.height`, else `max(min_h, cell.h)`): the slot sets that
   height, and the parent's content total, by which an auto-height scroll
   panel scrolls, stays the sum of its slots.
-- **A `PX` slot of a vertical layout counts whole.** A widget or scroll
-  panel in one `PX` slot of a VERT layout counts the slot's height toward
-  the layout's content height, whatever its own height, as a nested
-  layout in a `PX` or CONTENT slot does. A shorter widget leaves the rest
-  of the slot, which the layout still draws; a taller one draws past it,
-  which adds nothing. So in a layout sized by its content (a CONTENT slot,
-  an auto-height scroll panel), a `FLEX` slot beside it gets all of its
-  content, and the layout does not grow by the overflow. In a percentage,
-  `FLEX` or `FILL` slot a widget counts its own height: the slot follows
-  the layout's height, and counting it would feed that height back.
+- **A fixed slot of a vertical layout counts whole.** What a child
+  counts toward a VERT layout's content height depends on what sizes its
+  slot:
+
+  | The slot | Kinds | A widget or scroll panel counts | A nested layout counts |
+  |---|---|---|---|
+  | fixed | `PX`; `FILL` (it takes the visible height, not the layout's); an auto slot sized in pixels, by its CONTENT value or by the layout's slot size | the slot | the slot |
+  | CONTENT | `CONTENT` | its own height (that is the slot's measure) | the slot |
+  | a share | `PERCENT`, `FLEX`, `AUTO`, equal slots, a `PERCENT` or `FLEX` auto slot | its own height | its own height |
+  | a span | more than one slot | its own height | its own height |
+
+  A shorter child in a fixed slot leaves the rest of the slot, which the
+  layout still draws; a taller one draws past it, which adds nothing. So
+  in a layout sized by its content (a CONTENT slot, an auto-height scroll
+  panel), a `FLEX` slot beside it gets all of its content, the layout does
+  not grow by the overflow, and every row of an auto layout or after a
+  `FILL` slot can be scrolled to. A share counts the child's own height:
+  the slot follows the layout's height, and counting it would feed that
+  height back.
+- **A layout's own gaps:** a VERT layout adds one gap between each two
+  children it placed, and a nested layout adds its gaps and padding to
+  its height before it reports it. A child over several slots is one
+  placement; the gaps inside its span are in its slot already.
 - **Rounding:** a measured CONTENT size is rounded up to the device-pixel
   grid before the slot or track takes it, so a slot is never narrower or
   shorter than its content, however the boundaries around it snap. A
@@ -648,8 +661,8 @@ by that padding.
   at scale 2; a whole measure is kept.
 - **A span of several slots:** in a linear layout, a widget, nested layout
   or scroll panel with `.span > 1` contributes to the first slot of its
-  span. A widget or scroll panel over several slots counts its own height
-  toward the layout's content height, even over `PX` slots.
+  span, and counts its own height toward the layout's content height,
+  even over `PX` slots.
 - **In a grid:** a cell's height counts toward its row when the cell
   spans one row: toward a CONTENT row's height, and toward the content
   height the grid reports to its own parent. Its width counts toward its
@@ -736,7 +749,7 @@ height and a `FILL` column its width, gaps included.
 
 | Layout | Restrictions |
 |---|---|
-| `wlx_layout_begin` | Slot count must be known at begin time. Max 32 slots when using CONTENT (`WLX_CONTENT_SLOTS_MAX`). CONTENT measures the main axis: child heights in VERT layouts, children's intrinsic or explicit widths in HORZ layouts (see WIDGETS.md § Intrinsic widths). Measured extents settle one frame after content changes; on the measuring frame the deferred replay shifts recorded commands to the corrected offsets on both axes (dy in VERT, dx in HORZ), scissors included, so drawn positions land correct within the frame. In a VERT layout, a child in one `PX` slot counts the slot's height toward the layout's content height, whatever its own. Nested layouts contribute no intrinsic width — give the slot an explicit size or MIN clamp, or place the width-defining widget directly in the slot. |
+| `wlx_layout_begin` | Slot count must be known at begin time. Max 32 slots when using CONTENT (`WLX_CONTENT_SLOTS_MAX`). CONTENT measures the main axis: child heights in VERT layouts, children's intrinsic or explicit widths in HORZ layouts (see WIDGETS.md § Intrinsic widths). Measured extents settle one frame after content changes; on the measuring frame the deferred replay shifts recorded commands to the corrected offsets on both axes (dy in VERT, dx in HORZ), scissors included, so drawn positions land correct within the frame. In a VERT layout, a child in one fixed slot (`PX`, `FILL`, an auto slot) counts the slot's height toward the layout's content height, whatever its own, and the layout adds one gap between each two children it placed. Nested layouts contribute no intrinsic width — give the slot an explicit size or MIN clamp, or place the width-defining widget directly in the slot. |
 | `wlx_layout_begin_s` | Same as `wlx_layout_begin`; count derived from `WLX_SIZES()` macro. |
 | `wlx_layout_begin_auto` | Sequential access only (no `pos`). Any layout nests inside the body, dynamic ones (`wlx_layout_begin_auto`, `wlx_grid_begin_auto`, a list clipper) included. When `slot_px=0`, every child must call `wlx_layout_auto_slot` before use. CONTENT via `auto_slot` is not auto-measured (caller-supplied value, or 1px after the floor). |
 | `wlx_grid_begin` | Row and column count fixed at begin time. CONTENT supported in `row_sizes` (per-row max height) and in `col_sizes` (per-column max intrinsic or explicit width), both with a one-frame delay and no same-frame correction. A cell that spans several tracks on an axis sizes no CONTENT track on that axis. Beside a flexible row, a pixel row counts exactly its own height toward the grid's content height and a percentage or `FILL` row at most its own height: a taller cell draws past its row rather than growing the grid. `FILL` resolves against the grid, not the viewport. A grid that gets its height from its own content report counts its rows' content, never their total; rows over the grid's height draw past it, and `WLX_DEBUG` reports them. With a CONTENT row, at most 32 rows; with a CONTENT column, at most 32 columns (`WLX_CONTENT_SLOTS_MAX`). Max `WLX_MAX_SLOT_COUNT` rows/cols. |

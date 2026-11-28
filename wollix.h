@@ -1120,7 +1120,8 @@ typedef enum {
 //   CONTENT  a CONTENT slot or row: the size is the child's measure
 //   FOLLOWS  a share of the layout's own size: PERCENT, FLEX, AUTO, a grid
 //            share or flexible row, or slots that divide the layout equally
-//   SPAN     the child covers more than one slot or cell
+//   SPAN     the child covers more than one slot (a grid: more than one row;
+//            a cell over columns only takes its row's class)
 typedef enum {
     WLX_SLOT_CLASS_NONE,
     WLX_SLOT_CLASS_FIXED,
@@ -4880,12 +4881,11 @@ static inline void wlx_dbg_opt_defaults(WLX_Context *ctx, bool from_defaults, co
 static inline void wlx_dbg_frame_begin(WLX_Context *ctx);
 static inline void wlx_dbg_interaction_id(WLX_Context *ctx, WLX_Id base, const char *file, int line);
 static inline void wlx_dbg_layout_begin(WLX_Context *ctx, int vb_force,
-    const WLX_Slot_Size *sizes, size_t count, int orient,
-    int pos, size_t span, const char *file, int line);
+    const WLX_Slot_Size *sizes, size_t count, int orient, const char *file, int line);
 static inline void wlx_dbg_layout_end(WLX_Context *ctx);
 static inline void wlx_dbg_auto_slot(WLX_Context *ctx, float px, int kind, float total, float used);
 static inline void wlx_dbg_slot_overflow(WLX_Context *ctx, const WLX_Layout *l, const char *file, int line);
-static inline void wlx_dbg_widget_begin(WLX_Context *ctx, WLX_Rect cell, float height, size_t span, bool overflow, const char *file, int line);
+static inline void wlx_dbg_widget_begin(WLX_Context *ctx, WLX_Rect cell, float height, bool overflow, const char *file, int line);
 static inline void wlx_dbg_split_begin(WLX_Context *ctx);
 static inline void wlx_dbg_split_suppress_warn(WLX_Context *ctx, bool suppress);
 static inline void wlx_dbg_split_next(WLX_Context *ctx, const char *file, int line);
@@ -6378,7 +6378,7 @@ static inline WLX_Widget_Frame wlx_widget_frame_begin(
 
     bool pushed = wlx_scope_push(ctx, id);
     WLX_Widget_Rect wg = wlx_widget_begin(ctx, ly, file, line);
-    WLX_DBG(widget_begin, ctx, wg.slot_rect, ly.height, ly.span, ly.overflow, file, line);
+    WLX_DBG(widget_begin, ctx, wg.slot_rect, ly.height, ly.overflow, file, line);
     ctx->last_widget_rect = wg.rect;
     return (WLX_Widget_Frame){ .slot_rect = wg.slot_rect, .rect = wg.rect, .pushed_scope = pushed };
 }
@@ -7215,7 +7215,7 @@ static WLX_Rect wlx_grid_slot_rect(WLX_Context *ctx, WLX_Layout *l, size_t span)
     l->grid.last_placed_row_span = rspan;
     l->grid.last_placed_col_span = cspan;
     wlx_layout_note_fetch(l, row * l->grid.cols + col, cspan,
-        (rspan > 1 || cspan > 1) ? WLX_SLOT_CLASS_SPAN : wlx_grid_row_class(ctx, l, row));
+        (rspan > 1) ? WLX_SLOT_CLASS_SPAN : wlx_grid_row_class(ctx, l, row));
 
     // Advance cursor past this cell (row-major order)
     l->grid.cursor_col = col + cspan;
@@ -9094,14 +9094,14 @@ WLXDEF void wlx_layout_begin_impl(WLX_Context *ctx, size_t count, WLX_Orient ori
 
     l.pushed_scope = frame.pushed_scope;
     wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
-    // layout_begin(ctx, vb_force, sizes, count, orient, pos, span, file, line)
-    //   vb_force=-1: auto-detect vert_bounded from parent chain
+    // layout_begin(ctx, vb_force, sizes, count, orient, file, line)
+    //   vb_force=-1: auto-detect vert_bounded from parent chain (the class of
+    //     the slot this layout took)
     //   sizes: original slot sizes array (for FLEX/FILL warning + child vert_bounded checks)
     //   count: number of slots
     //   orient: WLX_VERT/WLX_HORZ (only VERT triggers FLEX/FILL warnings)
-    //   pos/span: slot position in parent (for parent-slot-kind bounded check)
     //   file/line: caller location for warning deduplication
-    WLX_DBG(layout_begin, ctx, -1, opt.sizes, count, (int)orient, opt.pos, opt.span, file, line);
+    WLX_DBG(layout_begin, ctx, -1, opt.sizes, count, (int)orient, file, line);
 
     // Opt-in clip on the pushed layout (see wlx_layout_clip_begin).
     if (opt.clip) wlx_layout_clip_begin(ctx);
@@ -9275,7 +9275,7 @@ WLXDEF void wlx_layout_begin_auto_impl(WLX_Context *ctx, WLX_Orient orient, floa
     l.pushed_scope = frame.pushed_scope;
     wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
     // layout_begin: auto layouts have no sizes array - inherit parent vert_bounded only
-    WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, -1, 1, file, line);
+    WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, file, line);
 
     // Opt-in clip on the pushed layout, same path as the counted begin.
     if (opt.clip) wlx_layout_clip_begin(ctx);
@@ -9347,34 +9347,19 @@ static bool wlx_layout_sized_by_own_report(WLX_Context *ctx, size_t idx) {
             size_t n = ctx->arena.scroll_panels.count;
             return n > 0 && wlx_pool_scroll_panels(ctx)[n - 1]->auto_height;
         }
-        if (parent->kind == WLX_LAYOUT_GRID) {
-            // A cell over several rows sizes no row: its height is theirs.
-            if (parent->grid.last_placed_row_span > 1) return false;
-            size_t row = parent->grid.last_placed_row;
-            // A CONTENT row is last frame's tallest cell.
-            if (wlx_grid_row_is_content(ctx, parent, row)) return true;
-            // A share or flexible row follows the parent grid's height; a
-            // pixel row (and every row of an all-pixel grid) does not.
-            if (!parent->has_grid_row_kinds || row >= parent->grid.rows) return false;
-            uint8_t k = wlx_pool_scratch(ctx)[parent->grid_row_kinds_off + row];
-            if (k == WLX_GRID_ROW_SHARE || k == WLX_GRID_ROW_FLEXIBLE) continue;
-            return false;
-        }
-        if (wlx_layout_is_vert(parent)) {
-            // An auto layout resolves each slot to pixels when it is asked for.
-            if (parent->linear.dynamic) return false;
-            const WLX_Slot_Size *sizes = wlx_layout_content_sizes(ctx, parent);
-            // Equal slots divide the parent's height.
-            if (sizes == NULL) continue;
-            size_t slot = parent->fetch_first;
-            if (slot >= parent->count) return false;
-            // A CONTENT slot is last frame's content; a pixel slot is fixed;
-            // every other kind follows the parent's height.
-            if (sizes[slot].kind == WLX_SIZE_CONTENT) return true;
-            if (sizes[slot].kind == WLX_SIZE_PIXELS) return false;
-            continue;
-        }
         // A HORZ parent gives its children its own height.
+        if (wlx_layout_is_horz(parent)) continue;
+        // A VERT layout or a grid: the class of the slot this child took. A
+        // CONTENT slot or row is last frame's content; a fixed one (pixels,
+        // linear FILL, an auto slot, an auto grid row) is not; a share of
+        // the parent (PERCENT, FLEX, AUTO, equal division, a grid share or
+        // flexible row) follows the parent's height. A child over several
+        // slots or rows sizes none of them: its height is theirs.
+        switch (parent->fetch_class) {
+            case WLX_SLOT_CLASS_CONTENT: return true;
+            case WLX_SLOT_CLASS_FOLLOWS: continue;
+            default:                     return false;
+        }
     }
     // The root layout is the window's.
     return false;
@@ -9434,7 +9419,7 @@ WLXDEF void wlx_grid_begin_impl(WLX_Context *ctx, size_t rows, size_t cols, WLX_
     l.pushed_scope = frame.pushed_scope;
     wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
     // layout_begin: grid layouts - inherit parent vert_bounded, no per-slot FLEX/FILL check
-    WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, -1, 1, file, line);
+    WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, file, line);
 }
 
 WLXDEF void wlx_grid_begin_auto_impl(WLX_Context *ctx, size_t cols, float row_px, WLX_Grid_Auto_Opt opt,
@@ -9462,7 +9447,7 @@ WLXDEF void wlx_grid_begin_auto_impl(WLX_Context *ctx, size_t cols, float row_px
     l.pushed_scope = frame.pushed_scope;
     wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
     // layout_begin: grid auto - inherit parent vert_bounded
-    WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, -1, 1, file, line);
+    WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, file, line);
 }
 
 WLXDEF void wlx_grid_begin_auto_tile_impl(WLX_Context *ctx, float tile_w, float tile_h, WLX_Grid_Auto_Opt opt,
@@ -9490,7 +9475,7 @@ WLXDEF void wlx_grid_begin_auto_tile_impl(WLX_Context *ctx, float tile_w, float 
     l.pushed_scope = frame.pushed_scope;
     wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
     // layout_begin: grid auto tile - inherit parent vert_bounded
-    WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, -1, 1, file, line);
+    WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, file, line);
 }
 
 // Scope-pop half of the layout frame lifecycle: pops the layout from the stack
@@ -18325,7 +18310,7 @@ static inline void wlx_scroll_panel_begin_content_layout(
     l.owner = WLX_OWNER_SCROLL_PANEL;
     wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
     // layout_begin: scroll panel - vb_force=!auto_height (bounded when not auto-sizing)
-    WLX_DBG(layout_begin, ctx, !state->auto_height, NULL, 0, 0, -1, 1, NULL, 0);
+    WLX_DBG(layout_begin, ctx, !state->auto_height, NULL, 0, 0, NULL, 0);
 }
 
 // Prologue result for wlx_scroll_panel_begin_impl, analogous to WLX_Layout_Frame.
@@ -20086,8 +20071,7 @@ static inline const WLX_Slot_Size *wlx_dbg_shadow_sizes(const WLX_Context *ctx, 
 }
 
 static inline void wlx_dbg_layout_begin(WLX_Context *ctx, int vb_force,
-    const WLX_Slot_Size *sizes, size_t count, int orient,
-    int pos, size_t span, const char *file, int line) {
+    const WLX_Slot_Size *sizes, size_t count, int orient, const char *file, int line) {
     if (!ctx->dbg) return;
     size_t idx = ctx->arena.layouts.count - 1;
     if (idx >= wlx_array_len(ctx->dbg->layout_shadow)) return;
@@ -20102,28 +20086,15 @@ static inline void wlx_dbg_layout_begin(WLX_Context *ctx, int vb_force,
         WLX_Debug_Layout_Shadow *parent_shadow = &ctx->dbg->layout_shadow[idx-1];
         vb = parent_shadow->vert_bounded;  // inherit from parent
         WLX_Layout *parent = &wlx_pool_layouts(ctx)[idx - 1];
-        if (parent->kind == WLX_LAYOUT_LINEAR) {
-            // A HORZ parent fully bounds its child's height (child.h == parent.h),
-            // so the child is vertically bounded iff the HORZ itself is.
-            if (parent->linear.orient == WLX_HORZ) {
-                vb = parent_shadow->vert_bounded;
-            } else if (wlx_dbg_shadow_sizes(ctx, idx - 1) != NULL) {
-                // VERT parent: child bound depends on the parent slot kind.
-                const WLX_Slot_Size *parent_sizes = wlx_dbg_shadow_sizes(ctx, idx - 1);
-                size_t parent_count = parent_shadow->count;
-                size_t slot_idx = (pos >= 0)
-                    ? (size_t)pos
-                    : (parent->index > span ? parent->index - span : 0);
-                if (slot_idx < parent_count) {
-                    WLX_Size_Kind kind = parent_sizes[slot_idx].kind;
-                    // PX/FILL bound directly. CONTENT bounds via measurement
-                    // once converged; on the first frame the bootstrap path
-                    // suppresses warnings via shadow->content_bootstrapping.
-                    if (kind == WLX_SIZE_PIXELS || kind == WLX_SIZE_FILL
-                        || kind == WLX_SIZE_CONTENT) vb = true;
-                }
-            }
-        }
+        // A HORZ parent fully bounds its child's height (child.h ==
+        // parent.h), so the child is vertically bounded iff the HORZ itself
+        // is. A VERT layout or a grid bounds it by the class of the slot it
+        // took: a fixed slot directly, a CONTENT slot via measurement once
+        // converged (on the first frame the bootstrap path suppresses
+        // warnings via shadow->content_bootstrapping); a share follows.
+        if (!wlx_layout_is_horz(parent)
+            && (parent->fetch_class == WLX_SLOT_CLASS_FIXED
+                || parent->fetch_class == WLX_SLOT_CLASS_CONTENT)) vb = true;
     } else {
         vb = false;  // root layout inside auto-scroll with no parent
     }
@@ -20150,18 +20121,11 @@ static inline void wlx_dbg_layout_begin(WLX_Context *ctx, int vb_force,
             cb = true;
         } else if (psizes != NULL) {
             WLX_Layout *parent = &wlx_pool_layouts(ctx)[idx - 1];
-            if (parent->kind == WLX_LAYOUT_LINEAR) {
-                size_t slot_idx = (pos >= 0)
-                    ? (size_t)pos
-                    : (parent->index > span
-                        ? parent->index - span : 0);
+            if (parent->kind == WLX_LAYOUT_LINEAR
+                && parent->fetch_class == WLX_SLOT_CLASS_CONTENT) {
                 WLX_Layout *current = &wlx_pool_layouts(ctx)[idx];
                 float dim = wlx_layout_is_horz(parent) ? current->rect.w : current->rect.h;
-                if (slot_idx < parent_shadow->count
-                    && psizes[slot_idx].kind == WLX_SIZE_CONTENT
-                    && dim <= 1.0f) {
-                    cb = true;
-                }
+                if (dim <= 1.0f) cb = true;
             }
         }
     }
@@ -20331,24 +20295,18 @@ static inline void wlx_dbg_slot_overflow(WLX_Context *ctx, const WLX_Layout *l,
     }
 }
 
-static inline bool wlx_dbg_widget_in_content_slot(WLX_Context *ctx, size_t span) {
+static inline bool wlx_dbg_widget_in_content_slot(WLX_Context *ctx) {
     if (!ctx->dbg) return false;
     if (ctx->arena.layouts.count == 0) return false;
 
     size_t idx = ctx->arena.layouts.count - 1;
     WLX_Layout *pl = &wlx_pool_layouts(ctx)[idx];
 
-    const WLX_Slot_Size *cs = wlx_layout_content_sizes(ctx, pl);
-    if (cs != NULL) {
-        if (pl->kind == WLX_LAYOUT_GRID && pl->has_grid_row_content_heights) {
-            size_t row = pl->grid.last_placed_row;
-            return row < pl->grid.rows && cs[row].kind == WLX_SIZE_CONTENT;
-        }
-
-        if (pl->kind == WLX_LAYOUT_LINEAR && pl->index >= span
-                && wlx_layout_slot_is_content(ctx, pl, pl->index - span))
-            return true;
-    }
+    // The slot the widget took is CONTENT, or a span whose first slot is.
+    if (pl->fetch_class == WLX_SLOT_CLASS_CONTENT) return true;
+    if (pl->kind == WLX_LAYOUT_LINEAR && pl->fetch_class == WLX_SLOT_CLASS_SPAN
+        && wlx_layout_slot_is_content(ctx, pl, pl->fetch_first))
+        return true;
 
     if (idx < wlx_array_len(ctx->dbg->layout_shadow)
         && ctx->dbg->layout_shadow[idx].content_bootstrapping)
@@ -20358,14 +20316,14 @@ static inline bool wlx_dbg_widget_in_content_slot(WLX_Context *ctx, size_t span)
 }
 
 static inline void wlx_dbg_widget_begin(WLX_Context *ctx, WLX_Rect cell,
-                                        float height, size_t span, bool overflow,
+                                        float height, bool overflow,
                                         const char *file, int line) {
     if (!ctx->dbg) return;
     // Warn when a widget's requested height significantly exceeds the slot
     // height, which causes silent clipping.  Skip CONTENT slots (they will
     // auto-resize on the next frame) and only warn once per call site.
     if (height > 0 && cell.h > 0 && height > cell.h * 1.5f && !overflow) {
-        if (!wlx_dbg_widget_in_content_slot(ctx, span)) {
+        if (!wlx_dbg_widget_in_content_slot(ctx)) {
             wlx_dbg_warn_once(ctx, file, line,
                 "widget requested height %.0f but slot is only %.0fpx "
                 "\xe2\x80\x94 content will be clipped",

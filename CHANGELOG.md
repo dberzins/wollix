@@ -121,6 +121,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Layouts agree on which slots follow their parent.** Two checks that
+  walk up the layouts (whether a grid with share or FLEX rows takes its
+  height from its own report, and the `WLX_DEBUG` "FLEX in an auto-height
+  panel" warning) each decided by slot kind on their own. They now read
+  the same answer the content-height report uses:
+  - a vertical FILL slot is fixed (it takes the visible height);
+  - an auto slot sized in pixels is fixed, so a layout inside it in an
+    auto-height panel no longer draws the FLEX warning, while a FLEX auto
+    slot follows its layout;
+  - a grid with no row sizes divides its height, so its rows follow it;
+  - a child over several slots sizes none of them, as a cell over several
+    grid rows already did.
 - **A scroll panel in a CONTENT slot counts its slot padding.** The panel
   reported its height without the padding around it, so a CONTENT slot
   holding a 100 px panel with `.padding = 10` was 100 px: the panel's
