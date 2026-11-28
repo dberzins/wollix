@@ -17745,10 +17745,12 @@ WLXDEF void wlx_separator_impl(WLX_Context *ctx, WLX_Separator_Opt opt, const ch
 }
 
 // round(value * segments), clamped to [0, segments]. Maps a continuous 0..1
-// progress value to a discrete count of filled cells for segmented mode.
+// progress value to a discrete count of filled cells for segmented mode. The
+// lower test is written so NaN fails it too: NaN takes zero cells instead of
+// reaching the int conversion.
 static int wlx_progress_filled_count(float value, int segments) {
     if (segments <= 0) return 0;
-    if (value <= 0.0f) return 0;
+    if (!(value > 0.0f)) return 0;
     if (value >= 1.0f) return segments;
     int n = (int)(value * (float)segments + 0.5f);
     if (n < 0) n = 0;
@@ -17819,7 +17821,7 @@ WLXDEF void wlx_progress_impl(WLX_Context *ctx, float value, WLX_Progress_Opt op
 
     WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, opt, wr);
 
-    if (value < 0.0f) value = 0.0f;
+    if (!(value > 0.0f)) value = 0.0f;   // NaN fails the test too: no fill
     if (value > 1.0f) value = 1.0f;
 
     float th = opt.track_height > 0 ? opt.track_height : content_rect.h;

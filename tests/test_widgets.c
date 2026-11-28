@@ -299,6 +299,41 @@ TEST(progress_filled_count_rounds_and_clamps) {
     ASSERT_EQ_INT(wlx_progress_filled_count(0.5f, -4), 0);
 }
 
+// A NaN value fills nothing. NaN compares false against both clamps, so
+// before the guard it reached the int conversion (undefined behaviour) in
+// segmented mode and a NaN-width fill in continuous mode.
+TEST(progress_nan_value_fills_nothing) {
+    ASSERT_EQ_INT(wlx_progress_filled_count(NAN, 16), 0);
+
+    wgt_rec_reset();
+    WLX_Context ctx = {0};
+    ctx.backend = wgt_rec_backend();
+    WLX_Theme theme = wlx_theme_dark;
+    theme.roundness = 0;
+    theme.rounded_segments = 0;
+    ctx.theme = &theme;
+    ctx.rect = wlx_rect(0, 0, 400, 300);
+    test_frame_begin(&ctx, 0, 0, false, false);
+
+    WLX_Color track_c = (WLX_Color){ 10, 20, 30, 255 };
+    WLX_Color fill_c  = (WLX_Color){ 200, 100, 50, 255 };
+
+    wlx_layout_begin(&ctx, 2, WLX_VERT);
+    wlx_progress(&ctx, NAN, .segments = 4,
+                 .track_color = track_c, .fill_color = fill_c);
+    wlx_progress(&ctx, NAN, .track_color = track_c, .fill_color = fill_c);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+
+    // Segmented: four track cells. Continuous: the track alone.
+    ASSERT_EQ_INT(_wgt_draw_rect_count, 5);
+    for (int i = 0; i < _wgt_draw_rect_count; i++) {
+        ASSERT_EQ_COLOR(_wgt_rect_color_log[i], track_c);
+        ASSERT_TRUE(isfinite(_wgt_rect_log[i].w));
+    }
+    wlx_context_destroy(&ctx);
+}
+
 // Cell geometry: equal floor-rounded widths, gap between cells, last cell
 // absorbs the remainder so the cells + gaps exactly span the track.
 TEST(progress_cell_rect_geometry) {
@@ -1014,6 +1049,7 @@ SUITE(widgets) {
     RUN_TEST(progress_full_draws_fill);
     RUN_TEST(progress_resolves_theme_colors);
     RUN_TEST(progress_filled_count_rounds_and_clamps);
+    RUN_TEST(progress_nan_value_fills_nothing);
     RUN_TEST(progress_cell_rect_geometry);
     RUN_TEST(progress_cell_rect_last_absorbs_remainder);
     RUN_TEST(progress_cell_rect_single_segment);

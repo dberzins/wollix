@@ -130,6 +130,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   - Now: the widget reads at most `buffer_size` bytes. A buffer with no
     NUL among them is reported as `WLX_ERR_BAD_ARGUMENT` and terminated at
     its last byte, and the edit stays inside it.
+- **A progress bar given NaN draws no fill.** NaN passed both of the
+  value's clamps, and in segmented mode reached a float-to-int conversion,
+  which is undefined behaviour. NaN now counts as 0.
+- **`make test-asan` stops at undefined behaviour.** The sanitizer run
+  printed a runtime error and went on to pass. It now halts there, so a
+  defect of that kind fails the gate.
 - **SDL3 text no longer gets slower with every page an application
   shows.**
   - The bug: the SDL3 adapter found a retained text by walking its cache

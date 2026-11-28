@@ -375,13 +375,15 @@ $(PERF_TEST_BIN): $(TEST_DIR)/test_main.c $(wildcard $(TEST_DIR)/*.c) $(wildcard
 # is off by default on some hosts, so the option is spelled out; hosts whose
 # runtime has no LeakSanitizer (Apple Silicon macOS) pass ASAN_DETECT_LEAKS=0
 # and keep the address and undefined-behaviour checks. The runner alone is
-# the gate; test_hard_assert longjmps out of asserts by design.
+# the gate; test_hard_assert longjmps out of asserts by design. Undefined
+# behaviour halts the run, so a UB defect fails the gate instead of printing
+# a runtime error the run then passes.
 TEST_ASAN_BIN = $(TEST_DIR)/test_runner_asan
 SANITIZE_FLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer
 ASAN_DETECT_LEAKS ?= 1
 
 test-asan: $(TEST_ASAN_BIN)
-	ASAN_OPTIONS=detect_leaks=$(ASAN_DETECT_LEAKS) ./$(TEST_ASAN_BIN)
+	ASAN_OPTIONS=detect_leaks=$(ASAN_DETECT_LEAKS) UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ./$(TEST_ASAN_BIN)
 
 $(TEST_ASAN_BIN): $(TEST_DIR)/test_main.c $(wildcard $(TEST_DIR)/*.c) $(wildcard $(TEST_DIR)/*.h) $(DASHBOARD_HEADERS) wollix.h wollix_editor.h wollix_wasm.h
 	$(CC) $(BASE_CFLAGS) $(SANITIZE_FLAGS) -I. -o $@ $(TEST_DIR)/test_main.c -lm
