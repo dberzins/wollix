@@ -2341,9 +2341,8 @@ static void wlx_resolve_opt_editor(const WLX_Context *ctx, WLX_Editor_Opt *opt) 
     wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
 
     WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
-        &opt->front_color, &opt->back_color, &opt->border_color,
-        &opt->border_focus_color, &opt->cursor_color, &opt->selection_color,
-        &opt->shadow_color, &opt->glow_color);
+        &opt->front_color, &opt->back_color, &opt->border_focus_color, &opt->cursor_color, &opt->selection_color,
+        WLX_BORDER_VISUAL_COLORS(opt));
 }
 
 WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, size_t buffer_cap,

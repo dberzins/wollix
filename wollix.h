@@ -8560,6 +8560,25 @@ static inline WLX_Border_Sides wlx_border_sides_for_widget(
     return wlx_resolve_border_sides(uniform_color, uniform_width, ct, cr, cb, cl, wt, wr, wb, wl);
 }
 
+// A widget's chrome box from its resolved options (`o` is the options
+// value): the fill the widget chose, the border with its per-side
+// overrides, and every decoration the border fields carry (shadow, glow,
+// gradient, corner radius and corner mask). `hover` tints the per-side
+// colours and `disabled` dims them, as wlx_border_sides_for_widget does.
+#define WLX_WIDGET_CHROME(ctx, o, fill_color, hover, disabled) ((WLX_Box_Style){ \
+    .fill             = (fill_color), \
+    .border           = (o).border_color, \
+    .border_width     = (o).border_width, \
+    .roundness        = (o).roundness, \
+    .rounded_segments = (o).rounded_segments, \
+    .sides            = wlx_border_sides_for_widget((ctx)->theme, (hover), (disabled), \
+                            (o).opacity, (o).border_color, (o).border_width, \
+                            WLX_BORDER_SIDES_ARGS(o)), \
+    .per_side         = true, \
+    WLX_BOX_STYLE_EFFECTS(o), \
+    WLX_BOX_STYLE_GRADIENT(o), \
+    WLX_BOX_STYLE_CORNER(o) })
+
 // Draw four independent sharp edge spans, one per side. Edges overlap at the
 // corners; the draw order top, left, bottom, right keeps light edges before
 // dark for a two-tone bevel look.
@@ -8622,6 +8641,13 @@ typedef struct {
 #define WLX_BOX_STYLE_CORNER(src) \
     .corner_radius = (src).corner_radius, \
     .rounded_corners = (src).rounded_corners
+
+// The visual colours a widget's border fields carry, for its resolver's
+// WLX_RESOLVE_VISUAL_STATE list (`o` points at the options), so the
+// disabled and opacity treatment reaches every one of them.
+#define WLX_BORDER_VISUAL_COLORS(o) \
+    &(o)->border_color, &(o)->shadow_color, &(o)->glow_color, \
+    &(o)->gradient_top, &(o)->gradient_bottom
 
 // Emit one vertical gradient fill: immediate render now, or a deferred command.
 static inline void wlx_draw_box_gradient(WLX_Context *ctx, WLX_Rect rect,
@@ -10798,23 +10824,7 @@ WLXDEF void wlx_widget_impl(WLX_Context *ctx, WLX_Widget_Opt opt, const char *fi
     opt.border_color = wlx_color_hover_tint(
         opt.border_color, inter.hover, inter.disabled, ctx->theme->hover_brightness);
 
-    WLX_Border_Sides sides = wlx_border_sides_for_widget(
-        ctx->theme, inter.hover, inter.disabled, opt.opacity,
-        opt.border_color, opt.border_width,
-        WLX_BORDER_SIDES_ARGS(opt));
-
-    wlx_draw_box(ctx, wr, (WLX_Box_Style){
-        .fill             = opt.back_color,
-        .border           = opt.border_color,
-        .border_width     = opt.border_width,
-        .roundness        = opt.roundness,
-        .rounded_segments = opt.rounded_segments,
-        .sides            = sides,
-        .per_side         = true,
-        WLX_BOX_STYLE_EFFECTS(opt),
-        WLX_BOX_STYLE_GRADIENT(opt),
-        WLX_BOX_STYLE_CORNER(opt),
-    });
+    wlx_draw_box(ctx, wr, WLX_WIDGET_CHROME(ctx, opt, opt.back_color, inter.hover, inter.disabled));
 
     // Epilogue: close widget frame
     wlx_widget_frame_end(ctx, frame);
@@ -14083,42 +14093,21 @@ static const float WLX_TEXT_FIELD_MIN_HEIGHT_SLACK = 4.0f;
 // back rather than starving the field to nothing.
 static const int WLX_TEXT_FIELD_MIN_WIDTH_EM = 3;
 
-// Box chrome inputs for a text field, lifted verbatim from the widget opt
-// (WLX_TEXT_FIELD_CHROME below builds one).
+// Box chrome inputs for a text field, lifted from the widget opt
+// (WLX_TEXT_FIELD_CHROME below builds one): the fill, the focused border
+// colour, the opacity, and every border field, decorations included.
 typedef struct {
     WLX_Color back_color;
-    WLX_Color border_color;
     WLX_Color border_focus_color;
-    float border_width;
-    float roundness;
-    int   rounded_segments;
     float opacity;
-    // Per-side border overrides, forwarded via WLX_BORDER_SIDES_ARGS.
-    WLX_Color border_color_top, border_color_right;
-    WLX_Color border_color_bottom, border_color_left;
-    float border_width_top, border_width_right;
-    float border_width_bottom, border_width_left;
-    // Shadow/glow and absolute-corner fields, forwarded into WLX_Box_Style.
-    WLX_SHADOW_FIELDS;
-    WLX_GLOW_FIELDS;
-    float corner_radius;
-    int   rounded_corners;
+    WLX_BORDER_FIELDS;
 } WLX_Text_Field_Chrome;
 
 #define WLX_TEXT_FIELD_CHROME(opt) (WLX_Text_Field_Chrome){ \
-    .back_color = (opt).back_color, .border_color = (opt).border_color, \
+    .back_color = (opt).back_color, \
     .border_focus_color = (opt).border_focus_color, \
-    .border_width = (opt).border_width, .roundness = (opt).roundness, \
-    .rounded_segments = (opt).rounded_segments, .opacity = (opt).opacity, \
-    .border_color_top = (opt).border_color_top, \
-    .border_color_right = (opt).border_color_right, \
-    .border_color_bottom = (opt).border_color_bottom, \
-    .border_color_left = (opt).border_color_left, \
-    .border_width_top = (opt).border_width_top, \
-    .border_width_right = (opt).border_width_right, \
-    .border_width_bottom = (opt).border_width_bottom, \
-    .border_width_left = (opt).border_width_left, \
-    WLX_BOX_STYLE_EFFECTS(opt), WLX_BOX_STYLE_CORNER(opt) }
+    .opacity = (opt).opacity, \
+    WLX_BORDER_COPY(opt) }
 
 typedef struct {
     WLX_Rect input_rect;   // field interior after label + min-width giveback
@@ -14185,22 +14174,10 @@ static WLX_Text_Field_Frame wlx_text_field_frame(WLX_Context *ctx, WLX_Rect wr,
     WLX_Color bg_color = wlx_color_hover_tint(
         chrome->back_color, hover && !focused, disabled,
         ctx->theme->hover_brightness * 0.5f);
-    WLX_Color bdr_color = focused ? chrome->border_focus_color : chrome->border_color;
-    WLX_Border_Sides sides = wlx_border_sides_for_widget(
-        ctx->theme, false, disabled, chrome->opacity,
-        bdr_color, chrome->border_width,
-        WLX_BORDER_SIDES_ARGS(*chrome));
-    wlx_draw_box(ctx, input_rect, (WLX_Box_Style){
-        .fill            = bg_color,
-        .border          = bdr_color,
-        .border_width    = chrome->border_width,
-        .roundness       = chrome->roundness,
-        .rounded_segments = chrome->rounded_segments,
-        .sides           = sides,
-        .per_side        = true,
-        WLX_BOX_STYLE_EFFECTS(*chrome),
-        WLX_BOX_STYLE_CORNER(*chrome),
-    });
+    // A focused field draws its focus colour as the border.
+    WLX_Text_Field_Chrome look = *chrome;
+    if (focused) look.border_color = chrome->border_focus_color;
+    wlx_draw_box(ctx, input_rect, WLX_WIDGET_CHROME(ctx, look, bg_color, false, disabled));
 
     return (WLX_Text_Field_Frame){ .input_rect = input_rect, .label_width = label_width,
         .border_inset = chrome->border_width > 0 ? chrome->border_width + 1.0f : 0.0f };
@@ -14336,7 +14313,9 @@ static inline float wlx_resolve_opacity_for(const WLX_Context *ctx, float opt_op
 
 // Apply disabled-state visual transforms in place when `disabled` is true.
 // Each color is shifted by `theme->disabled_brightness` (skipped when the
-// theme value is WLX_UNSET), and `*opacity_ptr` is multiplied by
+// theme value is WLX_UNSET; a {0} color means none and stays {0}, or a
+// brightening theme would turn an unset gradient or shadow into a
+// transparent one), and `*opacity_ptr` is multiplied by
 // `theme->disabled_opacity` (skipped when the theme value is negative).
 // Intended to run after opacity resolution and before WLX_APPLY_OPACITY so
 // the adjusted opacity is premultiplied into color alphas downstream.
@@ -14347,7 +14326,8 @@ static inline float wlx_resolve_opacity_for(const WLX_Context *ctx, float opt_op
         if (!wlx_is_float_unset(_wd_b)) {                                              \
             WLX_Color *_wd_cs[] = { __VA_ARGS__ };                                     \
             for (size_t _wd_i = 0; _wd_i < sizeof(_wd_cs)/sizeof(_wd_cs[0]); ++_wd_i)  \
-                *_wd_cs[_wd_i] = wlx_color_brightness(*_wd_cs[_wd_i], _wd_b);          \
+                if (!wlx_color_is_zero(*_wd_cs[_wd_i]))                                \
+                    *_wd_cs[_wd_i] = wlx_color_brightness(*_wd_cs[_wd_i], _wd_b);      \
         }                                                                              \
         float _wd_o = _wd_t->disabled_opacity;                                         \
         if (_wd_o >= 0.0f && (opacity_ptr) != NULL) {                                  \
@@ -14400,9 +14380,8 @@ static inline void wlx_resolve_border(const WLX_Theme *theme,
 static void wlx_resolve_opt_widget(const WLX_Context *ctx, WLX_Widget_Opt *opt) {
     const WLX_Theme *theme = ctx->theme;
     wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
-    WLX_RESOLVE_VISUAL_STATE(ctx, opt, false, &opt->back_color, &opt->border_color,
-        &opt->shadow_color, &opt->glow_color,
-        &opt->gradient_top, &opt->gradient_bottom);
+    WLX_RESOLVE_VISUAL_STATE(ctx, opt, false,
+        &opt->back_color, WLX_BORDER_VISUAL_COLORS(opt));
 }
 
 // Forward declarations for shared image helpers used by wlx_label_impl below.
@@ -14459,8 +14438,7 @@ static void wlx_resolve_opt_label(const WLX_Context *ctx, WLX_Label_Opt *opt) {
     wlx_resolve_widget_content(&opt->texture_tint, &opt->image_text_gap, opt->font_size);
 
     WLX_RESOLVE_VISUAL_STATE(ctx, opt, false,
-        &opt->front_color, &opt->back_color, &opt->border_color, &opt->texture_tint,
-        &opt->shadow_color, &opt->glow_color);
+        &opt->front_color, &opt->back_color, &opt->texture_tint, WLX_BORDER_VISUAL_COLORS(opt));
 }
 
 WLXDEF void wlx_label_impl(WLX_Context *ctx, const char *text, WLX_Label_Opt opt, const char *file, int line)
@@ -14513,21 +14491,13 @@ WLXDEF void wlx_label_impl(WLX_Context *ctx, const char *text, WLX_Label_Opt opt
         WLX_BORDER_SIDES_ARGS(opt));
     bool label_has_border = label_sides.top.width > 0 || label_sides.right.width > 0
                          || label_sides.bottom.width > 0 || label_sides.left.width > 0;
-    if (opt.show_background || label_has_border) {
+    // A gradient is a fill request of its own: it draws the box without
+    // show_background.
+    if (opt.show_background || label_has_border || !wlx_color_is_zero(opt.gradient_top)) {
         WLX_Color bg = opt.show_background
             ? wlx_color_hover_tint(opt.back_color, inter.hover, inter.disabled, ctx->theme->hover_brightness)
             : (WLX_Color){0};
-        wlx_draw_box(ctx, (WLX_Rect){wr.x, wr.y, wr.w, wr.h}, (WLX_Box_Style){
-            .fill            = bg,
-            .border          = opt.border_color,
-            .border_width    = opt.border_width,
-            .roundness       = opt.roundness,
-            .rounded_segments = opt.rounded_segments,
-            .sides           = label_sides,
-            .per_side        = true,
-            WLX_BOX_STYLE_EFFECTS(opt),
-            WLX_BOX_STYLE_CORNER(opt),
-        });
+        wlx_draw_box(ctx, wr, WLX_WIDGET_CHROME(ctx, opt, bg, false, false));
     }
 
     WLX_Text_Style ts;
@@ -14863,8 +14833,7 @@ static void wlx_resolve_opt_button(const WLX_Context *ctx, WLX_Button_Opt *opt) 
     wlx_resolve_widget_content(&opt->texture_tint, &opt->image_text_gap, opt->font_size);
 
     WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
-        &opt->front_color, &opt->back_color, &opt->border_color, &opt->texture_tint,
-        &opt->shadow_color, &opt->glow_color);
+        &opt->front_color, &opt->back_color, &opt->texture_tint, WLX_BORDER_VISUAL_COLORS(opt));
 }
 
 // The button face for an already-resolved WLX_Button_Opt: widget frame,
@@ -14904,22 +14873,7 @@ static WLX_Interaction wlx_button_face(WLX_Context *ctx,
             opt->back_color, inter.hover, inter.disabled, opt->hover_brightness);
     }
 
-    WLX_Border_Sides sides = wlx_border_sides_for_widget(
-        ctx->theme, false, inter.disabled, opt->opacity,
-        opt->border_color, opt->border_width,
-        WLX_BORDER_SIDES_ARGS(*opt));
-
-    wlx_draw_box(ctx, wr, (WLX_Box_Style){
-        .fill             = bg,
-        .border           = opt->border_color,
-        .border_width     = opt->border_width,
-        .roundness        = opt->roundness,
-        .rounded_segments = opt->rounded_segments,
-        .sides            = sides,
-        .per_side         = true,
-        WLX_BOX_STYLE_EFFECTS(*opt),
-        WLX_BOX_STYLE_CORNER(*opt),
-    });
+    wlx_draw_box(ctx, wr, WLX_WIDGET_CHROME(ctx, *opt, bg, false, inter.disabled));
 
     WLX_Text_Style ts = {
         .font      = opt->font,
@@ -15110,9 +15064,8 @@ static void wlx_resolve_opt_checkbox(const WLX_Context *ctx, WLX_Checkbox_Opt *o
     wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
 
     WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
-        &opt->front_color, &opt->back_color, &opt->border_color, &opt->check_color,
-        &opt->tex_checked_tint, &opt->tex_unchecked_tint,
-        &opt->shadow_color, &opt->glow_color);
+        &opt->front_color, &opt->back_color, &opt->check_color, &opt->tex_checked_tint, &opt->tex_unchecked_tint,
+        WLX_BORDER_VISUAL_COLORS(opt));
 }
 
 WLXDEF bool wlx_checkbox_impl(WLX_Context *ctx, const char *text, bool *checked, WLX_Checkbox_Opt opt, const char *file, int line)
@@ -15166,20 +15119,8 @@ WLXDEF bool wlx_checkbox_impl(WLX_Context *ctx, const char *text, bool *checked,
         );
     } else {
         // Native mode - draw box + checkmark lines
-        WLX_Border_Sides checkbox_sides = wlx_border_sides_for_widget(
-            ctx->theme, false, inter.disabled, opt.opacity,
-            opt.border_color, opt.border_width,
-            WLX_BORDER_SIDES_ARGS(opt));
-        wlx_draw_box(ctx, checkbox_rect, (WLX_Box_Style){
-            .fill            = checkbox_bg,
-            .border          = opt.border_color,
-            .border_width    = opt.border_width,
-            .roundness       = opt.roundness,
-            .rounded_segments = opt.rounded_segments,
-            .sides           = checkbox_sides,
-            .per_side        = true,
-            WLX_BOX_STYLE_EFFECTS(opt),
-        });
+        wlx_draw_box(ctx, checkbox_rect,
+            WLX_WIDGET_CHROME(ctx, opt, checkbox_bg, false, inter.disabled));
 
         if (checked != NULL && *checked) {
             float check_padding = checkbox_size * WLX_CHECKBOX_CHECK_PADDING_RATIO;
@@ -15246,9 +15187,8 @@ static void wlx_resolve_opt_inputbox(const WLX_Context *ctx, WLX_Inputbox_Opt *o
     wlx_resolve_widget_content(&opt->texture_tint, &opt->image_text_gap, opt->font_size);
 
     WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
-        &opt->front_color, &opt->back_color, &opt->border_color,
-        &opt->border_focus_color, &opt->cursor_color, &opt->selection_color,
-        &opt->shadow_color, &opt->glow_color);
+        &opt->front_color, &opt->back_color, &opt->border_focus_color, &opt->cursor_color, &opt->selection_color,
+        WLX_BORDER_VISUAL_COLORS(opt));
 }
 
 // Resolve the visual line (as produced by the wrapped text layout) that holds
@@ -17733,8 +17673,7 @@ static void wlx_resolve_opt_slider(const WLX_Context *ctx, WLX_Slider_Opt *opt) 
         opt->thumb_hover_brightness = opt->hover_brightness * 0.5f;
 
     WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
-        &opt->track_color, &opt->thumb_color, &opt->label_color, &opt->border_color,
-        &opt->shadow_color, &opt->glow_color);
+        &opt->track_color, &opt->thumb_color, &opt->label_color, WLX_BORDER_VISUAL_COLORS(opt));
 }
 
 WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, WLX_Slider_Opt opt, const char *file, int line) {
@@ -18007,8 +17946,7 @@ static void wlx_resolve_opt_progress(const WLX_Context *ctx, WLX_Progress_Opt *o
     if (opt->min_height <= 0)                 opt->min_height   = opt->track_height;
     if (opt->segment_gap <= 0)                opt->segment_gap  = theme->progress.segment_gap > 0 ? theme->progress.segment_gap : 2.0f;
     WLX_RESOLVE_VISUAL_STATE(ctx, opt, false,
-        &opt->track_color, &opt->fill_color, &opt->border_color,
-        &opt->shadow_color, &opt->glow_color);
+        &opt->track_color, &opt->fill_color, WLX_BORDER_VISUAL_COLORS(opt));
 }
 
 WLXDEF void wlx_progress_impl(WLX_Context *ctx, float value, WLX_Progress_Opt opt, const char *file, int line) {
@@ -18061,20 +17999,7 @@ WLXDEF void wlx_progress_impl(WLX_Context *ctx, float value, WLX_Progress_Opt op
         return;
     }
 
-    WLX_Border_Sides progress_sides = wlx_border_sides_for_widget(
-        ctx->theme, false, false, opt.opacity,
-        opt.border_color, opt.border_width,
-        WLX_BORDER_SIDES_ARGS(opt));
-    wlx_draw_box(ctx, track, (WLX_Box_Style){
-        .fill            = opt.track_color,
-        .border          = opt.border_color,
-        .border_width    = opt.border_width,
-        .roundness       = opt.roundness,
-        .rounded_segments = opt.rounded_segments,
-        .sides           = progress_sides,
-        .per_side        = true,
-        WLX_BOX_STYLE_EFFECTS(opt),
-    });
+    wlx_draw_box(ctx, track, WLX_WIDGET_CHROME(ctx, opt, opt.track_color, false, false));
 
     float fill_w = roundf(track.w * value);
     if (fill_w > 0) {
@@ -18144,9 +18069,8 @@ static void wlx_resolve_opt_toggle(const WLX_Context *ctx, WLX_Toggle_Opt *opt) 
     wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
     wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
     WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
-        &opt->track_color, &opt->track_active_color, &opt->thumb_color,
-        &opt->front_color, &opt->border_color,
-        &opt->shadow_color, &opt->glow_color);
+        &opt->track_color, &opt->track_active_color, &opt->thumb_color, &opt->front_color,
+        WLX_BORDER_VISUAL_COLORS(opt));
 }
 
 WLXDEF bool wlx_toggle_impl(WLX_Context *ctx, const char *label, bool *value, WLX_Toggle_Opt opt, const char *file, int line) {
@@ -18332,8 +18256,7 @@ static void wlx_resolve_opt_scroll_panel(const WLX_Context *ctx, WLX_Scroll_Pane
     if (wlx_is_float_unset(opt->scrollbar_hover_brightness)) opt->scrollbar_hover_brightness = theme->hover_brightness;
     if (wlx_is_negative_unset(opt->scrollbar_width))       opt->scrollbar_width            = wlx_theme_scrollbar_width(theme);
     WLX_RESOLVE_VISUAL_STATE(ctx, opt, false,
-        &opt->back_color, &opt->scrollbar_color, &opt->border_color,
-        &opt->shadow_color, &opt->glow_color);
+        &opt->back_color, &opt->scrollbar_color, WLX_BORDER_VISUAL_COLORS(opt));
     opt->roundness        = 0.0f;
     opt->rounded_segments = 0;
 }
@@ -18499,21 +18422,7 @@ WLXDEF void wlx_scroll_panel_begin_impl(WLX_Context *ctx, float content_height, 
     }
 
     // Draw panel background and border.
-    WLX_Border_Sides panel_sides = wlx_border_sides_for_widget(
-        ctx->theme, false, false, opt.opacity,
-        opt.border_color, opt.border_width,
-        WLX_BORDER_SIDES_ARGS(opt));
-    wlx_draw_box(ctx, frame.rect, (WLX_Box_Style){
-        .fill             = opt.back_color,
-        .border           = opt.border_color,
-        .border_width     = opt.border_width,
-        .roundness        = opt.roundness,
-        .rounded_segments = opt.rounded_segments,
-        .sides            = panel_sides,
-        .per_side         = true,
-        WLX_BOX_STYLE_EFFECTS(opt),
-        WLX_BOX_STYLE_CORNER(opt),
-    });
+    wlx_draw_box(ctx, frame.rect, WLX_WIDGET_CHROME(ctx, opt, opt.back_color, false, false));
 
     // Scissor, scrollbar bar draw, content layout.
     // The scope id (if any) remains pushed until wlx_scroll_panel_end so descendants
@@ -18711,8 +18620,7 @@ static void wlx_resolve_opt_dropdown(const WLX_Context *ctx, WLX_Dropdown_Opt *o
     if (wlx_is_negative_unset(opt->list_border_width)) opt->list_border_width = opt->border_width;
 
     WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
-        &opt->front_color, &opt->back_color, &opt->border_color,
-        &opt->shadow_color, &opt->glow_color);
+        &opt->front_color, &opt->back_color, WLX_BORDER_VISUAL_COLORS(opt));
 }
 
 WLXDEF bool wlx_dropdown_impl(WLX_Context *ctx, const char *label,
@@ -19075,8 +18983,7 @@ static void wlx_resolve_opt_menu_button(const WLX_Context *ctx, WLX_Menu_Button_
     if (wlx_is_negative_unset(opt->list_border_width)) opt->list_border_width = opt->border_width;
 
     WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
-        &opt->front_color, &opt->back_color, &opt->border_color,
-        &opt->shadow_color, &opt->glow_color);
+        &opt->front_color, &opt->back_color, WLX_BORDER_VISUAL_COLORS(opt));
 }
 
 WLXDEF bool wlx_menu_button_begin_impl(WLX_Context *ctx, const char *label,

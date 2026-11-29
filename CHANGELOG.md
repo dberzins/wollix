@@ -189,6 +189,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   state that a re-bind resets, and `wlx_context_init_sdl3` drops the
   retained text of the renderer before, as the Raylib and web inits clear
   their caches.
+- **The gradient and the corner radius reach every widget's background
+  box.**
+  - **Gradient:** `.gradient_top` / `.gradient_bottom` drew only on
+    `wlx_widget` and containers, though every widget declares them. They
+    now draw on label, button, the dropdown and menu-button faces,
+    checkbox, inputbox, textarea, editor, progress and the scroll panel.
+    A label draws its gradient without `show_background`.
+  - **Corner radius:** `.corner_radius` now shapes the checkbox's box and
+    the progress track.
+  - **Light theme:** a disabled widget in a theme that brightens disabled
+    colours (the built-in light theme) no longer draws an invisible shadow
+    and glow from its unset colours.
 - **The checkbox, toggle and radio share one frame.** They had drifted
   apart since the toggle and radio were copied from the checkbox.
   - **Wrapping:** with `.wrap`, a toggle or radio label wraps into the

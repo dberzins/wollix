@@ -4125,10 +4125,11 @@ part of `WLX_BORDER_FIELDS`.
 Sentinel: `0` is "pixel mode off," not "0 px" — a literal sharp corner is still
 `roundness = 0`. Values `>= min(w,h)/2` clamp to a full pill (fraction `1.0`).
 Honored on the decor path (containers, grids, panels, scroll
-panels, and the rectangular chrome of `widget` / `label` / `button` /
-`inputbox`); accepted but ignored on widget primitives that draw their own
-rounded shapes (`checkbox`, `slider`, `progress`, `scrollbar`, `radio`). Only the
-fill follows the radius; per-side borders stay sharp spans.
+panels) and on every widget's chrome box (`widget`, `label`, `button`, the
+dropdown and menu-button faces, `inputbox`, `textarea`, `editor`, the
+`checkbox` box and the `progress` track); accepted but ignored on the shapes
+`slider`, `toggle`, `radio` and the scrollbar draw themselves. Only the fill
+follows the radius; per-side borders stay sharp spans.
 
 #### Per-side border colors and widths
 

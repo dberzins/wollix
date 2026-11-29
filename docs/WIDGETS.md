@@ -247,9 +247,13 @@ wlx_button(ctx, "Launch", .height = 44,
 ### Gradient fill fields (`WLX_GRADIENT_FIELDS`)
 
 A vertical two-stop gradient fill. Like glow/shadow it rides on the same
-`WLX_BORDER_FIELDS` group (and the container decor group), so any widget or
-container can request it through options alone. The gradient draws **in place of**
-the solid fill — after any glow/shadow, before the border — and shares the
+`WLX_BORDER_FIELDS` group (and the container decor group), so every container
+and every widget that draws a background box can request it through options
+alone: `wlx_widget`, label, button, the dropdown and menu-button faces,
+checkbox (its box), inputbox, textarea, editor, progress (its track) and the
+scroll panel. A label draws it even without `show_background`. The slider and
+toggle tracks keep their solid colours. The gradient draws **in place of** the
+solid fill — after any glow/shadow, before the border — and shares the
 element's corner roundness and scissor.
 
 | Field | Type | Default | Description |

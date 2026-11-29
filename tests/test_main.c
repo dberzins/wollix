@@ -234,6 +234,11 @@ static int test_span_assert_hits = 0;
 // return says whether something changed.
 #include "test_glyph_widgets.c"
 
+// One owner for a widget's chrome box: the gradient and the corner radius
+// reach every widget that draws one; a disabled fill survives a
+// brightening theme.
+#include "test_widget_chrome.c"
+
 // Slice-only backend contract: readiness with only the slice text callbacks,
 // deferred replay and immediate draws routed through draw_text_slice.
 #include "test_slice_backend.c"
@@ -394,6 +399,7 @@ int main(void) {
     RUN_SUITE(corner_radius);
     RUN_SUITE(fill_under_border);
     RUN_SUITE(glyph_widgets);
+    RUN_SUITE(widget_chrome);
     RUN_SUITE(slice_backend);
     RUN_SUITE(list_clipper);
     RUN_SUITE(offscreen_cull);
