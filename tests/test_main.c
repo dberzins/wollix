@@ -239,6 +239,10 @@ static int test_span_assert_hits = 0;
 // brightening theme.
 #include "test_widget_chrome.c"
 
+// One caret rule at a soft-wrap break for the wrapped textarea and editor:
+// HOME/END, column-0 DOWN and clicks stay on the row they target.
+#include "test_home_end_rows.c"
+
 // Slice-only backend contract: readiness with only the slice text callbacks,
 // deferred replay and immediate draws routed through draw_text_slice.
 #include "test_slice_backend.c"
@@ -400,6 +404,7 @@ int main(void) {
     RUN_SUITE(fill_under_border);
     RUN_SUITE(glyph_widgets);
     RUN_SUITE(widget_chrome);
+    RUN_SUITE(home_end_rows);
     RUN_SUITE(slice_backend);
     RUN_SUITE(list_clipper);
     RUN_SUITE(offscreen_cull);

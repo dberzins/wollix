@@ -840,11 +840,13 @@ TEST(input_visual_line_bounds_wrapped) {
     ASSERT_EQ_INT(5, (int)start);
     ASSERT_EQ_INT(9, (int)end);
 
-    // Offset inside the first wrapped line.
+    // Offset inside the first wrapped line. Its end is the last caret
+    // position on the row, 4, before the kept space: the break offset 5
+    // belongs to the row it starts.
     ASSERT_TRUE(wlx_inputbox_visual_line_bounds(&ctx, rect, text, strlen(text), ts,
         WLX_LEFT, true, 2, &start, &end));
     ASSERT_EQ_INT(0, (int)start);
-    ASSERT_EQ_INT(5, (int)end);
+    ASSERT_EQ_INT(4, (int)end);
 
     test_frame_end(&ctx);
     wlx_context_destroy(&ctx);

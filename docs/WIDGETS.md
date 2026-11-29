@@ -1190,7 +1190,7 @@ modifier** below is Cmd on Apple platforms and Ctrl elsewhere
 | BACKSPACE / DELETE | Delete backward / forward by grapheme cluster; repeats while held |
 | LEFT / RIGHT | Move caret by grapheme cluster; repeats while held |
 | Ctrl/Alt + LEFT / RIGHT | Move caret by word |
-| HOME / END | Jump to the start / end of the caret's **visual line** (follows wrapping in a multiline field; the one row of a single-line field) |
+| HOME / END | Jump to the start / end of the caret's **visual line** (follows wrapping in a multiline field; the one row of a single-line field). On a wrapped line, END stops one text unit before the soft break, which belongs to the next row, so the caret stays drawn on its line |
 | command + HOME / END | Jump to the buffer start / end |
 | UP / DOWN | *(multiline only)* Move the caret to the adjacent visual line, keeping a sticky column; repeats while held |
 | SHIFT + any caret motion | Extend the selection from the anchor |
@@ -1687,8 +1687,9 @@ reach the editor.
 Under `.wrap`, UP/DOWN and PageUp/PageDown step **visual rows** with a
 row-relative sticky column, and drag auto-scroll is vertical only; HOME/END
 keep hard-line semantics. A caret offset exactly at a wrap break belongs to
-the row it starts, so the right edge of a wrapped row is not a caret render
-position — clicking there places the caret at the next row's start.
+the row it starts, as in the textarea: a click past a row's last glyph
+places the caret at that row's last position, one text unit before the
+break (after the last word, where the row keeps its space).
 
 ### Scrolling model
 

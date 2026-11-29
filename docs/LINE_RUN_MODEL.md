@@ -185,9 +185,14 @@ Two invariants worth internalizing:
 - A caret offset maps to **exactly one** line. On a line ended by a
   newline, offsets up to (but not including) `separator_end` belong to
   it; on the last line, the end-of-text offset belongs to it too. A
-  wrapped break offset belongs to the line it ends, not the one it
-  starts — the caret after the last glyph of a wrapped line sits at that
-  line's right edge.
+  wrapped break offset belongs to the line it **starts**: a caret sent to
+  a wrapped line's start is drawn there, and a column-0 caret moving down
+  crosses the break. A wrapped line's last caret position is one text
+  unit before its break; END, a click past its last glyph, and a
+  vertical move past a shorter line's end land there. The record's
+  `cursor_end` still reaches the break; one caret rule
+  (`wlx_text_caret_on_row`) decides which line draws an offset, for the
+  textarea and the editor alike.
 - **Blank lines are real records.** A newline at the start of a scan
   produces an empty-visual record, and text ending in a newline appends a
   trailing empty record, so the caret can sit on the empty last line and

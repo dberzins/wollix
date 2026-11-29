@@ -11584,11 +11584,40 @@ static inline size_t wlx_text_normalize_cursor_offset(const char *text, size_t l
     return cursor_offset;
 }
 
-static inline bool wlx_text_cursor_is_on_line(const WLX_Text_Line_Record *line, size_t cursor_offset) {
-    if (line == NULL) return false;
-    if (cursor_offset < line->source_start) return false;
-    if (line->ended_by_newline) return cursor_offset < line->separator_end;
-    return cursor_offset <= line->visible_end;
+// The caret rule at a soft-wrap break, one rule for every wrapped text
+// widget: a break offset belongs to the row it starts, so a caret sent to a
+// row's start is drawn on that row (the other way round, a caret at column
+// 0 could never move down past a break). A row ended by a newline owns the
+// caret up to, not past, its separator; the text's last row also owns the
+// end of the text. `length` is the text's length.
+static inline bool wlx_text_caret_on_row(const WLX_Text_Line_Record *rec, size_t caret, size_t length) {
+    if (caret < rec->source_start) return false;
+    if (rec->ended_by_newline) return caret < rec->separator_end;
+    if (rec->source_end >= length) return caret <= rec->source_end;
+    return caret < rec->visible_end;
+}
+
+// The last caret position on a row, where END and a click past its last
+// glyph land: its cursor end, or one text unit before it when that is a
+// soft break, which belongs to the next row.
+static inline size_t wlx_text_row_last_caret(const char *text, size_t length,
+    const WLX_Text_Line_Record *rec)
+{
+    size_t end = rec->cursor_end;
+    if (end > rec->cursor_start && !wlx_text_caret_on_row(rec, end, length))
+        end = wlx_text_unit_prev(text, length, end);
+    return end;
+}
+
+// An offset resolved on a row (a hit, a vertical-motion target) kept on that
+// row, so the caret is drawn where it was sent.
+static inline size_t wlx_text_row_caret_clamp(const char *text, size_t length,
+    const WLX_Text_Line_Record *rec, size_t off)
+{
+    size_t last = wlx_text_row_last_caret(text, length, rec);
+    if (off > last) off = last;
+    if (off < rec->cursor_start) off = rec->cursor_start;
+    return off;
 }
 
 static inline bool wlx_text_newline_at(const char *text, size_t length, size_t off, size_t *out_separator_end) {
@@ -13663,7 +13692,7 @@ static bool wlx_text_resolve_cursor_from_lines(WLX_Context *ctx, WLX_Rect rect, 
     WLX_Text_Measure_Args m = { ctx, text, length, style, 0.0f, 0.0f };
     for (size_t i = 0; i < line_count; i++) {
         const WLX_Text_Line_Record *line = &lines[i];
-        if (wlx_text_cursor_is_on_line(line, cursor_offset)) {
+        if (wlx_text_caret_on_row(line, cursor_offset, length)) {
             float prefix_w = 0.0f;
             if (!line->empty_visual) {
                 if (cursor_offset >= line->visible_end) {
@@ -13788,7 +13817,8 @@ static size_t wlx_text_offset_at_point_from_lines(WLX_Context *ctx, const char *
     if (line->empty_visual) return line->cursor_start;
 
     WLX_Text_Measure_Args m = { ctx, text, length, style, 0.0f, 0.0f };
-    return wlx_text_record_offset_at_x(&m, line, line->origin_x, px);
+    return wlx_text_row_caret_clamp(text, length, line,
+        wlx_text_record_offset_at_x(&m, line, line->origin_x, px));
 }
 
 // Convenience wrapper over wlx_text_offset_at_point_from_lines that prepares
@@ -15272,13 +15302,13 @@ static void wlx_inputbox_visual_line_bounds_from_lines(const char *text, size_t 
     cursor_offset = wlx_text_normalize_cursor_offset(text, length, cursor_offset);
     const WLX_Text_Line_Record *hit = &lines[line_count - 1];
     for (size_t i = 0; i < line_count; i++) {
-        if (wlx_text_cursor_is_on_line(&lines[i], cursor_offset)) {
+        if (wlx_text_caret_on_row(&lines[i], cursor_offset, length)) {
             hit = &lines[i];
             break;
         }
     }
     if (out_start) *out_start = hit->cursor_start;
-    if (out_end) *out_end = hit->cursor_end;
+    if (out_end) *out_end = wlx_text_row_last_caret(text, length, hit);
 }
 
 // Test seam: the widget resolves bounds through its frame's shared
@@ -17389,7 +17419,7 @@ static void wlx_inputbox_caret_input(WLX_Context *ctx, const WLX_Inputbox_Opt *o
 
         size_t line_idx = line_count - 1;
         for (size_t i = 0; i < line_count; i++) {
-            if (wlx_text_cursor_is_on_line(&lines[i], disp_cursor)) { line_idx = i; break; }
+            if (wlx_text_caret_on_row(&lines[i], disp_cursor, disp_len)) { line_idx = i; break; }
         }
 
         if (!state->caret.preferred_x_valid) {

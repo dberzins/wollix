@@ -346,7 +346,8 @@ TEST(cursor_positions_within_single_line) {
     wlx_context_destroy(&ctx);
 }
 
-TEST(cursor_wrap_boundary_stays_on_previous_line) {
+// A caret at a soft-wrap break belongs to the row the break starts.
+TEST(cursor_wrap_boundary_starts_the_next_line) {
     WLX_Context ctx;
     test_ctx_init_kerning(&ctx, 200, 200);
 
@@ -358,8 +359,8 @@ TEST(cursor_wrap_boundary_stays_on_previous_line) {
     ASSERT_TRUE(tl_calc_cursor_at(&ctx, rect, "ABCDE", style, WLX_TOP_LEFT, true, 4, &cx, &cy));
     test_frame_end(&ctx);
 
-    ASSERT_EQ_F(cx, 28.0f, 0.1f);
-    ASSERT_EQ_F(cy, 20.0f, 0.1f);
+    ASSERT_EQ_F(cx, 10.0f, 0.1f);
+    ASSERT_EQ_F(cy, 30.0f, 0.1f);
     wlx_context_destroy(&ctx);
 }
 
@@ -402,8 +403,9 @@ TEST(cursor_forced_codepoint_progress_position) {
     ASSERT_TRUE(tl_calc_cursor_at(&ctx, rect, "AB", style, WLX_TOP_LEFT, true, 1, &cx, &cy));
     test_frame_end(&ctx);
 
-    ASSERT_EQ_F(cx, 5.0f, 0.1f);
-    ASSERT_EQ_F(cy, 0.0f, 0.1f);
+    // One codepoint per row; offset 1 is a break, so it starts row 1.
+    ASSERT_EQ_F(cx, 0.0f, 0.1f);
+    ASSERT_EQ_F(cy, 10.0f, 0.1f);
     wlx_context_destroy(&ctx);
 }
 
@@ -1056,7 +1058,7 @@ SUITE(text_layout) {
     RUN_TEST(no_wrap_overflow_stops_after_first_fitting_prefix);
     RUN_TEST(cursor_consistent_with_render);
     RUN_TEST(cursor_positions_within_single_line);
-    RUN_TEST(cursor_wrap_boundary_stays_on_previous_line);
+    RUN_TEST(cursor_wrap_boundary_starts_the_next_line);
     RUN_TEST(cursor_newline_separator_and_next_line_positions);
     RUN_TEST(cursor_forced_codepoint_progress_position);
     RUN_TEST(cursor_normalizes_utf8_split_boundary);

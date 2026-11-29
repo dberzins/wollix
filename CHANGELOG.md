@@ -189,6 +189,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   state that a re-bind resets, and `wlx_context_init_sdl3` drops the
   retained text of the renderer before, as the Raylib and web inits clear
   their caches.
+- **The caret at a soft wrap is drawn on the row it was sent to.** At a
+  wrap break the end of one row and the start of the next are the same
+  text offset, and the textarea and the editor drew it on opposite rows.
+  - **Textarea:** a caret at column 0 could not move DOWN past a wrapped
+    line (it stayed drawn at the end of the row above). HOME on a
+    continuation row and a click at its left edge also landed on the row
+    above.
+  - **Editor:** a click past a row's last glyph landed at the start of
+    the next row.
+  - **The fix:** both now follow one rule. A break belongs to the row it
+    starts, and a row's last caret position is one text unit before its
+    break, where END, a click past the row's end, and an UP/DOWN past a
+    shorter row's end land.
 - **A widget given a NULL required pointer keeps its slot.** `wlx_inputbox`,
   `wlx_textarea`, `wlx_slider`, `wlx_toggle`, `wlx_radio`, `wlx_dropdown`
   and `wlx_menu_button_begin` reported the NULL and returned before

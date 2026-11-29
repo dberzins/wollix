@@ -1088,7 +1088,7 @@ TEST(editor_wrap_vertical_motion_keeps_column_across_word_break) {
     wlx_context_destroy(&ctx);
 }
 
-TEST(editor_wrap_click_past_row_end_lands_on_next_row_start) {
+TEST(editor_wrap_click_past_row_end_stays_on_the_row) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
     ctx.backend.draw_line = _ew_capture_draw_line;
@@ -1099,20 +1099,20 @@ TEST(editor_wrap_click_past_row_end_lands_on_next_row_start) {
     ASSERT_TRUE(state != NULL);
 
     // Click right of row 0's last glyph (content x 362, past the cut's
-    // trailing space at 355..360): the break offset 72, which belongs to
-    // the row it starts.
+    // trailing space at 355..360). The break offset 72 belongs to the row
+    // it starts, so the click lands on row 0's last caret position, 71,
+    // before the kept space.
     ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 371, 8, true, true, 0.0f);
-    ASSERT_EQ_INT(72, (long)state->caret.cursor_pos);
+    ASSERT_EQ_INT(71, (long)state->caret.cursor_pos);
     ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 371, 8, false, false, 0.0f);
 
-    // The caret draws at row 1's start, inside the band, not past row 0's
-    // trailing space.
+    // The caret draws on row 0, at its end, not at row 1's start.
     _ew_line_count = 0;
     ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 200, 50, false, false, 0.0f);
     ASSERT_TRUE(_ew_line_count >= 1);
     for (int i = 0; i < _ew_line_count; i++) {
-        ASSERT_TRUE(_ew_lines[i].x < 60.0f);
-        ASSERT_TRUE(_ew_lines[i].y0 >= 13.0f);
+        ASSERT_TRUE(_ew_lines[i].x > 300.0f);
+        ASSERT_TRUE(_ew_lines[i].y0 < 13.0f);
     }
     wlx_context_destroy(&ctx);
 }
@@ -1222,7 +1222,7 @@ SUITE(editor_wrap) {
     RUN_TEST(editor_wrap_toggle_preserves_caret_and_selection);
     RUN_TEST(editor_wrap_caret_col0_draws_at_row_start);
     RUN_TEST(editor_wrap_vertical_motion_keeps_column_across_word_break);
-    RUN_TEST(editor_wrap_click_past_row_end_lands_on_next_row_start);
+    RUN_TEST(editor_wrap_click_past_row_end_stays_on_the_row);
     RUN_TEST(editor_wrap_row_counts_agree_with_and_without_store_on_prose);
     RUN_TEST(editor_wrap_caret_draws_inside_trailing_spaces);
 }

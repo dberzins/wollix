@@ -816,26 +816,6 @@ static size_t wlx_editor_wrap_fill_backward(const WLX_Text_Build_Inputs *inputs,
     return have < rows_needed ? have : rows_needed;
 }
 
-// True when the caret offset belongs to this wrapped row record. An
-// offset exactly at a wrap break belongs to the row it STARTS:
-//
-//   row k    [ a  b  c  d )
-//   row k+1               [ e  f  g  h )
-//                         ^
-//                         the break offset opens row k+1
-//
-// With the opposite affinity, vertical motion aiming at column zero
-// could never cross a break. Rows that end their hard line keep their
-// separator (and any frozen-tail) coverage, so line-end and pinned
-// carets stay addressable.
-static bool wlx_editor_wrap_caret_on_row(const WLX_Text_Line_Record *rec,
-    size_t caret, size_t doc_len)
-{
-    if (caret < rec->source_start) return false;
-    if (rec->ended_by_newline) return caret < rec->separator_end;
-    if (rec->source_end >= doc_len) return caret <= rec->source_end;
-    return caret < rec->visible_end;
-}
 
 // Caret row within one hard line: the first streamed row that owns the
 // caret under the break-belongs-to-the-next-row convention above; a caret
@@ -861,7 +841,7 @@ static size_t wlx_editor_wrap_caret_row(const WLX_Text_Build_Inputs *inputs,
     wlx_editor_row_iter_init(&it, inputs, line_start, line_next);
     size_t row = 0;
     while (wlx_editor_row_iter_next(&it, out_rec)) {
-        if (wlx_editor_wrap_caret_on_row(out_rec, caret, inputs->length)) break;
+        if (wlx_text_caret_on_row(out_rec, caret, inputs->length)) break;
         if (it.done) break; // the line's last row keeps the caret
         row++;
     }
@@ -910,9 +890,12 @@ static size_t wlx_editor_wrap_offset_at_row_x(const WLX_Text_Build_Inputs *input
         if (r == row || it.done) break; // target row, or clamp to the last
         r++;
     }
-    return wlx_editor_offset_in_record(inputs->ctx, inputs->text, inputs->length,
+    size_t off = wlx_editor_offset_in_record(inputs->ctx, inputs->text, inputs->length,
         inputs->style, inputs->tab_advance, inputs->geom, line_next,
         &rec, content_x);
+    // A hit or a vertical-motion target past the row's last glyph stays on
+    // the row; the row's soft break belongs to the next row.
+    return wlx_text_row_caret_clamp(inputs->text, inputs->length, &rec, off);
 }
 
 // Window-relative wrapped hit: the pointer y is a row step down from the
@@ -1965,7 +1948,7 @@ static void wlx_editor_caret_place(const WLX_Editor_Frame *f,
         *out_top = band.y;
         if (!f->wrap_geom || win_count == 0 || lines == NULL) return;
         for (size_t i = 0; i < win_count; i++) {
-            if (!wlx_editor_wrap_caret_on_row(&lines[i], caret, doc_len)) continue;
+            if (!wlx_text_caret_on_row(&lines[i], caret, doc_len)) continue;
             size_t caret_line = wlx_editor_index_line_of(idx, lines[i].visible_start);
             float prefix = wlx_editor_wrap_caret_x(f->wrap_inputs, &lines[i],
                 wlx_editor_wrap_line_next(f->wrap_inputs, idx, caret_line), caret);
