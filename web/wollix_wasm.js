@@ -679,7 +679,16 @@ function probeCtxFilterSupported() {
             ctx.fillRect(x, y, w, h);
         },
 
+        // Outlines lie inside the rect: each strokes the centre line of the
+        // rect inset by half the stroke, so the stroke's outer edge is the
+        // rect's, and a rounded one keeps the outer corner radius. A stroke
+        // too thick for its rect fills it.
         draw_rect_lines(x, y, w, h, thick, rgba) {
+            if (w - 2 * thick <= 0 || h - 2 * thick <= 0) {
+                ctx.fillStyle = cssColor(rgba);
+                ctx.fillRect(x, y, w, h);
+                return;
+            }
             ctx.strokeStyle = cssColor(rgba);
             ctx.lineWidth = thick;
             ctx.strokeRect(x + thick / 2, y + thick / 2, w - thick, h - thick);
@@ -694,11 +703,18 @@ function probeCtxFilterSupported() {
         },
 
         draw_rect_rounded_lines(x, y, w, h, roundness, _segments, thick, rgba) {
-            const r = Math.min(roundness * Math.min(w, h) / 2, Math.min(w, h) / 2);
+            const r = Math.max(0, Math.min(roundness * Math.min(w, h) / 2, Math.min(w, h) / 2));
+            if (w - 2 * thick <= 0 || h - 2 * thick <= 0) {
+                ctx.fillStyle = cssColor(rgba);
+                ctx.beginPath();
+                ctx.roundRect(x, y, w, h, r);
+                ctx.fill();
+                return;
+            }
             ctx.strokeStyle = cssColor(rgba);
             ctx.lineWidth = thick;
             ctx.beginPath();
-            ctx.roundRect(x, y, w, h, r);
+            ctx.roundRect(x + thick / 2, y + thick / 2, w - thick, h - thick, Math.max(0, r - thick / 2));
             ctx.stroke();
         },
 

@@ -1,5 +1,6 @@
 // test_adapter_raylib.c - the Raylib adapter's input path,
-// wlx_raylib_wait_frame and its text draw against a Raylib stand-in.
+// wlx_raylib_wait_frame, its text draw and its rounded outline against a
+// Raylib stand-in.
 //
 // Raylib's PollInputEvents erases what the poll before it brought: press
 // edges, repeat flags, the wheel, the character queue, a close request, a
@@ -1022,7 +1023,79 @@ TEST(raylib_text_cache_keeps_strings_used_every_frame_beside_new_ones) {
     ASSERT_EQ_INT(0, hot_misses);
 }
 
+// ============================================================================
+// Outlines
+// ============================================================================
+
+// The rounded-outline calls the adapter hands Raylib, recorded.
+static struct {
+    int       lines, fills;
+    Rectangle rec;
+    float     roundness, thick;
+} ro;
+
+void DrawRectangleRoundedLinesEx(Rectangle rec, float roundness, int segments, float lineThick, Color color) {
+    (void)segments; (void)color;
+    ro.lines++;
+    ro.rec = rec;
+    ro.roundness = roundness;
+    ro.thick = lineThick;
+}
+
+void DrawRectangleRounded(Rectangle rec, float roundness, int segments, Color color) {
+    (void)segments; (void)color;
+    ro.fills++;
+    ro.rec = rec;
+    ro.roundness = roundness;
+}
+
+static void ro_draw(WLX_Rect r, float roundness, float thick) {
+    memset(&ro, 0, sizeof ro);
+    wlx_raylib_draw_rect_rounded_lines(r, roundness, 8, thick, (WLX_Color){ 1, 2, 3, 255 }, NULL);
+}
+
+// Raylib strokes a rounded outline outside the rect it is given, and its
+// corner radius is roundness * the shorter side / 2. Outlines lie inside
+// the rect: the adapter hands over the rect inset by the stroke, with the
+// roundness whose radius plus the stroke is the corner's outer radius.
+TEST(raylib_rounded_outline_lies_inside_the_rect) {
+    // 100x40 at roundness 0.5: outer radius 10. A 4 px stroke goes on the
+    // rect inset by 4 (92x32) with inner radius 6, roundness 12 / 32.
+    ro_draw((WLX_Rect){ 10, 20, 100, 40 }, 0.5f, 4.0f);
+    ASSERT_EQ_INT(1, ro.lines);
+    ASSERT_EQ_F(14.0f, ro.rec.x, 0.0f);
+    ASSERT_EQ_F(24.0f, ro.rec.y, 0.0f);
+    ASSERT_EQ_F(92.0f, ro.rec.width, 0.0f);
+    ASSERT_EQ_F(32.0f, ro.rec.height, 0.0f);
+    ASSERT_EQ_F(0.375f, ro.roundness, 1e-6f);
+    ASSERT_EQ_F(4.0f, ro.thick, 0.0f);
+    // Raylib's outer radius: its radius of the inset rect plus the stroke.
+    ASSERT_EQ_F(10.0f, ro.roundness * 32.0f / 2.0f + ro.thick, 1e-4f);
+
+    // A corner radius no larger than the stroke leaves no inner radius:
+    // the stroke stays inside, square.
+    ro_draw((WLX_Rect){ 0, 0, 100, 40 }, 0.1f, 4.0f);
+    ASSERT_EQ_INT(1, ro.lines);
+    ASSERT_EQ_F(4.0f, ro.rec.x, 0.0f);
+    ASSERT_EQ_F(92.0f, ro.rec.width, 0.0f);
+    ASSERT_EQ_F(0.0f, ro.roundness, 0.0f);
+}
+
+// A stroke too thick for its rect fills the rect, with its own roundness.
+TEST(raylib_rounded_outline_too_thick_fills) {
+    ro_draw((WLX_Rect){ 5, 6, 40, 8 }, 0.5f, 4.0f);
+    ASSERT_EQ_INT(0, ro.lines);
+    ASSERT_EQ_INT(1, ro.fills);
+    ASSERT_EQ_F(5.0f, ro.rec.x, 0.0f);
+    ASSERT_EQ_F(6.0f, ro.rec.y, 0.0f);
+    ASSERT_EQ_F(40.0f, ro.rec.width, 0.0f);
+    ASSERT_EQ_F(8.0f, ro.rec.height, 0.0f);
+    ASSERT_EQ_F(0.5f, ro.roundness, 0.0f);
+}
+
 SUITE(adapter_raylib) {
+    RUN_TEST(raylib_rounded_outline_lies_inside_the_rect);
+    RUN_TEST(raylib_rounded_outline_too_thick_fills);
     RUN_TEST(raylib_text_places_glyphs_like_draw_text_ex);
     RUN_TEST(raylib_text_looks_a_codepoint_up_once);
     RUN_TEST(raylib_text_table_follows_a_font_changed_in_place);

@@ -436,12 +436,29 @@ static inline void wlx_raylib_draw_rect_rounded(WLX_Rect rect, float roundness, 
     WLX_RAYLIB_SCOPE_END(geometry_ns);
 }
 
+// Outlines lie inside the rect. Raylib strokes a rounded outline outside
+// the rect it is given, so it gets the rect inset by the stroke, with the
+// roundness that keeps the outer corner radius: an inner radius of r -
+// thick. At r <= thick that radius is 0 and Raylib draws the outline
+// square, a limit of its rounded stroke. A stroke too thick for its rect
+// fills it.
 static inline void wlx_raylib_draw_rect_rounded_lines(WLX_Rect rect, float roundness, int segments, float thick, WLX_Color color, void *user) {
     WLX_UNUSED(user);
     WLX_RAYLIB_SCOPE_BEGIN();
     WLX_RAYLIB_PERF_INC(draw_rect_rounded_lines_calls);
     WLX_RAYLIB_PERF_INC(geometry_submit_calls);
-    DrawRectangleRoundedLinesEx((Rectangle){rect.x, rect.y, rect.w, rect.h}, roundness, segments, thick, color);
+    float inner_w = rect.w - 2.0f * thick;
+    float inner_h = rect.h - 2.0f * thick;
+    if (inner_w <= 0.0f || inner_h <= 0.0f) {
+        DrawRectangleRounded((Rectangle){rect.x, rect.y, rect.w, rect.h}, roundness, segments, color);
+    } else {
+        float side = rect.w < rect.h ? rect.w : rect.h;
+        float r = wlx_clampf(roundness, 0.0f, 1.0f) * side * 0.5f;
+        float inner_r = r > thick ? r - thick : 0.0f;
+        float inner_side = inner_w < inner_h ? inner_w : inner_h;
+        DrawRectangleRoundedLinesEx((Rectangle){rect.x + thick, rect.y + thick, inner_w, inner_h},
+            2.0f * inner_r / inner_side, segments, thick, color);
+    }
     WLX_RAYLIB_SCOPE_END(geometry_ns);
 }
 

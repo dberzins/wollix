@@ -532,9 +532,9 @@ shape, this member included, is the frozen v2 contract.
 | Callback | Purpose |
 |----------|---------|
 | `draw_rect` | Fill a rectangle with a solid color |
-| `draw_rect_lines` | Draw a rectangle outline with given thickness. Sub-pixel values (`thick < 1`) are rendered as 1px with alpha scaled proportionally (e.g. 0.3 → 1px at 30% opacity) |
+| `draw_rect_lines` | Draw a rectangle outline with given thickness, inside the rect: the stroke's outer edge is the rect's edge, and a stroke too thick for the rect (`w` or `h` at most `2 * thick`) fills it. Sub-pixel values (`thick < 1`) are rendered as 1px with alpha scaled proportionally (e.g. 0.3 → 1px at 30% opacity) |
 | `draw_rect_rounded` | Fill a rounded rectangle |
-| `draw_rect_rounded_lines` | Draw a rounded rectangle outline |
+| `draw_rect_rounded_lines` | Draw a rounded rectangle outline, inside the rect like `draw_rect_lines`. The corner keeps its outer radius (`roundness` times half the shorter side); the inner radius is that less `thick`, never below 0 |
 | `draw_circle` | Optional native circle fill; `NULL` falls back through rounded-rect drawing |
 | `draw_ring` | Optional native ring draw; `NULL` falls back through rounded-outline drawing |
 | `draw_line` | Draw a line segment |

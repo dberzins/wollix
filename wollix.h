@@ -734,6 +734,11 @@ typedef struct {
     uint32_t contract_version;  // WLX_BACKEND_CONTRACT_VERSION
     void    *user;              // passed as the last argument of every callback; the core never reads it
     void (*draw_rect)(WLX_Rect rect, WLX_Color color, void *user);
+    // The two outline callbacks stroke inside the rect: the stroke's outer
+    // edge is the rect's edge. A rounded stroke keeps the corner's outer
+    // radius (roundness * the shorter side / 2), its inner radius that less
+    // thick, never below 0. A stroke too thick for its rect (rect.w or
+    // rect.h at most 2 * thick) fills the rect.
     void (*draw_rect_lines)(WLX_Rect rect, float thick, WLX_Color color, void *user);
     void (*draw_rect_rounded)(WLX_Rect rect, float roundness, int segments, WLX_Color color, void *user);
     void (*draw_rect_rounded_lines)(WLX_Rect rect, float roundness, int segments, float thick, WLX_Color color, void *user);

@@ -157,6 +157,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Rounded borders lie inside their rect on Raylib and on the web.**
+  Raylib drew a rounded outline outside the widget's rect, and the web
+  centred it on the rect's edge, so the same border sat up to its width
+  further out than on SDL3, and a thick one overlapped its neighbours.
+  Every backend now draws an outline inside its rect, sharp or rounded,
+  keeping the corner's outer radius. A border too thick for its rect
+  fills it, which on the web also stops a sharp one spilling out. On
+  Raylib, a rounded border at least as thick as its corner radius has
+  square corners. The `WLX_Backend` contract states the rule for custom
+  backends.
 - **The text and effect entries for custom widgets can be called from any
   source file.** `wlx_measure_text`, `wlx_measure_text_slice`,
   `wlx_draw_text`, `wlx_draw_text_slice`, `wlx_cmd_record_shadow`,
