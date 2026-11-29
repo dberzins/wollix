@@ -363,6 +363,33 @@ TEST(horz_content_resolves_widget_width_next_frame) {
     wlx_context_destroy(&ctx);
 }
 
+// A label's .style sizes a CONTENT row as its flat typography fields do:
+// a 40 px style gives a 40 px row (it gave the theme's 16, and the text
+// overflowed the row).
+TEST(vert_content_label_style_sizes_the_row) {
+    float row_h[2] = { 0 };
+    for (int variant = 0; variant < 2; variant++) {
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 400, 300);
+        _ca_quiet_debug(&ctx);
+        for (int frame = 0; frame < 2; frame++) {
+            test_frame_begin(&ctx, 0, 0, false, false);
+            wlx_layout_begin(&ctx, 2, WLX_VERT,
+                .sizes = (WLX_Slot_Size[]){ WLX_SLOT_CONTENT, WLX_SLOT_FLEX(1) });
+            WLX_Layout *p = &wlx_pool_layouts(&ctx)[ctx.arena.layouts.count - 1];
+            const float *off = wlx_layout_offsets(&ctx, p);
+            row_h[variant] = off[1] - off[0];
+            if (variant == 0) wlx_label(&ctx, "Title", .font_size = 40);
+            else              wlx_label(&ctx, "Title", .style = (WLX_Text_Style){ .font_size = 40 });
+            wlx_layout_end(&ctx);
+            test_frame_end(&ctx);
+        }
+        wlx_context_destroy(&ctx);
+    }
+    ASSERT_TRUE(ca_approx(row_h[0], 40.0f));
+    ASSERT_TRUE(ca_approx(row_h[1], 40.0f));
+}
+
 TEST(horz_content_fit_to_label_button) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
@@ -604,6 +631,7 @@ SUITE(content_axis) {
     RUN_TEST(intrinsic_scroll_panel_contributes_explicit_width_only);
     RUN_TEST(intrinsic_wrap_label_measures_single_line);
     RUN_TEST(horz_content_resolves_widget_width_next_frame);
+    RUN_TEST(vert_content_label_style_sizes_the_row);
     RUN_TEST(horz_content_fit_to_label_button);
     RUN_TEST(horz_content_sidebar_and_flex_remainder);
     RUN_TEST(horz_content_min_max_clamp_width);

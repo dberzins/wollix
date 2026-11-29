@@ -14430,6 +14430,16 @@ static inline void wlx_resolve_widget_content(WLX_Color *texture_tint,
 
 static void wlx_resolve_opt_label(const WLX_Context *ctx, WLX_Label_Opt *opt) {
     const WLX_Theme *theme = ctx->theme;
+    // .style is a second spelling of the typography fields: when it is set
+    // (font_size > 0) it replaces them here, so the minimum height, the
+    // intrinsic width, the image gap and the draw all read one set. A zero
+    // style colour leaves front_color as it is.
+    if (opt->style.font_size > 0) {
+        opt->font      = opt->style.font;
+        opt->font_size = opt->style.font_size;
+        opt->spacing   = opt->style.spacing;
+        if (!wlx_color_is_zero(opt->style.color)) opt->front_color = opt->style.color;
+    }
     if (wlx_color_is_zero(opt->front_color)) opt->front_color = theme->foreground;
     if (wlx_color_is_zero(opt->back_color))  opt->back_color  = theme->surface;
     wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
@@ -14455,10 +14465,8 @@ WLXDEF void wlx_label_impl(WLX_Context *ctx, const char *text, WLX_Label_Opt opt
         // Single-line unwrapped measure even under .wrap: the contribution
         // is a pure function of content, so a fit slot sized to it renders
         // the text unwrapped (a MAX clamp wraps inside the clamp, stably).
-        WLX_Text_Style mts = (opt.style.font_size > 0)
-            ? opt.style
-            : (WLX_Text_Style){ .font = opt.font, .font_size = opt.font_size,
-                                .spacing = opt.spacing };
+        WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
+                               .spacing = opt.spacing };
         wly.intrinsic_w = wlx_intrinsic_text_image_width(ctx, text, text_len, mts,
                 opt.texture, opt.texture_src, opt.image_size,
                 opt.image_placement, opt.image_text_gap)
@@ -14500,26 +14508,18 @@ WLXDEF void wlx_label_impl(WLX_Context *ctx, const char *text, WLX_Label_Opt opt
         wlx_draw_box(ctx, wr, WLX_WIDGET_CHROME(ctx, opt, bg, false, false));
     }
 
-    WLX_Text_Style ts;
-    if (opt.style.font_size > 0) {
 #ifdef WLX_DEBUG
-        if (_wlx_label_user_font_size > 0) {
-            WLX_DBG(warn_once, ctx, file, line,
-                "wlx_label: .style and .font_size both set; .style wins");
-        }
-#endif
-        ts = opt.style;
-        if (wlx_color_is_zero(ts.color)) {
-            ts.color = opt.front_color;
-        }
-    } else {
-        ts = (WLX_Text_Style){
-            .font      = opt.font,
-            .font_size = opt.font_size,
-            .color     = opt.front_color,
-            .spacing   = opt.spacing,
-        };
+    if (opt.style.font_size > 0 && _wlx_label_user_font_size > 0) {
+        WLX_DBG(warn_once, ctx, file, line,
+            "wlx_label: .style and .font_size both set; .style wins");
     }
+#endif
+    WLX_Text_Style ts = {
+        .font      = opt.font,
+        .font_size = opt.font_size,
+        .color     = opt.front_color,
+        .spacing   = opt.spacing,
+    };
 
     // No text and no image: chrome-only (if configured); label remains non-interactive.
     wlx_draw_widget_content(ctx, content_rect, text, text_len, ts, (WLX_Widget_Content){

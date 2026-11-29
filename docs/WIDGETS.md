@@ -646,7 +646,7 @@ In `WLX_Label_Opt`:
 | `content_padding_right` | `float` | `WLX_UNSET` | Right-side override. |
 | `content_padding_bottom` | `float` | `WLX_UNSET` | Bottom-side override. |
 | `content_padding_left` | `float` | `WLX_UNSET` | Left-side override. |
-| `style` | `WLX_Text_Style` | `{0}` | Optional aggregate typography (`font`, `font_size`, `color`, `spacing`). When `style.font_size > 0` the aggregate overrides the individual `font`, `font_size`, `spacing`, and `front_color` fields. A `style.color` of all-zero falls back to the resolved `front_color`. Setting both `style.font_size > 0` and `font_size > 0` is a misuse: `style` wins and `WLX_DEBUG` builds emit a once-per-site warning. |
+| `style` | `WLX_Text_Style` | `{0}` | Optional aggregate typography (`font`, `font_size`, `color`, `spacing`). When `style.font_size > 0` the aggregate replaces the individual `font`, `font_size`, `spacing`, and `front_color` fields before anything resolves, so it sizes the label as they do (minimum height, CONTENT rows, the image gap) and its colour takes the label's opacity. A `style.color` of all-zero leaves `front_color` as it is. Setting both `style.font_size > 0` and `font_size > 0` is a misuse: `style` wins and `WLX_DEBUG` builds emit a once-per-site warning. |
 | `vertical_metric` | `WLX_Vertical_Metric` | `WLX_VMETRIC_LINE_HEIGHT` | Vertical centering basis. `WLX_VMETRIC_LINE_HEIGHT` (default) centers using the backend's reported line height. `WLX_VMETRIC_FONT_SIZE` centers using the font size (em box), which produces consistent cap-height placement across backends whose line heights differ from the font size. |
 
 All shared placement, sizing, typography, color, and border fields also apply.

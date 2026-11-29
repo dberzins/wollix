@@ -189,6 +189,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   state that a re-bind resets, and `wlx_context_init_sdl3` drops the
   retained text of the renderer before, as the Raylib and web inits clear
   their caches.
+- **A label's `.style` sizes it like its flat typography fields.** A
+  label given its typography through `.style` drew in the style's font
+  but measured and sized from the theme's: in a CONTENT row,
+  `.style.font_size = 40` gave a 16 px row with the text overflowing it.
+  The style's colour also skipped the label's `.opacity`, so a faded label
+  kept full-strength text. `.style` now replaces `font`, `font_size`,
+  `spacing` and `front_color` before anything resolves, so the minimum
+  height, the CONTENT size, the image gap and the opacity all follow it.
 - **The gradient and the corner radius reach every widget's background
   box.**
   - **Gradient:** `.gradient_top` / `.gradient_bottom` drew only on
