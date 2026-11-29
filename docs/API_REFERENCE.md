@@ -1666,7 +1666,9 @@ sites the default prints one suppression line and stays silent.
 | A `.span`, or a `wlx_grid_cell` `row_span` / `col_span`, above `WLX_MAX_SLOT_COUNT` (a negative `int` or `WLX_UNSET`, converted) | `WLX_ERR_BAD_ARGUMENT` | Takes one slot (one cell); a span of `0` takes one slot without a report |
 | A non-positive auto slot, row or tile size; a variable-size auto layout child with no `wlx_layout_auto_slot_px` before it | `WLX_ERR_BAD_ARGUMENT` | 1 px |
 | Positional `.pos` on a dynamic layout | `WLX_ERR_BAD_ARGUMENT` | Taken in sequence |
-| A required pointer that is NULL (`buffer`, `value`, `active`, `selected`, `open`, `length`) | `WLX_ERR_BAD_ARGUMENT` | The widget returns `false` and draws nothing; a dropdown with `options == NULL` and a nonzero count shows no options |
+| A required pointer that is NULL in a widget that takes a slot (`wlx_inputbox` / `wlx_textarea` `buffer`, `wlx_slider` / `wlx_toggle` `value`, `wlx_checkbox` `checked`, `wlx_radio` `active`, `wlx_dropdown` `selected`, `wlx_menu_button_begin` `open`) | `WLX_ERR_BAD_ARGUMENT` | The widget is drawn disabled on a stand-in value (empty, off, unselected, closed), keeps its slot so the widgets after it keep theirs, and returns `false` |
+| A NULL `open` to `wlx_menu_begin` or `wlx_submenu_begin`, or a NULL `buffer` or `length` to `wlx_editor` | `WLX_ERR_BAD_ARGUMENT` | Returns `false` and draws nothing (the menus take no slot; the editor has no document to stand in for) |
+| A dropdown with `options == NULL` and a nonzero count | `WLX_ERR_BAD_ARGUMENT` | Shows no options; the widget still runs |
 | A `wlx_inputbox` / `wlx_textarea` buffer with no NUL inside `buffer_size` | `WLX_ERR_BAD_ARGUMENT` | The buffer is terminated at its last byte and the widget runs; nothing reads or writes past `buffer_size` |
 | A `wlx_image` texture with `width` or `height` at most 0 (unloaded) | `WLX_ERR_BAD_ARGUMENT` | Nothing is drawn; the widget still takes its slot |
 | More slots than `WLX_CONTENT_SLOTS_MAX` with CONTENT sizes | `WLX_ERR_LIMIT` | CONTENT tracking is off for that layout; its CONTENT slots take their minimum size |

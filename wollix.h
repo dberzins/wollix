@@ -15071,6 +15071,12 @@ static void wlx_resolve_opt_checkbox(const WLX_Context *ctx, WLX_Checkbox_Opt *o
 WLXDEF bool wlx_checkbox_impl(WLX_Context *ctx, const char *text, bool *checked, WLX_Checkbox_Opt opt, const char *file, int line)
 {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_checkbox", "wlx_checkbox_opt_defaults", file, line);
+    bool stand_in = false;   // see wlx_inputbox: a missing pointer runs disabled on a stand-in
+    if (!WLX_CONTRACT_AT(ctx, checked != NULL, WLX_ERR_BAD_ARGUMENT,
+            "wlx_checkbox: checked must not be NULL; drawn disabled", file, line)) {
+        checked = &stand_in;
+        opt.disabled = true;
+    }
     wlx_resolve_opt_checkbox(ctx, &opt);
 
     size_t text_len = (text != NULL) ? strlen(text) : 0;
@@ -15097,7 +15103,7 @@ WLXDEF bool wlx_checkbox_impl(WLX_Context *ctx, const char *text, bool *checked,
     WLX_Rect checkbox_rect = gw.row.glyph;
     float checkbox_size = checkbox_rect.h;
 
-    if (inter.clicked && checked != NULL) {
+    if (inter.clicked) {
         *checked = !(*checked);
     }
 
@@ -15105,7 +15111,7 @@ WLXDEF bool wlx_checkbox_impl(WLX_Context *ctx, const char *text, bool *checked,
         opt.back_color, inter.hover, inter.disabled, opt.hover_brightness);
 
     if (wlx_checkbox_texture_mode_active(opt.tex_checked, opt.tex_unchecked)) {
-        bool        is_checked   = (checked != NULL && *checked);
+        bool        is_checked   = *checked;
         WLX_Texture current_tex  = is_checked ? opt.tex_checked      : opt.tex_unchecked;
         WLX_Rect    current_src  = is_checked ? opt.tex_checked_src  : opt.tex_unchecked_src;
         WLX_Color   current_tint = is_checked ? opt.tex_checked_tint : opt.tex_unchecked_tint;
@@ -15122,7 +15128,7 @@ WLXDEF bool wlx_checkbox_impl(WLX_Context *ctx, const char *text, bool *checked,
         wlx_draw_box(ctx, checkbox_rect,
             WLX_WIDGET_CHROME(ctx, opt, checkbox_bg, false, inter.disabled));
 
-        if (checked != NULL && *checked) {
+        if (*checked) {
             float check_padding = checkbox_size * WLX_CHECKBOX_CHECK_PADDING_RATIO;
             float thick = checkbox_size * WLX_CHECKBOX_CHECK_THICKNESS_RATIO;
             if (thick < 1.0f) thick = 1.0f;
@@ -17531,9 +17537,15 @@ WLXDEF bool wlx_inputbox_impl(WLX_Context *ctx, const char *label, char *buffer,
     WLX_Inputbox_Opt opt, const char *file, int line)
 {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_inputbox", "wlx_inputbox_opt_defaults", file, line);
+    // A missing pointer is reported, and the widget runs disabled on a
+    // stand-in, so it keeps its slot and the widgets after it keep theirs.
+    char stand_in[2] = "";
     if (!WLX_CONTRACT_AT(ctx, buffer != NULL, WLX_ERR_BAD_ARGUMENT,
-            "wlx_inputbox: buffer must not be NULL; the widget is skipped", file, line))
-        return false;
+            "wlx_inputbox: buffer must not be NULL; drawn disabled", file, line)) {
+        buffer = stand_in;
+        buffer_size = sizeof stand_in;
+        opt.disabled = true;
+    }
     WLX_HARD_ASSERT(buffer_size >= 2, "buffer_size must hold at least 1 char + null terminator");
     // Every later read and write stops at the buffer's NUL. A buffer with no
     // NUL inside buffer_size is the caller's error: it is terminated at its
@@ -17678,9 +17690,12 @@ static void wlx_resolve_opt_slider(const WLX_Context *ctx, WLX_Slider_Opt *opt) 
 
 WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, WLX_Slider_Opt opt, const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_slider", "wlx_slider_opt_defaults", file, line);
+    float stand_in = 0.0f;   // see wlx_inputbox: a missing pointer runs disabled on a stand-in
     if (!WLX_CONTRACT_AT(ctx, value != NULL, WLX_ERR_BAD_ARGUMENT,
-            "wlx_slider: value must not be NULL; the widget is skipped", file, line))
-        return false;
+            "wlx_slider: value must not be NULL; drawn disabled", file, line)) {
+        value = &stand_in;
+        opt.disabled = true;
+    }
     wlx_resolve_opt_slider(ctx, &opt);
 
     // Prologue: compute widget frame and interaction state
@@ -18075,9 +18090,12 @@ static void wlx_resolve_opt_toggle(const WLX_Context *ctx, WLX_Toggle_Opt *opt) 
 
 WLXDEF bool wlx_toggle_impl(WLX_Context *ctx, const char *label, bool *value, WLX_Toggle_Opt opt, const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_toggle", "wlx_toggle_opt_defaults", file, line);
+    bool stand_in = false;   // see wlx_inputbox: a missing pointer runs disabled on a stand-in
     if (!WLX_CONTRACT_AT(ctx, value != NULL, WLX_ERR_BAD_ARGUMENT,
-            "wlx_toggle: value must not be NULL; the widget is skipped", file, line))
-        return false;
+            "wlx_toggle: value must not be NULL; drawn disabled", file, line)) {
+        value = &stand_in;
+        opt.disabled = true;
+    }
 
     wlx_resolve_opt_toggle(ctx, &opt);
 
@@ -18178,9 +18196,12 @@ static void wlx_resolve_opt_radio(const WLX_Context *ctx, WLX_Radio_Opt *opt) {
 
 WLXDEF bool wlx_radio_impl(WLX_Context *ctx, const char *label, int *active, int index, WLX_Radio_Opt opt, const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_radio", "wlx_radio_opt_defaults", file, line);
+    int stand_in = ~index;   // never this option: drawn unselected, disabled (see wlx_inputbox)
     if (!WLX_CONTRACT_AT(ctx, active != NULL, WLX_ERR_BAD_ARGUMENT,
-            "wlx_radio: active must not be NULL; the widget is skipped", file, line))
-        return false;
+            "wlx_radio: active must not be NULL; drawn disabled", file, line)) {
+        active = &stand_in;
+        opt.disabled = true;
+    }
 
     wlx_resolve_opt_radio(ctx, &opt);
 
@@ -18628,9 +18649,12 @@ WLXDEF bool wlx_dropdown_impl(WLX_Context *ctx, const char *label,
     WLX_Dropdown_Opt opt, const char *file, int line)
 {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_dropdown", "wlx_dropdown_opt_defaults", file, line);
+    int stand_in = 0;   // see wlx_inputbox: a missing pointer runs disabled on a stand-in
     if (!WLX_CONTRACT_AT(ctx, selected != NULL, WLX_ERR_BAD_ARGUMENT,
-            "wlx_dropdown: selected must not be NULL; the widget is skipped", file, line))
-        return false;
+            "wlx_dropdown: selected must not be NULL; drawn disabled", file, line)) {
+        selected = &stand_in;
+        opt.disabled = true;
+    }
     if (!WLX_CONTRACT_AT(ctx, count == 0 || options != NULL, WLX_ERR_BAD_ARGUMENT,
             "wlx_dropdown: options is NULL with a nonzero count; showing no options", file, line))
         count = 0;
@@ -18990,9 +19014,12 @@ WLXDEF bool wlx_menu_button_begin_impl(WLX_Context *ctx, const char *label,
     bool *open, WLX_Menu_Button_Opt opt, const char *file, int line)
 {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_menu_button_begin", "wlx_menu_button_opt_defaults", file, line);
+    bool stand_in = false;   // closed; see wlx_inputbox: a missing pointer runs disabled on a stand-in
     if (!WLX_CONTRACT_AT(ctx, open != NULL, WLX_ERR_BAD_ARGUMENT,
-            "wlx_menu_button_begin: open must not be NULL; the button and its menu are skipped", file, line))
-        return false;
+            "wlx_menu_button_begin: open must not be NULL; the face is drawn disabled", file, line)) {
+        open = &stand_in;
+        opt.disabled = true;
+    }
     // The items resolve their own visual state from the caller's colour and
     // opacity (wlx_popup_row_opt).
     WLX_Color row_front = opt.front_color;

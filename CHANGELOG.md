@@ -189,6 +189,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   state that a re-bind resets, and `wlx_context_init_sdl3` drops the
   retained text of the renderer before, as the Raylib and web inits clear
   their caches.
+- **A widget given a NULL required pointer keeps its slot.** `wlx_inputbox`,
+  `wlx_textarea`, `wlx_slider`, `wlx_toggle`, `wlx_radio`, `wlx_dropdown`
+  and `wlx_menu_button_begin` reported the NULL and returned before
+  taking their slot, so every widget after it in the layout moved up one
+  slot. `wlx_checkbox` accepted a NULL `checked` silently and stayed
+  clickable. Each now reports, then draws itself disabled on a stand-in
+  value (empty, off, unselected, closed) in its own slot, and returns
+  `false`.
 - **A label's `.style` sizes it like its flat typography fields.** A
   label given its typography through `.style` drew in the style's font
   but measured and sized from the theme's: in a CONTENT row,

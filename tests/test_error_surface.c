@@ -568,34 +568,102 @@ TEST(non_positive_pixel_sizes_clamp) {
     wlx_context_destroy(&ctx);
 }
 
-TEST(required_null_pointers_are_inert) {
+// A required pointer that is NULL is reported, and the widget runs
+// disabled on a stand-in: it draws, keeps its slot, and returns false, so
+// the widgets after it keep their places.
+TEST(required_null_pointers_report_and_keep_the_slot) {
     WLX_Context ctx;
     es_init(&ctx);
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin(&ctx, 12, WLX_VERT);
     const char *opts[2] = { "a", "b" };
-    size_t cmds = ctx.arena.commands.count;
-    size_t index_before = es_top(&ctx)->index;
-    ASSERT_FALSE(wlx_inputbox(&ctx, "in", NULL, 16));
-    ASSERT_FALSE(wlx_slider(&ctx, "sl", NULL));
-    ASSERT_FALSE(wlx_toggle(&ctx, "tg", NULL));
-    ASSERT_FALSE(wlx_radio(&ctx, "rd", NULL, 0));
-    ASSERT_FALSE(wlx_dropdown(&ctx, "dd", NULL, opts, 2));
-    ASSERT_FALSE(wlx_menu_begin(&ctx, NULL, 10, 10));
-    ASSERT_FALSE(wlx_menu_button_begin(&ctx, "mb", NULL));
-    ASSERT_FALSE(wlx_submenu_begin(&ctx, NULL));
-    ASSERT_FALSE(wlx_editor(&ctx, "ed", NULL, 0, NULL));
-    ASSERT_EQ_INT(9, es_count);
-    ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
-    ASSERT_TRUE(es_same_file(es_last.file));
-    ASSERT_EQ_INT((int)cmds, (int)ctx.arena.commands.count);        // nothing drawn
-    ASSERT_EQ_INT((int)index_before, (int)es_top(&ctx)->index);     // no slot taken
+    for (int k = 0; k < 7; k++) {
+        size_t cmds = ctx.arena.commands.count;
+        size_t index_before = es_top(&ctx)->index;
+        int reports = es_count;
+        bool r = true;
+        switch (k) {
+        case 0: r = wlx_inputbox(&ctx, "in", NULL, 16); break;
+        case 1: r = wlx_slider(&ctx, "sl", NULL); break;
+        case 2: r = wlx_toggle(&ctx, "tg", NULL); break;
+        case 3: r = wlx_radio(&ctx, "rd", NULL, 0); break;
+        case 4: r = wlx_dropdown(&ctx, "dd", NULL, opts, 2); break;
+        case 5: r = wlx_menu_button_begin(&ctx, "mb", NULL); break;
+        case 6: r = wlx_checkbox(&ctx, "cb", NULL); break;
+        }
+        ASSERT_FALSE(r);
+        ASSERT_EQ_INT(reports + 1, es_count);
+        ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
+        ASSERT_TRUE(es_same_file(es_last.file));
+        ASSERT_TRUE(ctx.arena.commands.count > cmds);                    // drawn
+        ASSERT_EQ_INT((int)index_before + 1, (int)es_top(&ctx)->index);  // one slot
+    }
     // A NULL options array with a nonzero count is reported and shown empty;
     // the widget itself still runs.
     int sel = 0;
+    size_t index_before = es_top(&ctx)->index;
     (void)wlx_dropdown(&ctx, "dd2", &sel, NULL, 3);
-    ASSERT_EQ_INT(10, es_count);
+    ASSERT_EQ_INT(8, es_count);
     ASSERT_EQ_INT((int)index_before + 1, (int)es_top(&ctx)->index);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
+}
+
+// A button after a NULL toggle lands in the slot after the toggle's.
+TEST(button_after_a_null_toggle_keeps_its_slot) {
+    WLX_Context ctx;
+    es_init(&ctx);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 2, WLX_VERT);
+    (void)wlx_toggle(&ctx, "tg", NULL);
+    (void)wlx_button(&ctx, "after");
+    WLX_Rect r = wlx_last_rect(&ctx);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    ASSERT_EQ_INT(1, es_count);
+    ASSERT_EQ_F(150.0f, r.y, 0.01f);   // slot 1 of two in a 300 px column
+    wlx_context_destroy(&ctx);
+}
+
+// The stand-in runs disabled: a click on a NULL toggle or a NULL radio
+// changes nothing and returns false.
+TEST(null_pointer_widgets_do_not_take_a_click) {
+    WLX_Context ctx;
+    es_init(&ctx);
+    bool results[2] = { true, true };
+    for (int target = 0; target < 2; target++) {
+        int y = target == 0 ? 75 : 225;          // the middle of slot 0 or slot 1
+        for (int frame = 0; frame < 2; frame++) { // press, then release
+            test_frame_begin(&ctx, 20, y, frame == 0, frame == 0);
+            wlx_layout_begin(&ctx, 2, WLX_VERT);
+            bool t = wlx_toggle(&ctx, "tg", NULL);
+            bool r = wlx_radio(&ctx, "rd", NULL, 3);
+            wlx_layout_end(&ctx);
+            test_frame_end(&ctx);
+            if (frame == 1) results[target] = target == 0 ? t : r;
+        }
+    }
+    ASSERT_FALSE(results[0]);
+    ASSERT_FALSE(results[1]);
+    wlx_context_destroy(&ctx);
+}
+
+// Entries that hold no slot stay inert on a NULL pointer: a point-anchored
+// menu, a submenu, and the editor (its document cannot be stood in for).
+TEST(null_open_or_editor_buffer_is_inert) {
+    WLX_Context ctx;
+    es_init(&ctx);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 4, WLX_VERT);
+    size_t cmds = ctx.arena.commands.count;
+    size_t index_before = es_top(&ctx)->index;
+    ASSERT_FALSE(wlx_menu_begin(&ctx, NULL, 10, 10));
+    ASSERT_FALSE(wlx_submenu_begin(&ctx, NULL));
+    ASSERT_FALSE(wlx_editor(&ctx, "ed", NULL, 0, NULL));
+    ASSERT_EQ_INT(3, es_count);
+    ASSERT_EQ_INT((int)cmds, (int)ctx.arena.commands.count);
+    ASSERT_EQ_INT((int)index_before, (int)es_top(&ctx)->index);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
     wlx_context_destroy(&ctx);
@@ -1475,7 +1543,10 @@ SUITE(error_surface) {
     RUN_TEST(layout_entries_without_layout_report_and_return);
     RUN_TEST(zero_and_negative_counts_clamp_to_one);
     RUN_TEST(non_positive_pixel_sizes_clamp);
-    RUN_TEST(required_null_pointers_are_inert);
+    RUN_TEST(required_null_pointers_report_and_keep_the_slot);
+    RUN_TEST(button_after_a_null_toggle_keeps_its_slot);
+    RUN_TEST(null_pointer_widgets_do_not_take_a_click);
+    RUN_TEST(null_open_or_editor_buffer_is_inert);
     RUN_TEST(inputbox_unterminated_buffer_is_reported_and_kept_in_bounds);
     RUN_TEST(inputbox_unterminated_heap_buffer_is_read_in_bounds);
     RUN_TEST(content_limit_reports_through_channel);
