@@ -445,7 +445,6 @@ static bool wlx_sdl3_event_watch(void *userdata, SDL_Event *event) {
 static inline void wlx_process_sdl3_input(WLX_Context *ctx) {
     if (!g_wlx_sdl3.scale_fresh) wlx_sdl3_refresh_scale();
     g_wlx_sdl3.scale_fresh = false;
-    assert(ctx != NULL);
 
     SDL_PumpEvents();
 
@@ -1932,7 +1931,6 @@ static inline WLX_Rect wlx_sdl3_root_rect(void) {
 // to end the wait. In a WLX_FRAME_CHECK build it never waits, and under
 // Emscripten, where the browser owns the loop, it returns at once.
 static inline void wlx_sdl3_wait_frame(WLX_Context *ctx) {
-    assert(ctx != NULL);
 #if defined(WLX_FRAME_CHECK) || defined(__EMSCRIPTEN__)
     WLX_UNUSED(ctx);
 #else
@@ -2144,7 +2142,6 @@ static inline WLX_Font wlx_font_from_sdl3(TTF_Font *font) {
 #endif
 
 static inline void wlx_context_init_sdl3(WLX_Context *ctx, SDL_Window *window, SDL_Renderer *renderer) {
-    assert(ctx != NULL);
     assert(window != NULL);
     assert(renderer != NULL);
     WLX_UNUSED(window);   // read by the assert only; the window comes from the renderer

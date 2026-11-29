@@ -1067,7 +1067,6 @@ static inline void wlx_process_wasm_input(WLX_Context *ctx) {
 // acts on the value at once, so a resting loop wakes. In a WLX_FRAME_CHECK
 // build it always asks for the next frame.
 static inline void wlx_wasm_schedule_frame(WLX_Context *ctx) {
-    assert(ctx != NULL);
 #ifdef WLX_FRAME_CHECK
     WLX_UNUSED(ctx);
     wlx_wasm_import_schedule_frame(0.0f);
@@ -1081,7 +1080,6 @@ static inline void wlx_wasm_schedule_frame(WLX_Context *ctx) {
 // ============================================================================
 
 static inline void wlx_context_init_wasm(WLX_Context *ctx) {
-    assert(ctx != NULL);
     ctx->backend = wlx_backend_wasm();
     wlx_wasm_text_cache_clear();
     g_wlx_wasm_text_cache_env = ctx->text_env_generation;

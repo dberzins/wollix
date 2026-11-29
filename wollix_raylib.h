@@ -1120,7 +1120,6 @@ static inline bool wlx_raylib_frame_input_arrived(void) {
 // frame, as before. In a WLX_FRAME_CHECK build it never waits, and on
 // Raylib's web platform, where the browser owns the loop, it returns at once.
 static inline void wlx_raylib_wait_frame(WLX_Context *ctx) {
-    assert(ctx != NULL);
 #if defined(WLX_FRAME_CHECK) || defined(PLATFORM_WEB) || defined(__EMSCRIPTEN__)
     WLX_UNUSED(ctx);
 #else
@@ -1224,7 +1223,6 @@ static inline WLX_Font wlx_font_from_raylib(Font *font) {
 }
 
 static inline void wlx_context_init_raylib(WLX_Context *ctx) {
-    assert(ctx != NULL);
     ctx->backend = wlx_backend_raylib();
     wlx_raylib_text_cache_clear();
 #ifdef WLX_PERF

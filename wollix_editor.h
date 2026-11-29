@@ -2350,7 +2350,6 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
     size_t *length, WLX_Editor_Opt opt, const char *file, int line)
 {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_editor", "wlx_editor_opt_defaults", file, line);
-    assert(ctx != NULL);
     if (!WLX_CONTRACT_AT(ctx, buffer != NULL && length != NULL, WLX_ERR_BAD_ARGUMENT,
             "wlx_editor: buffer and length must not be NULL; the widget is skipped", file, line))
         return false;

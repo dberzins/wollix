@@ -6949,7 +6949,6 @@ static inline float wlx_layout_gap(float gap) {
 }
 
 WLXDEF WLX_Layout wlx_create_layout(WLX_Context *ctx, WLX_Rect r, size_t count, WLX_Orient orient, float gap) {
-    assert(ctx != NULL);
     gap = wlx_layout_gap(gap);
     count = wlx_contract_count(ctx, count,
         "layout slot count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", NULL, 0);
@@ -6981,7 +6980,6 @@ WLXDEF WLX_Layout wlx_create_layout(WLX_Context *ctx, WLX_Rect r, size_t count, 
 //
 // slot_px  - fixed pixel size per slot along the layout axis. (Must be >= 0)
 WLXDEF WLX_Layout wlx_create_layout_auto(WLX_Context *ctx, WLX_Rect r, WLX_Orient orient, float slot_px) {
-    assert(ctx != NULL);
     slot_px = wlx_contract_nonneg_px(ctx, slot_px,
         "auto layout slot size is negative (0 means variable-size mode); using 1 px", NULL, 0);
 
@@ -7010,7 +7008,6 @@ WLXDEF WLX_Layout wlx_create_layout_auto(WLX_Context *ctx, WLX_Rect r, WLX_Orien
 WLXDEF WLX_Layout wlx_create_grid(WLX_Context *ctx, WLX_Rect r,
     size_t rows, size_t cols, const WLX_Slot_Size *row_sizes, const WLX_Slot_Size *col_sizes, float gap)
 {
-    assert(ctx != NULL);
     gap = wlx_layout_gap(gap);
     rows = wlx_contract_count(ctx, rows,
         "grid row count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", NULL, 0);
@@ -7047,7 +7044,6 @@ WLXDEF WLX_Layout wlx_create_grid(WLX_Context *ctx, WLX_Rect r,
 WLXDEF WLX_Layout wlx_create_grid_auto(WLX_Context *ctx, WLX_Rect r,
     size_t cols, float row_px, const WLX_Slot_Size *col_sizes, float gap)
 {
-    assert(ctx != NULL);
     gap = wlx_layout_gap(gap);
     cols = wlx_contract_count(ctx, cols,
         "grid column count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", NULL, 0);
@@ -7481,7 +7477,6 @@ WLXDEF void wlx_context_init(WLX_Context *ctx) {
 }
 
 WLXDEF void wlx_context_init_ex(WLX_Context *ctx, const WLX_Arena_Pool_Config *cfg) {
-    assert(ctx != NULL);
     wlx_zero_struct(*ctx);
     wlx_arena_pool_init(&ctx->arena, cfg);
     ctx->current_range_idx = -1;
@@ -7826,17 +7821,14 @@ WLXDEF void wlx_begin_immediate(WLX_Context *ctx, WLX_Rect r, WLX_Input_Handler 
 }
 
 WLXDEF float wlx_content_scale(const WLX_Context *ctx) {
-    assert(ctx != NULL);
     return wlx_content_scale_of(ctx);
 }
 
 WLXDEF float wlx_frame_delay(const WLX_Context *ctx) {
-    assert(ctx != NULL);
     return ctx->frame_delay;
 }
 
 WLXDEF void wlx_request_frame_after(WLX_Context *ctx, float seconds) {
-    assert(ctx != NULL);
     if (!(seconds > 0.0f)) seconds = 0.0f;   // non-positive and not-a-number mean now
     // A request can only bring a frame sooner, so one that never comes due
     // is no request. Past the line above only an infinite delay leaves
@@ -7865,12 +7857,10 @@ static void wlx_frame_demand_finish(WLX_Context *ctx) {
 }
 
 WLXDEF WLX_Text_Input_Area wlx_text_input_area(const WLX_Context *ctx) {
-    assert(ctx != NULL);
     return ctx->text_entry.applied;
 }
 
 WLXDEF bool wlx_text_composing(const WLX_Context *ctx) {
-    assert(ctx != NULL);
     return ctx->text_entry.composing_id != 0;
 }
 
@@ -9604,7 +9594,6 @@ static inline void wlx_layout_frame_end(WLX_Context *ctx, WLX_Layout *l) {
 }
 
 WLXDEF void wlx_layout_end(WLX_Context *ctx) {
-    assert(ctx != NULL);
     if (!WLX_CONTRACT(ctx, ctx->arena.layouts.count > 0, WLX_ERR_UNBALANCED_END,
             "wlx_layout_end without a matching begin"))
         return;
@@ -9876,7 +9865,6 @@ static void wlx_layout_close(WLX_Context *ctx) {
 }
 
 WLXDEF WLX_Rect wlx_get_parent_rect(WLX_Context *ctx) {
-    assert(ctx != NULL);
     if (ctx->arena.layouts.count > 0) {
         return wlx_layout_top(ctx)->rect;
     }
@@ -9884,13 +9872,11 @@ WLXDEF WLX_Rect wlx_get_parent_rect(WLX_Context *ctx) {
 }
 
 WLXDEF WLX_Rect wlx_get_scroll_panel_viewport(WLX_Context *ctx) {
-    assert(ctx != NULL);
     const WLX_Scroll_Panel_State *sp = wlx_layer_scroll_panel(ctx);
     return sp != NULL ? sp->panel_rect : (WLX_Rect){0};
 }
 
 WLXDEF float wlx_get_scroll_panel_offset(WLX_Context *ctx) {
-    assert(ctx != NULL);
     const WLX_Scroll_Panel_State *sp = wlx_layer_scroll_panel(ctx);
     return sp != NULL ? sp->scroll_offset : 0.0f;
 }
@@ -9913,32 +9899,27 @@ WLXDEF WLX_Rect wlx_last_rect(WLX_Context *ctx)
 }
 
 WLXDEF void wlx_set_style_transform(WLX_Context *ctx, WLX_Style_Transform_Fn fn, void *user) {
-    assert(ctx != NULL);
     ctx->style_transform = fn;
     ctx->style_transform_user = user;
     ctx->text_env_generation++;
 }
 
 WLXDEF void wlx_set_cull_offscreen(WLX_Context *ctx, bool enabled) {
-    assert(ctx != NULL);
     ctx->cull_offscreen = enabled;
 }
 
 WLXDEF void wlx_set_error_handler(WLX_Context *ctx, WLX_Error_Fn fn, void *user) {
-    assert(ctx != NULL);
     ctx->error_handler = fn;
     ctx->error_user    = user;
 }
 
 WLXDEF int wlx_error_count(const WLX_Context *ctx) {
-    assert(ctx != NULL);
     return ctx->error_count;
 }
 
 // Resolve a WLX_Slot_Size to pixels and set it as the next slot size in the
 // innermost dynamic layout.  FLEX/AUTO are greedy (take all remaining space).
 WLXDEF void wlx_layout_auto_slot(WLX_Context *ctx, WLX_Slot_Size size) {
-    assert(ctx != NULL);
     WLX_Layout *l = wlx_contract_layout(ctx, WLX_LAYOUT_LINEAR, true,
         "wlx_layout_auto_slot called with no layout open",
         "wlx_layout_auto_slot is only valid inside a wlx_layout_begin_auto block", NULL, 0);
@@ -9978,7 +9959,6 @@ WLXDEF void wlx_layout_auto_slot_px(WLX_Context *ctx, float px) {
 }
 
 WLXDEF void wlx_grid_auto_row_px(WLX_Context *ctx, float px) {
-    assert(ctx != NULL);
     // The kind first: a call in the wrong layout returns with one report,
     // whatever size it carried.
     WLX_Layout *l = wlx_contract_layout(ctx, WLX_LAYOUT_GRID, true,
@@ -9994,7 +9974,6 @@ WLXDEF void wlx_grid_auto_row_px(WLX_Context *ctx, float px) {
 WLXDEF void wlx_grid_cell_impl(WLX_Context *ctx, int row, int col, WLX_Slot_Style_Opt opt,
                                const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_grid_cell", "wlx_slot_style_opt_defaults", file, line);
-    assert(ctx != NULL);
     WLX_Layout *l = wlx_contract_layout(ctx, WLX_LAYOUT_GRID, false,
         "wlx_grid_cell called with no layout open",
         "wlx_grid_cell is only valid inside a wlx_grid_begin block", file, line);
@@ -10038,7 +10017,6 @@ WLXDEF void wlx_grid_cell_impl(WLX_Context *ctx, int row, int col, WLX_Slot_Styl
 
 WLXDEF void wlx_slot_style_impl(WLX_Context *ctx, WLX_Slot_Style_Opt opt, const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_slot_style", "wlx_slot_style_opt_defaults", file, line);
-    assert(ctx != NULL);
     WLX_Layout *l = wlx_contract_layout(ctx, WLX_LAYOUT_LINEAR, false,
         "wlx_slot_style called with no layout open",
         "wlx_slot_style is only valid inside a linear layout", file, line);
@@ -10049,7 +10027,6 @@ WLXDEF void wlx_slot_style_impl(WLX_Context *ctx, WLX_Slot_Style_Opt opt, const 
 
 WLXDEF void wlx_grid_cell_style_impl(WLX_Context *ctx, WLX_Slot_Style_Opt opt, const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_grid_cell_style", "wlx_slot_style_opt_defaults", file, line);
-    assert(ctx != NULL);
     WLX_Layout *l = wlx_contract_layout(ctx, WLX_LAYOUT_GRID, false,
         "wlx_grid_cell_style called with no layout open",
         "wlx_grid_cell_style is only valid inside a grid layout", file, line);
@@ -17546,7 +17523,6 @@ WLXDEF bool wlx_inputbox_impl(WLX_Context *ctx, const char *label, char *buffer,
     WLX_Inputbox_Opt opt, const char *file, int line)
 {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_inputbox", "wlx_inputbox_opt_defaults", file, line);
-    assert(ctx != NULL);
     if (!WLX_CONTRACT_AT(ctx, buffer != NULL, WLX_ERR_BAD_ARGUMENT,
             "wlx_inputbox: buffer must not be NULL; the widget is skipped", file, line))
         return false;
@@ -17695,7 +17671,6 @@ static void wlx_resolve_opt_slider(const WLX_Context *ctx, WLX_Slider_Opt *opt) 
 
 WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, WLX_Slider_Opt opt, const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_slider", "wlx_slider_opt_defaults", file, line);
-    assert(ctx != NULL);
     if (!WLX_CONTRACT_AT(ctx, value != NULL, WLX_ERR_BAD_ARGUMENT,
             "wlx_slider: value must not be NULL; the widget is skipped", file, line))
         return false;
@@ -17970,7 +17945,6 @@ static void wlx_resolve_opt_progress(const WLX_Context *ctx, WLX_Progress_Opt *o
 
 WLXDEF void wlx_progress_impl(WLX_Context *ctx, float value, WLX_Progress_Opt opt, const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_progress", "wlx_progress_opt_defaults", file, line);
-    assert(ctx != NULL);
 
     wlx_resolve_opt_progress(ctx, &opt);
 
@@ -18054,7 +18028,6 @@ static void wlx_resolve_opt_image(const WLX_Context *ctx, WLX_Image_Opt *opt) {
 
 WLXDEF void wlx_image_impl(WLX_Context *ctx, WLX_Texture texture, WLX_Image_Opt opt, const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_image", "wlx_image_opt_defaults", file, line);
-    assert(ctx != NULL);
 
     wlx_resolve_opt_image(ctx, &opt);
 
@@ -18110,7 +18083,6 @@ static void wlx_resolve_opt_toggle(const WLX_Context *ctx, WLX_Toggle_Opt *opt) 
 
 WLXDEF bool wlx_toggle_impl(WLX_Context *ctx, const char *label, bool *value, WLX_Toggle_Opt opt, const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_toggle", "wlx_toggle_opt_defaults", file, line);
-    assert(ctx != NULL);
     if (!WLX_CONTRACT_AT(ctx, value != NULL, WLX_ERR_BAD_ARGUMENT,
             "wlx_toggle: value must not be NULL; the widget is skipped", file, line))
         return false;
@@ -18233,7 +18205,6 @@ static void wlx_resolve_opt_radio(const WLX_Context *ctx, WLX_Radio_Opt *opt) {
 
 WLXDEF bool wlx_radio_impl(WLX_Context *ctx, const char *label, int *active, int index, WLX_Radio_Opt opt, const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_radio", "wlx_radio_opt_defaults", file, line);
-    assert(ctx != NULL);
     if (!WLX_CONTRACT_AT(ctx, active != NULL, WLX_ERR_BAD_ARGUMENT,
             "wlx_radio: active must not be NULL; the widget is skipped", file, line))
         return false;
@@ -19288,7 +19259,6 @@ WLXDEF WLX_List_Clipper wlx_list_clipper_begin_impl(WLX_Context *ctx, int item_c
         float row_height, WLX_List_Clipper_Opt opt, const char *file, int line) {
     // No from_defaults check: every default of WLX_List_Clipper_Opt is
     // zero, so a zero-initialised struct is the defaults.
-    assert(ctx != NULL);
     if (item_count < 0) item_count = 0;
     if (row_height < 1.0f) row_height = 1.0f;
 
@@ -19733,7 +19703,6 @@ static inline void wlx_perf_capture_arenas(WLX_Context *ctx) {
 }
 
 WLXDEF void wlx_perf_set_timer(WLX_Context *ctx, WLX_Perf_Timestamp_Fn timestamp_fn, void *user) {
-    assert(ctx != NULL);
     wlx_perf_init(ctx);
     if (!ctx->perf) return;
     ctx->perf->timestamp_fn = timestamp_fn;
@@ -19750,7 +19719,6 @@ WLXDEF void wlx_perf_reset(WLX_Context *ctx) {
     WLX_Perf_Timestamp_Fn timestamp_fn;
     void *timer_user;
 
-    assert(ctx != NULL);
     if (!ctx->perf) return;
 
     perf = (WLX_Perf_Context *)ctx->perf;
