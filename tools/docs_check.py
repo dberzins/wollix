@@ -25,7 +25,13 @@ when any check finds a problem.
               CHANGELOG.md and docs/*.md names a heading or an anchor.
   names       Every wlx_ or WLX_ name in README.md and docs/*.md, outside a
               link target, exists in the headers, the web host or the build
-              files, or is on ALLOWED_NAMES below with its reason.
+              files, or is on ALLOWED_NAMES below with its reason. Every
+              wlx_ name in an entry heading of docs/API_REFERENCE.md (###
+              and deeper; a ## section names a family) is declared where
+              another source file can call it: wollix.h before its
+              `#endif // WOLLIX_H_`, or a companion header before its
+              implementation section (all of an adapter header, which has
+              none), as a prototype, a definition or a macro.
   records     No tracked file except .gitignore names a decision record
               number, a path under the development records directory, or a
               plan decision id: those records are not published, so a public
@@ -90,7 +96,7 @@ HEADERS = ["wollix.h", "wollix_editor.h", "wollix_raylib.h", "wollix_sdl3.h", "w
 # Names the docs may use although no header defines them, each with why.
 ALLOWED_NAMES = {
     "wlx_scroll_panel": "the family name of the wlx_scroll_panel_begin / _end pair",
-    "wlx_list_clipper": "the family name of the wlx_list_clipper_begin / _step / _end calls",
+    "wlx_list_clipper": "the family name of the wlx_list_clipper_begin / _height / _end calls",
     "wlx_menu": "the family name of the wlx_menu_begin / _item / _end calls",
     "wlx_image_label": "named to say that no such function exists",
     "wlx_label_image": "named to say that no such function exists",
@@ -350,6 +356,46 @@ def check_anchors():
 NAME = re.compile(r"\b(?:wlx|WLX)_[A-Za-z0-9_]+")
 
 
+COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+# A declaration or definition starts in column 0: its return type and
+# qualifiers, then the name. A call inside a body or a macro is indented.
+DECLARED = re.compile(r"^(?!#)[A-Za-z_][^\n;{}()]*?\b(wlx_\w+)\s*\(", re.M)
+DEFINED_MACRO = re.compile(r"^#\s*define\s+(wlx_\w+)", re.M)
+
+
+def public_part(path):
+    """The part of a header another source file sees: wollix.h up to its
+    include guard's end, a companion header up to its implementation
+    section, or all of a header without one (the adapters)."""
+    text = read(path)
+    end = text.find("#endif // WOLLIX_H_") if path == "wollix.h" else text.find("#ifdef WOLLIX_IMPLEMENTATION")
+    return text if end < 0 else text[:end]
+
+
+def public_names():
+    names = set()
+    for f in HEADERS:
+        code = COMMENT.sub("", public_part(f))
+        names.update(DECLARED.findall(code))
+        names.update(DEFINED_MACRO.findall(code))
+    return names
+
+
+def check_public_headings(known):
+    public = public_names()
+    headings = 0
+    for i, line in enumerate(read("docs/API_REFERENCE.md").split("\n"), 1):
+        if not re.match(r"^#{3,6}\s", line):
+            continue                                      # a ## section names a family
+        for name in re.findall(r"`(wlx_\w+)`", line):
+            headings += 1
+            if name in public:
+                continue
+            where = "only in an implementation section" if name in known else "in no header"
+            report("names", "docs/API_REFERENCE.md:%d: %s is documented but declared %s" % (i, name, where))
+    return headings
+
+
 def check_names():
     known = set()
     for f in HEADERS + glob.glob("web/*.js") + glob.glob("web/*.h") + ["Makefile", "CMakeLists.txt"]:
@@ -375,8 +421,9 @@ def check_names():
         report("names", "ALLOWED_NAMES lists %s, which no doc uses any more" % name)
     for name in sorted(set(ALLOWED_NAMES) & known):
         report("names", "ALLOWED_NAMES lists %s, which a header now defines" % name)
-    print("names: %d uses, %d allowed names, %d problems" % (used, len(ALLOWED_NAMES),
-                                                            len(failures.get("names", []))))
+    headings = check_public_headings(known)
+    print("names: %d uses, %d allowed names, %d API heading names checked, %d problems"
+          % (used, len(ALLOWED_NAMES), headings, len(failures.get("names", []))))
 
 
 # ============================================================================

@@ -22,7 +22,10 @@ and fails when any check finds a problem:
   a heading or an anchor.
 - **names**: every `wlx_` / `WLX_` name in the docs exists in a header,
   the web host or a build file, or is listed in the script's
-  `ALLOWED_NAMES` with its reason.
+  `ALLOWED_NAMES` with its reason. Every `wlx_` name in an entry heading
+  of `docs/API_REFERENCE.md` (`###` and deeper) is declared where another
+  source file can call it: in `wollix.h` before its include guard ends,
+  or in a companion header outside its implementation section.
 - **records**: no tracked file cites a decision record number, a path
   under the unpublished development records, or a plan decision id; a
   public file states its rule or links a public doc.
