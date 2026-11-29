@@ -63,6 +63,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Including an adapter header from C++ stops with a message.**
+  `wollix_raylib.h`, `wollix_sdl3.h` and `wollix_wasm.h` were documented
+  as not includable from C++ but carried `extern "C"` guards, and a C++
+  file that included one failed deep inside it on an implementation
+  internal. Each now stops at its top with an `#error` that says to
+  include it in the C file that defines `WOLLIX_IMPLEMENTATION`.
 - **`wlx_get_interaction_for` is no longer documented.** It is the
   disabled-aware interaction query the built-in widgets use internally,
   and like them it exists only in the file that defines
@@ -157,6 +163,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A paste on Raylib is capped like one on SDL3 and the web.** The
+  Raylib adapter handed the core Raylib's clipboard string as it was; it
+  is now copied under `WLX_RAYLIB_CLIPBOARD_MAX` (16 MiB by default, the
+  cap the copy direction already had), cut at a UTF-8 boundary.
 - **SDL3 shows the text cursor again after an SDL re-init.** The adapter
   kept the system cursors it created for the life of the process, but
   `SDL_Quit` destroys every cursor, so after an `SDL_Quit` / `SDL_Init`

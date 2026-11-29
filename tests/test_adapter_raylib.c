@@ -1,6 +1,6 @@
 // test_adapter_raylib.c - the Raylib adapter's input path,
-// wlx_raylib_wait_frame, its text draw and its rounded outline against a
-// Raylib stand-in.
+// wlx_raylib_wait_frame, its text draw, its rounded outline and its
+// clipboard cap against a Raylib stand-in.
 //
 // Raylib's PollInputEvents erases what the poll before it brought: press
 // edges, repeat flags, the wheel, the character queue, a close request, a
@@ -18,9 +18,15 @@
 // Raylib into the link.
 
 #include <raylib.h>
+// A small clipboard cap, so the cap test needs no 16 MiB string.
+#define WLX_RAYLIB_CLIPBOARD_MAX 16u
 #define WOLLIX_IMPLEMENTATION
 #include "wollix.h"
 #include "wollix_raylib.h"
+// The adapter keeps its timing macros to itself.
+#if defined(WLX_RAYLIB_SCOPE_BEGIN) || defined(WLX_RAYLIB_SCOPE_END) || defined(WLX_RAYLIB_PERF_INC)
+#error "the adapter header leaks its timing macros"
+#endif
 #include "tests.h"
 #include "test_mock_backend.h"
 
@@ -1093,7 +1099,27 @@ TEST(raylib_rounded_outline_too_thick_fills) {
     ASSERT_EQ_F(0.5f, ro.roundness, 0.0f);
 }
 
+// ============================================================================
+// Clipboard
+// ============================================================================
+
+static const char *rc_clipboard;
+
+const char *GetClipboardText(void) { return rc_clipboard; }
+
+// A paste reaches the core capped, as on SDL3 and the web: under the TU's
+// 16-byte cap, 15 bytes and a NUL, cut where a UTF-8 sequence would split.
+TEST(raylib_clipboard_get_is_capped) {
+    rc_clipboard = "abcdefghijklmn\xc3\xa9xyz";   // a 2-byte e-acute from byte 14
+    ASSERT_EQ_STR(wlx_raylib_clipboard_get(NULL), "abcdefghijklmn");
+    rc_clipboard = "short";
+    ASSERT_EQ_STR(wlx_raylib_clipboard_get(NULL), "short");
+    rc_clipboard = NULL;
+    ASSERT_EQ_STR(wlx_raylib_clipboard_get(NULL), "");
+}
+
 SUITE(adapter_raylib) {
+    RUN_TEST(raylib_clipboard_get_is_capped);
     RUN_TEST(raylib_rounded_outline_lies_inside_the_rect);
     RUN_TEST(raylib_rounded_outline_too_thick_fills);
     RUN_TEST(raylib_text_places_glyphs_like_draw_text_ex);

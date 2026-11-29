@@ -19,7 +19,7 @@
 #endif
 
 #ifdef __cplusplus
-extern "C" {
+#error "wollix_raylib.h is not includable from C++: include it in the C file that defines WOLLIX_IMPLEMENTATION"
 #endif
 
 // Capacity of the Raylib backend measurement cache (default 2048).
@@ -1110,16 +1110,25 @@ static inline void wlx_raylib_wait_frame(WLX_Context *ctx) {
 #endif
 }
 
-static inline const char *wlx_raylib_clipboard_get(void *user) {
-    WLX_UNUSED(user);
-    return GetClipboardText();
-}
-
-// Upper bound for the clipboard transport buffer; spans beyond it are
-// truncated at a UTF-8 boundary. Overridable before include.
+// Upper bound for the clipboard transport buffer, both ways; text beyond
+// it is truncated at a UTF-8 boundary. Overridable before include.
 #ifndef WLX_RAYLIB_CLIPBOARD_MAX
 #define WLX_RAYLIB_CLIPBOARD_MAX (16u * 1024u * 1024u)
 #endif
+
+static inline const char *wlx_raylib_clipboard_get(void *user) {
+    WLX_UNUSED(user);
+    // Raylib's string is copied into a grow-and-reuse buffer (process
+    // lifetime) under the cap, as the SDL3 and web adapters do, so a paste
+    // never hands the core more than the cap; the pointer is valid until
+    // the next clipboard call.
+    static char *buf = NULL;
+    static size_t cap = 0;
+    const char *text = GetClipboardText();
+    const char *copy = wlx_clipboard_cstr(&buf, &cap, text,
+        text != NULL ? strlen(text) : 0, WLX_RAYLIB_CLIPBOARD_MAX);
+    return copy != NULL ? copy : "";
+}
 
 static inline void wlx_raylib_clipboard_set(const char *text, size_t len, void *user) {
     WLX_UNUSED(user);
@@ -1183,9 +1192,7 @@ static inline void wlx_context_init_raylib(WLX_Context *ctx) {
 }
 
 #undef WLX_RAYLIB_PERF_INC
-
-#ifdef __cplusplus
-} // extern "C"
-#endif
+#undef WLX_RAYLIB_SCOPE_BEGIN
+#undef WLX_RAYLIB_SCOPE_END
 
 #endif // WOLLIX_RAYLIB_H_

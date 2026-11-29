@@ -15,7 +15,7 @@
 #endif
 
 #ifdef __cplusplus
-extern "C" {
+#error "wollix_wasm.h is not includable from C++: include it in the C file that defines WOLLIX_IMPLEMENTATION"
 #endif
 
 // ============================================================================
@@ -1091,9 +1091,7 @@ static inline void wlx_context_init_wasm(WLX_Context *ctx) {
 }
 
 #undef WLX_WASM_PERF_INC
-
-#ifdef __cplusplus
-} // extern "C"
-#endif
+#undef WLX_WASM_SCOPE_BEGIN
+#undef WLX_WASM_SCOPE_END
 
 #endif // WOLLIX_WASM_H_

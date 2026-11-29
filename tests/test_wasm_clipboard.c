@@ -22,6 +22,10 @@
 // with kilobyte texts (the default is 16 MiB).
 #define WLX_WASM_CLIPBOARD_MAX 12000u
 #include "wollix_wasm.h"
+// The adapter keeps its timing macros to itself.
+#if defined(WLX_WASM_SCOPE_BEGIN) || defined(WLX_WASM_SCOPE_END) || defined(WLX_WASM_PERF_INC)
+#error "the adapter header leaks its timing macros"
+#endif
 
 // ============================================================================
 // Host stand-in

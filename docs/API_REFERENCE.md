@@ -4204,8 +4204,8 @@ Wollix is compiled as C and called from C++. The public halves of
 as C++11 with one extension every compiler accepts (anonymous structs
 inside a union; `-pedantic-errors` rejects it); the implementation is
 compiled as C11 in one C translation unit that the C++ code links against.
-The three adapter headers carry the same guards but are not includable
-from C++ (next paragraph). Defining `WOLLIX_IMPLEMENTATION` in a C++
+The three adapter headers are not includable from C++: each stops the
+build with an `#error` there (next paragraph). Defining `WOLLIX_IMPLEMENTATION` in a C++
 translation unit is not supported.
 
 **The C translation unit owns the backend adapter.** `wollix_raylib.h`,

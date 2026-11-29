@@ -14,6 +14,10 @@
 #include "wollix.h"
 #include <SDL3_ttf/SDL_ttf.h>
 #include "wollix_sdl3.h"
+// The adapter keeps its timing macros to itself.
+#if defined(WLX_SDL3_SCOPE_BEGIN) || defined(WLX_SDL3_SCOPE_END) || defined(WLX_SDL3_PERF_INC)
+#error "the adapter header leaks its timing macros"
+#endif
 #include "tests.h"
 
 #include <stdint.h>

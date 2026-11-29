@@ -22,7 +22,7 @@
 #include <stdint.h>
 
 #ifdef __cplusplus
-extern "C" {
+#error "wollix_sdl3.h is not includable from C++: include it in the C file that defines WOLLIX_IMPLEMENTATION"
 #endif
 
 // What the adapter keeps for the window and renderer it is bound to. One
@@ -2176,9 +2176,7 @@ static inline void wlx_context_init_sdl3(WLX_Context *ctx, SDL_Window *window, S
 }
 
 #undef WLX_SDL3_PERF_INC
-
-#ifdef __cplusplus
-} // extern "C"
-#endif
+#undef WLX_SDL3_SCOPE_BEGIN
+#undef WLX_SDL3_SCOPE_END
 
 #endif // WOLLIX_SDL3_H_
