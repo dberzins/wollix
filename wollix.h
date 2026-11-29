@@ -768,7 +768,7 @@ typedef struct {
     void (*begin_scissor)(WLX_Rect rect, void *user);
     void (*end_scissor)(void *user);
     // Frame delta seconds. The core calls this exactly once per frame (in
-    // wlx_begin) and caches the value for every wlx_get_frame_time read, so
+    // wlx_begin) and caches the value for every wlx_frame_time read, so
     // an adapter may measure elapsed time since its own previous call.
     float (*get_frame_time)(void *user);
     // Slice text pair: the core calls these in preference to draw_text /
@@ -2328,7 +2328,7 @@ typedef struct WLX_Context {
     WLX_Input_State input;
 
     // Frame delta seconds, sampled from backend.get_frame_time exactly once
-    // per frame in wlx_begin; every wlx_get_frame_time read serves this.
+    // per frame in wlx_begin; every wlx_frame_time read serves this.
     float frame_dt;
 
     // Frame demand (wlx_frame_delay). frame_delay is the earliest frame
@@ -2871,6 +2871,11 @@ WLXDEF float wlx_content_scale(const WLX_Context *ctx);
 // request: pixels that change behind an unchanged texture handle, anything
 // the application draws itself, and data that will change the next frame.
 WLXDEF float wlx_frame_delay(const WLX_Context *ctx);
+// Seconds since the previous frame: the backend's frame time, sampled once
+// in wlx_begin, so every read in a frame agrees. A loop that rests between
+// frames gets the whole rest here, so a timer that adds it up stays on the
+// clock.
+WLXDEF float wlx_frame_time(const WLX_Context *ctx);
 // Ask for the next frame now (wlx_request_frame) or no later than `seconds`
 // from now (wlx_request_frame_after; a non-positive or not-a-number value
 // means now). A request can only bring the next frame sooner: the earliest
@@ -5627,7 +5632,7 @@ static inline void wlx_draw_texture(WLX_Context *ctx, WLX_Texture texture, WLX_R
 
 // Frame delta seconds: the per-frame sample taken in wlx_begin. All reads
 // within one frame agree; the backend is never called here.
-static inline float wlx_get_frame_time(WLX_Context *ctx) {
+WLXDEF float wlx_frame_time(const WLX_Context *ctx) {
     return ctx->frame_dt;
 }
 
@@ -5815,14 +5820,6 @@ static inline WLX_Rect wlx_resolve_content_rect_full(
         (opt).content_padding, \
         (opt).content_padding_top, (opt).content_padding_right, \
         (opt).content_padding_bottom, (opt).content_padding_left)
-
-// Convenience helpers - non-consuming width/height of the innermost layout rect.
-static inline float wlx_get_available_width(WLX_Context *ctx) {
-    return wlx_get_parent_rect(ctx).w;
-}
-static inline float wlx_get_available_height(WLX_Context *ctx) {
-    return wlx_get_parent_rect(ctx).h;
-}
 
 static inline WLX_Rect wlx_get_widget_cell_rect(WLX_Context *ctx, int pos, size_t span,
     float padding, float padding_top, float padding_right, float padding_bottom, float padding_left,
@@ -13626,29 +13623,6 @@ static bool wlx_text_prepare(WLX_Context *ctx, WLX_Rect rect, const char *text, 
         p->lines, WLX_TEXT_RUN_MAX_LINES, &p->result);
 }
 
-static bool wlx_calc_cursor_position_for_text(WLX_Context *ctx, WLX_Rect rect, const char *text, WLX_Text_Style style,
-    WLX_Align align, bool wrap, size_t cursor_offset, float *cursor_x, float *cursor_y) {
-
-    if (!text) text = "";
-    WLX_Text_Prepared p;
-    if (!wlx_text_prepare(ctx, rect, text, strlen(text), style,
-            (WLX_Text_Prepare_Opt){ .align = align, .wrap = wrap }, &p)) {
-        return false;
-    }
-
-    cursor_offset = wlx_text_normalize_cursor_offset(text, p.result.text_length, cursor_offset);
-
-    if (p.result.text_length == 0) {
-        WLX_Rect aligned = wlx_get_align_rect(rect, 0.0f, p.result.line_h, align);
-        if (cursor_x) *cursor_x = aligned.x;
-        if (cursor_y) *cursor_y = aligned.y;
-        return true;
-    }
-
-    return wlx_text_resolve_cursor_from_lines(ctx, rect, text, p.result.text_length, style,
-        p.lines, p.result.line_count, cursor_offset, cursor_x, cursor_y);
-}
-
 // Map a point to the nearest cursor offset in already-prepared lines: pick
 // the visual line whose vertical band contains py (clamped to the first/last
 // line), then walk its unit boundaries (wlx_text_record_offset_at_x) and
@@ -13769,11 +13743,6 @@ static bool wlx_draw_text_fitted(WLX_Context *ctx, WLX_Rect rect, const char *te
         (WLX_Text_Prepare_Opt){ .align = align, .wrap = wrap });
 }
 
-WLXDEF bool wlx_calc_cursor_position(WLX_Context *ctx, WLX_Rect rect, const char *text, WLX_Text_Style style, WLX_Align align, bool wrap,
-    float *cursor_x, float *cursor_y) {
-    size_t cursor_offset = text ? strlen(text) : 0;
-    return wlx_calc_cursor_position_for_text(ctx, rect, text, style, align, wrap, cursor_offset, cursor_x, cursor_y);
-}
 
 
 
@@ -14197,7 +14166,7 @@ static const float WLX_TEXT_MULTI_CLICK_CLOCK_CAP = 10.0f;
 // Advance the multi-click detection clock by this frame, capped so the
 // accumulator cannot lose float precision over long sessions.
 static inline void wlx_text_edit_tick_click_clock(WLX_Context *ctx, WLX_Text_Edit_State *st) {
-    st->last_click_time += wlx_get_frame_time(ctx);
+    st->last_click_time += wlx_frame_time(ctx);
     if (st->last_click_time > WLX_TEXT_MULTI_CLICK_CLOCK_CAP)
         st->last_click_time = WLX_TEXT_MULTI_CLICK_CLOCK_CAP;
 }
@@ -14215,7 +14184,7 @@ static inline void wlx_text_edit_tick_click_clock(WLX_Context *ctx, WLX_Text_Edi
 // clock.
 static const float WLX_TEXT_CARET_BLINK_CLOCK_BOUND = 1024.0f;
 static inline void wlx_text_edit_tick_blink(WLX_Context *ctx, WLX_Text_Edit_State *st) {
-    st->cursor_blink_time += wlx_get_frame_time(ctx);
+    st->cursor_blink_time += wlx_frame_time(ctx);
     if (st->cursor_blink_time >= WLX_TEXT_CARET_BLINK_CLOCK_BOUND)
         st->cursor_blink_time = fmodf(st->cursor_blink_time, WLX_TEXT_CARET_BLINK_PERIOD);
 }
@@ -16798,7 +16767,7 @@ static bool wlx_text_edit_handle_mouse(WLX_Context *ctx, WLX_Text_Edit_State *st
             // The first frame past the edge steps nothing: its frame time
             // can be a whole rest, which would land in one jump. From the
             // next frame on the step follows the frame time.
-            float scroll_dt = st->drag_scrolling ? wlx_get_frame_time(ctx) : 0.0f;
+            float scroll_dt = st->drag_scrolling ? wlx_frame_time(ctx) : 0.0f;
             st->drag_scrolling = ops->auto_scroll(ops->user, over_x, over_y, scroll_dt);
             // While the view can still move toward a pointer held past the
             // band, the next frame scrolls it further with no pointer
@@ -18827,7 +18796,7 @@ WLXDEF bool wlx_tooltip_for_impl(WLX_Context *ctx, WLX_Rect anchor,
     // The frame the pointer arrives on starts the timer and adds nothing to
     // it: that frame can end a rest, and its time is then the whole rest,
     // none of it spent over the anchor.
-    if (state->hovering) state->hover_time += wlx_get_frame_time(ctx);
+    if (state->hovering) state->hover_time += wlx_frame_time(ctx);
     state->hovering = true;
     if (state->hover_time < opt.delay) {
         // The tip appears when the delay runs out over a resting pointer:

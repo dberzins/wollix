@@ -28,3 +28,7 @@ void second_tu_record(WLX_Context *ctx, WLX_Text_Style style, WLX_Rect r) {
     WLX_Color bottom = { 40, 50, 60, 255 };
     wlx_cmd_record_gradient_v(ctx, r, c, bottom, 0.0f, 0);
 }
+
+float second_tu_frame_time(const WLX_Context *ctx) {
+    return wlx_frame_time(ctx);
+}

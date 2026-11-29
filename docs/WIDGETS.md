@@ -540,7 +540,7 @@ static void flash(WLX_Context *ctx) {
     // Advance by the frame's own time. After a rest that is the whole
     // rest, so the timer keeps real time without frames of its own.
     if (st->lit > 0.0f) {
-        st->lit -= wlx_get_frame_time(ctx);
+        st->lit -= wlx_frame_time(ctx);
         if (st->lit < 0.0f) st->lit = 0.0f;
     }
 
@@ -564,7 +564,7 @@ static void flash(WLX_Context *ctx) {
   `wlx_request_frame(ctx)` on each frame while it runs.
 - **A request lasts one frame.** `wlx_begin` clears it, so the widget asks
   again on every frame the timer is pending, and stops by not asking.
-- **Time comes from `wlx_get_frame_time`.** It is the real time since the
+- **Time comes from `wlx_frame_time`.** It is the real time since the
   previous frame, a rest included, so a timer that subtracts it stays
   right however few frames are drawn. A step that must not be long, an
   animation's for example, is bounded by the widget.

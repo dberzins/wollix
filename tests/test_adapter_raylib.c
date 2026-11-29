@@ -327,7 +327,7 @@ static void ra_loop_once(WLX_Context *ctx, RA_App *app) {
     wlx_begin(ctx, (WLX_Rect){ 0, 0, 400, 300 }, wlx_process_raylib_input);
     if (app->frames < RA_FRAMES) {
         app->frame_clock[app->frames] = rl.clock;
-        app->frame_dt[app->frames] = wlx_get_frame_time(ctx);
+        app->frame_dt[app->frames] = wlx_frame_time(ctx);
     }
     app->frames++;
 

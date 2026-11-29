@@ -61,9 +61,36 @@ static inline void test_ctx_init_kerning_capture(WLX_Context *ctx, float w, floa
     ctx->backend.draw_text = _tl_capture_draw_text;
 }
 
-static inline bool tl_calc_cursor_at(WLX_Context *ctx, WLX_Rect rect, const char *text, WLX_Text_Style style,
-    WLX_Align align, bool wrap, size_t cursor_pos, float *cursor_x, float *cursor_y) {
-    return wlx_calc_cursor_position_for_text(ctx, rect, text, style, align, wrap, cursor_pos, cursor_x, cursor_y);
+// The caret position at byte offset cursor_offset of text laid out in rect,
+// through the same fitted-line preparation as a label: the reference the
+// cursor tests compare against.
+static bool tl_calc_cursor_at(WLX_Context *ctx, WLX_Rect rect, const char *text, WLX_Text_Style style,
+    WLX_Align align, bool wrap, size_t cursor_offset, float *cursor_x, float *cursor_y) {
+    if (!text) text = "";
+    WLX_Text_Prepared p;
+    if (!wlx_text_prepare(ctx, rect, text, strlen(text), style,
+            (WLX_Text_Prepare_Opt){ .align = align, .wrap = wrap }, &p)) {
+        return false;
+    }
+
+    cursor_offset = wlx_text_normalize_cursor_offset(text, p.result.text_length, cursor_offset);
+
+    if (p.result.text_length == 0) {
+        WLX_Rect aligned = wlx_get_align_rect(rect, 0.0f, p.result.line_h, align);
+        if (cursor_x) *cursor_x = aligned.x;
+        if (cursor_y) *cursor_y = aligned.y;
+        return true;
+    }
+
+    return wlx_text_resolve_cursor_from_lines(ctx, rect, text, p.result.text_length, style,
+        p.lines, p.result.line_count, cursor_offset, cursor_x, cursor_y);
+}
+
+// The caret at the end of text.
+static bool tl_calc_cursor_end(WLX_Context *ctx, WLX_Rect rect, const char *text, WLX_Text_Style style,
+    WLX_Align align, bool wrap, float *cursor_x, float *cursor_y) {
+    return tl_calc_cursor_at(ctx, rect, text, style, align, wrap, text ? strlen(text) : 0,
+        cursor_x, cursor_y);
 }
 
 // ============================================================================
@@ -115,7 +142,7 @@ TEST(right_aligned_no_spurious_wrap) {
     float cx = 0, cy = 0;
 
     test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_calc_cursor_position(&ctx, rect, "ABCDE", style, WLX_RIGHT, true, &cx, &cy);
+    tl_calc_cursor_end(&ctx, rect, "ABCDE", style, WLX_RIGHT, true, &cx, &cy);
     test_frame_end(&ctx);
 
     // WLX_RIGHT centers vertically and places the cursor at the line end.
@@ -133,7 +160,7 @@ TEST(center_aligned_no_spurious_wrap) {
     float cx = 0, cy = 0;
 
     test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_calc_cursor_position(&ctx, rect, "ABCDE", style, WLX_CENTER, true, &cx, &cy);
+    tl_calc_cursor_end(&ctx, rect, "ABCDE", style, WLX_CENTER, true, &cx, &cy);
     test_frame_end(&ctx);
 
     // WLX_CENTER centers vertically and places the cursor at the line end.
@@ -261,7 +288,7 @@ TEST(no_wrap_overflow_stops_after_first_fitting_prefix) {
 
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_draw_text_fitted(&ctx, rect, "ABCDE", style, WLX_TOP_LEFT, false);
-    ASSERT_TRUE(wlx_calc_cursor_position(&ctx, rect, "ABCDE", style, WLX_TOP_LEFT, false, &cx, &cy));
+    ASSERT_TRUE(tl_calc_cursor_end(&ctx, rect, "ABCDE", style, WLX_TOP_LEFT, false, &cx, &cy));
     test_frame_end(&ctx);
 
     ASSERT_EQ_INT(1, _tl_capture_count);
@@ -282,7 +309,7 @@ TEST(cursor_consistent_with_render) {
     float cx = 0, cy = 0;
 
     test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_calc_cursor_position(&ctx, rect, "ABCDE", style, WLX_RIGHT, true, &cx, &cy);
+    tl_calc_cursor_end(&ctx, rect, "ABCDE", style, WLX_RIGHT, true, &cx, &cy);
     test_frame_end(&ctx);
 
     // Last run (E) on line 1: x = 25, advance = 5 -> end_x = 30.
@@ -449,7 +476,7 @@ TEST(trailing_newline_preserves_empty_visual_line) {
     float cx = -1.0f, cy = -1.0f;
 
     test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_calc_cursor_position(&ctx, rect, "A\n", style, WLX_TOP_LEFT, true, &cx, &cy);
+    tl_calc_cursor_end(&ctx, rect, "A\n", style, WLX_TOP_LEFT, true, &cx, &cy);
     test_frame_end(&ctx);
 
     ASSERT_EQ_F(cx, 0.0f, 0.1f);
@@ -504,7 +531,7 @@ TEST(empty_string_cursor_stays_at_aligned_origin) {
     float cx = -1.0f, cy = -1.0f;
 
     test_frame_begin(&ctx, 0, 0, false, false);
-    bool ok = wlx_calc_cursor_position(&ctx, rect, "", style, WLX_TOP_LEFT, true, &cx, &cy);
+    bool ok = tl_calc_cursor_end(&ctx, rect, "", style, WLX_TOP_LEFT, true, &cx, &cy);
     test_frame_end(&ctx);
 
     ASSERT_TRUE(ok);
@@ -569,7 +596,7 @@ TEST(cursor_falls_back_to_last_visible_line_when_line_cap_hits) {
     float cx = -1.0f, cy = -1.0f;
 
     test_frame_begin(&ctx, 0, 0, false, false);
-    ASSERT_TRUE(wlx_calc_cursor_position(&ctx, rect, text, style, WLX_TOP_LEFT, true, &cx, &cy));
+    ASSERT_TRUE(tl_calc_cursor_end(&ctx, rect, text, style, WLX_TOP_LEFT, true, &cx, &cy));
     test_frame_end(&ctx);
 
     ASSERT_EQ_F(cx, 5.0f, 0.1f);
@@ -591,7 +618,7 @@ TEST(cursor_stops_at_text_unit_cap_on_single_line) {
     float cx = -1.0f, cy = -1.0f;
 
     test_frame_begin(&ctx, 0, 0, false, false);
-    ASSERT_TRUE(wlx_calc_cursor_position(&ctx, rect, text, style, WLX_TOP_LEFT, true, &cx, &cy));
+    ASSERT_TRUE(tl_calc_cursor_end(&ctx, rect, text, style, WLX_TOP_LEFT, true, &cx, &cy));
     test_frame_end(&ctx);
 
     ASSERT_EQ_F(cx, (float)WLX_TEXT_RUN_MAX_UNITS * 5.0f - 2.0f, 0.1f);
@@ -649,7 +676,7 @@ TEST(invalid_utf8_fallback_bytes_make_progress) {
     float cx = -1.0f, cy = -1.0f;
 
     test_frame_begin(&ctx, 0, 0, false, false);
-    bool ok = wlx_calc_cursor_position(&ctx, rect, text, style, WLX_TOP_LEFT, true, &cx, &cy);
+    bool ok = tl_calc_cursor_end(&ctx, rect, text, style, WLX_TOP_LEFT, true, &cx, &cy);
     test_frame_end(&ctx);
 
     ASSERT_TRUE(ok);

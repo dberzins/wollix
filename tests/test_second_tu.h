@@ -14,4 +14,7 @@ void second_tu_measure(WLX_Context *ctx, WLX_Text_Style style,
 // shadow, a glow and a vertical gradient over r.
 void second_tu_record(WLX_Context *ctx, WLX_Text_Style style, WLX_Rect r);
 
+// The frame time, read from the second TU.
+float second_tu_frame_time(const WLX_Context *ctx);
+
 #endif // TEST_SECOND_TU_H_

@@ -197,7 +197,7 @@ which input arrives, so a timer that this input starts or resets (the
 caret's blink after a click, a tooltip's delay when the pointer arrives)
 must not take that frame's time: Wollix advances its own clocks before
 any reset and starts them from the next frame. Read it with
-[`wlx_get_frame_time`](API_REFERENCE.md#wlx_get_frame_time), and bound
+[`wlx_frame_time`](API_REFERENCE.md#wlx_frame_time), and bound
 the step of an animation that a long frame would overshoot.
 
 **Install the style transform once.** `wlx_set_style_transform` changes

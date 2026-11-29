@@ -1,7 +1,8 @@
 // test_public_reach.c - the main TU's half of the second-TU check: the
-// public entries a custom widget uses are reachable from a translation unit
-// that includes wollix.h without the implementation (test_second_tu.c), and
-// do there what they do here.
+// public entries a custom widget uses (text, effect recorders, the frame
+// time) are reachable from a translation unit that includes wollix.h
+// without the implementation (test_second_tu.c), and do there what they do
+// here.
 // Included from test_main.c (single TU build).
 #ifndef WOLLIX_H_
 #define WOLLIX_IMPLEMENTATION
@@ -61,7 +62,20 @@ TEST(public_reach_text_and_effect_recorders_from_a_second_tu) {
     wlx_context_destroy(&ctx);
 }
 
+static float pr_frame_time(void *user) { (void)user; return 0.025f; }
+
+TEST(public_reach_frame_time_from_a_second_tu) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    ctx.backend.get_frame_time = pr_frame_time;
+    test_frame_begin(&ctx, 0, 0, false, false);
+    ASSERT_EQ_F(0.025f, second_tu_frame_time(&ctx), 0.0f);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
+}
+
 SUITE(public_reach) {
     RUN_TEST(public_reach_text_measures_from_a_second_tu);
     RUN_TEST(public_reach_text_and_effect_recorders_from_a_second_tu);
+    RUN_TEST(public_reach_frame_time_from_a_second_tu);
 }

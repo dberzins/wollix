@@ -2813,7 +2813,7 @@ static void dashboard_note_state_peak(const WLX_Perf_State_Stats *st) {
 // does not wait at all, as a WLX_FRAME_CHECK run does not.
 static bool dashboard_frame_was_asked(WLX_Context *ctx) {
     float delay = g_dashboard_prev_delay;
-    return delay >= 0.0f && delay <= wlx_get_frame_time(ctx) + 0.001f;
+    return delay >= 0.0f && delay <= wlx_frame_time(ctx) + 0.001f;
 }
 
 // Renew the Overview metrics. They are sampled, not live: a reading is taken
@@ -2891,7 +2891,7 @@ static void dashboard_render_body(WLX_Context *ctx, const Dashboard_Fonts *fonts
         }
         last_view = view_now;
     }
-    g_dashboard_clock += (double)wlx_get_frame_time(ctx);
+    g_dashboard_clock += (double)wlx_frame_time(ctx);
     dashboard_update_metrics(ctx);
     dashboard_overview(ctx, tk, fonts, &g_dashboard_demo);
 }

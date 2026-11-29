@@ -918,7 +918,6 @@ TEST(input_cursor_position_uses_full_buffer_layout) {
     WLX_Context ctx;
     test_ctx_init_cursor_capture(&ctx, 74, 500);
     char buf[700];
-    char legacy_prefix[TEST_INPUT_CURSOR_TEMP_SIZE];
     WLX_Text_Style ts = { .font_size = 10 };
     WLX_Rect wr = {0, 0, 74, 500};
     WLX_Rect input_rect = { wr.x + 4, wr.y + 4, wr.w - 8, wr.h - 8 };
@@ -965,7 +964,7 @@ TEST(input_cursor_position_uses_full_buffer_layout) {
     // reference cursor layout must use the same alignment to match the draw.
     // The field is multiline (wrap is a multiline option), so the reference
     // is prepared at the multiline unit budget: the 520-byte buffer crosses
-    // the global per-run cap that wlx_calc_cursor_position_for_text applies.
+    // the global per-run cap a label's preparation applies.
     {
         static WLX_Text_Line_Record ref_lines[WLX_INPUTBOX_MULTILINE_MAX_LINES];
         WLX_Text_Line_Array_Result ref = {0};
@@ -977,10 +976,18 @@ TEST(input_cursor_position_uses_full_buffer_layout) {
             ref_lines, ref.line_count, 520, &expected_x, &expected_y));
     }
 
-    memcpy(legacy_prefix, buf, TEST_INPUT_CURSOR_TEMP_SIZE - 1);
-    legacy_prefix[TEST_INPUT_CURSOR_TEMP_SIZE - 1] = '\0';
-    ASSERT_TRUE(wlx_calc_cursor_position(&ctx, text_rect, legacy_prefix, ts, WLX_LEFT, true,
-        &legacy_x, &legacy_y));
+    // The caret at the end of a temp-sized prefix, laid out as a label
+    // would: where a truncating copy would have put it.
+    {
+        static WLX_Text_Line_Record legacy_lines[WLX_TEXT_RUN_MAX_LINES];
+        WLX_Text_Line_Array_Result legacy = {0};
+        size_t prefix_len = TEST_INPUT_CURSOR_TEMP_SIZE - 1;
+        ASSERT_TRUE(wlx_text_prepare_lines_slice(&ctx, text_rect, buf, prefix_len, ts,
+            (WLX_Text_Prepare_Opt){ .align = WLX_LEFT, .wrap = true },
+            legacy_lines, WLX_TEXT_RUN_MAX_LINES, &legacy));
+        ASSERT_TRUE(wlx_text_resolve_cursor_from_lines(&ctx, text_rect, buf, legacy.text_length, ts,
+            legacy_lines, legacy.line_count, legacy.text_length, &legacy_x, &legacy_y));
+    }
 
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);

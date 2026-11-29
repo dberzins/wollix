@@ -543,7 +543,7 @@ shape, this member included, is the frozen v2 contract.
 | `draw_texture` | Draw a texture from `src` rect to `dst` rect with a tint |
 | `begin_scissor` | Begin a rectangular clip region |
 | `end_scissor` | End the current clip region |
-| `get_frame_time` | Return frame delta in seconds. Called by the core exactly once per frame (in `wlx_begin`), which caches the value for every `wlx_get_frame_time` read — an adapter may measure elapsed time since its own previous call. The value is the real time since the previous frame: where the loop waits between frames the wait is part of it, because timers and frame requests are measured against it |
+| `get_frame_time` | Return frame delta in seconds. Called by the core exactly once per frame (in `wlx_begin`), which caches the value for every `wlx_frame_time` read — an adapter may measure elapsed time since its own previous call. The value is the real time since the previous frame: where the loop waits between frames the wait is part of it, because timers and frame requests are measured against it |
 | `draw_text_slice` | Preferred text-rendering callback: render an explicit byte span; `NULL` falls back to `draw_text` with a temporary null-terminated copy |
 | `measure_text_slice` | Preferred text-measure callback: measure an explicit byte span; `NULL` falls back to `measure_text` with a temporary null-terminated copy |
 | `measure_text_advances` | Optional batched measure: fill the cumulative advance width of one run's prefixes at each core-supplied unit-end offset; `NULL` keeps the per-unit prefix-measure fallback (see below) |
@@ -1808,10 +1808,10 @@ reaches the host only through
 [`wlx_wasm_schedule_frame`](#wlx_wasm_schedule_frame), called right after
 it. They are not thread-safe, as the context is not.
 
-### `wlx_get_frame_time`
+### `wlx_frame_time`
 
 ```c
-static inline float wlx_get_frame_time(WLX_Context *ctx);
+float wlx_frame_time(const WLX_Context *ctx);
 ```
 
 The time since the previous frame, in seconds: the one sample `wlx_begin`
@@ -2850,16 +2850,6 @@ glow, line, circle, and ring are never culled (they extend outside, or are not
 bounded by, a single rect). Immediate mode is unaffected (it relies on the
 backend scissor).
 
-### `wlx_get_available_width` / `wlx_get_available_height`
-
-```c
-static inline float wlx_get_available_width(WLX_Context *ctx);
-static inline float wlx_get_available_height(WLX_Context *ctx);
-```
-
-Convenience wrappers around `wlx_get_parent_rect()`. Return the width or
-height of the innermost layout rect.
-
 ### `wlx_measure_text_slice`
 
 ```c
@@ -2910,29 +2900,6 @@ void wlx_draw_text(WLX_Context *ctx,
 Convenience shim for NUL-terminated C strings. `NULL` is normalized to `""`.
 The helper computes `strlen(text)` once and forwards to
 `wlx_draw_text_slice()`.
-
-### `wlx_calc_cursor_position`
-
-```c
-bool wlx_calc_cursor_position(WLX_Context *ctx, WLX_Rect rect, const char *text,
-    WLX_Text_Style style, WLX_Align align, bool wrap,
-    float *cursor_x, float *cursor_y);
-```
-
-Compute the screen position of the text cursor placed at the end of `text`
-within `rect`, using the same fitted-line layout as `wlx_label` and
-`wlx_inputbox`. Writes the cursor coordinates to `*cursor_x` and `*cursor_y`.
-Returns `true` on success.
-
-| Parameter | Description |
-|-----------|-------------|
-| `ctx` | The UI context |
-| `rect` | The widget rect in which text is laid out |
-| `text` | The full text buffer (cursor is placed after the last byte) |
-| `style` | Text style used for measurement |
-| `align` | Alignment used during line layout |
-| `wrap` | Whether lines wrap within `rect.w` |
-| `cursor_x`, `cursor_y` | Output screen coordinates of the cursor |
 
 ---
 
@@ -4463,7 +4430,7 @@ real time. That holds in an iteration that skips the helper too (a loop
 that waits only while idle, `if (!animating) wlx_raylib_wait_frame(ctx);`):
 Raylib's own frame time takes a wait in one frame late, and would count it
 twice. `GetFrameTime` and `GetFPS` are Raylib's own and say little in a
-loop that waits; read [`wlx_get_frame_time`](#wlx_get_frame_time). A loop
+loop that waits; read [`wlx_frame_time`](#wlx_frame_time). A loop
 that never calls the helper gets `GetFrameTime` exactly, as before.
 
 **Cost.** With nothing scheduled the wait blocks and uses no processor

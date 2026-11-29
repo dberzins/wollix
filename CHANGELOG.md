@@ -24,6 +24,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
   A release now returns the whole struct to zero; the offset and the
   frozen range used to keep their last values.
+- **The frame time is `wlx_frame_time`, and any source file can call
+  it.** `wlx_get_frame_time` existed only in the file that defines
+  `WOLLIX_IMPLEMENTATION`, so a timer in a widget written in another file
+  had no frame time to read. It is now declared with the rest of the API
+  as `float wlx_frame_time(const WLX_Context *ctx)`, with the same value.
+  Migration: rename `wlx_get_frame_time` to `wlx_frame_time`.
+- **`wlx_get_available_width` and `wlx_get_available_height` are
+  removed.** They returned the size of the innermost layout's rect.
+  Migration: `wlx_get_parent_rect(ctx).w` and `.h`.
+- **`wlx_calc_cursor_position` is removed.** It returned where a caret
+  would sit after the last byte of a text laid out like a label, and no
+  widget used it. Migration: for one line, measure the text with
+  `wlx_measure_text` and add its width to the line's x.
 
 ### Added
 

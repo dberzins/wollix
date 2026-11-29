@@ -632,7 +632,7 @@ TEST(resolve_widget_overflow) {
 }
 
 // ============================================================================
-// wlx_get_parent_rect / wlx_get_available_width / wlx_get_available_height
+// wlx_get_parent_rect
 // ============================================================================
 
 TEST(parent_rect_no_layout_returns_root) {
@@ -695,28 +695,28 @@ TEST(parent_rect_nested_layout) {
     wlx_context_destroy(&ctx);
 }
 
-TEST(available_width_height_helpers) {
+TEST(parent_rect_size_through_nested_slots) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 1024, 768);
     test_frame_begin(&ctx, 0, 0, false, false);
 
-    ASSERT_EQ_F(wlx_get_available_width(&ctx), 1024.0f, EPS);
-    ASSERT_EQ_F(wlx_get_available_height(&ctx), 768.0f, EPS);
+    ASSERT_EQ_F(wlx_get_parent_rect(&ctx).w, 1024.0f, EPS);
+    ASSERT_EQ_F(wlx_get_parent_rect(&ctx).h, 768.0f, EPS);
 
     wlx_layout_begin(&ctx, 2, WLX_VERT,
         .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(100), WLX_SLOT_FLEX(1) });
     // Inside the outer layout, parent rect is still 1024x768
-    ASSERT_EQ_F(wlx_get_available_height(&ctx), 768.0f, EPS);
+    ASSERT_EQ_F(wlx_get_parent_rect(&ctx).h, 768.0f, EPS);
 
     // Nest into slot 0 (100px tall)
     wlx_layout_begin(&ctx, 1, WLX_VERT);
-    ASSERT_EQ_F(wlx_get_available_height(&ctx), 100.0f, EPS);
-    ASSERT_EQ_F(wlx_get_available_width(&ctx), 1024.0f, EPS);
+    ASSERT_EQ_F(wlx_get_parent_rect(&ctx).h, 100.0f, EPS);
+    ASSERT_EQ_F(wlx_get_parent_rect(&ctx).w, 1024.0f, EPS);
     wlx_layout_end(&ctx);
 
     // Nest into slot 1 (668px tall)
     wlx_layout_begin(&ctx, 1, WLX_VERT);
-    ASSERT_EQ_F(wlx_get_available_height(&ctx), 668.0f, EPS);
+    ASSERT_EQ_F(wlx_get_parent_rect(&ctx).h, 668.0f, EPS);
     wlx_layout_end(&ctx);
 
     wlx_layout_end(&ctx);
@@ -1242,11 +1242,11 @@ SUITE(layout_math) {
     RUN_TEST(resolve_widget_max_clamp);
     RUN_TEST(resolve_widget_overflow);
 
-    // wlx_get_parent_rect / wlx_get_available_width / wlx_get_available_height
+    // wlx_get_parent_rect
     RUN_TEST(parent_rect_no_layout_returns_root);
     RUN_TEST(parent_rect_single_layout);
     RUN_TEST(parent_rect_nested_layout);
-    RUN_TEST(available_width_height_helpers);
+    RUN_TEST(parent_rect_size_through_nested_slots);
 
     // wlx_get_scroll_panel_viewport
     RUN_TEST(scroll_panel_viewport_none);

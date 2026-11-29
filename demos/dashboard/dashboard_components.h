@@ -327,7 +327,7 @@ static inline int dashboard_sidebar(WLX_Context *ctx, const Dashboard_Tokens *tk
 static inline void dashboard_responsive_grid_begin(WLX_Context *ctx,
                                                    const Dashboard_Tokens *tk,
                                                    int *out_cols) {
-    int cols = dashboard_grid_columns(wlx_get_available_width(ctx));
+    int cols = dashboard_grid_columns(wlx_get_parent_rect(ctx).w);
     if (out_cols) *out_cols = cols;
     wlx_grid_begin(ctx, 1, (size_t)cols, .gap = (float)tk->spacing.lg);
 }

@@ -129,7 +129,7 @@ static void gallery_frame_cost_renew(WLX_Context *ctx) {
     bool warming = fc->seen < GALLERY_FRAME_COST_WARMUP;
     if (warming) fc->seen++;
     bool asked = fc->prev_delay >= 0.0f
-        && fc->prev_delay <= wlx_get_frame_time(ctx) + 0.001f;
+        && fc->prev_delay <= wlx_frame_time(ctx) + 0.001f;
     double now = gallery_platform_now();
     bool due = asked && fc->frames > 0
         && (warming || (!fc->read_last && now - fc->last >= GALLERY_FRAME_COST_PERIOD));
@@ -2626,7 +2626,7 @@ static void theme_lab_token_swatches(WLX_Context *ctx, const Gallery_Semantic_Th
         light.color_success, light.color_warning, light.color_danger,
     };
 
-    int column_count = theme_lab_token_columns(wlx_get_available_width(ctx));
+    int column_count = theme_lab_token_columns(wlx_get_parent_rect(ctx).w);
     wlx_grid_begin_auto(ctx, column_count, theme_lab_token_row_height(spacing),
         .padding = spacing->space_preview, .gap = spacing->gap_dense,
         .back_color = semantic->color_surface_2,
@@ -2703,7 +2703,7 @@ static void section_tokens(WLX_Context *ctx, Gallery_State *st) {
 
     SECTION_NEXT(ctx);
 
-        float token_width = wlx_get_available_width(ctx);
+        float token_width = wlx_get_parent_rect(ctx).w;
         float token_height = theme_lab_token_grid_height(theme_lab_token_columns(token_width), &spacing);
 
         wlx_layout_begin_s(ctx, WLX_VERT,
@@ -2980,7 +2980,7 @@ static void section_theme_lab(WLX_Context *ctx, Gallery_State *st) {
         gallery_update_custom_theme(st, custom_font);
         semantic = gallery_semantic_theme(ctx->theme);
         spacing = gallery_semantic_spacing(ctx->theme);
-        float theme_lab_width = wlx_get_available_width(ctx);
+        float theme_lab_width = wlx_get_parent_rect(ctx).w;
         int token_columns = theme_lab_token_columns(theme_lab_width);
         int preset_columns = theme_lab_preset_columns(theme_lab_width);
         float token_height = theme_lab_token_grid_height(token_columns, &spacing);
