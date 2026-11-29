@@ -3003,9 +3003,9 @@ into `max(1, rect.h / 4)` solid bands interpolating the two stops (each band
 | Widget | Returns | Meaning |
 |---|---|---|
 | `wlx_button` | `bool` | **clicked** — press completed (or keyboard-activated) this frame |
-| `wlx_checkbox` | `bool` | **clicked** — the toggle already happened through `*checked` |
-| `wlx_toggle` | `bool` | **clicked** — the toggle already happened through `*value` |
-| `wlx_radio` | `bool` | **clicked** — the selection already landed in `*active` |
+| `wlx_checkbox` | `bool` | **changed** — a click flipped `*checked` this frame |
+| `wlx_toggle` | `bool` | **changed** — a click flipped `*value` this frame |
+| `wlx_radio` | `bool` | **changed** — a click selected this option this frame; a click on the option already selected returns `false` |
 | `wlx_slider` | `bool` | **changed** — the value moved this frame (drag or keyboard) |
 | `wlx_inputbox` | `bool` | **changed** — the buffer text was mutated this frame (typed or deleted). Since v0.6; focus is reported through the `.out_focused` out-param |
 | `wlx_editor` | `bool` | **changed** — the document was mutated this frame (`*length` already updated); focus is reported through the `.out_focused` out-param |
@@ -3228,6 +3228,10 @@ brightness does not modulate texture tint. `check_color` only affects native
 rendering. Use `wlx_checkbox(..., .tex_checked = ..., .tex_unchecked = ...)`
 instead of the removed `wlx_checkbox_tex` compatibility macro.
 
+The glyph is font-sized; in a content rect shorter than the font it shrinks
+to 0.8 of the content height. With `.wrap`, the label wraps into the full
+content height below the glyph row's top edge.
+
 **Option struct:** `WLX_Checkbox_Opt`
 
 | Field | Type | Default | Description |
@@ -3239,6 +3243,7 @@ instead of the removed `wlx_checkbox_tex` compatibility macro.
 | `roundness` | `float` | `WLX_UNSET` | Indicator corner roundness. unset = theme default |
 | `rounded_segments` | `int` | `WLX_UNSET` | Rounded-corner segment count. unset = theme default |
 | `check_color` | `WLX_Color` | `{0}` | Checkmark color (native mode only). `{0}` = theme `checkbox.check` |
+| `hover_brightness` | `float` | `WLX_UNSET` | Hover brightness shift of the indicator. Uses `theme->hover_brightness` when unset |
 | `tex_checked` | `WLX_Texture` | zero handle | Checked-state texture; both `tex_checked` and `tex_unchecked` must be drawable to activate texture mode |
 | `tex_unchecked` | `WLX_Texture` | zero handle | Unchecked-state texture; required alongside `tex_checked` for texture mode |
 | `tex_checked_src` | `WLX_Rect` | `{0}` | Source rect within `tex_checked`. `{0}` (or `w <= 0 \|\| h <= 0`) = full texture |
@@ -3591,7 +3596,9 @@ before drawing.
 ```
 
 Switch-style boolean control. Click or keyboard-activate it to flip `*value`.
-The `label` may be `NULL`.
+The `label` may be `NULL`. The track is font-sized; in a content rect shorter than the font it shrinks
+to 0.8 of the content height. With `.wrap`, the label wraps into the full
+content height below the glyph row's top edge.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -3624,11 +3631,15 @@ The `label` may be `NULL`.
 
 ```c
 #define wlx_radio(ctx, label, active, index, ...options)
-// Returns: bool — true when selected on this frame
+// Returns: bool — true when this frame's click changed the selection
 ```
 
-Select-one radio control. Activating the widget sets `*active = index`. The
-`label` may be `NULL`.
+Select-one radio control. Activating the widget sets `*active = index`; it
+returns `true` only when that changed `*active` (a click on the option
+already selected returns `false`). The `label` may be `NULL`.
+The ring is font-sized; in a content rect shorter than the font it shrinks
+to 0.8 of the content height. With `.wrap`, the label wraps into the full
+content height below the glyph row's top edge.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|

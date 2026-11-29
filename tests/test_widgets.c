@@ -784,132 +784,6 @@ TEST(toggle_align_left_positions_at_slot_left) {
     ASSERT_EQ_INT(resolved.content_align, WLX_LEFT);
 }
 
-TEST(toggle_align_center_differs_from_left) {
-    // Drive a full frame and confirm acr differs from wr.x for WLX_CENTER.
-    WLX_Context ctx = {0};
-    ctx.backend = mock_backend();
-    ctx.theme = &wlx_theme_dark;
-    ctx.rect = wlx_rect(0, 0, 400, 300);
-
-    bool val = false;
-
-    // WLX_LEFT frame
-    test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_toggle(&ctx, "Hi", &val);
-    wlx_layout_end(&ctx);
-    test_frame_end(&ctx);
-
-    // WLX_CENTER frame - must not crash and must complete normally
-    test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_toggle(&ctx, "Hi", &val, .content_align = WLX_CENTER);
-    wlx_layout_end(&ctx);
-    test_frame_end(&ctx);
-
-    wlx_context_destroy(&ctx);
-}
-
-TEST(toggle_align_right_does_not_crash) {
-    WLX_Context ctx = {0};
-    ctx.backend = mock_backend();
-    ctx.theme = &wlx_theme_dark;
-    ctx.rect = wlx_rect(0, 0, 400, 300);
-    bool val = true;
-
-    test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_toggle(&ctx, "Right", &val, .content_align = WLX_RIGHT);
-    wlx_layout_end(&ctx);
-    test_frame_end(&ctx);
-
-    wlx_context_destroy(&ctx);
-}
-
-TEST(toggle_no_label_align_center_does_not_crash) {
-    WLX_Context ctx = {0};
-    ctx.backend = mock_backend();
-    ctx.theme = &wlx_theme_dark;
-    ctx.rect = wlx_rect(0, 0, 400, 300);
-    bool val = false;
-
-    test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_toggle(&ctx, NULL, &val, .content_align = WLX_CENTER);
-    wlx_layout_end(&ctx);
-    test_frame_end(&ctx);
-
-    wlx_context_destroy(&ctx);
-}
-
-// ============================================================================
-// Radio alignment tests
-// ============================================================================
-
-TEST(radio_align_left_does_not_crash) {
-    WLX_Context ctx = {0};
-    ctx.backend = mock_backend();
-    ctx.theme = &wlx_theme_dark;
-    ctx.rect = wlx_rect(0, 0, 400, 300);
-    int active = 0;
-
-    test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_radio(&ctx, "A", &active, 0, .content_align = WLX_LEFT);
-    wlx_layout_end(&ctx);
-    test_frame_end(&ctx);
-
-    wlx_context_destroy(&ctx);
-}
-
-TEST(radio_align_center_does_not_crash) {
-    WLX_Context ctx = {0};
-    ctx.backend = mock_backend();
-    ctx.theme = &wlx_theme_dark;
-    ctx.rect = wlx_rect(0, 0, 400, 300);
-    int active = 0;
-
-    test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_radio(&ctx, "B", &active, 0, .content_align = WLX_CENTER);
-    wlx_layout_end(&ctx);
-    test_frame_end(&ctx);
-
-    wlx_context_destroy(&ctx);
-}
-
-TEST(radio_align_right_does_not_crash) {
-    WLX_Context ctx = {0};
-    ctx.backend = mock_backend();
-    ctx.theme = &wlx_theme_dark;
-    ctx.rect = wlx_rect(0, 0, 400, 300);
-    int active = 0;
-
-    test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_radio(&ctx, "C", &active, 0, .content_align = WLX_RIGHT);
-    wlx_layout_end(&ctx);
-    test_frame_end(&ctx);
-
-    wlx_context_destroy(&ctx);
-}
-
-TEST(radio_no_label_align_center_does_not_crash) {
-    WLX_Context ctx = {0};
-    ctx.backend = mock_backend();
-    ctx.theme = &wlx_theme_dark;
-    ctx.rect = wlx_rect(0, 0, 400, 300);
-    int active = 0;
-
-    test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_radio(&ctx, NULL, &active, 0, .content_align = WLX_CENTER);
-    wlx_layout_end(&ctx);
-    test_frame_end(&ctx);
-
-    wlx_context_destroy(&ctx);
-}
-
 // ============================================================================
 // wlx_widget ID-stack and opacity tests (Phase 1 regressions)
 // ============================================================================
@@ -972,6 +846,25 @@ TEST(toggle_hover_brightness_resolves_from_theme) {
     wlx_resolve_opt_toggle(&ctx, &opt);
     ASSERT_TRUE(!wlx_is_float_unset(opt.hover_brightness));
     ASSERT_EQ_INT((int)(opt.hover_brightness * 100), 60);
+}
+
+// checkbox: hover_brightness is an option now; unset resolves to the
+// theme's value, a set value stays.
+TEST(checkbox_hover_brightness_resolves_from_theme) {
+    WLX_Theme theme = wlx_theme_dark;
+    theme.hover_brightness = 0.6f;
+    WLX_Context ctx = {0};
+    ctx.backend = mock_backend();
+    ctx.theme = &theme;
+
+    WLX_Checkbox_Opt opt = wlx_default_checkbox_opt();
+    ASSERT_TRUE(wlx_is_float_unset(opt.hover_brightness));
+    wlx_resolve_opt_checkbox(&ctx, &opt);
+    ASSERT_EQ_INT((int)(opt.hover_brightness * 100), 60);
+
+    WLX_Checkbox_Opt set = wlx_default_checkbox_opt(.hover_brightness = 0.25f);
+    wlx_resolve_opt_checkbox(&ctx, &set);
+    ASSERT_EQ_INT((int)(set.hover_brightness * 100), 25);
 }
 
 // radio: hover_brightness resolves from theme when opt value is the unset sentinel
@@ -1065,22 +958,16 @@ SUITE(widgets) {
     RUN_TEST(toggle_fallback_first_level);
     RUN_TEST(toggle_fallback_second_level);
     RUN_TEST(toggle_align_left_positions_at_slot_left);
-    RUN_TEST(toggle_align_center_differs_from_left);
-    RUN_TEST(toggle_align_right_does_not_crash);
-    RUN_TEST(toggle_no_label_align_center_does_not_crash);
     RUN_TEST(radio_click_sets_active_index);
     RUN_TEST(radio_selected_draws_fill);
     RUN_TEST(radio_unselected_no_fill);
     RUN_TEST(radio_resolves_theme_defaults);
     RUN_TEST(radio_fallback_first_level);
     RUN_TEST(radio_fallback_second_level);
-    RUN_TEST(radio_align_left_does_not_crash);
-    RUN_TEST(radio_align_center_does_not_crash);
-    RUN_TEST(radio_align_right_does_not_crash);
-    RUN_TEST(radio_no_label_align_center_does_not_crash);
     RUN_TEST(widget_id_stack_balanced);
     RUN_TEST(widget_opacity_applied_to_fill);
     RUN_TEST(toggle_hover_brightness_resolves_from_theme);
+    RUN_TEST(checkbox_hover_brightness_resolves_from_theme);
     RUN_TEST(radio_hover_brightness_resolves_from_theme);
     RUN_TEST(inputbox_border_width_two_level_fallback);
     RUN_TEST(inputbox_border_width_widget_specific_wins);

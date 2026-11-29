@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed (Breaking)
 
+- **`wlx_radio` returns whether the selection changed.** It returned `true`
+  for any click, including a click on the option already selected. It now
+  returns `true` only on the frame its click changed `*active`, as
+  `wlx_checkbox`, `wlx_toggle` and `wlx_slider` report a change. Migration:
+  code that needs every click, the reselect included, compares `*active`
+  with the option's index after the call instead.
 - **A scrollbar thumb's drag state has one shape.** The thumb gesture
   fields of the internal widget states become one embedded struct,
   `WLX_Thumb_Drag` (`active`, `offset`, `frozen_range`). Code that read
@@ -183,6 +189,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   state that a re-bind resets, and `wlx_context_init_sdl3` drops the
   retained text of the renderer before, as the Raylib and web inits clear
   their caches.
+- **The checkbox, toggle and radio share one frame.** They had drifted
+  apart since the toggle and radio were copied from the checkbox.
+  - **Wrapping:** with `.wrap`, a toggle or radio label wraps into the
+    widget's content height, as a checkbox label did, instead of the
+    height of one row.
+  - **Small slots:** in a content rect shorter than the font, the toggle's
+    track and the radio's ring shrink as the checkbox's box did, instead
+    of overflowing.
+  - **Hover:** `wlx_checkbox` gains `.hover_brightness` (unset is the
+    theme's), as the other two have.
 - **Including `wollix.h` twice in the implementation file compiles.**
   The public half had an include guard and the implementation did not, so
   a second include in the file that defines `WOLLIX_IMPLEMENTATION`

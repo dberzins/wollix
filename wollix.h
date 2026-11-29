@@ -4162,6 +4162,7 @@ typedef struct {
     bool full_slot_hit;
     WLX_BORDER_FIELDS;
     WLX_Color check_color;
+    float     hover_brightness;   // the box's hover tint; unset -> the theme's
 
     // Content padding: inset around the compound content (checkbox glyph +
     // label) only. Chrome and hit rect stay at the full widget rect.
@@ -4203,6 +4204,7 @@ typedef struct {
         .full_slot_hit = true, \
         WLX_BORDER_DEFAULTS, \
         .check_color = {0}, \
+        .hover_brightness = WLX_UNSET, \
         /* Content padding */ \
         WLX_CONTENT_PADDING_DEFAULTS, \
         .tex_checked_src = {0}, \
@@ -13813,7 +13815,10 @@ static bool wlx_draw_text_fitted(WLX_Context *ctx, WLX_Rect rect, const char *te
 // Implementation: widget rendering and widget interaction
 // ============================================================================
 
-static const float WLX_CHECKBOX_SIZE_RATIO = 0.8f;
+// A glyph widget's glyph (checkbox box, toggle track, radio ring) is
+// font-sized; in a content rect shorter than the font it shrinks to this
+// fraction of the content height.
+static const float WLX_GLYPH_SIZE_RATIO = 0.8f;
 // Track width as a multiple of height when the theme leaves the ratio unset.
 static const float WLX_TOGGLE_TRACK_RATIO_FALLBACK = 2.0f;
 // Gap between the glyph and its trailing label, as a fraction of the font
@@ -15012,12 +15017,89 @@ static WLX_Glyph_Row wlx_layout_glyph_row(WLX_Context *ctx, WLX_Rect content_rec
     return row;
 }
 
+// What a glyph widget (checkbox, toggle, radio) hands the shared frame:
+// its typography and alignment, and the row shape it keeps as its own.
+typedef struct {
+    WLX_Font  font;
+    int       font_size;
+    float     spacing;
+    WLX_Color front_color;
+    WLX_Align align;
+    bool      wrap;
+    bool      disabled;
+    float     glyph_aspect;         // glyph width over its height: 1 for a box or a ring
+    bool      reserve_empty_label;  // see wlx_layout_glyph_row
+    bool      center_glyph;         // see wlx_layout_glyph_row
+    bool      hit_block;            // hit-test the aligned block, not the whole widget
+} WLX_Glyph_Widget_Spec;
+
+// The typography and alignment fields of a glyph widget's options, for a
+// WLX_Glyph_Widget_Spec designated initializer.
+#define WLX_GLYPH_WIDGET_TEXT(o) \
+    .font = (o).font, .font_size = (o).font_size, .spacing = (o).spacing, \
+    .front_color = (o).front_color, .align = (o).content_align, \
+    .wrap = (o).wrap, .disabled = (o).disabled
+
+// An open glyph widget, between wlx_glyph_widget_begin and _end. The widget
+// draws its glyph in row.glyph and acts on inter.
+typedef struct {
+    WLX_Widget_Frame frame;
+    WLX_Rect         content;   // the widget rect less its content padding
+    WLX_Glyph_Row    row;
+    WLX_Interaction  inter;
+    WLX_Text_Style   ts;
+    const char      *label;
+    size_t           label_len;
+    bool             wrap;
+} WLX_Glyph_Widget;
+
+// Opens a glyph widget: the frame, the content rect, the glyph clamped to
+// the content height, the row, and the interaction. `padding` is the
+// widget's resolved (unclamped) content padding.
+static WLX_Glyph_Widget wlx_glyph_widget_begin(WLX_Context *ctx, const char *id,
+    WLX_Widget_Layout wly, WLX_Resolved_Padding padding, const WLX_Glyph_Widget_Spec *spec,
+    const char *label, size_t label_len, const char *file, int line)
+{
+    WLX_Glyph_Widget gw = {0};
+    gw.frame = wlx_widget_frame_begin(ctx, id, wly, file, line);
+    WLX_Rect wr = gw.frame.rect;
+    wlx_clamp_resolved_padding(&padding, wr.w, wr.h);
+    gw.content = wlx_rect_inset_sides(wr, padding.top, padding.right, padding.bottom, padding.left);
+
+    float font_px = (float)spec->font_size;
+    float glyph_h = gw.content.h > font_px ? font_px : gw.content.h * WLX_GLYPH_SIZE_RATIO;
+    gw.ts = (WLX_Text_Style){ .font = spec->font, .font_size = spec->font_size,
+                              .color = spec->front_color, .spacing = spec->spacing };
+    gw.row = wlx_layout_glyph_row(ctx, gw.content, glyph_h * spec->glyph_aspect, glyph_h,
+        label, label_len, gw.ts, spec->align, spec->reserve_empty_label, spec->center_glyph);
+    gw.inter = wlx_get_interaction_for(ctx, spec->hit_block ? gw.row.block : wr,
+        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD,
+        spec->disabled, file, line);
+    gw.label = label;
+    gw.label_len = label_len;
+    gw.wrap = spec->wrap;
+    return gw;
+}
+
+// Closes a glyph widget: draws the label, which may wrap into the full
+// content height below the block's top edge, not only the block's height.
+static void wlx_glyph_widget_end(WLX_Context *ctx, const WLX_Glyph_Widget *gw) {
+    if (gw->label != NULL && gw->row.label_w > 0.0f) {
+        WLX_Rect text_rect = gw->row.text;
+        text_rect.h = gw->content.y + gw->content.h - gw->row.block.y;
+        wlx_draw_text_fitted_slice(ctx, text_rect, gw->label, gw->label_len, gw->ts,
+            (WLX_Text_Prepare_Opt){ .align = WLX_ALIGN_NONE, .wrap = gw->wrap });
+    }
+    wlx_widget_frame_end(ctx, gw->frame);
+}
+
 static void wlx_resolve_opt_checkbox(const WLX_Context *ctx, WLX_Checkbox_Opt *opt) {
     const WLX_Theme *theme = ctx->theme;
 
     if (wlx_color_is_zero(opt->front_color)) opt->front_color = theme->foreground;
     if (wlx_color_is_zero(opt->back_color))  opt->back_color  = theme->surface;
     if (wlx_color_is_zero(opt->check_color)) opt->check_color = wlx_theme_checkbox_check(theme);
+    if (wlx_is_float_unset(opt->hover_brightness)) opt->hover_brightness = theme->hover_brightness;
     if (wlx_color_is_zero(opt->tex_checked_tint))   opt->tex_checked_tint   = WLX_WHITE;
     if (wlx_color_is_zero(opt->tex_unchecked_tint)) opt->tex_unchecked_tint = WLX_WHITE;
     // Widget-specific border fallbacks before common helper
@@ -15050,35 +15132,24 @@ WLXDEF bool wlx_checkbox_impl(WLX_Context *ctx, const char *text, bool *checked,
             + WLX_INTRINSIC_PAD_LR(ctx, opt);
     }
 
-    // Prologue: compute widget frame and interaction state
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, wly, file, line);
-    WLX_Rect wr = frame.rect;
-
-    WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, opt, wr);
-
-    // Draw checkbox
-    float checkbox_size = (content_rect.h > opt.font_size) ? opt.font_size : content_rect.h * WLX_CHECKBOX_SIZE_RATIO;
-    WLX_Text_Style ts = { .font = opt.font, .font_size = opt.font_size, .color = opt.front_color, .spacing = opt.spacing };
-    WLX_Glyph_Row row = wlx_layout_glyph_row(ctx, content_rect, checkbox_size, checkbox_size,
-        text, text_len, ts, opt.content_align, true, false);
-    WLX_Rect hit_rect = (opt.full_slot_hit) ? wr : row.block;
-
-    WLX_Interaction inter = wlx_get_interaction_for(
-        ctx,
-        hit_rect,
-        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD,
-        opt.disabled,
-        file, line
-    );
-
-    WLX_Rect checkbox_rect = row.glyph;
+    // The box keeps the row's top edge and the label's space even when it
+    // is empty (the checkbox's row shape).
+    WLX_Glyph_Widget gw = wlx_glyph_widget_begin(ctx, opt.id, wly,
+        WLX_RESOLVE_CONTENT_PADDING(ctx, opt),
+        &(WLX_Glyph_Widget_Spec){ WLX_GLYPH_WIDGET_TEXT(opt), .glyph_aspect = 1.0f,
+            .reserve_empty_label = true, .center_glyph = false,
+            .hit_block = !opt.full_slot_hit },
+        text, text_len, file, line);
+    WLX_Interaction inter = gw.inter;
+    WLX_Rect checkbox_rect = gw.row.glyph;
+    float checkbox_size = checkbox_rect.h;
 
     if (inter.clicked && checked != NULL) {
         *checked = !(*checked);
     }
 
     WLX_Color checkbox_bg = wlx_color_hover_tint(
-        opt.back_color, inter.hover, inter.disabled, ctx->theme->hover_brightness);
+        opt.back_color, inter.hover, inter.disabled, opt.hover_brightness);
 
     if (wlx_checkbox_texture_mode_active(opt.tex_checked, opt.tex_unchecked)) {
         bool        is_checked   = (checked != NULL && *checked);
@@ -15131,16 +15202,7 @@ WLXDEF bool wlx_checkbox_impl(WLX_Context *ctx, const char *text, bool *checked,
         }
     }
 
-    WLX_Rect text_rect = row.text;
-    // The checkbox label may use the full remaining content height below the
-    // block's top edge, not just the block height.
-    text_rect.h = content_rect.y + content_rect.h - row.block.y;
-    wlx_draw_text_fitted_slice(ctx, text_rect, text, text_len, ts,
-        (WLX_Text_Prepare_Opt){ .align = WLX_ALIGN_NONE, .wrap = opt.wrap });
-
-    // Epilogue: close widget frame
-    wlx_widget_frame_end(ctx, frame);
-
+    wlx_glyph_widget_end(ctx, &gw);
     return inter.clicked;
 }
 
@@ -18108,33 +18170,21 @@ WLXDEF bool wlx_toggle_impl(WLX_Context *ctx, const char *label, bool *value, WL
             + WLX_INTRINSIC_PAD_LR(ctx, opt);
     }
 
-    // Prologue: determine geometry of toggle components (track, thumb, label) and interaction state
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, wly, file, line);
-    WLX_Rect wr = frame.rect;
-
-    WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, opt, wr);
-
-    float track_h = (float)opt.font_size;
     float thr = ctx->theme->toggle.track_to_height_ratio > 0.0f
                     ? ctx->theme->toggle.track_to_height_ratio
                     : WLX_TOGGLE_TRACK_RATIO_FALLBACK;
-    float track_w = track_h * thr;
-
-    WLX_Text_Style ts = { .font = opt.font, .font_size = opt.font_size,
-                           .color = opt.front_color, .spacing = opt.spacing };
-    WLX_Glyph_Row row = wlx_layout_glyph_row(ctx, content_rect, track_w, track_h,
-        label, label_len, ts, opt.content_align, false, true);
-    WLX_Rect track_rect = row.glyph;
+    WLX_Glyph_Widget gw = wlx_glyph_widget_begin(ctx, opt.id, wly,
+        WLX_RESOLVE_CONTENT_PADDING(ctx, opt),
+        &(WLX_Glyph_Widget_Spec){ WLX_GLYPH_WIDGET_TEXT(opt), .glyph_aspect = thr,
+            .reserve_empty_label = false, .center_glyph = true, .hit_block = false },
+        label, label_len, file, line);
+    WLX_Interaction inter = gw.inter;
+    WLX_Rect track_rect = gw.row.glyph;
+    float track_h = track_rect.h;
+    float track_w = track_rect.w;
 
     int segs = opt.rounded_segments;
     if (segs < ctx->theme->min_rounded_segments) segs = ctx->theme->min_rounded_segments;
-
-    WLX_Interaction inter = wlx_get_interaction_for(
-        ctx, wr,
-        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD,
-        opt.disabled,
-        file, line
-    );
 
     if (inter.clicked) {
         *value = !(*value);
@@ -18183,14 +18233,7 @@ WLXDEF bool wlx_toggle_impl(WLX_Context *ctx, const char *label, bool *value, WL
     }
     wlx_draw_rect_rounded(ctx, thumb_rect, 1.0f, segs, color_thumb);
 
-    if (label != NULL && row.label_w > 0) {
-        wlx_draw_text_fitted_slice(ctx, row.text, label, label_len, ts,
-            (WLX_Text_Prepare_Opt){ .align = WLX_ALIGN_NONE, .wrap = opt.wrap });
-    }
-
-    // Epilogue: close widget frame
-    wlx_widget_frame_end(ctx, frame);
-
+    wlx_glyph_widget_end(ctx, &gw);
     return inter.clicked;
 }
 
@@ -18227,33 +18270,22 @@ WLXDEF bool wlx_radio_impl(WLX_Context *ctx, const char *label, int *active, int
             + WLX_INTRINSIC_PAD_LR(ctx, opt);
     }
 
-    // Prologue: determine geometry of radio components (ring, fill, label) and interaction state
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, wly, file, line);
-    WLX_Rect wr = frame.rect;
+    WLX_Glyph_Widget gw = wlx_glyph_widget_begin(ctx, opt.id, wly,
+        WLX_RESOLVE_CONTENT_PADDING(ctx, opt),
+        &(WLX_Glyph_Widget_Spec){ WLX_GLYPH_WIDGET_TEXT(opt), .glyph_aspect = 1.0f,
+            .reserve_empty_label = false, .center_glyph = true, .hit_block = false },
+        label, label_len, file, line);
+    WLX_Interaction inter = gw.inter;
+    WLX_Rect ring_rect = gw.row.glyph;
+    float circle_size = ring_rect.h;
 
-    WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, opt, wr);
-
+    // The ring draws this frame's state as it was before the click, and a
+    // click on the option already selected changes nothing.
     bool selected = (*active == index);
-
-    float circle_size = (float)opt.font_size;
-
-    WLX_Text_Style ts = { .font = opt.font, .font_size = opt.font_size,
-                           .color = opt.front_color, .spacing = opt.spacing };
-    WLX_Glyph_Row row = wlx_layout_glyph_row(ctx, content_rect, circle_size, circle_size,
-        label, label_len, ts, opt.content_align, false, true);
-
-    WLX_Interaction inter = wlx_get_interaction_for(
-        ctx, wr,
-        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD,
-        opt.disabled,
-        file, line
-    );
-
+    bool changed = inter.clicked && !selected;
     if (inter.clicked) {
         *active = index;
     }
-
-    WLX_Rect ring_rect = row.glyph;
 
     int segs = ctx->theme->rounded_segments;
     if (segs < ctx->theme->min_rounded_segments) segs = ctx->theme->min_rounded_segments;
@@ -18279,15 +18311,8 @@ WLXDEF bool wlx_radio_impl(WLX_Context *ctx, const char *label, int *active, int
             segs, opt.fill_color);
     }
 
-    if (label != NULL && row.label_w > 0) {
-        wlx_draw_text_fitted_slice(ctx, row.text, label, label_len, ts,
-            (WLX_Text_Prepare_Opt){ .align = WLX_ALIGN_NONE, .wrap = opt.wrap });
-    }
-
-    // Epilogue: close widget frame
-    wlx_widget_frame_end(ctx, frame);
-
-    return inter.clicked;
+    wlx_glyph_widget_end(ctx, &gw);
+    return changed;
 }
 
 // ============================================================================

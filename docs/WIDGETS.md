@@ -991,6 +991,7 @@ In `WLX_Checkbox_Opt`:
 | `roundness` | `float` | `WLX_UNSET` | Indicator corner roundness. unset = theme default |
 | `rounded_segments` | `int` | `WLX_UNSET` | Segment count for rounded drawing. unset = theme default |
 | `check_color` | `WLX_Color` | `{0}` | Checkmark color (native mode only). `{0}` = theme `checkbox.check` |
+| `hover_brightness` | `float` | `WLX_UNSET` | Hover brightness override for the indicator. Unset = theme `hover_brightness` |
 | `tex_checked` | `WLX_Texture` | zero handle | Texture used for the checked state |
 | `tex_unchecked` | `WLX_Texture` | zero handle | Texture used for the unchecked state |
 | `tex_checked_src` | `WLX_Rect` | `{0}` | Source rect within `tex_checked`. `{0}` = full texture |
@@ -2042,8 +2043,10 @@ In `WLX_Toggle_Opt`:
 | `content_padding_left` | `float` | `WLX_UNSET` | Left-side override. |
 
 Shared placement, sizing, typography, text-color, and border fields also
-apply. Default `wrap` is `false`. `front_color` styles the label text;
-`back_color` is currently unused by this widget.
+apply. Default `wrap` is `false`; with `.wrap` the label wraps into the full
+content height. The track is font-sized and shrinks to 0.8 of a content rect
+shorter than the font. `front_color` styles the label text; `back_color` is
+currently unused by this widget.
 
 `content_padding*` insets the compound content rect (track + label) before
 alignment. The click/hover hit rect stays at the full slot rect.
@@ -2075,8 +2078,9 @@ wlx_toggle(ctx, "Live preview", &live_preview,
 
 ## `wlx_radio`
 
-Radio button bound to an integer selection group. Returns `true` on the frame
-the control is clicked and writes `index` into `*active`.
+Radio button bound to an integer selection group. A click writes `index`
+into `*active`; the call returns `true` on the frame that changed the
+selection, and `false` for a click on the option already selected.
 
 ### Signature
 
@@ -2117,7 +2121,9 @@ In `WLX_Radio_Opt`:
 | `content_padding_left` | `float` | `WLX_UNSET` | Left-side override. |
 
 Shared placement, sizing, typography, and text-color fields also apply.
-Default `wrap` is `false`. `front_color` styles the label text; `back_color`
+Default `wrap` is `false`; with `.wrap` the label wraps into the full content
+height. The ring is font-sized and shrinks to 0.8 of a content rect shorter
+than the font. `front_color` styles the label text; `back_color`
 is currently unused by this widget.
 
 `content_padding*` insets the compound content rect (ring + label) before
