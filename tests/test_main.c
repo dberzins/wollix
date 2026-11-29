@@ -43,6 +43,9 @@ static int test_span_assert_hits = 0;
 #include "test_input_hscroll.c"
 // Text-field scroll gestures: where a scrollbar thumb takes a press.
 #include "test_text_gestures.c"
+// Public reach: the entries a custom widget uses, called from a second
+// translation unit (test_second_tu.c, linked beside this one).
+#include "test_public_reach.c"
 #include "test_frame_time.c"
 // Frame demand: wlx_frame_delay and the frame requests - when the next frame
 // is needed (input, a request, or a change in what was drawn).
@@ -325,6 +328,7 @@ int main(void) {
     RUN_SUITE(input_scroll);
     RUN_SUITE(input_hscroll);
     RUN_SUITE(text_gestures);
+    RUN_SUITE(public_reach);
     RUN_SUITE(auto_layout);
     RUN_SUITE(fuzz);
     RUN_SUITE(edge_cases);

@@ -504,7 +504,7 @@ greyed-out and inert:
 1. Embed `WLX_WIDGET_STATE_FIELDS` in the option struct (adds
    `bool disabled`) and `WLX_WIDGET_STATE_DEFAULTS` in the default-opt
    macro.
-2. Route the interaction call through
+2. Route the interaction call through the library's internal
    `wlx_get_interaction_for(ctx, rect, flags, opt.disabled, file, line)`.
 3. Use `wlx_color_hover_tint(c, inter.hover, inter.disabled, brightness)`
    for any hover tint; the helper applies the disabled gate.

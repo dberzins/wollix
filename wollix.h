@@ -2918,6 +2918,32 @@ WLXDEF void wlx_set_error_handler(WLX_Context *ctx, WLX_Error_Fn fn, void *user)
 // build, with or without a handler, never throttled.
 WLXDEF int wlx_error_count(const WLX_Context *ctx);
 
+// Text for custom widgets. The slice pair measures and draws an explicit
+// byte span; the C-string pair calls strlen once and forwards to it. NULL
+// text is an empty span. A measure asks the backend through the style
+// transform; a draw goes into the frame's command buffer (immediate mode
+// draws at once).
+WLXDEF void wlx_measure_text_slice(WLX_Context *ctx, const char *text, size_t len,
+    WLX_Text_Style style, float *out_w, float *out_h);
+WLXDEF void wlx_draw_text_slice(WLX_Context *ctx, const char *text, size_t len,
+    float x, float y, WLX_Text_Style style);
+WLXDEF void wlx_measure_text(WLX_Context *ctx, const char *text, WLX_Text_Style style,
+    float *out_w, float *out_h);
+WLXDEF void wlx_draw_text(WLX_Context *ctx, const char *text, float x, float y,
+    WLX_Text_Style style);
+
+// Effect recorders for custom widgets: a soft drop shadow, an outer glow
+// and a vertical two-stop gradient fill. Each replays at wlx_end through
+// the backend's optional callback, or a software fallback without one.
+// Colours carry their effective opacity already.
+WLXDEF void wlx_cmd_record_shadow(WLX_Context *ctx, WLX_Rect rect,
+    WLX_Color color, float offset_x, float offset_y, float blur,
+    int layers, float roundness, int rounded_segs);
+WLXDEF void wlx_cmd_record_glow(WLX_Context *ctx, WLX_Rect rect,
+    WLX_Color color, float spread, int rings, float roundness, int rounded_segs);
+WLXDEF void wlx_cmd_record_gradient_v(WLX_Context *ctx, WLX_Rect rect,
+    WLX_Color top, WLX_Color bottom, float roundness, int rounded_segs);
+
 #ifdef WLX_PERF
 WLXDEF void wlx_perf_set_timer(WLX_Context *ctx, WLX_Perf_Timestamp_Fn timestamp_fn, void *user);
 WLXDEF const WLX_Perf_Frame *wlx_perf_get_last_frame(const WLX_Context *ctx);
@@ -5286,7 +5312,7 @@ static inline void wlx_cmd_record_ring(WLX_Context *ctx, float cx, float cy, flo
 // Record a deferred soft drop-shadow. color carries effective opacity already.
 // At replay the dispatcher calls backend.draw_shadow when set, else the
 // software fallback (layered offset rounded rects).
-static inline void wlx_cmd_record_shadow(WLX_Context *ctx, WLX_Rect rect,
+WLXDEF void wlx_cmd_record_shadow(WLX_Context *ctx, WLX_Rect rect,
         WLX_Color color, float offset_x, float offset_y, float blur,
         int layers, float roundness, int rounded_segs) {
     WLX_CMD_RECORD(ctx, WLX_CMD_SHADOW, shadow,
@@ -5297,7 +5323,7 @@ static inline void wlx_cmd_record_shadow(WLX_Context *ctx, WLX_Rect rect,
 // Record a deferred outer glow. color carries effective opacity already. At
 // replay the dispatcher calls backend.draw_glow when set, else the software
 // fallback (concentric expanding rounded outline rings).
-static inline void wlx_cmd_record_glow(WLX_Context *ctx, WLX_Rect rect,
+WLXDEF void wlx_cmd_record_glow(WLX_Context *ctx, WLX_Rect rect,
         WLX_Color color, float spread, int rings,
         float roundness, int rounded_segs) {
     WLX_CMD_RECORD(ctx, WLX_CMD_GLOW, glow,
@@ -5307,7 +5333,7 @@ static inline void wlx_cmd_record_glow(WLX_Context *ctx, WLX_Rect rect,
 // Record a deferred vertical two-stop gradient. top/bottom carry effective
 // opacity already. At replay the dispatcher calls backend.draw_gradient_v when
 // set, else the software fallback (stacked solid bands).
-static inline void wlx_cmd_record_gradient_v(WLX_Context *ctx, WLX_Rect rect,
+WLXDEF void wlx_cmd_record_gradient_v(WLX_Context *ctx, WLX_Rect rect,
         WLX_Color top, WLX_Color bottom, float roundness, int rounded_segs) {
     if (wlx_cmd_rect_culled(ctx, rect)) return;
     WLX_CMD_RECORD(ctx, WLX_CMD_GRADIENT_V, gradient_v,
@@ -5483,7 +5509,7 @@ static inline void wlx_draw_text_span(WLX_Context *ctx,
 // Public: measure a byte span. This is the canonical slice-based entry; the
 // C-string wlx_measure_text is a one-strlen shim around this helper. NULL
 // text is normalized to an empty span.
-static inline void wlx_measure_text_slice(WLX_Context *ctx,
+WLXDEF void wlx_measure_text_slice(WLX_Context *ctx,
         const char *text, size_t len,
         WLX_Text_Style style, float *out_w, float *out_h) {
     assert((ctx->backend.measure_text != NULL || ctx->backend.measure_text_slice != NULL) && "WLX_Backend.measure_text or measure_text_slice must be set");
@@ -5493,7 +5519,7 @@ static inline void wlx_measure_text_slice(WLX_Context *ctx,
 
 // Public: draw a byte span (immediate or deferred). C-string wlx_draw_text is
 // a one-strlen shim around this helper.
-static inline void wlx_draw_text_slice(WLX_Context *ctx,
+WLXDEF void wlx_draw_text_slice(WLX_Context *ctx,
         const char *text, size_t len, float x, float y, WLX_Text_Style style) {
     if (ctx->immediate_mode) {
         assert((ctx->backend.draw_text != NULL || ctx->backend.draw_text_slice != NULL) && "WLX_Backend.draw_text or draw_text_slice must be set");
@@ -5502,12 +5528,12 @@ static inline void wlx_draw_text_slice(WLX_Context *ctx,
     wlx_draw_text_span(ctx, text, len, x, y, style);
 }
 
-static inline void wlx_measure_text(WLX_Context *ctx, const char *text, WLX_Text_Style style, float *out_w, float *out_h) {
+WLXDEF void wlx_measure_text(WLX_Context *ctx, const char *text, WLX_Text_Style style, float *out_w, float *out_h) {
     if (text == NULL) text = "";
     wlx_measure_text_slice(ctx, text, strlen(text), style, out_w, out_h);
 }
 
-static inline void wlx_draw_text(WLX_Context *ctx, const char *text, float x, float y, WLX_Text_Style style) {
+WLXDEF void wlx_draw_text(WLX_Context *ctx, const char *text, float x, float y, WLX_Text_Style style) {
     if (text == NULL) text = "";
     wlx_draw_text_slice(ctx, text, strlen(text), x, y, style);
 }

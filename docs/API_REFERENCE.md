@@ -1061,17 +1061,17 @@ typedef struct {
     bool active;          // Being pressed, dragged, or focused
     bool just_focused;    // Became focused this frame
     bool just_unfocused;  // Lost focus this frame
-    bool disabled;        // Mirrors the disabled gate passed to wlx_get_interaction_for
+    bool disabled;        // The widget was queried as disabled
 } WLX_Interaction;
 ```
 
-Returned by `wlx_get_interaction()` and `wlx_get_interaction_for()`. When
-queried through `wlx_get_interaction_for(..., true, ...)`, the widget is
-gated as disabled: `hover` may still be set (so disabled controls can
-anchor tooltips) but `pressed`, `clicked`, `right_clicked`, `focused`,
-`active`, `just_focused`, and `just_unfocused` are forced to `false`.
-`disabled` mirrors the resolved gate so widget bodies can branch on it
-without re-reading the option surface. See [WIDGETS.md § Disabled
+Returned by `wlx_get_interaction()`. A built-in widget with `.disabled`
+set is queried through an internal disabled-aware variant: `hover` may
+still be set (so disabled controls can anchor tooltips) but `pressed`,
+`clicked`, `right_clicked`, `focused`, `active`, `just_focused`, and
+`just_unfocused` are forced to `false`. `disabled` mirrors the resolved
+gate so widget bodies can branch on it without re-reading the option
+surface. See [WIDGETS.md § Disabled
 state](WIDGETS.md#disabled-state) for the coverage matrix and effect.
 
 `right_clicked` is resolved for every enabled query regardless of the flag
@@ -2474,28 +2474,6 @@ in a frame yields one id, so wrap each repetition in `wlx_push_id` /
 
 Typically not called directly — widgets call it internally.
 
-### `wlx_get_interaction_for`
-
-```c
-WLX_Interaction wlx_get_interaction_for(
-    WLX_Context *ctx, WLX_Rect rect, uint32_t flags, bool disabled,
-    const char *file, int line
-);
-```
-
-Disabled-aware variant of `wlx_get_interaction`. When `disabled` is `true`,
-the function returns early with `hover` reflecting the mouse position but
-with `pressed`, `clicked`, `focused`, `active`, `just_focused`, and
-`just_unfocused` all forced to `false`; the returned `WLX_Interaction.disabled`
-mirrors the gate so widget bodies can branch on it. When `disabled` is `false`
-the behavior is identical to `wlx_get_interaction`.
-
-Used by every interactive widget that carries `.disabled` (button, checkbox,
-inputbox, slider, toggle, radio) and by the non-disabled decoration widgets
-(widget, label) with `disabled = false` so adding `.disabled` later is a
-one-line change. See [WIDGETS.md § Disabled state](WIDGETS.md#disabled-state)
-for the coverage matrix.
-
 ### `wlx_get_state`
 
 ```c
@@ -2885,7 +2863,7 @@ height of the innermost layout rect.
 ### `wlx_measure_text_slice`
 
 ```c
-static inline void wlx_measure_text_slice(WLX_Context *ctx,
+void wlx_measure_text_slice(WLX_Context *ctx,
     const char *text, size_t len,
     WLX_Text_Style style, float *out_w, float *out_h);
 ```
@@ -2899,7 +2877,7 @@ and falls back to `measure_text`.
 ### `wlx_draw_text_slice`
 
 ```c
-static inline void wlx_draw_text_slice(WLX_Context *ctx,
+void wlx_draw_text_slice(WLX_Context *ctx,
     const char *text, size_t len,
     float x, float y, WLX_Text_Style style);
 ```
@@ -2913,7 +2891,7 @@ storage is not NUL-terminated.
 ### `wlx_measure_text`
 
 ```c
-static inline void wlx_measure_text(WLX_Context *ctx,
+void wlx_measure_text(WLX_Context *ctx,
     const char *text, WLX_Text_Style style,
     float *out_w, float *out_h);
 ```
@@ -2925,7 +2903,7 @@ The helper computes `strlen(text)` once and forwards to
 ### `wlx_draw_text`
 
 ```c
-static inline void wlx_draw_text(WLX_Context *ctx,
+void wlx_draw_text(WLX_Context *ctx,
     const char *text, float x, float y, WLX_Text_Style style);
 ```
 
@@ -2982,7 +2960,7 @@ replay each calls its optional backend callback (`draw_shadow` / `draw_glow` /
 ### `wlx_cmd_record_shadow`
 
 ```c
-static inline void wlx_cmd_record_shadow(WLX_Context *ctx, WLX_Rect rect,
+void wlx_cmd_record_shadow(WLX_Context *ctx, WLX_Rect rect,
     WLX_Color color, float offset_x, float offset_y, float blur,
     int layers, float roundness, int rounded_segs);
 ```
@@ -2994,7 +2972,7 @@ the software fallback (layered offset rounded rects).
 ### `wlx_cmd_record_glow`
 
 ```c
-static inline void wlx_cmd_record_glow(WLX_Context *ctx, WLX_Rect rect,
+void wlx_cmd_record_glow(WLX_Context *ctx, WLX_Rect rect,
     WLX_Color color, float spread, int rings,
     float roundness, int rounded_segs);
 ```
@@ -3006,7 +2984,7 @@ fallback (concentric expanding rounded outline rings).
 ### `wlx_cmd_record_gradient_v`
 
 ```c
-static inline void wlx_cmd_record_gradient_v(WLX_Context *ctx, WLX_Rect rect,
+void wlx_cmd_record_gradient_v(WLX_Context *ctx, WLX_Rect rect,
     WLX_Color top, WLX_Color bottom, float roundness, int rounded_segs);
 ```
 

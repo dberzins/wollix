@@ -261,7 +261,7 @@ test: $(TEST_BIN) $(SINGLE_PASS_BIN) $(HARD_ASSERT_BIN) $(CONFIG_OVERRIDE_BIN) $
 	./$(CPP_PATH_BIN)
 
 $(TEST_BIN): $(TEST_DIR)/test_main.c $(wildcard $(TEST_DIR)/*.c) $(wildcard $(TEST_DIR)/*.h) $(DASHBOARD_HEADERS) wollix.h wollix_editor.h wollix_wasm.h
-	$(CC) $(BASE_CFLAGS) -I. -o $@ $(TEST_DIR)/test_main.c -lm
+	$(CC) $(BASE_CFLAGS) -I. -o $@ $(TEST_DIR)/test_main.c $(TEST_DIR)/test_second_tu.c -lm
 
 # Opt-out path: redistribution disabled via WLX_SLOT_SINGLE_PASS_CLAMP. Built as
 # its own translation unit so the default suite keeps redistribution on.
@@ -369,7 +369,7 @@ docs-check:
 	DOCS_INCLUDES="$(DOCS_INCLUDES)" DOCS_LINK="$(LIBS)" python3 tools/docs_check.py
 
 $(PERF_TEST_BIN): $(TEST_DIR)/test_main.c $(wildcard $(TEST_DIR)/*.c) $(wildcard $(TEST_DIR)/*.h) $(DASHBOARD_HEADERS) wollix.h wollix_editor.h wollix_wasm.h
-	$(CC) $(BASE_CFLAGS) -DWLX_PERF -I. -o $@ $(TEST_DIR)/test_main.c -lm
+	$(CC) $(BASE_CFLAGS) -DWLX_PERF -I. -o $@ $(TEST_DIR)/test_main.c $(TEST_DIR)/test_second_tu.c -lm
 
 # Sanitizer gate: the runner under ASan + UBSan with leak detection on. LSan
 # is off by default on some hosts, so the option is spelled out; hosts whose
@@ -386,7 +386,7 @@ test-asan: $(TEST_ASAN_BIN)
 	ASAN_OPTIONS=detect_leaks=$(ASAN_DETECT_LEAKS) UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ./$(TEST_ASAN_BIN)
 
 $(TEST_ASAN_BIN): $(TEST_DIR)/test_main.c $(wildcard $(TEST_DIR)/*.c) $(wildcard $(TEST_DIR)/*.h) $(DASHBOARD_HEADERS) wollix.h wollix_editor.h wollix_wasm.h
-	$(CC) $(BASE_CFLAGS) $(SANITIZE_FLAGS) -I. -o $@ $(TEST_DIR)/test_main.c -lm
+	$(CC) $(BASE_CFLAGS) $(SANITIZE_FLAGS) -I. -o $@ $(TEST_DIR)/test_main.c $(TEST_DIR)/test_second_tu.c -lm
 
 # Editor perf gate: frame cost flat with document size (100 KB vs 10 MB),
 # idle frames free of O(document) work. Optimized build, headless (mock

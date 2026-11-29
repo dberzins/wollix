@@ -50,6 +50,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **`wlx_get_interaction_for` is no longer documented.** It is the
+  disabled-aware interaction query the built-in widgets use internally,
+  and like them it exists only in the file that defines
+  `WOLLIX_IMPLEMENTATION`. Code there that calls it still compiles;
+  elsewhere, a custom widget calls `wlx_get_interaction`.
 - **A CONTENT slot holds its content: rounded up, padding and minimum
   included.** A measured CONTENT size, of a linear slot or a grid row or
   column, is now rounded up to the device-pixel grid, so CONTENT slots
@@ -139,6 +144,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **The text and effect entries for custom widgets can be called from any
+  source file.** `wlx_measure_text`, `wlx_measure_text_slice`,
+  `wlx_draw_text`, `wlx_draw_text_slice`, `wlx_cmd_record_shadow`,
+  `wlx_cmd_record_glow` and `wlx_cmd_record_gradient_v` were documented as
+  public, but they existed only in the file that defines
+  `WOLLIX_IMPLEMENTATION`. From any other source file a call did not
+  compile under C99 rules, or did not link. They are now declared with
+  the rest of the API and have external linkage.
 - **Typing with a scrollbar thumb held keeps the view where the thumb put
   it.** In the textarea and the unwrapped editor, the frame a character
   was typed on scrolled back to the caret, and the next frame the held

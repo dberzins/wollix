@@ -123,7 +123,9 @@ if(WOLLIX_BUILD_TESTS)
     add_test(NAME ${name} COMMAND ${name} WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   endfunction()
 
-  wollix_add_test(test_runner SOURCES tests/test_main.c)
+  # The runner's second TU includes wollix.h without the implementation and
+  # calls the entries a custom widget uses from there.
+  wollix_add_test(test_runner SOURCES tests/test_main.c tests/test_second_tu.c)
   wollix_add_test(test_single_pass SOURCES tests/test_single_pass.c
                   DEFINES WLX_SLOT_SINGLE_PASS_CLAMP)
   # Death checks fork a child per guard; POSIX only.
