@@ -4,16 +4,6 @@
 // shapes at the end pin the reports of six layouts, each with a non-zero
 // gap or padding where the rule touches it.
 // Included from test_main.c (single TU build).
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
 
 static const WLX_Layout *cr_top(const WLX_Context *ctx) {
     return &wlx_pool_layouts(ctx)[ctx->arena.layouts.count - 1];

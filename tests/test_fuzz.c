@@ -3,13 +3,6 @@
 
 #include <stdlib.h>
 #include <time.h>
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
 
 // Number of random iterations per fuzz test
 #define FUZZ_ITERATIONS 5000

@@ -22,17 +22,6 @@
 // a press at the context's bottom lands outside it and blurs. Reuses
 // nothing from the editor fixtures so it can follow any suite.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
 // Fixture: draw capture (text pieces and lines) and the three widgets
 // ============================================================================

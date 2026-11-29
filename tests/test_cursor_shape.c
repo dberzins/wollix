@@ -8,20 +8,6 @@
 // Every test stages at least two frames: the shape is resolved from the
 // candidate list recorded on the frame before.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef WOLLIX_EDITOR_H_
-#include "wollix_editor.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
 // Fixtures
 // ============================================================================

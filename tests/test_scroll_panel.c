@@ -1,16 +1,5 @@
 // test_scroll_panel.c - scroll panel behavior tests (offset, clamping, wheel, auto-height)
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // Helper: run a scroll panel frame. Creates a wrapping layout, and
 // opens a scroll panel. Returns the persistent state pointer.
 // The caller must call `wlx_scroll_panel_end()` + `wlx_layout_end()` + `test_frame_end()`.

@@ -7,14 +7,6 @@
 // order (effect command before fill), and replay dispatch (software fallback
 // counts vs. native callback) including the immediate-mode path.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-
 // Demo glow alpha helper, for the cross-parity check (header is guarded, so a
 // later include from test_dashboard_effects.c is a no-op).
 #include "demos/dashboard/dashboard_effects.h"

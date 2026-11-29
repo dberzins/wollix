@@ -6,14 +6,6 @@
 // uppercasing. The segmented-bar fill rule now lives in
 // the library (wlx_progress_filled_count), covered by the widgets suite.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-
 #include "demos/dashboard/dashboard_theme.h"
 #include "demos/dashboard/dashboard_effects.h"
 #include "demos/dashboard/dashboard_components.h"

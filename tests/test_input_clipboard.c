@@ -3,17 +3,6 @@
 // UTF-8-safe paste truncation, empty-selection no-ops, and the masked-field
 // hard gate (copy and cut fully suppressed).
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
 // Fixture (same stable-call-site pattern as the selection suite)
 // ============================================================================

@@ -1,13 +1,5 @@
 // test_utf8.c - unit tests for UTF-8 helper functions in wollix.h
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-
 // ============================================================================
 // wlx_utf8_char_len
 // ============================================================================

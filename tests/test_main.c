@@ -9,6 +9,9 @@ static int test_span_assert_hits = 0;
 #define WOLLIX_IMPLEMENTATION
 #include "wollix.h"
 #include "wollix_editor.h"
+// Included a second time on purpose: the implementation expands once per
+// translation unit, so this adds nothing (it would not compile otherwise).
+#include "wollix.h"
 
 #include "tests.h"
 #include "test_mock_backend.h"

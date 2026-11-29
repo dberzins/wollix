@@ -12,17 +12,6 @@
 // Mock backend: char width = font_size/2, line height = font_size, frame
 // time 1/60 s unless a test installs its own.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
 // Fixtures
 // ============================================================================

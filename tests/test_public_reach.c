@@ -4,16 +4,6 @@
 // without the implementation (test_second_tu.c), and do there what they do
 // here.
 // Included from test_main.c (single TU build).
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
 #include "test_second_tu.h"
 
 TEST(public_reach_text_measures_from_a_second_tu) {

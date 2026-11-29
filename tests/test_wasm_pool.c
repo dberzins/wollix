@@ -4,13 +4,6 @@
 // malloc/memcpy/size_t) so they can be exercised on the desktop test runner
 // even though their target is the bare-wasm32 backend.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
 #include "wollix_wasm.h"
 
 // Return every block the pool holds on its free lists to the C heap. Off wasm

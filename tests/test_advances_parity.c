@@ -10,17 +10,6 @@
 // same per-byte model, so any divergence is a defect in the batching walk
 // (chunk splices, tab stops, unit policy), not in the model.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
 // Fixture: a context pair running identical frames, one per measure path
 // ============================================================================

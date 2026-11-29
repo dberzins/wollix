@@ -10,17 +10,6 @@
 // at font_size 10, so a 3-byte cluster is one 15 px unit and an 18-byte
 // ZWJ family one 90 px unit.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // Corpus (byte lengths in brackets).
 #define GR_MARK     "\xCC\x81"                           /* [2] U+0301 */
 #define GR_EACUTE   "e" GR_MARK                          /* [3] e + U+0301 */

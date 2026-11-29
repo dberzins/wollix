@@ -2,17 +2,6 @@
 // Covers fixed-pitch range math, positioning via spacers, virtualization
 // (visible count independent of total count), and variable-height mode.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // Stable source location for the panel state across frames within a test.
 static WLX_Scroll_Panel_State *lc_open(WLX_Context *ctx, float total) {
     wlx_layout_begin(ctx, 1, WLX_VERT);

@@ -1,16 +1,5 @@
 // test_input.c - inputbox text editing tests (focus, typing, backspace, cursor, buffer limits)
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // Helper: call `wlx_inputbox_impl()` from a stable source location.
 // Returns true if focused, reported through the v0.6 `.out_focused`
 // out-param (the impl's return value is now "text changed this frame").

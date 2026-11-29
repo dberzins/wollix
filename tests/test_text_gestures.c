@@ -12,16 +12,6 @@
 // font_size 10, so its scrollbar track is its rect inset by 4 and the bar
 // is the theme's 10 px.
 // Included from test_main.c (single TU build).
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
 
 // ============================================================================
 // Fixture

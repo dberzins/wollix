@@ -2,14 +2,6 @@
 // wlx_rect_intersect, wlx_rect_inset, wlx_point_in_rect, wlx_resolve_widget_rect.
 // Included from test_main.c (single TU build).
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-
 #define EPS 0.01f
 
 // ============================================================================

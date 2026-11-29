@@ -16,17 +16,6 @@
 //   and two paths of equal length such as ab.c / bA.c. String scopes of
 //   different strings stay apart ("ab" / "bA").
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 #include <stdlib.h>
 #include <string.h>
 

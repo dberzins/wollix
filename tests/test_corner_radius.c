@@ -8,14 +8,6 @@
 // reproducing the roundness-only command stream byte-for-byte, and the clamp at
 // min(w,h)/2 (fraction 1.0, no overshoot).
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-
 // ============================================================================
 // Command-buffer probes (prefixed cr_)
 // ============================================================================

@@ -2,14 +2,6 @@
 // wlx_color_apply_opacity, wlx_color_is_zero.
 // Included from test_main.c (single TU build).
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-
 // ============================================================================
 // wlx_clamp_u8
 // ============================================================================

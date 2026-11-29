@@ -4,19 +4,6 @@
 // and structs from the macro, the function, or a copy of either never do.
 // Included from test_main.c (single TU build).
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef WOLLIX_EDITOR_H_
-#include "wollix_editor.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
 #include "option_structs.h"
 
 TEST(marker_set_by_every_defaults_function) {

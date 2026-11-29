@@ -14,17 +14,6 @@
 // ev_* (view), ew_* (wrap) and wo_* (windowed origin) fixtures, so it
 // follows test_editor_windowed_origin.c.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
 // Fixture: piece capture through draw_text_slice (exact bytes and colour)
 // ============================================================================

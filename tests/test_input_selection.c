@@ -2,17 +2,6 @@
 // replace-on-edit, mouse caret placement, drag/double/triple-click selection,
 // the point->offset hit test, word bounds, and the highlight draw.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
 // Fixture
 // ============================================================================

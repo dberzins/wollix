@@ -1,16 +1,5 @@
 // test_interaction.c - interaction system tests (hover, click, focus, drag, keyboard, ID stack)
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // Helper: call wlx_get_interaction inside a frame. Because IDs are derived from
 // hash(file, line) ^ id_stack_hash, we use wrapper functions so that
 // each "widget" has its own stable source location.

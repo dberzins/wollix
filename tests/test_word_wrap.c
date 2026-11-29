@@ -10,17 +10,6 @@
 // built straight through the kernel (wlx_text_build_lines) so the row
 // width, the tab advance and the unit budget are under direct control.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 #define WW_MAX_RECS 32
 
 static WLX_Text_Style ww_style(void) {

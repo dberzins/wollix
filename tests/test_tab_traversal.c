@@ -12,20 +12,6 @@
 // in the test_focus_release.c style. Every traversal resolves against the
 // candidate list of the frame before, so fixtures stage a plain frame first.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef WOLLIX_EDITOR_H_
-#include "wollix_editor.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
 // Fixture: button / field / slider / button, declared in that order
 // ============================================================================

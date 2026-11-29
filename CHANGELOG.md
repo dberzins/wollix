@@ -183,6 +183,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   state that a re-bind resets, and `wlx_context_init_sdl3` drops the
   retained text of the renderer before, as the Raylib and web inits clear
   their caches.
+- **Including `wollix.h` twice in the implementation file compiles.**
+  The public half had an include guard and the implementation did not, so
+  a second include in the file that defines `WOLLIX_IMPLEMENTATION`
+  redefined every function. The implementation now expands once per
+  translation unit.
 - **Split pairing mistakes report in every build.** A `wlx_split_next` or
   `wlx_split_end` with no split open, and a `wlx_split_end` whose second
   pane was never opened, reported only in `WLX_DEBUG` builds; a release

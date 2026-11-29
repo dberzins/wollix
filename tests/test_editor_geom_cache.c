@@ -10,17 +10,6 @@
 // fixture's font_size 10, line height = 10. Fixture: 400x100 context,
 // content_padding 4, border 0.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
 // Fixture
 // ============================================================================

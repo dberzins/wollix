@@ -11,17 +11,6 @@
 // edit clears redo, a replay ends coalescing, held chords repeat, and
 // read-only, password and stale buffers reject the chords.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
 // Fixture: one inputbox at a stable call site. Password mode and the
 // caller revision are fixture globals so one widget id can switch modes

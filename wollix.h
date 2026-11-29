@@ -90,7 +90,9 @@
  * ---------------------------------------------------------------------------
  *
  * WOLLIX_IMPLEMENTATION
- *     Required in exactly one .c file to emit the function bodies.
+ *     Required in exactly one .c file to emit the function bodies. The
+ *     bodies expand once in that file: including the header there again
+ *     adds nothing.
  *
  * WLXDEF
  *     Linkage qualifier prepended to every public function. Defaults to
@@ -4903,6 +4905,10 @@ WLXDEF WLX_Panel_Opt        wlx_panel_opt_defaults(void);
 ////////////////////////////////////////////////////////////////////////////
 // IMPLEMENTATION
 #ifdef WOLLIX_IMPLEMENTATION
+// Expanded once per translation unit: a second include of the header in
+// the file that defines WOLLIX_IMPLEMENTATION adds nothing.
+#ifndef WOLLIX_IMPLEMENTATION_DONE
+#define WOLLIX_IMPLEMENTATION_DONE
 #include <math.h>
 
 // The innermost open layout record, and the one enclosing it; NULL when the
@@ -20717,4 +20723,5 @@ WLXDEF WLX_Split_Opt wlx_split_opt_defaults(void) { return wlx_default_split_opt
 WLXDEF WLX_Split_Next_Opt wlx_split_next_opt_defaults(void) { return wlx_default_split_next_opt(); }
 WLXDEF WLX_Panel_Opt wlx_panel_opt_defaults(void) { return wlx_default_panel_opt(); }
 
+#endif // WOLLIX_IMPLEMENTATION_DONE
 #endif // WOLLIX_IMPLEMENTATION

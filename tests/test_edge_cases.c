@@ -1,14 +1,6 @@
 // test_edge_cases.c - edge-case tests for layout math, geometry, and color
 // Covers: zero-size slots, negative values, very large layouts, degenerate rects.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-
 #define EDGE_EPS 0.01f
 
 // ============================================================================

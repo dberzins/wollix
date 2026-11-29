@@ -2,17 +2,6 @@
 // style overrides (wlx_slot_style, wlx_grid_cell, wlx_grid_cell_style, WLX_Slot_Style_Opt).
 // Included from test_main.c (single TU build).
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
 // Recording backend (ss_ prefix to avoid collision with test_rounding.c)
 // ============================================================================

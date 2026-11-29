@@ -12,16 +12,6 @@
 // load, and the measurement cache suite (test_wasm_text_cache.c, which this
 // file reuses for its measure stand-in) runs before this one.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
 #include "wollix_wasm.h"
 
 // ============================================================================

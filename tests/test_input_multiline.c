@@ -3,17 +3,6 @@
 // single-line Enter-blur retention, read_only rejection with focus held,
 // password exclusion in resolve, Escape blur, and full-buffer truncation.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
 // Fixture
 // ============================================================================

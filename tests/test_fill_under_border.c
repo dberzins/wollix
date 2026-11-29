@@ -8,14 +8,6 @@
 // or sub-pixel border the fill stays whole. Covered: the box (rounded,
 // square, gradient, circle), the toggle track and the slider track.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-
 static int fb_find(WLX_Context *ctx, WLX_Cmd_Type t, int from) {
     for (size_t i = (size_t)from; i < ctx->arena.commands.count; i++)
         if (wlx_pool_commands(ctx)[i].type == t) return (int)i;
