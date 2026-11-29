@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed (Breaking)
 
+- **In a wrapped editor, HOME and END stay on the caret's visual row.**
+  Under `.wrap`, `wlx_editor`'s HOME and END went to the start and the
+  end of the caret's whole document line, several rows away on a wrapped
+  paragraph. They now go to the start and the end of the row the caret
+  is on, as in the textarea. END stops at the row's last caret position,
+  before a soft break. Ctrl/Cmd+Home/End still go to the document ends,
+  and an unwrapped editor is unchanged. Keyboard behaviour only; no code
+  change is needed.
 - **`wlx_radio` returns whether the selection changed.** It returned `true`
   for any click, including a click on the option already selected. It now
   returns `true` only on the frame its click changed `*active`, as

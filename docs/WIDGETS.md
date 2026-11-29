@@ -1670,8 +1670,8 @@ on Ctrl/Alt), Ctrl/Cmd+C/X/V clipboard, Ctrl/Cmd+A select-all, Ctrl/Cmd+Z
 undo and Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y redo (the inputbox's
 [undo journal](#undo-and-redo): the same steps, caps and `.revision`
 guard, with Tab and Enter as steps of their own). Arrows with
-word motion, HOME/END on the caret's line, Ctrl/Cmd+Home/End to the document
-ends, UP/DOWN with a sticky column, PageUp/PageDown move the caret by one
+word motion, HOME/END on the caret's line (its visual row under `.wrap`),
+Ctrl/Cmd+Home/End to the document ends, UP/DOWN with a sticky column, PageUp/PageDown move the caret by one
 viewport. Mouse: click places the caret, double-click selects the word,
 triple-click selects all, dragging extends the selection with auto-scroll on
 both axes past the band edges. Focus follows the inputbox contract (click to
@@ -1686,7 +1686,9 @@ reach the editor.
 
 Under `.wrap`, UP/DOWN and PageUp/PageDown step **visual rows** with a
 row-relative sticky column, and drag auto-scroll is vertical only; HOME/END
-keep hard-line semantics. A caret offset exactly at a wrap break belongs to
+go to the start and the end of the caret's visual row, as in the textarea
+(Ctrl/Cmd+Home/End still go to the document ends). A caret offset exactly at
+a wrap break belongs to
 the row it starts, as in the textarea: a click past a row's last glyph
 places the caret at that row's last position, one text unit before the
 break (after the last word, where the row keeps its space).

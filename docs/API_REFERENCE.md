@@ -3450,7 +3450,8 @@ geometry is budgeted by `WLX_EDITOR_MAX_LINE_UNITS` (default 1024,
 cap.
 
 Under `.wrap`, vertical motion, hit-tests, and caret-follow work in visual
-rows (row-relative sticky column; HOME/END keep hard-line semantics);
+rows (row-relative sticky column; HOME/END go to the caret's visual row, as
+in the textarea);
 horizontal scrolling disappears and Shift+wheel is not consumed; the
 vertical thumb becomes a documented approximation that maps hard lines,
 with the track end always meaning the document end; the per-line budget is

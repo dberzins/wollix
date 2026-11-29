@@ -1,7 +1,8 @@
 // test_home_end_rows.c - one caret rule at a soft-wrap break for the
 // wrapped textarea and editor: the break belongs to the row it starts.
-// HOME/END stay on the caret's visual row, DOWN from column 0 crosses
-// breaks, and a click at a row's start or past its end stays on that row.
+// HOME/END stay on the caret's visual row (the editor's too, Command+HOME/END
+// keeping the document ends), DOWN from column 0 crosses breaks, and a
+// click at a row's start or past its end stays on that row.
 // The caret's row and x come from the composition anchor the focused field
 // pushes every frame (wlx_text_input_area), so blinking does not matter.
 // Included from test_main.c (single TU build).
@@ -68,6 +69,18 @@ static void he_check(HE_Kind k) {
 }
 
 TEST(textarea_home_end_stay_on_the_visual_row) { he_check(HE_TEXTAREA); }
+TEST(editor_home_end_stay_on_the_visual_row)   { he_check(HE_EDITOR); }
+
+// The command modifier keeps its document meaning in a wrapped editor:
+// Command+END leaves the row for the end of the text, on a later row.
+TEST(editor_command_end_goes_to_the_document_end) {
+    WLX_Context ctx;
+    WLX_Text_Input_Area a = he_on_second_row(&ctx, HE_EDITOR);
+    he_frame_mod(&ctx, HE_EDITOR, 30, 12, false, WLX_KEY_END, test_command_mod());
+    WLX_Text_Input_Area e = wlx_text_input_area(&ctx);
+    ASSERT_TRUE(e.line.y > a.line.y);
+    wlx_context_destroy(&ctx);
+}
 
 // From column 0 of row 0, DOWN crosses a soft break each time (the textarea
 // stayed at the end of row 0, the break drawn on the row it ends).
@@ -124,6 +137,8 @@ TEST(wrapped_click_stays_on_the_row_clicked) {
 
 SUITE(home_end_rows) {
     RUN_TEST(textarea_home_end_stay_on_the_visual_row);
+    RUN_TEST(editor_home_end_stay_on_the_visual_row);
+    RUN_TEST(editor_command_end_goes_to_the_document_end);
     RUN_TEST(wrapped_down_from_column_0_crosses_breaks);
     RUN_TEST(wrapped_click_stays_on_the_row_clicked);
 }
