@@ -2330,11 +2330,7 @@ static void wlx_resolve_opt_editor(const WLX_Context *ctx, WLX_Editor_Opt *opt) 
     if (wlx_is_negative_unset(opt->border_width))   opt->border_width       = theme->input.border_width;
     if (wlx_color_is_zero(opt->border_focus_color)) opt->border_focus_color = wlx_theme_input_border_focus(theme);
     if (wlx_color_is_zero(opt->cursor_color))       opt->cursor_color       = wlx_theme_input_cursor(theme);
-    if (wlx_color_is_zero(opt->selection_color))    opt->selection_color    = theme->input.selection;
-    if (wlx_color_is_zero(opt->selection_color)) {
-        opt->selection_color = theme->accent;
-        opt->selection_color.a = WLX_TEXT_SELECTION_FALLBACK_ALPHA;
-    }
+    if (wlx_color_is_zero(opt->selection_color))    opt->selection_color    = wlx_theme_input_selection(theme);
     if (opt->tab_columns <= 0) opt->tab_columns = WLX_EDITOR_DEFAULT_TAB_COLUMNS;
 
     wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);

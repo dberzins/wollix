@@ -5253,6 +5253,26 @@ static const float WLX_THEME_SLIDER_TRACK_HEIGHT = 6.0f;
 static const float WLX_THEME_SLIDER_THUMB_WIDTH  = 14.0f;
 // Scrollbar strip width when the theme leaves its knob unset.
 static const float WLX_SCROLLBAR_FALLBACK_WIDTH  = 10.0f;
+// Toggle track width as a multiple of its height, and the thumb's inset as
+// a fraction of the track height, when the theme leaves them unset.
+static const float WLX_TOGGLE_TRACK_RATIO_FALLBACK = 2.0f;
+static const float WLX_TOGGLE_THUMB_INSET_FALLBACK = 0.15f;
+// The selected radio's fill inset, as a fraction of the ring size, when the
+// theme leaves it unset.
+static const float WLX_RADIO_SELECTED_INSET_FALLBACK = 0.25f;
+// Gap between progress segments, in px, when the theme leaves it unset.
+static const float WLX_PROGRESS_SEGMENT_GAP_FALLBACK = 2.0f;
+// Alpha of the accent a text selection falls back to on a custom theme that
+// predates the selection colour, so the highlight is never invisible.
+static const uint8_t WLX_TEXT_SELECTION_FALLBACK_ALPHA = 90;
+
+// The gap between a widget's glyph or image and its label, as a fraction of
+// the font size ("half an em"): the glyph row's label gap, the image-text
+// gap, the slider's label gap.
+static const float WLX_LABEL_GAP_EM = 0.5f;
+// A secondary part's hover tint (a toggle's thumb, a slider's thumb, a text
+// field's fill) as a fraction of the widget's hover brightness.
+static const float WLX_SUBTLE_HOVER_FACTOR = 0.5f;
 
 static inline WLX_Color wlx_theme_input_border_focus(const WLX_Theme *t) {
     return wlx_color_or(t->input.border_focus, t->accent);
@@ -5285,6 +5305,55 @@ static inline WLX_Color wlx_theme_radio_label(const WLX_Theme *t) {
 }
 static inline float wlx_theme_scrollbar_width(const WLX_Theme *t) {
     return t->scrollbar.width > 0.0f ? t->scrollbar.width : WLX_SCROLLBAR_FALLBACK_WIDTH;
+}
+static inline WLX_Color wlx_theme_toggle_track(const WLX_Theme *t) {
+    return wlx_color_or(t->toggle.track, wlx_theme_slider_track(t));
+}
+static inline WLX_Color wlx_theme_toggle_track_active(const WLX_Theme *t) {
+    return wlx_color_or(t->toggle.track_active, t->accent);
+}
+static inline WLX_Color wlx_theme_toggle_thumb(const WLX_Theme *t) {
+    return wlx_color_or(t->toggle.thumb, t->foreground);
+}
+static inline float wlx_theme_toggle_track_ratio(const WLX_Theme *t) {
+    return t->toggle.track_to_height_ratio > 0.0f ? t->toggle.track_to_height_ratio
+                                                  : WLX_TOGGLE_TRACK_RATIO_FALLBACK;
+}
+static inline float wlx_theme_toggle_thumb_inset(const WLX_Theme *t) {
+    return t->toggle.thumb_inset_ratio > 0.0f ? t->toggle.thumb_inset_ratio
+                                              : WLX_TOGGLE_THUMB_INSET_FALLBACK;
+}
+static inline WLX_Color wlx_theme_radio_ring(const WLX_Theme *t) {
+    return wlx_color_or(t->radio.ring, t->border);
+}
+static inline WLX_Color wlx_theme_radio_fill(const WLX_Theme *t) {
+    return wlx_color_or(t->radio.fill, t->accent);
+}
+static inline float wlx_theme_radio_selected_inset(const WLX_Theme *t) {
+    return t->radio.selected_inset_ratio > 0.0f ? t->radio.selected_inset_ratio
+                                                : WLX_RADIO_SELECTED_INSET_FALLBACK;
+}
+static inline WLX_Color wlx_theme_progress_track(const WLX_Theme *t) {
+    return wlx_color_or(t->progress.track, wlx_theme_slider_track(t));
+}
+static inline WLX_Color wlx_theme_progress_fill(const WLX_Theme *t) {
+    return wlx_color_or(t->progress.fill, t->accent);
+}
+static inline float wlx_theme_progress_track_height(const WLX_Theme *t) {
+    return t->progress.track_height > 0 ? t->progress.track_height
+                                        : wlx_theme_slider_track_height(t);
+}
+static inline float wlx_theme_progress_segment_gap(const WLX_Theme *t) {
+    return t->progress.segment_gap > 0 ? t->progress.segment_gap
+                                       : WLX_PROGRESS_SEGMENT_GAP_FALLBACK;
+}
+// A custom theme that predates the selection colour falls back to a
+// translucent accent.
+static inline WLX_Color wlx_theme_input_selection(const WLX_Theme *t) {
+    if (!wlx_color_is_zero(t->input.selection)) return t->input.selection;
+    WLX_Color c = t->accent;
+    c.a = WLX_TEXT_SELECTION_FALLBACK_ALPHA;
+    return c;
 }
 
 // ============================================================================
@@ -13829,12 +13898,6 @@ static bool wlx_draw_text_fitted(WLX_Context *ctx, WLX_Rect rect, const char *te
 // font-sized; in a content rect shorter than the font it shrinks to this
 // fraction of the content height.
 static const float WLX_GLYPH_SIZE_RATIO = 0.8f;
-// Track width as a multiple of height when the theme leaves the ratio unset.
-static const float WLX_TOGGLE_TRACK_RATIO_FALLBACK = 2.0f;
-// Gap between the glyph and its trailing label, as a fraction of the font
-// size. Shared by all glyph + label compounds (checkbox, toggle, radio) via
-// wlx_layout_glyph_row.
-static const float WLX_GLYPH_ROW_LABEL_PADDING_FACTOR = 0.5f;
 
 // Width of a glyph + label block: the glyph, then gap + label when the row
 // keeps label space (reserve_empty_label, or a label that measured wider
@@ -13853,7 +13916,7 @@ static inline float wlx_intrinsic_glyph_row_width(WLX_Context *ctx,
     bool reserve_empty_label)
 {
     float label_w = wlx_intrinsic_text_width_slice(ctx, label, label_len, ts);
-    float padding = (float)ts.font_size * WLX_GLYPH_ROW_LABEL_PADDING_FACTOR;
+    float padding = (float)ts.font_size * WLX_LABEL_GAP_EM;
     return wlx_glyph_row_block_w(glyph_w, label_w, padding, reserve_empty_label);
 }
 static const float WLX_CHECKBOX_CHECK_PADDING_RATIO = 0.2f;
@@ -14006,7 +14069,6 @@ static const float WLX_TEXT_CARET_BLINK_PERIOD = 1.0f;
 // Alpha of the selection highlight's fallback (the theme accent) when a
 // theme leaves the selection colour unset; shared by the inputbox and the
 // editor.
-static const uint8_t WLX_TEXT_SELECTION_FALLBACK_ALPHA = 90;
 static const float WLX_TEXT_CARET_VISIBLE_FRACTION = 0.5f;
 
 // Consume the wheel on one axis when it can move: scroll toward the delta,
@@ -14173,7 +14235,7 @@ static WLX_Text_Field_Frame wlx_text_field_frame(WLX_Context *ctx, WLX_Rect wr,
 
     WLX_Color bg_color = wlx_color_hover_tint(
         chrome->back_color, hover && !focused, disabled,
-        ctx->theme->hover_brightness * 0.5f);
+        ctx->theme->hover_brightness * WLX_SUBTLE_HOVER_FACTOR);
     // A focused field draws its focus colour as the border.
     WLX_Text_Field_Chrome look = *chrome;
     if (focused) look.border_color = chrome->border_focus_color;
@@ -14425,7 +14487,7 @@ static inline void wlx_resolve_widget_content(WLX_Color *texture_tint,
     float *image_text_gap, int font_size)
 {
     if (wlx_color_is_zero(*texture_tint)) *texture_tint = WLX_WHITE;
-    if (wlx_is_negative_unset(*image_text_gap)) *image_text_gap = (float)font_size * 0.5f;
+    if (wlx_is_negative_unset(*image_text_gap)) *image_text_gap = (float)font_size * WLX_LABEL_GAP_EM;
 }
 
 static void wlx_resolve_opt_label(const WLX_Context *ctx, WLX_Label_Opt *opt) {
@@ -14946,7 +15008,7 @@ static WLX_Glyph_Row wlx_layout_glyph_row(WLX_Context *ctx, WLX_Rect content_rec
     WLX_Text_Style ts, WLX_Align align, bool reserve_empty_label, bool center_glyph)
 {
     WLX_Glyph_Row row = {0};
-    float padding = (float)ts.font_size * WLX_GLYPH_ROW_LABEL_PADDING_FACTOR;
+    float padding = (float)ts.font_size * WLX_LABEL_GAP_EM;
 
     if (reserve_empty_label || (label != NULL && ts.font_size > 0)) {
         wlx_measure_text_slice(ctx, label, label_len, ts, &row.label_w, &row.label_h);
@@ -15162,13 +15224,7 @@ static void wlx_resolve_opt_inputbox(const WLX_Context *ctx, WLX_Inputbox_Opt *o
     if (wlx_is_negative_unset(opt->border_width))   opt->border_width       = theme->input.border_width;
     if (wlx_color_is_zero(opt->border_focus_color)) opt->border_focus_color = wlx_theme_input_border_focus(theme);
     if (wlx_color_is_zero(opt->cursor_color))       opt->cursor_color       = wlx_theme_input_cursor(theme);
-    if (wlx_color_is_zero(opt->selection_color))    opt->selection_color    = theme->input.selection;
-    // Custom themes that predate the selection field fall back to a
-    // translucent accent so the highlight is never invisible.
-    if (wlx_color_is_zero(opt->selection_color)) {
-        opt->selection_color = theme->accent;
-        opt->selection_color.a = WLX_TEXT_SELECTION_FALLBACK_ALPHA;
-    }
+    if (wlx_color_is_zero(opt->selection_color))    opt->selection_color    = wlx_theme_input_selection(theme);
 
     wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
     wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
@@ -17682,7 +17738,7 @@ static void wlx_resolve_opt_slider(const WLX_Context *ctx, WLX_Slider_Opt *opt) 
     if (wlx_is_float_unset(opt->hover_brightness))
         opt->hover_brightness = theme->hover_brightness;
     if (wlx_is_float_unset(opt->thumb_hover_brightness))
-        opt->thumb_hover_brightness = opt->hover_brightness * 0.5f;
+        opt->thumb_hover_brightness = opt->hover_brightness * WLX_SUBTLE_HOVER_FACTOR;
 
     WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
         &opt->track_color, &opt->thumb_color, &opt->label_color, WLX_BORDER_VISUAL_COLORS(opt));
@@ -17709,7 +17765,7 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
     // Layout: [label] [track with thumb] [value text]
     float label_width = 0;
     float value_text_width = 0;
-    float padding = opt.font_size / 2.0f;
+    float padding = (float)opt.font_size * WLX_LABEL_GAP_EM;
     WLX_Text_Style ts = { .font = opt.font, .font_size = opt.font_size, .color = opt.label_color, .spacing = opt.spacing };
 
     size_t label_len = (label != NULL) ? strlen(label) : 0;
@@ -17954,12 +18010,12 @@ static WLX_Rect wlx_progress_cell_rect(WLX_Rect track, int segments,
 
 static void wlx_resolve_opt_progress(const WLX_Context *ctx, WLX_Progress_Opt *opt) {
     const WLX_Theme *theme = ctx->theme;
-    if (wlx_color_is_zero(opt->track_color))  opt->track_color  = wlx_color_or(theme->progress.track, wlx_theme_slider_track(theme));
-    if (wlx_color_is_zero(opt->fill_color))   opt->fill_color   = wlx_color_or(theme->progress.fill,  theme->accent);
+    if (wlx_color_is_zero(opt->track_color))  opt->track_color  = wlx_theme_progress_track(theme);
+    if (wlx_color_is_zero(opt->fill_color))   opt->fill_color   = wlx_theme_progress_fill(theme);
     wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
-    if (opt->track_height <= 0)               opt->track_height = theme->progress.track_height > 0 ? theme->progress.track_height : wlx_theme_slider_track_height(theme);
+    if (opt->track_height <= 0)               opt->track_height = wlx_theme_progress_track_height(theme);
     if (opt->min_height <= 0)                 opt->min_height   = opt->track_height;
-    if (opt->segment_gap <= 0)                opt->segment_gap  = theme->progress.segment_gap > 0 ? theme->progress.segment_gap : 2.0f;
+    if (opt->segment_gap <= 0)                opt->segment_gap  = wlx_theme_progress_segment_gap(theme);
     WLX_RESOLVE_VISUAL_STATE(ctx, opt, false,
         &opt->track_color, &opt->fill_color, WLX_BORDER_VISUAL_COLORS(opt));
 }
@@ -18076,9 +18132,9 @@ WLXDEF void wlx_image_impl(WLX_Context *ctx, WLX_Texture texture, WLX_Image_Opt 
 
 static void wlx_resolve_opt_toggle(const WLX_Context *ctx, WLX_Toggle_Opt *opt) {
     const WLX_Theme *theme = ctx->theme;
-    opt->track_color        = wlx_color_or(opt->track_color,        wlx_color_or(theme->toggle.track, wlx_theme_slider_track(theme)));
-    opt->track_active_color = wlx_color_or(opt->track_active_color, wlx_color_or(theme->toggle.track_active, theme->accent));
-    opt->thumb_color        = wlx_color_or(opt->thumb_color,        wlx_color_or(theme->toggle.thumb, theme->foreground));
+    opt->track_color        = wlx_color_or(opt->track_color,        wlx_theme_toggle_track(theme));
+    opt->track_active_color = wlx_color_or(opt->track_active_color, wlx_theme_toggle_track_active(theme));
+    opt->thumb_color        = wlx_color_or(opt->thumb_color,        wlx_theme_toggle_thumb(theme));
     if (wlx_color_is_zero(opt->front_color))       opt->front_color      = theme->foreground;
     if (wlx_is_float_unset(opt->hover_brightness))  opt->hover_brightness = theme->hover_brightness;
     wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
@@ -18102,9 +18158,7 @@ WLXDEF bool wlx_toggle_impl(WLX_Context *ctx, const char *label, bool *value, WL
     size_t label_len = (label != NULL) ? strlen(label) : 0;
     WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
     if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
-        float thr_i = ctx->theme->toggle.track_to_height_ratio > 0.0f
-                    ? ctx->theme->toggle.track_to_height_ratio
-                    : WLX_TOGGLE_TRACK_RATIO_FALLBACK;
+        float thr_i = wlx_theme_toggle_track_ratio(ctx->theme);
         WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
                                .spacing = opt.spacing };
         wly.intrinsic_w = wlx_intrinsic_glyph_row_width(ctx,
@@ -18112,9 +18166,7 @@ WLXDEF bool wlx_toggle_impl(WLX_Context *ctx, const char *label, bool *value, WL
             + WLX_INTRINSIC_PAD_LR(ctx, opt);
     }
 
-    float thr = ctx->theme->toggle.track_to_height_ratio > 0.0f
-                    ? ctx->theme->toggle.track_to_height_ratio
-                    : WLX_TOGGLE_TRACK_RATIO_FALLBACK;
+    float thr = wlx_theme_toggle_track_ratio(ctx->theme);
     WLX_Glyph_Widget gw = wlx_glyph_widget_begin(ctx, opt.id, wly,
         WLX_RESOLVE_CONTENT_PADDING(ctx, opt),
         &(WLX_Glyph_Widget_Spec){ WLX_GLYPH_WIDGET_TEXT(opt), .glyph_aspect = thr,
@@ -18150,8 +18202,7 @@ WLXDEF bool wlx_toggle_impl(WLX_Context *ctx, const char *label, bool *value, WL
             segs, opt.border_width, opt.border_color);
     }
 
-    float tir = ctx->theme->toggle.thumb_inset_ratio > 0.0f
-                    ? ctx->theme->toggle.thumb_inset_ratio : 0.15f;
+    float tir = wlx_theme_toggle_thumb_inset(ctx->theme);
     float thumb_inset = track_h * tir;
     float thumb_size = track_h - thumb_inset * 2.0f;
     float thumb_x = on
@@ -18162,7 +18213,7 @@ WLXDEF bool wlx_toggle_impl(WLX_Context *ctx, const char *label, bool *value, WL
 
     WLX_Color color_thumb = opt.thumb_color;
     color_thumb = wlx_color_hover_tint(
-        color_thumb, inter.hover, inter.disabled, opt.hover_brightness * 0.5f);
+        color_thumb, inter.hover, inter.disabled, opt.hover_brightness * WLX_SUBTLE_HOVER_FACTOR);
     // Soft effect rides behind the thumb: emit before the thumb fill so the
     // glow/shadow sits under it, matching the thumb curvature. Gated on a
     // non-zero effect color.
@@ -18181,8 +18232,8 @@ WLXDEF bool wlx_toggle_impl(WLX_Context *ctx, const char *label, bool *value, WL
 
 static void wlx_resolve_opt_radio(const WLX_Context *ctx, WLX_Radio_Opt *opt) {
     const WLX_Theme *theme = ctx->theme;
-    opt->ring_color  = wlx_color_or(opt->ring_color,  wlx_color_or(theme->radio.ring, theme->border));
-    opt->fill_color  = wlx_color_or(opt->fill_color,  wlx_color_or(theme->radio.fill, theme->accent));
+    opt->ring_color  = wlx_color_or(opt->ring_color,  wlx_theme_radio_ring(theme));
+    opt->fill_color  = wlx_color_or(opt->fill_color,  wlx_theme_radio_fill(theme));
     if (wlx_color_is_zero(opt->front_color))  opt->front_color       = wlx_theme_radio_label(theme);
     // Widget-specific ring border fallbacks (ring uses hardcoded roundness; no wlx_resolve_border)
     if (wlx_is_negative_unset(opt->ring_border_width)) opt->ring_border_width = theme->radio.border_width;
@@ -18245,8 +18296,7 @@ WLXDEF bool wlx_radio_impl(WLX_Context *ctx, const char *label, int *active, int
     }
 
     if (selected) {
-        float sir = ctx->theme->radio.selected_inset_ratio > 0.0f
-                        ? ctx->theme->radio.selected_inset_ratio : 0.25f;
+        float sir = wlx_theme_radio_selected_inset(ctx->theme);
         float inset = circle_size * sir;
         WLX_Rect fill_rect = {
             ring_rect.x + inset, ring_rect.y + inset,
