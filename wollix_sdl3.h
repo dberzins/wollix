@@ -67,6 +67,16 @@ typedef struct {
     // queued, and taken by the next wlx_sdl3_wait_frame. Atomic: the watch
     // runs on whichever thread pushes the event.
     SDL_AtomicInt close_pending;
+    // The mouse buttons as the previous frame's input saw them, for the
+    // press edges.
+    bool prev_mouse_down;
+    bool prev_right_down;
+    bool prev_middle_down;
+    // System cursors, each created on its first use. SDL_Quit destroys
+    // every cursor, so they go with the window state: a re-bind forgets
+    // them, and the next use creates them again. One replaced without an
+    // SDL_Quit is left for SDL_Quit to free.
+    SDL_Cursor *cursors[WLX_CURSOR_COUNT];
 } WLX_SDL3_State;
 
 #define WLX_SDL3_STATE_DEFAULT { .scale = 1.0f, .preedit_cursor = -1, .preedit_sel = -1 }
@@ -437,10 +447,6 @@ static inline void wlx_process_sdl3_input(WLX_Context *ctx) {
     g_wlx_sdl3.scale_fresh = false;
     assert(ctx != NULL);
 
-    static bool prev_mouse_down = false;
-    static bool prev_right_down = false;
-    static bool prev_middle_down = false;
-
     SDL_PumpEvents();
 
     if (g_wlx_sdl3.area_moved) {
@@ -465,15 +471,15 @@ static inline void wlx_process_sdl3_input(WLX_Context *ctx) {
     ctx->input.mouse_x = (int)(rx / g_wlx_sdl3.scale);
     ctx->input.mouse_y = (int)(ry / g_wlx_sdl3.scale);
     ctx->input.mouse_down = (mouse & SDL_BUTTON_LMASK) != 0;
-    ctx->input.mouse_clicked = ctx->input.mouse_down && !prev_mouse_down;
+    ctx->input.mouse_clicked = ctx->input.mouse_down && !g_wlx_sdl3.prev_mouse_down;
     ctx->input.mouse_held = ctx->input.mouse_down;
-    prev_mouse_down = ctx->input.mouse_down;
+    g_wlx_sdl3.prev_mouse_down = ctx->input.mouse_down;
     ctx->input.mouse_right_down = (mouse & SDL_BUTTON_RMASK) != 0;
-    ctx->input.mouse_right_clicked = ctx->input.mouse_right_down && !prev_right_down;
-    prev_right_down = ctx->input.mouse_right_down;
+    ctx->input.mouse_right_clicked = ctx->input.mouse_right_down && !g_wlx_sdl3.prev_right_down;
+    g_wlx_sdl3.prev_right_down = ctx->input.mouse_right_down;
     ctx->input.mouse_middle_down = (mouse & SDL_BUTTON_MMASK) != 0;
-    ctx->input.mouse_middle_clicked = ctx->input.mouse_middle_down && !prev_middle_down;
-    prev_middle_down = ctx->input.mouse_middle_down;
+    ctx->input.mouse_middle_clicked = ctx->input.mouse_middle_down && !g_wlx_sdl3.prev_middle_down;
+    g_wlx_sdl3.prev_middle_down = ctx->input.mouse_middle_down;
 
     const bool *state = SDL_GetKeyboardState(NULL);
     for (int k = 0; k < WLX_KEY_COUNT; k++) {
@@ -1993,22 +1999,23 @@ static inline void wlx_sdl3_clipboard_set(const char *text, size_t len, void *us
     if (copy != NULL) SDL_SetClipboardText(copy);
 }
 
-// SDL cursors are objects: create each system cursor on first use and keep
-// it for the process lifetime (the OS reclaims them at exit, like the other
-// adapter globals). The core calls this only when the shape changes. The
-// enum is append-only; this build check flags a new shape the map ignores.
+// SDL cursors are objects: each system cursor is created on its first use
+// and kept in the window state (g_wlx_sdl3.cursors), which a re-bind resets,
+// since SDL_Quit destroys every cursor. The core calls this only when the
+// shape changes. The enum is append-only; this build check flags a new
+// shape the map ignores.
 _Static_assert(WLX_CURSOR_COUNT == 2, "update wlx_sdl3_set_cursor for the new WLX_Cursor_Shape");
 static inline void wlx_sdl3_set_cursor(WLX_Cursor_Shape shape, void *user) {
     WLX_UNUSED(user);
-    static SDL_Cursor *cursors[WLX_CURSOR_COUNT] = {0};
     if ((int)shape < 0 || (int)shape >= WLX_CURSOR_COUNT) shape = WLX_CURSOR_ARROW;
-    if (cursors[shape] == NULL) {
+    SDL_Cursor **slot = &g_wlx_sdl3.cursors[shape];
+    if (*slot == NULL) {
         SDL_SystemCursor sys = (shape == WLX_CURSOR_IBEAM)
             ? SDL_SYSTEM_CURSOR_TEXT : SDL_SYSTEM_CURSOR_DEFAULT;
-        cursors[shape] = SDL_CreateSystemCursor(sys);
-        if (cursors[shape] == NULL) return;
+        *slot = SDL_CreateSystemCursor(sys);
+        if (*slot == NULL) return;
     }
-    SDL_SetCursor(cursors[shape]);
+    SDL_SetCursor(*slot);
 }
 
 // The core's composition anchor: start text input (engaging the platform's
@@ -2152,6 +2159,11 @@ static inline void wlx_context_init_sdl3(WLX_Context *ctx, SDL_Window *window, S
     // leaves (wlx_sdl3_set_text_input_area), so the input method and any
     // on-screen keyboard follow the focused field.
     ctx->backend = wlx_backend_sdl3(renderer);
+#ifdef SDL_TTF_VERSION
+    // Retained text was made for the renderer before: drop it, as the
+    // Raylib and web adapters drop their caches at init.
+    wlx_sdl3_destroy_text_cache();
+#endif
     // The core pushes the anchor only when it changes, and the adapter has
     // just forgotten it: clear the last pushed one so a field that keeps
     // its focus across the re-bind starts text input on this window.

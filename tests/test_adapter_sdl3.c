@@ -271,6 +271,35 @@ TEST(sdl3_event_watch_survives_sdl_reinit) {
     sa_close(win);
 }
 
+// SDL_Quit destroys every cursor: a context initialised after a re-init
+// holds none it would hand SDL again, and no button edge from the session
+// before.
+TEST(sdl3_reinit_forgets_cursors_and_button_edges) {
+    SDL_Window *win = sa_open(200, 100);
+    ASSERT_TRUE(win != NULL);
+    WLX_Context *ctx = calloc(1, sizeof *ctx);
+    wlx_context_init_sdl3(ctx, win, SDL_GetRenderer(win));
+    ctx->backend.set_cursor(WLX_CURSOR_IBEAM, ctx->backend.user);
+    // A driver without system cursors creates none: stand one in, so the
+    // re-init has a slot to forget. SDL is never handed it.
+    if (g_wlx_sdl3.cursors[WLX_CURSOR_IBEAM] == NULL)
+        g_wlx_sdl3.cursors[WLX_CURSOR_IBEAM] = (SDL_Cursor *)ctx;
+    g_wlx_sdl3.prev_mouse_down = true;   // a button held when SDL quits
+    sa_close(win);
+    SDL_Quit();
+
+    ASSERT_TRUE(sa_init());
+    win = sa_open(200, 100);
+    ASSERT_TRUE(win != NULL);
+    wlx_context_init_sdl3(ctx, win, SDL_GetRenderer(win));
+    for (int i = 0; i < WLX_CURSOR_COUNT; i++)
+        ASSERT_TRUE(g_wlx_sdl3.cursors[i] == NULL);
+    ASSERT_FALSE(g_wlx_sdl3.prev_mouse_down);
+    wlx_context_destroy(ctx);
+    free(ctx);
+    sa_close(win);
+}
+
 // ============================================================================
 // Committed text
 // ============================================================================
@@ -870,6 +899,24 @@ TEST(sdl3_text_cache_stale_match_is_replaced) {
 #endif
 }
 
+// A context re-bound to a replacement window keeps no retained text: each
+// entry was made for the renderer before.
+TEST(sdl3_rebind_drops_retained_text) {
+#if WLX_SDL3_HAS_TEXT_CACHE
+    SA_Cache c;
+    ASSERT_TRUE(sa_cache_open(&c));
+    sa_cache_measure(&c, 16, 0, 8);
+    ASSERT_EQ_INT(8, sa_cache_live());
+    sa_close(c.win);
+    c.win = sa_open(200, 100);
+    ASSERT_TRUE(c.win != NULL);
+    wlx_context_init_sdl3(c.ctx, c.win, SDL_GetRenderer(c.win));
+    ASSERT_EQ_INT(0, sa_cache_live());
+    ASSERT_TRUE(sa_cache_index_consistent());
+    sa_cache_close(&c);
+#endif
+}
+
 // ============================================================================
 // Waiting for the next frame
 // ============================================================================
@@ -1135,6 +1182,7 @@ SUITE(adapter_sdl3) {
     RUN_TEST(sdl3_legacy_text_callbacks_match_the_slice_pair);
     RUN_TEST(sdl3_rebound_context_restarts_text_input);
     RUN_TEST(sdl3_event_watch_survives_sdl_reinit);
+    RUN_TEST(sdl3_reinit_forgets_cursors_and_button_edges);
     RUN_TEST(sdl3_text_burst_ends_at_the_first_overflow);
     RUN_TEST(sdl3_preedit_state_machine);
     RUN_TEST(sdl3_field_move_clears_preedit);
@@ -1147,6 +1195,7 @@ SUITE(adapter_sdl3) {
     RUN_TEST(sdl3_text_cache_full_table_evicts_least_recently_used);
     RUN_TEST(sdl3_text_cache_index_holds_through_removals);
     RUN_TEST(sdl3_text_cache_stale_match_is_replaced);
+    RUN_TEST(sdl3_rebind_drops_retained_text);
     RUN_TEST(sdl3_wait_frame_ends_on_an_event_and_leaves_it_queued);
     RUN_TEST(sdl3_wait_frame_waits_out_a_timed_request);
     RUN_TEST(sdl3_wait_frame_returns_at_once_when_a_frame_is_due);

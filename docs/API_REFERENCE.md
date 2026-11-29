@@ -4682,8 +4682,9 @@ it when focus leaves.
 
 Call it again to re-bind a context to a replacement window, or after an
 `SDL_Quit` / `SDL_Init` cycle: the adapter's window state (see
-`wlx_backend_sdl3`) starts clean, the event watch is installed again (once:
-a second call does not add a second watch), and the context's last pushed
+`wlx_backend_sdl3`) starts clean, the retained text of the renderer before
+is dropped, the event watch is installed again (once: a second call does
+not add a second watch), and the context's last pushed
 composition anchor is cleared, so a field that keeps its focus starts text
 input on the new window on the next frame. The adapter serves one window at
 a time.
@@ -4722,9 +4723,9 @@ static inline WLX_Backend wlx_backend_sdl3(SDL_Renderer *renderer);
 
 Returns a `WLX_Backend` struct with all SDL3 function pointers, and binds
 the adapter to `renderer`: its window state (the wheel, committed-text and
-composition buffers, the text input flags and anchor, the key repeats and
-the frame clock) is reset to its defaults, so call it once per window, not
-per frame.
+composition buffers, the text input flags and anchor, the key repeats, the
+mouse buttons' previous state, the system cursors and the frame clock) is
+reset to its defaults, so call it once per window, not per frame.
 
 ### `wlx_sdl3_root_rect`
 

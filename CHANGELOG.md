@@ -157,6 +157,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **SDL3 shows the text cursor again after an SDL re-init.** The adapter
+  kept the system cursors it created for the life of the process, but
+  `SDL_Quit` destroys every cursor, so after an `SDL_Quit` / `SDL_Init`
+  cycle and `wlx_context_init_sdl3` the I-beam never showed again. The
+  cursors and the mouse buttons' previous state now belong to the window
+  state that a re-bind resets, and `wlx_context_init_sdl3` drops the
+  retained text of the renderer before, as the Raylib and web inits clear
+  their caches.
 - **Rounded borders lie inside their rect on Raylib and on the web.**
   Raylib drew a rounded outline outside the widget's rect, and the web
   centred it on the rect's edge, so the same border sat up to its width
