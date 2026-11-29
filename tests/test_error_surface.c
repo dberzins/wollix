@@ -1259,10 +1259,10 @@ TEST(null_call_site_reports_and_runs) {
     wlx_context_destroy(&ctx);
 }
 
-// --- The WLX_DEBUG split tracker: pairing mistakes are contract reports,
-// its table stays in bounds at any depth, and it resets every frame ---
+// --- The split tracker, in every build: pairing mistakes are contract
+// reports, its table stays in bounds at any depth, and it resets every
+// frame ---
 
-#ifdef WLX_DEBUG
 TEST(split_next_without_begin_reports) {
     WLX_Context ctx;
     es_init(&ctx);
@@ -1275,7 +1275,7 @@ TEST(split_next_without_begin_reports) {
     ASSERT_TRUE(strstr(es_first.message, "wlx_split_next") != NULL);
     ASSERT_TRUE(es_same_file(es_first.file));
     ASSERT_EQ_INT(line, es_first.line);
-    ASSERT_EQ_INT(0, ctx.dbg->split_depth);
+    ASSERT_EQ_INT(0, ctx.split_depth);
     test_frame_end(&ctx);
     test_frame_begin(&ctx, 0, 0, false, false);   // the next frame's split works
     wlx_layout_begin(&ctx, 1, WLX_VERT);
@@ -1299,7 +1299,7 @@ TEST(split_end_without_next_reports) {
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_UNBALANCED_END, (int)es_last.code);
     ASSERT_TRUE(strstr(es_last.message, "wlx_split_next") != NULL);
-    ASSERT_EQ_INT(0, ctx.dbg->split_depth);
+    ASSERT_EQ_INT(0, ctx.split_depth);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
     wlx_context_destroy(&ctx);
@@ -1308,18 +1308,14 @@ TEST(split_end_without_next_reports) {
 TEST(split_missing_end_resets_each_frame) {
     WLX_Context ctx;
     es_init(&ctx);
-    test_frame_begin(&ctx, 0, 0, false, false);
-    void (*cb)(const char *, int, const char *, void *) = ctx.dbg->warn_cb;
-    test_frame_end(&ctx);
     for (int frame = 0; frame < 12; frame++) {
         test_frame_begin(&ctx, 0, 0, false, false);
-        ASSERT_EQ_INT(0, ctx.dbg->split_depth);
+        ASSERT_EQ_INT(0, ctx.split_depth);
         wlx_layout_begin(&ctx, 1, WLX_VERT);
         wlx_split_begin(&ctx);
         wlx_split_next(&ctx);
         test_frame_end(&ctx);                  // no wlx_split_end: the frame end drains
     }
-    ASSERT_TRUE(ctx.dbg->warn_cb == cb);
     wlx_context_destroy(&ctx);
 }
 
@@ -1338,13 +1334,12 @@ TEST(split_nests_past_tracker_depth) {
         wlx_pop_id(&ctx);
     }
     ASSERT_EQ_INT(0, es_count);
-    ASSERT_EQ_INT(0, ctx.dbg->split_depth);
+    ASSERT_EQ_INT(0, ctx.split_depth);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
     ASSERT_EQ_INT(0, es_count);
     wlx_context_destroy(&ctx);
 }
-#endif
 
 // --- Menus and images: misuse reports and degrades ---
 
@@ -1504,10 +1499,8 @@ SUITE(error_surface) {
     RUN_TEST(list_clipper_in_overlay_reports);
     RUN_TEST(auto_grid_cell_grows_rows);
     RUN_TEST(null_call_site_reports_and_runs);
-#ifdef WLX_DEBUG
     RUN_TEST(split_next_without_begin_reports);
     RUN_TEST(split_end_without_next_reports);
     RUN_TEST(split_missing_end_resets_each_frame);
     RUN_TEST(split_nests_past_tracker_depth);
-#endif
 }

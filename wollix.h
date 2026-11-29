@@ -499,6 +499,10 @@ typedef struct {
 // quiet (a site is the error code plus the caller and layout locations).
 // Installed handlers and wlx_error_count are never throttled. Overridable
 // before include.
+// Split nesting depth whose second-pane call the pairing check follows;
+// deeper splits are counted and pass unchecked.
+#define WLX_SPLIT_TRACK_DEPTH_MAX 8
+
 #ifndef WLX_ERROR_SITES_MAX
 #define WLX_ERROR_SITES_MAX 32
 #endif
@@ -2441,6 +2445,12 @@ typedef struct WLX_Context {
     // wlx_context_destroy. NULL until a menu opens.
     WLX_Menu_Frame *menu_stack;
     int menu_stack_count;
+
+    // Open wlx_split_begin/end pairs this frame, and per level whether its
+    // second pane was opened (levels past WLX_SPLIT_TRACK_DEPTH_MAX are
+    // counted, not tracked). Every build checks the pairing.
+    int split_depth;
+    bool split_next_called[WLX_SPLIT_TRACK_DEPTH_MAX];
 
     // Rect of the most recent widget placed this frame (see wlx_last_rect).
     WLX_Rect last_widget_rect;
@@ -4955,8 +4965,6 @@ static inline void wlx_dbg_slot_overflow(WLX_Context *ctx, const WLX_Layout *l, 
 static inline void wlx_dbg_widget_begin(WLX_Context *ctx, WLX_Rect cell, float height, bool overflow, const char *file, int line);
 static inline void wlx_dbg_split_begin(WLX_Context *ctx);
 static inline void wlx_dbg_split_suppress_warn(WLX_Context *ctx, bool suppress);
-static inline void wlx_dbg_split_next(WLX_Context *ctx, const char *file, int line);
-static inline void wlx_dbg_split_end(WLX_Context *ctx);
 static inline void wlx_dbg_companions_retire(WLX_Context *ctx);
 #endif // WLX_DEBUG
 
@@ -7765,6 +7773,9 @@ static void wlx_frame_reset(WLX_Context *ctx, WLX_Rect r) {
     ctx->scissor_stack_count = 0;
     ctx->clip_base = (WLX_Clip_Base){0};
     ctx->menu_stack_count = 0;
+    // A frame that left a split open (already reported) must not carry its
+    // depth into this one.
+    ctx->split_depth = 0;
     ctx->auto_scroll.panel_id = 0;
     ctx->auto_scroll.total_height = 0;
     ctx->last_widget_rect = (WLX_Rect){0};
@@ -19359,11 +19370,43 @@ WLXDEF float wlx_list_clipper_item_height(const WLX_List_Clipper *clip, int i) {
 // Compound widget: Split panel implementation
 // ============================================================================
 
+// The split pairing contract, in every build: begin, next, end, with the
+// next naming the second pane. A stray or missing call is reported here;
+// the structural damage it does is reported by the scroll-panel and
+// layout ends it unbalances.
+static void wlx_split_track_begin(WLX_Context *ctx) {
+    if (ctx->split_depth < WLX_SPLIT_TRACK_DEPTH_MAX) {
+        ctx->split_next_called[ctx->split_depth] = false;
+    }
+    ctx->split_depth++;
+}
+
+static void wlx_split_track_next(WLX_Context *ctx, const char *file, int line) {
+    int d = ctx->split_depth;
+    if (!WLX_CONTRACT_AT(ctx, d > 0, WLX_ERR_UNBALANCED_END,
+            "wlx_split_next without a matching wlx_split_begin", file, line))
+        return;
+    if (d <= WLX_SPLIT_TRACK_DEPTH_MAX) ctx->split_next_called[d - 1] = true;
+}
+
+static void wlx_split_track_end(WLX_Context *ctx) {
+    int d = ctx->split_depth;
+    if (!WLX_CONTRACT(ctx, d > 0, WLX_ERR_UNBALANCED_END,
+            "wlx_split_end without a matching wlx_split_begin"))
+        return;
+    if (d <= WLX_SPLIT_TRACK_DEPTH_MAX) {
+        (void)WLX_CONTRACT(ctx, ctx->split_next_called[d - 1], WLX_ERR_UNBALANCED_END,
+            "wlx_split_end without wlx_split_next: the second pane was never opened");
+    }
+    ctx->split_depth = d - 1;
+}
+
 WLXDEF void wlx_split_begin_impl(WLX_Context *ctx, WLX_Split_Opt opt,
                                   const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_split_begin", "wlx_split_opt_defaults", file, line);
     WLX_Resolved_Padding rp = WLX_RESOLVE_CONTENT_PADDING_EX(ctx, opt, WLX_SPLIT_CONTENT_PADDING);
 
+    wlx_split_track_begin(ctx);
     WLX_DBG(split_begin, ctx);
 
     // [1] Outer VERT wrapper (viewport-fill)
@@ -19392,7 +19435,7 @@ WLXDEF void wlx_split_next_impl(WLX_Context *ctx, WLX_Split_Next_Opt opt,
                                  const char *file, int line) {
     // No from_defaults check: every default of WLX_Split_Next_Opt is zero,
     // so a zero-initialised struct is the defaults.
-    WLX_DBG(split_next, ctx, file, line);
+    wlx_split_track_next(ctx, file, line);
 
     // Close first pane scroll panel
     wlx_scroll_panel_end(ctx);
@@ -19404,7 +19447,7 @@ WLXDEF void wlx_split_next_impl(WLX_Context *ctx, WLX_Split_Next_Opt opt,
 }
 
 WLXDEF void wlx_split_end_impl(WLX_Context *ctx) {
-    WLX_DBG(split_end, ctx);
+    wlx_split_track_end(ctx);
 
     // Close second pane scroll panel
     wlx_scroll_panel_end(ctx);
@@ -19920,10 +19963,6 @@ typedef struct {
     size_t count;                // number of slots
 } WLX_Debug_Layout_Shadow;
 
-// Split levels the debug tracker records whether the second pane was
-// opened for; deeper nesting is counted and passes unchecked.
-#define WLX_DBG_SPLIT_DEPTH_MAX 8
-
 // The debug context's fixed tables. Each degrades when full, as noted.
 // Widget call sites tracked per frame for the duplicate-id check (a power
 // of two: the table is probed by mask). The check stops at three quarters
@@ -19949,11 +19988,8 @@ typedef struct WLX_Debug_Context {
     // Layout debug shadow stack (indexed by layouts.count at push time)
     WLX_Debug_Layout_Shadow layout_shadow[WLX_DBG_LAYOUT_SHADOW_MAX];
 
-    // Split widget tracking: the open splits' depth, and per level whether
-    // its second pane was opened (levels past WLX_DBG_SPLIT_DEPTH_MAX are
-    // counted but not tracked).
-    int split_depth;
-    bool split_next_called[WLX_DBG_SPLIT_DEPTH_MAX];
+    // Set while a split builds its own nested layouts, which would trip the
+    // FLEX/FILL-in-auto-height warning.
     bool suppress_flex_fill_warn;
 
     // Warning dispatcher
@@ -20092,9 +20128,6 @@ static inline void wlx_dbg_frame_begin(WLX_Context *ctx) {
     wlx_dbg_init(ctx);  // lazy init on first frame
     if (!ctx->dbg) return;
     ctx->dbg->warn_count = 0;
-    // A frame that left a split open (already reported) must not carry its
-    // depth into this one.
-    ctx->dbg->split_depth = 0;
     // Reset per-frame site-hit tracking
     ctx->dbg->site_hits_used = 0;
     wlx_zero_array(wlx_array_len(ctx->dbg->site_hits), ctx->dbg->site_hits);
@@ -20428,10 +20461,6 @@ static inline void wlx_dbg_widget_begin(WLX_Context *ctx, WLX_Rect cell,
 
 static inline void wlx_dbg_split_begin(WLX_Context *ctx) {
     if (!ctx->dbg) return;
-    if (ctx->dbg->split_depth < WLX_DBG_SPLIT_DEPTH_MAX) {
-        ctx->dbg->split_next_called[ctx->dbg->split_depth] = false;
-    }
-    ctx->dbg->split_depth++;
     // One-time explanation of split's internal structure
     static bool split_explained = false;
     if (!split_explained) {
@@ -20448,28 +20477,6 @@ static inline void wlx_dbg_split_begin(WLX_Context *ctx) {
 static inline void wlx_dbg_split_suppress_warn(WLX_Context *ctx, bool suppress) {
     if (!ctx->dbg) return;
     ctx->dbg->suppress_flex_fill_warn = suppress;
-}
-
-static inline void wlx_dbg_split_next(WLX_Context *ctx, const char *file, int line) {
-    if (!ctx->dbg) return;
-    int d = ctx->dbg->split_depth;
-    if (!WLX_CONTRACT_AT(ctx, d > 0, WLX_ERR_UNBALANCED_END,
-            "wlx_split_next without a matching wlx_split_begin", file, line))
-        return;
-    if (d <= WLX_DBG_SPLIT_DEPTH_MAX) ctx->dbg->split_next_called[d - 1] = true;
-}
-
-static inline void wlx_dbg_split_end(WLX_Context *ctx) {
-    if (!ctx->dbg) return;
-    int d = ctx->dbg->split_depth;
-    if (!WLX_CONTRACT(ctx, d > 0, WLX_ERR_UNBALANCED_END,
-            "wlx_split_end without a matching wlx_split_begin"))
-        return;
-    if (d <= WLX_DBG_SPLIT_DEPTH_MAX) {
-        (void)WLX_CONTRACT(ctx, ctx->dbg->split_next_called[d - 1], WLX_ERR_UNBALANCED_END,
-            "wlx_split_end without wlx_split_next: the second pane was never opened");
-    }
-    ctx->dbg->split_depth = d - 1;
 }
 
 #endif // WLX_DEBUG

@@ -278,6 +278,28 @@ TEST(default_handler_returns_under_ndebug) {
     wlx_context_destroy(&ctx);
 }
 
+// The split pairing contract runs in a build without WLX_DEBUG: a split
+// ended without its second pane, and a stray wlx_split_next, each report
+// (one sink line per site), and the frame completes.
+TEST(split_pairing_reports_without_debug) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    test_sink_reset();
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 1, WLX_VERT);
+    wlx_split_begin(&ctx);
+    wlx_split_end(&ctx);                        // the second pane was never opened
+    ASSERT_EQ_INT(1, wlx_error_count(&ctx));
+    ASSERT_TRUE(strstr(test_sink_buf, "without wlx_split_next") != NULL);
+    wlx_split_next(&ctx);                       // no split open; the pane ends it
+    ASSERT_TRUE(wlx_error_count(&ctx) >= 2);    // runs report their own damage
+    ASSERT_TRUE(strstr(test_sink_buf, "wlx_split_next without a matching wlx_split_begin") != NULL);
+    ASSERT_EQ_INT(0, ctx.split_depth);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
+}
+
 // An end of the wrong kind under NDEBUG: one sink line, and the scroll panel
 // it meant is closed with its own end, so the frame's scissors balance.
 static int ha_scissor_begins, ha_scissor_ends;
@@ -504,6 +526,7 @@ SUITE(hard_assert) {
     RUN_TEST(hard_assert_fires_on_overlay_end_without_begin);
     RUN_TEST(menu_nesting_past_the_cap_returns_in_release);
     RUN_TEST(menu_end_without_begin_returns_in_release);
+    RUN_TEST(split_pairing_reports_without_debug);
     RUN_TEST(hard_assert_fires_on_sub_arena_reserve_overflow);
     RUN_TEST(hard_assert_fires_on_sub_arena_alloc_count_overflow);
     RUN_TEST(hard_assert_fires_on_editor_index_reserve_overflow);

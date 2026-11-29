@@ -183,6 +183,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   state that a re-bind resets, and `wlx_context_init_sdl3` drops the
   retained text of the renderer before, as the Raylib and web inits clear
   their caches.
+- **Split pairing mistakes report in every build.** A `wlx_split_next` or
+  `wlx_split_end` with no split open, and a `wlx_split_end` whose second
+  pane was never opened, reported only in `WLX_DEBUG` builds; a release
+  build saw only the scroll-panel and layout reports the stray call
+  caused, if any. The split's depth now lives in `WLX_Context` and the
+  check runs in every build.
 - **A debug build's once-per-site warnings stay once per site.** Once
   `WLX_DEBUG` had warned at 64 distinct sites, every further new site
   warned on every frame it was reached. One line now says further sites
