@@ -139,6 +139,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Typing with a scrollbar thumb held keeps the view where the thumb put
+  it.** In the textarea and the unwrapped editor, the frame a character
+  was typed on scrolled back to the caret, and the next frame the held
+  thumb pulled the view back, so the text jumped once per key. The
+  editor's horizontal thumb did the same. The wrapped editor already held
+  its view.
+- **An editor follows its caret again after a drag-select that ended in a
+  blur.** If Escape was pressed while a drag-select was scrolling past the
+  editor's edge, with the button still held, the auto-scroll stayed marked
+  as running after the release. From then on the editor did not scroll to
+  its caret: after Tab and Ctrl+Home the caret was at the document start
+  and out of view. A drag-select now stops its auto-scroll however it
+  ends: on release, on a blur, or when a composition takes the pointer.
+  The inputbox already recovered on its next focused frame.
 - **A text field's scrollbar thumb takes a press only where the pointer
   belongs to it.** The thumbs of the inputbox and of the editor (both
   bars) tested only their own rect. A press on an overlay over a thumb,

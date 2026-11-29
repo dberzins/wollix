@@ -404,14 +404,21 @@ The anchor, the rows, and the band:
   no row whole, so the follow shows the top of the caret's row (unwrapped
   too).
 - A gesture that moves the view owns it for the frame, and caret-follow
-  does not run:
-  - an active thumb drag;
+  does not run, wrapped or not. The inputbox applies the same rule
+  through the same shared predicate:
+  - an active drag of either thumb, so typing with a thumb held keeps
+    the view where the thumb put it;
   - a drag-select that is auto-scrolling. It steps the view by the
     pointer's distance past the edge, through `y_frac` when wrapped.
     Revealing the caret's partly visible edge row on top of it would
     move the view a row a frame, whatever the distance. The drag's hit
     is clamped to the band's last pixel, so the caret stays on a row the
     band shows.
+
+  A drag-select that ends without its release reaching the pointer
+  driver (the editor loses focus mid-drag, say on Escape, or a
+  composition takes the pointer) stops its auto-scroll too, so a later
+  caret change is followed again.
 - The bottom clamp is structural, not arithmetic: when the window shows
   the document tail ending above the band's bottom edge, the anchor
   moves to the **bottom anchor** — the `(line, row, y_frac)` that

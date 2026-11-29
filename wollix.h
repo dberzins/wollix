@@ -14201,6 +14201,35 @@ static inline void wlx_text_edit_caret_latch(WLX_Text_Edit_State *st, bool focus
     if (focused) st->prev_cursor_pos = st->cursor_pos;
 }
 
+// A gesture that moves the view owns it for the frame: a held vertical
+// thumb stays authoritative over a same-frame caret change (typing
+// mid-drag), and a drag-select that is auto-scrolling steps the view by
+// its overshoot, where revealing the caret's partly visible edge line on
+// top of it would move the view a line a frame instead. A widget with
+// another thumb (the editor's horizontal bar) adds it at its gate.
+static inline bool wlx_text_edit_view_held(const WLX_Text_Edit_State *st) {
+    return st->vbar.active || st->drag_scrolling;
+}
+
+// Caret-follow runs this frame: the field is focused, no gesture holds the
+// view, and the text changed or the caret moved since the last latch, or
+// the caller has a trigger of its own (`extra`: the focus frame, a caret
+// move the frame's keys made).
+static inline bool wlx_text_edit_follow_due(const WLX_Text_Edit_State *st, bool focused,
+    bool changed, bool extra)
+{
+    return focused && !wlx_text_edit_view_held(st)
+        && (extra || wlx_text_edit_caret_moved(st, changed));
+}
+
+// A pointer gesture ended: the button was released, the field lost focus,
+// or a composition took the pointer. The selection drag and its scroll
+// both stop, so neither holds the view of a later frame.
+static inline void wlx_text_edit_gesture_end(WLX_Text_Edit_State *st) {
+    st->mouse_selecting = false;
+    st->drag_scrolling = false;
+}
+
 // Password mask capacity: at most this many text units (one mask byte
 // each) are rendered; longer plaintext keeps editing correctly but the
 // visible mask stops growing.
@@ -16754,8 +16783,7 @@ static bool wlx_text_edit_handle_mouse(WLX_Context *ctx, WLX_Text_Edit_State *st
                 changed = true;
             }
         } else {
-            st->mouse_selecting = false;
-            st->drag_scrolling = false;
+            wlx_text_edit_gesture_end(st);
         }
     }
     return changed;
@@ -17142,7 +17170,7 @@ static void wlx_inputbox_caret_input(WLX_Context *ctx, const WLX_Inputbox_Opt *o
     // While a composition string is in the buffer the keys and the pointer
     // belong to the input method: no caret placement, no drag.
     if (wlx_text_edit_composing(&state->caret)) {
-        state->caret.mouse_selecting = false;
+        wlx_text_edit_gesture_end(&state->caret);
         return;
     }
 
@@ -17295,11 +17323,10 @@ static void wlx_inputbox_caret_resolve(WLX_Context *ctx, const WLX_Inputbox_Opt 
         }
     }
 
-    // A drag that is auto-scrolling owns the view for the frame: its step
-    // follows the overshoot, and revealing the caret's partly visible edge
-    // line on top of it would move the view a line a frame instead.
-    bool follow_due = inter.focused && !state->caret.drag_scrolling
-        && (inter.just_focused || wlx_text_edit_caret_moved(&state->caret, changed));
+    // A held thumb or an auto-scrolling drag holds the view
+    // (wlx_text_edit_view_held); the focus frame counts as a trigger.
+    bool follow_due = wlx_text_edit_follow_due(&state->caret, inter.focused, changed,
+        inter.just_focused);
     if (follow_due && il->max_scroll > 0.0f) {
         float follow = 0.0f;
         if (cursor_y < text_rect.y) {

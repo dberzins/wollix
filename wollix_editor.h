@@ -2185,7 +2185,7 @@ static bool wlx_editor_caret_input(const WLX_Editor_Frame *f, WLX_Editor_Scroll 
             caret_moved = true;
         }
     } else {
-        state->caret.mouse_selecting = false;
+        wlx_text_edit_gesture_end(&state->caret);
     }
     return caret_moved;
 }
@@ -2518,21 +2518,14 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
         // distance that puts the caret back inside the band. It never
         // mutates the caret or the selection; wheel scrolling may park the
         // caret outside the window, and the next caret change snaps back.
-        // A gesture that moves the view owns it for the frame:
-        // - the thumb gate keeps an active thumb drag authoritative over a
-        //   same-frame caret change (typing mid-drag), the ordering the
-        //   deleted end-of-frame write-back used to enforce by overwriting
-        //   this follow's anchor;
-        // - a drag-select that is auto-scrolling steps the view by its
-        //   overshoot; revealing the caret's partly visible edge row on
-        //   top of it would move the view a row a frame instead.
-        if (inter.focused && idx != NULL && idx->count > 0 && wrap_geom
-            && !state->caret.vbar.active && !state->caret.drag_scrolling
-            && (caret_moved || wlx_text_edit_caret_moved(&state->caret, changed))) {
+        // A gesture that moves the view owns it for the frame: either
+        // thumb held, or a drag-select that is auto-scrolling
+        // (wlx_text_edit_view_held, plus the horizontal thumb here).
+        bool follow = idx != NULL && idx->count > 0 && !state->hbar.active
+            && wlx_text_edit_follow_due(&state->caret, inter.focused, changed, caret_moved);
+        if (follow && wrap_geom) {
             wlx_editor_caret_follow_wrapped(&f);
-        } else if (inter.focused && idx != NULL && idx->count > 0 && !opt.wrap
-            && !state->caret.drag_scrolling
-            && (caret_moved || wlx_text_edit_caret_moved(&state->caret, changed))) {
+        } else if (follow && !opt.wrap) {
             wlx_editor_caret_follow_linear(&f, &scr);
         }
         wlx_text_edit_caret_latch(&state->caret, inter.focused);

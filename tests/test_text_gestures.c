@@ -1,7 +1,11 @@
 // test_text_gestures.c - the scroll gestures of the text widgets: a
 // scrollbar thumb takes a press only where the pointer belongs to it (not
 // through an overlay on a higher layer, not where a container clips the
-// thumb out of view), on the inputbox's bar and both editor bars.
+// thumb out of view), on the inputbox's bar and both editor bars; a held
+// thumb keeps the view while the user types; and a drag-select that ends
+// with a blur stops its auto-scroll, so the view follows the caret again.
+// The shapes are the single-line inputbox, the textarea, and the linear
+// and wrapped editors.
 //
 // Geometry model (mock backend): char width = font_size/2, line height =
 // font_size. Every widget here has content_padding 4, border 0 and
@@ -224,8 +228,226 @@ TEST(text_gestures_editor_thumbs_under_an_overlay_take_no_press) {
     ASSERT_FALSE(took);
 }
 
+// ============================================================================
+// A gesture holds the view
+// ============================================================================
+
+// The four text shapes. The single-line inputbox has no thumb; the textarea
+// and both editors have a vertical one, and the linear editor a horizontal
+// one as well.
+typedef enum { TG_INPUTBOX, TG_TEXTAREA, TG_EDITOR, TG_EDITOR_WRAP } TG_Shape;
+
+typedef struct {
+    TG_Shape shape;
+    char buf[512];
+    size_t len;
+} TG_Field;
+
+// One frame's input: the pointer, at most one pressed key, the modifiers and
+// typed text.
+typedef struct {
+    int mx, my;
+    bool down, clicked;
+    WLX_Key_Code key;   // WLX_KEY_NONE: no key
+    uint32_t mods;
+    const char *text;
+} TG_Input;
+
+static void tg_shape_widget(WLX_Context *ctx, TG_Field *fl) {
+    switch (fl->shape) {
+    case TG_INPUTBOX:
+        (void)wlx_inputbox_impl(ctx, NULL, fl->buf, sizeof(fl->buf),
+            wlx_default_inputbox_opt(.content_padding = 4, .font_size = 10,
+                .border_width = 0),
+            __FILE__, __LINE__);
+        break;
+    case TG_TEXTAREA:
+        tg_textarea(ctx, fl->buf, sizeof(fl->buf));
+        break;
+    case TG_EDITOR:
+        tg_editor(ctx, fl->buf, sizeof(fl->buf), &fl->len);
+        break;
+    case TG_EDITOR_WRAP:
+        (void)wlx_editor_impl(ctx, NULL, fl->buf, sizeof(fl->buf), &fl->len,
+            wlx_default_editor_opt(.content_padding = 4, .font_size = 10,
+                .border_width = 0, .wrap = true),
+            __FILE__, __LINE__);
+        break;
+    }
+}
+
+static void tg_shape_frame(WLX_Context *ctx, TG_Field *fl, TG_Input in) {
+    bool keys[WLX_KEY_COUNT] = {0};
+    if (in.key != WLX_KEY_NONE) keys[in.key] = true;
+    test_frame_begin_full(ctx, in.mx, in.my, in.down, in.clicked, in.down, 0.0f,
+                          NULL, keys, NULL, in.mods, in.text);
+    wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+    tg_shape_widget(ctx, fl);
+    wlx_layout_end(ctx);
+    test_frame_end(ctx);
+}
+
+static WLX_Text_Edit_State *tg_shape_caret(WLX_Context *ctx, const TG_Field *fl) {
+    if (fl->shape == TG_INPUTBOX || fl->shape == TG_TEXTAREA) {
+        WLX_Inputbox_State *st = (WLX_Inputbox_State *)tg_state_of_size(ctx,
+            sizeof(WLX_Inputbox_State));
+        return st != NULL ? &st->caret : NULL;
+    }
+    WLX_Editor_State *st = (WLX_Editor_State *)tg_state_of_size(ctx, sizeof(WLX_Editor_State));
+    return st != NULL ? &st->caret : NULL;
+}
+
+// The view's position on one axis: the inputbox's pixel scroll, the
+// editor's anchor in lines (vertical) or pixels (horizontal).
+static float tg_shape_view(WLX_Context *ctx, const TG_Field *fl, bool vertical) {
+    if (fl->shape == TG_INPUTBOX || fl->shape == TG_TEXTAREA) {
+        WLX_Inputbox_State *st = (WLX_Inputbox_State *)tg_state_of_size(ctx,
+            sizeof(WLX_Inputbox_State));
+        if (st == NULL) return -1.0f;
+        return vertical ? st->scroll_y : st->scroll_x;
+    }
+    WLX_Editor_State *st = (WLX_Editor_State *)tg_state_of_size(ctx, sizeof(WLX_Editor_State));
+    if (st == NULL) return -1.0f;
+    return vertical ? (float)st->first_line + st->y_frac : st->scroll_x;
+}
+
+// Window and document per shape: the textarea is the 400x60 ten-line field
+// above; the editors are 400x100 over the long-line document; the inputbox
+// is one 120-character row (600 px) in a 400x30 window.
+static void tg_shape_init(WLX_Context *ctx, TG_Field *fl, TG_Shape shape) {
+    memset(fl, 0, sizeof(*fl));
+    fl->shape = shape;
+    switch (shape) {
+    case TG_INPUTBOX:
+        test_ctx_init(ctx, 400, 30);
+        memset(fl->buf, 'a', 120);
+        fl->len = 120;
+        break;
+    case TG_TEXTAREA:
+        test_ctx_init(ctx, 400, 60);
+        memcpy(fl->buf, TG_TEN_LINES, sizeof(TG_TEN_LINES));
+        fl->len = sizeof(TG_TEN_LINES) - 1;
+        break;
+    case TG_EDITOR:
+    case TG_EDITOR_WRAP:
+        test_ctx_init(ctx, 400, 100);
+        fl->len = tg_fill_editor_doc(fl->buf, sizeof(fl->buf));
+        break;
+    }
+}
+
+#define TG_IN(...) ((TG_Input){ .key = WLX_KEY_NONE, __VA_ARGS__ })
+
+// Focus a field with a click at (cx, cy), drag one of its thumbs from
+// (px, py) by (dx, dy), then type one character while the thumb is held.
+// Returns the view before and after the typed frame on the drag's axis.
+static void tg_type_with_thumb_held(TG_Shape shape, int cx, int cy, int px, int py,
+                                    int dx, int dy, float *out_before, float *out_after) {
+    WLX_Context ctx;
+    TG_Field fl;
+    tg_shape_init(&ctx, &fl, shape);
+    bool vertical = dy != 0;
+    tg_shape_frame(&ctx, &fl, TG_IN(.mx = cx, .my = cy));
+    tg_shape_frame(&ctx, &fl, TG_IN(.mx = cx, .my = cy));
+    tg_shape_frame(&ctx, &fl, TG_IN(.mx = cx, .my = cy, .down = true, .clicked = true));
+    tg_shape_frame(&ctx, &fl, TG_IN(.mx = cx, .my = cy));
+    tg_shape_frame(&ctx, &fl, TG_IN(.mx = px, .my = py, .down = true, .clicked = true));
+    tg_shape_frame(&ctx, &fl, TG_IN(.mx = px + dx, .my = py + dy, .down = true));
+    tg_shape_frame(&ctx, &fl, TG_IN(.mx = px + dx, .my = py + dy, .down = true));
+    *out_before = tg_shape_view(&ctx, &fl, vertical);
+    tg_shape_frame(&ctx, &fl, TG_IN(.mx = px + dx, .my = py + dy, .down = true, .text = "x"));
+    *out_after = tg_shape_view(&ctx, &fl, vertical);
+    tg_shape_frame(&ctx, &fl, TG_IN(.mx = px + dx, .my = py + dy));
+    wlx_context_destroy(&ctx);
+}
+
+TEST(text_gestures_typing_with_the_vertical_thumb_held_keeps_the_view) {
+    // Each field is focused near its top, so once the thumb has dragged
+    // the view to the end the caret line is out of view; the typed frame
+    // must not pull the view back to it.
+    float before = 0.0f, after = 0.0f;
+    tg_type_with_thumb_held(TG_TEXTAREA, 100, 20, 390, 10, 0, 200, &before, &after);
+    ASSERT_EQ_F(48.0f, before, 0.01f);
+    ASSERT_EQ_F(before, after, 0.0f);
+
+    tg_type_with_thumb_held(TG_EDITOR, 100, 20, 391, 10, 0, 200, &before, &after);
+    ASSERT_TRUE(before > 20.0f);
+    ASSERT_EQ_F(before, after, 0.0f);
+
+    tg_type_with_thumb_held(TG_EDITOR_WRAP, 100, 20, 391, 10, 0, 200, &before, &after);
+    ASSERT_TRUE(before > 20.0f);
+    ASSERT_EQ_F(before, after, 0.0f);
+}
+
+TEST(text_gestures_typing_with_the_horizontal_thumb_held_keeps_the_view) {
+    float before = 0.0f, after = 0.0f;
+    tg_type_with_thumb_held(TG_EDITOR, 30, 19, 16, 91, 200, 0, &before, &after);
+    ASSERT_TRUE(before > 50.0f);
+    ASSERT_EQ_F(before, after, 0.0f);
+}
+
+// Drag a selection from (cx, cy) to (ox, oy), past the band edge, until the
+// view auto-scrolls; press Escape with the button still held (the field
+// blurs), release, Tab back, then jump to the document start. The caret and
+// the view must agree: the view returns to its start.
+static void tg_escape_mid_drag_scroll(TG_Shape shape, int cx, int cy, int ox, int oy,
+                                      bool vertical, float *out_scrolled,
+                                      float *out_after_jump, bool *out_drag_scrolling) {
+    WLX_Context ctx;
+    TG_Field fl;
+    tg_shape_init(&ctx, &fl, shape);
+    tg_shape_frame(&ctx, &fl, TG_IN(.mx = cx, .my = cy));
+    tg_shape_frame(&ctx, &fl, TG_IN(.mx = cx, .my = cy));
+    tg_shape_frame(&ctx, &fl, TG_IN(.mx = cx, .my = cy, .down = true, .clicked = true));
+    for (int f = 0; f < 6; f++)
+        tg_shape_frame(&ctx, &fl, TG_IN(.mx = ox, .my = oy, .down = true));
+    *out_scrolled = tg_shape_view(&ctx, &fl, vertical);
+    tg_shape_frame(&ctx, &fl, TG_IN(.mx = ox, .my = oy, .down = true, .key = WLX_KEY_ESCAPE));
+    tg_shape_frame(&ctx, &fl, TG_IN(.mx = ox, .my = oy));
+    tg_shape_frame(&ctx, &fl, TG_IN(.mx = ox, .my = oy, .key = WLX_KEY_TAB));
+    tg_shape_frame(&ctx, &fl, TG_IN(.mx = ox, .my = oy, .key = WLX_KEY_HOME,
+                                    .mods = test_command_mod()));
+    *out_after_jump = tg_shape_view(&ctx, &fl, vertical);
+    WLX_Text_Edit_State *caret = tg_shape_caret(&ctx, &fl);
+    *out_drag_scrolling = caret == NULL || caret->drag_scrolling;
+    wlx_context_destroy(&ctx);
+}
+
+TEST(text_gestures_escape_mid_drag_scroll_leaves_the_view_free) {
+    float scrolled = 0.0f, after = 0.0f;
+    bool drag_scrolling = true;
+
+    // The single-line inputbox drags past its right edge.
+    tg_escape_mid_drag_scroll(TG_INPUTBOX, 100, 15, 450, 15, false,
+                              &scrolled, &after, &drag_scrolling);
+    ASSERT_TRUE(scrolled > 0.0f);
+    ASSERT_FALSE(drag_scrolling);
+    ASSERT_EQ_F(0.0f, after, 0.0f);
+
+    tg_escape_mid_drag_scroll(TG_TEXTAREA, 100, 20, 100, 90, true,
+                              &scrolled, &after, &drag_scrolling);
+    ASSERT_TRUE(scrolled > 0.0f);
+    ASSERT_FALSE(drag_scrolling);
+    ASSERT_EQ_F(0.0f, after, 0.0f);
+
+    tg_escape_mid_drag_scroll(TG_EDITOR, 100, 50, 100, 150, true,
+                              &scrolled, &after, &drag_scrolling);
+    ASSERT_TRUE(scrolled > 0.0f);
+    ASSERT_FALSE(drag_scrolling);
+    ASSERT_EQ_F(0.0f, after, 0.0f);
+
+    tg_escape_mid_drag_scroll(TG_EDITOR_WRAP, 100, 50, 100, 150, true,
+                              &scrolled, &after, &drag_scrolling);
+    ASSERT_TRUE(scrolled > 0.0f);
+    ASSERT_FALSE(drag_scrolling);
+    ASSERT_EQ_F(0.0f, after, 0.0f);
+}
+
 SUITE(text_gestures) {
     RUN_TEST(text_gestures_textarea_thumb_under_an_overlay_takes_no_press);
     RUN_TEST(text_gestures_thumb_clipped_out_of_view_takes_no_press);
     RUN_TEST(text_gestures_editor_thumbs_under_an_overlay_take_no_press);
+    RUN_TEST(text_gestures_typing_with_the_vertical_thumb_held_keeps_the_view);
+    RUN_TEST(text_gestures_typing_with_the_horizontal_thumb_held_keeps_the_view);
+    RUN_TEST(text_gestures_escape_mid_drag_scroll_leaves_the_view_free);
 }
