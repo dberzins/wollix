@@ -426,13 +426,93 @@ TEST(scroll_transparent_background_keeps_zero_fill) {
 }
 
 // ============================================================================
+// Scrollbar thumb drag
+// ============================================================================
+
+// One frame: a scroll panel filling a 400x300 window over 900 px of content
+// (one button), optionally under an overlay button. Its bar is 10 px at
+// x 390..400; at offset 0 the thumb spans y 0..100, the track left over is
+// 200 px and the scroll range 600.
+static void sp_thumb_frame(WLX_Context *ctx, const WLX_Rect *overlay,
+                           int mx, int my, bool down, bool clicked) {
+    test_frame_begin(ctx, mx, my, down, clicked);
+    wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+    wlx_scroll_panel_begin(ctx, 900, .padding = 0, .scrollbar_width = 10);
+    wlx_button(ctx, "content");
+    wlx_scroll_panel_end(ctx);
+    if (overlay != NULL) {
+        wlx_overlay_begin(ctx, 1, *overlay);
+        wlx_button(ctx, "over");
+        wlx_overlay_end(ctx);
+    }
+    wlx_layout_end(ctx);
+    test_frame_end(ctx);
+}
+
+static WLX_Scroll_Panel_State *sp_thumb_state(WLX_Context *ctx) {
+    for (size_t i = 0; i < ctx->states.capacity; i++) {
+        WLX_State_Map_Slot *slot = &ctx->states.slots[i];
+        if (slot->id != 0 && slot->data_size == sizeof(WLX_Scroll_Panel_State))
+            return (WLX_Scroll_Panel_State *)slot->data;
+    }
+    return NULL;
+}
+
+// The panel's thumb drags through its interaction query: the drag holds the
+// pointer (nothing else hovers while it is held), the pointer maps over the
+// track left over onto the scroll range, the end of the track is the end of
+// the content, a release returns the gesture to zero, and an overlay over
+// the thumb owns the press.
+TEST(scroll_thumb_drag_maps_holds_the_pointer_and_yields_to_an_overlay) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    sp_thumb_frame(&ctx, NULL, 200, 150, false, false);
+    sp_thumb_frame(&ctx, NULL, 200, 150, false, false);
+    WLX_Scroll_Panel_State *st = sp_thumb_state(&ctx);
+    ASSERT_TRUE(st != NULL);
+
+    // Press 50 px into the thumb, then move 100 px down and over the
+    // content button: the thumb moves 100 of 200 px, half the range.
+    sp_thumb_frame(&ctx, NULL, 395, 50, true, true);
+    ASSERT_TRUE(st->vbar.active);
+    ASSERT_EQ_F(50.0f, st->vbar.offset, 0.0f);
+    sp_thumb_frame(&ctx, NULL, 200, 150, true, false);
+    ASSERT_EQ_F(300.0f, st->scroll_offset, 0.001f);
+    ASSERT_TRUE(ctx.interaction.active_id != 0);
+    ASSERT_TRUE(ctx.interaction.hot_id == 0
+                || ctx.interaction.hot_id == ctx.interaction.active_id);
+
+    // Far past the track end: the end of the content.
+    sp_thumb_frame(&ctx, NULL, 200, 1000, true, false);
+    ASSERT_EQ_F(600.0f, st->scroll_offset, 0.001f);
+    sp_thumb_frame(&ctx, NULL, 200, 1000, false, false);
+    ASSERT_FALSE(st->vbar.active);
+    ASSERT_EQ_F(0.0f, st->vbar.offset, 0.0f);
+    ASSERT_EQ_F(600.0f, st->scroll_offset, 0.001f);
+    wlx_context_destroy(&ctx);
+
+    // An overlay button over the bar strip: the press is the overlay's.
+    WLX_Rect strip = { 380, 0, 20, 300 };
+    test_ctx_init(&ctx, 400, 300);
+    sp_thumb_frame(&ctx, &strip, 200, 150, false, false);
+    sp_thumb_frame(&ctx, &strip, 395, 50, true, true);
+    st = sp_thumb_state(&ctx);
+    ASSERT_TRUE(st != NULL);
+    ASSERT_FALSE(st->vbar.active);
+    sp_thumb_frame(&ctx, &strip, 395, 150, true, false);
+    ASSERT_EQ_F(0.0f, st->scroll_offset, 0.0f);
+    sp_thumb_frame(&ctx, &strip, 395, 150, false, false);
+    wlx_context_destroy(&ctx);
+}
+
+// ============================================================================
 // Suite
 // ============================================================================
 
 // The shared thumb rect helper: proportional over modest content, floored
 // at WLX_SCROLLBAR_MIN_THUMB over long content, and in both cases the
 // position maps the scroll range onto the leftover track so the track end
-// means the content end (the exact inverse of the drag handlers).
+// means the content end (the exact inverse of the drag mapping).
 TEST(scroll_thumb_rect_floors_and_maps_to_track_end) {
     WLX_Rect track = { 0, 0, 100, 300 };
 
@@ -500,6 +580,7 @@ TEST(scroll_unended_auto_height_is_not_tracked_next_frame) {
 
 SUITE(scroll_panel) {
     RUN_TEST(scroll_thumb_rect_floors_and_maps_to_track_end);
+    RUN_TEST(scroll_thumb_drag_maps_holds_the_pointer_and_yields_to_an_overlay);
     RUN_TEST(scroll_transparent_background_keeps_zero_fill);
     RUN_TEST(scroll_initial_zero);
     RUN_TEST(scroll_wheel_down);

@@ -2023,7 +2023,7 @@ static void wlx_editor_draw_carets_and_bars(const WLX_Editor_Frame *f,
     if (eb->sb_visible) {
         wlx_scrollbar_thumb_draw(ctx,
             wlx_scrollbar_rect(eb->sb_track, content_h, scroll_y, eb->sb_w),
-            state->caret.vbar.active);
+            state->caret.vbar.active, ctx->theme->scrollbar.bar, ctx->theme->hover_brightness);
     }
     // The thumb range is refreshed from the post-build state: scroll_x
     // and the max-seen width may both have changed since the
@@ -2041,7 +2041,7 @@ static void wlx_editor_draw_carets_and_bars(const WLX_Editor_Frame *f,
     if (eb->hb_visible && h_content_w > 0.0f) {
         wlx_scrollbar_thumb_draw(ctx,
             wlx_scrollbar_rect_h(eb->hb_track, band.w, h_content_w, state->scroll_x),
-            state->hbar.active);
+            state->hbar.active, ctx->theme->scrollbar.bar, ctx->theme->hover_brightness);
     }
 }
 

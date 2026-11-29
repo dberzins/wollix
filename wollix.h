@@ -13798,10 +13798,9 @@ static const float WLX_SCROLLBAR_MIN_THUMB = 20.0f;
 
 // Thumb span along one scrollbar axis: length the viewport's share of
 // the content (floored), position the scroll's share of the track left
-// over. Both thumb gestures (wlx_thumb_drag_update and
-// wlx_scrollbar_handle_drag) map the pointer over that same leftover
-// length onto content minus viewport, so this is their exact inverse at
-// every thumb length - a held thumb never creeps.
+// over. The thumb gesture (wlx_thumb_drag_step) maps the pointer over
+// that same leftover length onto content minus viewport, so this is its
+// exact inverse at every thumb length - a held thumb never creeps.
 static inline void wlx_scrollbar_thumb_span(float track_l, float view_l,
     float content_l, float scroll, float *out_pos, float *out_len)
 {
@@ -13855,8 +13854,42 @@ static inline bool wlx_pointer_on_current_layer(WLX_Context *ctx) {
         || ctx->current_layer == ctx->interaction.pointer_layer;
 }
 
-// One scrollbar thumb gesture (press on the thumb -> offset -> track
-// mapping -> release), either axis, on the raw mouse rather than an
+// One scrollbar thumb gesture, either axis: a press on the thumb records
+// the pointer's offset from the thumb start, each held frame maps the
+// pointer over the track left over onto [0, max_scroll], and the end of
+// the hold zeroes the gesture. The owner decides the press and the hold
+// (wlx_thumb_drag_update below for a thumb on the raw mouse; a scroll
+// panel's interaction query). The thumb rect doubles as the press point
+// and the mapping length; a caller with a frozen drag range passes the
+// frozen thumb size and max_scroll while dragging (the press only ever
+// sees the live rect - the range is frozen at the press, when both
+// agree). When out_track_pos is non-NULL it receives the mapped thumb
+// position on a live drag frame and is left untouched otherwise. Returns
+// the updated scroll offset.
+static float wlx_thumb_drag_step(WLX_Context *ctx, WLX_Rect track, WLX_Rect thumb,
+    bool vertical, float max_scroll, float scroll, bool press, bool held,
+    WLX_Thumb_Drag *drag, float *out_track_pos)
+{
+    float mouse_p = vertical ? (float)ctx->input.mouse_y : (float)ctx->input.mouse_x;
+    float track_p = vertical ? track.y : track.x;
+    float track_l = vertical ? track.h - thumb.h : track.w - thumb.w;
+    if (press) {
+        drag->active = true;
+        drag->offset = mouse_p - (vertical ? thumb.y : thumb.x);
+    }
+    if (drag->active && held) {
+        if (track_l > 0.0f) {
+            float pos = wlx_clampf(mouse_p - track_p - drag->offset, 0.0f, track_l);
+            scroll = (pos / track_l) * max_scroll;
+            if (out_track_pos != NULL) *out_track_pos = pos;
+        }
+    } else if (!held) {
+        *drag = (WLX_Thumb_Drag){0};
+    }
+    return scroll;
+}
+
+// A text widget's thumb gesture, on the raw mouse rather than an
 // interaction query: a focused text field owns active_id, which would
 // starve a drag interaction of acquisition for as long as the field has
 // focus (and no id also means no call-site collision). Skipping the query
@@ -13864,35 +13897,15 @@ static inline bool wlx_pointer_on_current_layer(WLX_Context *ctx) {
 // over the thumb inside the layer's container clips (a thumb scrolled or
 // clipped out of view takes nothing), and the pointer's topmost candidate
 // must sit on the layer being built (an overlay over the thumb owns the
-// press). The thumb rect doubles as the press target and the mapping
-// length; a caller with a frozen drag range passes the frozen thumb size
-// and max_scroll while dragging (the press only ever sees the live rect -
-// the range is frozen at the press, when both agree). When out_track_pos
-// is non-NULL it receives the mapped thumb position on a live drag frame
-// and is left untouched otherwise. A release zeroes the gesture. Returns
-// the updated scroll offset.
+// press). The button held is the hold.
 static float wlx_thumb_drag_update(WLX_Context *ctx, WLX_Rect track, WLX_Rect thumb,
     bool vertical, float max_scroll, float scroll,
     WLX_Thumb_Drag *drag, float *out_track_pos)
 {
-    float mouse_p = vertical ? (float)ctx->input.mouse_y : (float)ctx->input.mouse_x;
-    float track_p = vertical ? track.y : track.x;
-    float track_l = vertical ? track.h - thumb.h : track.w - thumb.w;
-    if (ctx->input.mouse_clicked && wlx_interaction_mouse_over(ctx, thumb)
-            && wlx_pointer_on_current_layer(ctx)) {
-        drag->active = true;
-        drag->offset = mouse_p - (vertical ? thumb.y : thumb.x);
-    }
-    if (drag->active && ctx->input.mouse_down) {
-        if (track_l > 0.0f) {
-            float pos = wlx_clampf(mouse_p - track_p - drag->offset, 0.0f, track_l);
-            scroll = (pos / track_l) * max_scroll;
-            if (out_track_pos != NULL) *out_track_pos = pos;
-        }
-    } else if (!ctx->input.mouse_down) {
-        *drag = (WLX_Thumb_Drag){0};
-    }
-    return scroll;
+    bool press = ctx->input.mouse_clicked && wlx_interaction_mouse_over(ctx, thumb)
+        && wlx_pointer_on_current_layer(ctx);
+    return wlx_thumb_drag_step(ctx, track, thumb, vertical, max_scroll, scroll,
+        press, ctx->input.mouse_down, drag, out_track_pos);
 }
 
 // Drag-select auto-scroll: speed grows with the pointer's distance past the
@@ -13989,13 +14002,14 @@ static void wlx_text_edit_anchor(WLX_Context *ctx, WLX_Interaction inter, bool r
         cursor, multiline, password);
 }
 
-// Thumb fill with hover/drag brightness, shared by every text-widget
-// scrollbar.
-static void wlx_scrollbar_thumb_draw(WLX_Context *ctx, WLX_Rect thumb, bool dragging) {
+// Thumb fill, brightened while hovered or dragged; shared by every
+// scrollbar (the text widgets pass the theme's colours, a scroll panel its
+// options').
+static void wlx_scrollbar_thumb_draw(WLX_Context *ctx, WLX_Rect thumb, bool dragging,
+    WLX_Color color, float hover_brightness)
+{
     bool hover = wlx_interaction_mouse_over(ctx, thumb);
-    WLX_Color c = (dragging || hover)
-        ? wlx_color_brightness(ctx->theme->scrollbar.bar, ctx->theme->hover_brightness)
-        : ctx->theme->scrollbar.bar;
+    WLX_Color c = (dragging || hover) ? wlx_color_brightness(color, hover_brightness) : color;
     wlx_draw_rect(ctx, thumb, c);
 }
 
@@ -17449,7 +17463,7 @@ static void wlx_inputbox_draw_content(WLX_Context *ctx, const WLX_Inputbox_Opt *
     if (il->sb_visible) {
         wlx_scrollbar_thumb_draw(ctx,
             wlx_scrollbar_rect(il->sb_track, il->content_h, state->scroll_y, il->sb_w),
-            state->caret.vbar.active);
+            state->caret.vbar.active, ctx->theme->scrollbar.bar, ctx->theme->hover_brightness);
     }
 }
 
@@ -18241,32 +18255,6 @@ static void wlx_resolve_opt_scroll_panel(const WLX_Context *ctx, WLX_Scroll_Pane
     opt->rounded_segments = 0;
 }
 
-// Helper: process scrollbar drag interaction and update scroll_offset in state.
-static inline void wlx_scrollbar_handle_drag(
-    WLX_Context *ctx, WLX_Scroll_Panel_State *state, WLX_Rect panel_rect,
-    WLX_Rect sb_rect, float max_scroll, const char *file, int line)
-{
-    WLX_Interaction sb_inter = wlx_get_interaction(
-        ctx, sb_rect, WLX_INTERACT_HOVER | WLX_INTERACT_DRAG, file, line);
-
-    if (sb_inter.active && !state->vbar.active) {
-        state->vbar.active = true;
-        state->vbar.offset = (float)ctx->input.mouse_y - sb_rect.y;
-    }
-    if (sb_inter.active && state->vbar.active) {
-        float scrollbar_track = panel_rect.h - sb_rect.h;
-        if (scrollbar_track > 0) {
-            float new_pos = (float)ctx->input.mouse_y - panel_rect.y - state->vbar.offset;
-            if (new_pos < 0) new_pos = 0;
-            if (new_pos > scrollbar_track) new_pos = scrollbar_track;
-            state->scroll_offset = (new_pos / scrollbar_track) * max_scroll;
-        }
-    }
-    if (!sb_inter.active) {
-        state->vbar = (WLX_Thumb_Drag){0};
-    }
-}
-
 // Helper: set up scissor clipping, draw the scrollbar bar, and push the content layout.
 static inline void wlx_scroll_panel_begin_content_layout(
     WLX_Context *ctx, WLX_Scroll_Panel_State *state, const WLX_Scroll_Panel_Opt *opt,
@@ -18278,11 +18266,8 @@ static inline void wlx_scroll_panel_begin_content_layout(
 
     // Draw scrollbar bar (interaction was already handled before this call).
     if (sb_visible) {
-        bool sb_hover = wlx_interaction_mouse_over(ctx, sb_rect);
-        WLX_Color sb_draw_color = (state->vbar.active || sb_hover) ?
-            wlx_color_brightness(opt->scrollbar_color, opt->scrollbar_hover_brightness) :
-            opt->scrollbar_color;
-        wlx_draw_rect(ctx, sb_rect, sb_draw_color);
+        wlx_scrollbar_thumb_draw(ctx, sb_rect, state->vbar.active,
+            opt->scrollbar_color, opt->scrollbar_hover_brightness);
     }
 
     // Push the single-slot VERT layout that the scroll panel content fills.
@@ -18406,9 +18391,17 @@ WLXDEF void wlx_scroll_panel_begin_impl(WLX_Context *ctx, float content_height, 
         sb_rect = wlx_scrollbar_rect(frame.rect, frame.content_height, frame.state->scroll_offset, opt.scrollbar_width);
     }
 
-    // Scrollbar drag interaction.
+    // Scrollbar drag. A panel holds no focus, so unlike a text field's
+    // thumb it takes the press through an interaction query: the query
+    // arbitrates the press, records the bar as a candidate (hover, cursor),
+    // and holds active_id for the drag, so nothing else hovers meanwhile.
     if (sb_visible) {
-        wlx_scrollbar_handle_drag(ctx, frame.state, frame.rect, sb_rect, frame.max_scroll, file, line);
+        WLX_Interaction sb_inter = wlx_get_interaction(
+            ctx, sb_rect, WLX_INTERACT_HOVER | WLX_INTERACT_DRAG, file, line);
+        frame.state->scroll_offset = wlx_thumb_drag_step(ctx, frame.rect, sb_rect, true,
+            frame.max_scroll, frame.state->scroll_offset,
+            sb_inter.active && !frame.state->vbar.active, sb_inter.active,
+            &frame.state->vbar, NULL);
     } else {
         frame.state->vbar = (WLX_Thumb_Drag){0};
     }
