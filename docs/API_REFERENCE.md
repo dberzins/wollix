@@ -1602,6 +1602,34 @@ int wlx_error_count(const WLX_Context *ctx);
 Reports since `wlx_context_init`, in every build, with or without a
 handler, never throttled. Cheap to show in a status bar.
 
+### `wlx_set_debug_warn_handler`
+
+```c
+typedef void (*WLX_Debug_Warn_Fn)(const char *file, int line, const char *msg, void *user);
+void wlx_set_debug_warn_handler(WLX_Context *ctx, WLX_Debug_Warn_Fn fn, void *user);
+```
+
+Install the receiver of a `WLX_DEBUG` build's warnings; `NULL` restores the
+default. The warnings are heuristics, not contract errors: a widget hit
+twice without an id push, a widget clipped by its slot, an option struct
+not built from its defaults. `file`/`line` name the site, or are
+`NULL`/`0` for a message with no site; `msg` is valid only during the
+call.
+
+- **When to call.** Any time after the context is zeroed or initialised,
+  before the first frame included.
+- **Without a handler.** Each warning prints as one line through
+  [`WLX_ERROR_PRINT`](#wlx_error_print), the sink contract errors use, so
+  it also reaches the console on bare WASM.
+- **Once per site.** Most warnings go out once per site. After
+  `WLX_DBG_WARN_SITES_MAX` (64) distinct sites, one line says further
+  sites are suppressed, and they stay silent.
+- **Duplicate ids.** The check tracks up to three quarters of
+  `WLX_DBG_SITE_HITS_MAX` (512) widget sites a frame. Past that it stops
+  checking for the rest of the frame and says so, once per context.
+- **Without `WLX_DEBUG`.** There are no warnings, and the call does
+  nothing.
+
 ### The default handler
 
 With no handler installed, each distinct site (code, caller site, layout

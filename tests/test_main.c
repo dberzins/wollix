@@ -308,6 +308,10 @@ static int test_span_assert_hits = 0;
 // Contract errors: the handler, the record, the layout begin site, and the
 // clamps each entry documents for release builds.
 #include "test_error_surface.c"
+
+// The WLX_DEBUG warning sink: the warn handler (before the first frame
+// included), warn-once quiet when full, the duplicate-id check's stop.
+#include "test_debug_sink.c"
 #include "test_content_scale.c"
 
 int main(void) {
@@ -410,6 +414,7 @@ int main(void) {
     RUN_SUITE(menu);
     RUN_SUITE(opt_defaults_marker);
     RUN_SUITE(error_surface);
+    RUN_SUITE(debug_sink);
     RUN_SUITE(content_scale);
     return test_summary();
 }

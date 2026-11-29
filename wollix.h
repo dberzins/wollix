@@ -251,9 +251,18 @@
  *     oscillation detection, split widget pairing reports, and widget
  *     clipping warnings. All debug state is isolated in a separate context
  *     (WLX_Debug_Context) - production structs are not affected.
- *     Use ctx->dbg->warn_cb to capture warnings programmatically. Warnings
- *     are heuristics and debug-only; contract errors are a separate channel
- *     that exists in every build (wlx_set_error_handler).
+ *     Warnings print once per site through WLX_ERROR_PRINT, or go to the
+ *     receiver wlx_set_debug_warn_handler installs. Warnings are heuristics
+ *     and debug-only; contract errors are a separate channel that exists in
+ *     every build (wlx_set_error_handler).
+ *
+ * WLX_PERF
+ *     When defined, the core counts each frame's commands, text traffic,
+ *     arena use and allocations, and times the frame's phases through a
+ *     timer the application installs (wlx_perf_set_timer); the adapters
+ *     add their own counters. Read with wlx_perf_get_last_frame. It adds
+ *     members to WLX_Context, so like WLX_DEBUG it is defined the same way
+ *     in every translation unit of a program.
  *
  * WLX_MEMORY_DEBUG
  *     When defined, every internal malloc/realloc/free prints the source
@@ -2927,6 +2936,19 @@ WLXDEF void wlx_set_error_handler(WLX_Context *ctx, WLX_Error_Fn fn, void *user)
 // Contract errors reported on this context since wlx_context_init, in every
 // build, with or without a handler, never throttled.
 WLXDEF int wlx_error_count(const WLX_Context *ctx);
+
+// A WLX_DEBUG build's warnings: heuristics (a widget hit twice without an
+// id push, a clipped widget, an option struct not built from its defaults)
+// that are not contract errors. `file`/`line` name the site, or are
+// NULL/0 for a message with no site; `msg` is valid only during the call.
+typedef void (*WLX_Debug_Warn_Fn)(const char *file, int line, const char *msg, void *user);
+
+// Install (or clear, with NULL) the receiver of the context's debug
+// warnings. Without one, each prints as one line through WLX_ERROR_PRINT.
+// Callable any time after the context is zeroed or initialised, the first
+// frame included. A build without WLX_DEBUG has no warnings, and this does
+// nothing.
+WLXDEF void wlx_set_debug_warn_handler(WLX_Context *ctx, WLX_Debug_Warn_Fn fn, void *user);
 
 // Text for custom widgets. The slice pair measures and draws an explicit
 // byte span; the C-string pair calls strlen once and forwards to it. NULL
@@ -19902,13 +19924,30 @@ typedef struct {
 // opened for; deeper nesting is counted and passes unchecked.
 #define WLX_DBG_SPLIT_DEPTH_MAX 8
 
+// The debug context's fixed tables. Each degrades when full, as noted.
+// Widget call sites tracked per frame for the duplicate-id check (a power
+// of two: the table is probed by mask). The check stops at three quarters
+// full and says so once.
+#define WLX_DBG_SITE_HITS_MAX 512
+// Layout nesting depth the debug shadow follows; deeper layouts go
+// unchecked.
+#define WLX_DBG_LAYOUT_SHADOW_MAX 256
+// Distinct sites a once-per-site warning remembers. Past it, one line says
+// further sites are suppressed and they stay silent.
+#define WLX_DBG_WARN_SITES_MAX 64
+// CONTENT layouts followed for size oscillation; further ones go unchecked.
+#define WLX_DBG_COMPANIONS_MAX 32
+// A formatted warning's text, before its site prefix.
+#define WLX_DBG_MSG_CAP 512
+
 typedef struct WLX_Debug_Context {
     // Call-site hit tracking (detect missing wlx_push_id in loops)
-    struct { WLX_Id key; const char *file; int line; bool warned; } site_hits[512];
+    struct { WLX_Id key; const char *file; int line; bool warned; } site_hits[WLX_DBG_SITE_HITS_MAX];
     size_t site_hits_used;
+    bool site_hits_full_reported;  // the check's stop was reported (once per context)
 
     // Layout debug shadow stack (indexed by layouts.count at push time)
-    WLX_Debug_Layout_Shadow layout_shadow[256];
+    WLX_Debug_Layout_Shadow layout_shadow[WLX_DBG_LAYOUT_SHADOW_MAX];
 
     // Split widget tracking: the open splits' depth, and per level whether
     // its second pane was opened (levels past WLX_DBG_SPLIT_DEPTH_MAX are
@@ -19918,7 +19957,7 @@ typedef struct WLX_Debug_Context {
     bool suppress_flex_fill_warn;
 
     // Warning dispatcher
-    void (*warn_cb)(const char *file, int line, const char *msg, void *user_data);
+    WLX_Debug_Warn_Fn warn_cb;   // wlx_set_debug_warn_handler; NULL prints
     void *warn_user_data;
     int  warn_count;  // total warnings this frame (for test assertions)
 
@@ -19927,22 +19966,38 @@ typedef struct WLX_Debug_Context {
     bool in_error_handler;
 
     // Once-per-site deduplication table (persistent across frames)
-    WLX_Id warned_site_keys[64];
+    WLX_Id warned_site_keys[WLX_DBG_WARN_SITES_MAX];
     int warned_sites_count;
+    bool warned_sites_full;   // the suppression line went out
 
     // Content-slot oscillation companions, keyed by the layout's state id
     // and released with that state (wlx_dbg_companions_retire)
-    WLX_Debug_Companion content_companions[32];
+    WLX_Debug_Companion content_companions[WLX_DBG_COMPANIONS_MAX];
     int content_companions_count;
 } WLX_Debug_Context;
 
 // --- Lifecycle ---
 
+// Every line of debug output goes out here: to the context's warn handler
+// when one is installed, else as one line through WLX_ERROR_PRINT, the
+// sink contract errors use (it reaches the console on bare WASM, where
+// stderr does not). `file` may be NULL for a message with no site.
+static inline void wlx_dbg_emit(WLX_Context *ctx, const char *file, int line, const char *msg) {
+    if (ctx->dbg != NULL && ctx->dbg->warn_cb != NULL) {
+        ctx->dbg->warn_cb(file, line, msg, ctx->dbg->warn_user_data);
+        return;
+    }
+    char out[WLX_DBG_MSG_CAP + WLX_DIAG_LINE_CAP];
+    if (file != NULL) snprintf(out, sizeof out, "wollix [DEBUG] %s:%d: %s", file, line, msg);
+    else              snprintf(out, sizeof out, "wollix [DEBUG]: %s", msg);
+    WLX_ERROR_PRINT(out);
+}
+
 static inline void wlx_dbg_init(WLX_Context *ctx) {
     if (ctx->dbg) return;  // already allocated
     ctx->dbg = (WLX_Debug_Context *)wlx_calloc(1, sizeof(WLX_Debug_Context));
     if (!ctx->dbg) {
-        fprintf(stderr, "wollix [DEBUG]: failed to allocate debug context\n");
+        wlx_dbg_emit(ctx, NULL, 0, "failed to allocate debug context");
     }
 }
 
@@ -19962,16 +20017,12 @@ static inline void wlx_dbg_warn(WLX_Context *ctx, const char *file, int line,
                                 const char *fmt, ...) {
     if (!ctx->dbg) return;
     ctx->dbg->warn_count++;
-    char buf[512];
+    char buf[WLX_DBG_MSG_CAP];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
-    if (ctx->dbg->warn_cb) {
-        ctx->dbg->warn_cb(file, line, buf, ctx->dbg->warn_user_data);
-    } else {
-        fprintf(stderr, "wollix [DEBUG] %s:%d: %s\n", file, line, buf);
-    }
+    wlx_dbg_emit(ctx, file, line, buf);
 }
 
 static inline bool wlx_dbg_warn_once(WLX_Context *ctx, const char *file, int line,
@@ -19987,22 +20038,25 @@ static inline bool wlx_dbg_warn_once(WLX_Context *ctx, const char *file, int lin
             return false;  // already warned
         }
     }
-    // Record it
-    if (ctx->dbg->warned_sites_count < (int)wlx_array_len(ctx->dbg->warned_site_keys)) {
-        ctx->dbg->warned_site_keys[ctx->dbg->warned_sites_count] = site_key;
-        ctx->dbg->warned_sites_count++;
+    // A site the full table cannot remember could not be kept to once: one
+    // line says so, and every further new site stays silent.
+    if (ctx->dbg->warned_sites_count >= WLX_DBG_WARN_SITES_MAX) {
+        if (!ctx->dbg->warned_sites_full) {
+            ctx->dbg->warned_sites_full = true;
+            ctx->dbg->warn_count++;
+            wlx_dbg_emit(ctx, NULL, 0,
+                "further warning sites suppressed (WLX_DBG_WARN_SITES_MAX reached)");
+        }
+        return false;
     }
+    ctx->dbg->warned_site_keys[ctx->dbg->warned_sites_count++] = site_key;
     ctx->dbg->warn_count++;
-    char buf[512];
+    char buf[WLX_DBG_MSG_CAP];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
-    if (ctx->dbg->warn_cb) {
-        ctx->dbg->warn_cb(file, line, buf, ctx->dbg->warn_user_data);
-    } else {
-        fprintf(stderr, "wollix [DEBUG] %s:%d: %s\n", file, line, buf);
-    }
+    wlx_dbg_emit(ctx, file, line, buf);
     return true;
 }
 
@@ -20051,9 +20105,18 @@ static inline void wlx_dbg_interaction_id(WLX_Context *ctx, WLX_Id base,
     if (!ctx->dbg) return;
     // Track per-call-site hits to detect duplicate sites without wlx_push_id.
     // Linear probing hash table - sufficient for any realistic UI frame.
-    // If the table exceeds 75% load, stop tracking (degrades gracefully).
-    size_t sites_cap = wlx_array_len(ctx->dbg->site_hits);
-    if (ctx->dbg->site_hits_used < (sites_cap * 3 / 4)) {
+    // Past 75% load it stops tracking for the rest of the frame, and says
+    // so once per context.
+    size_t sites_cap = WLX_DBG_SITE_HITS_MAX;
+    if (ctx->dbg->site_hits_used >= (sites_cap * 3 / 4)) {
+        if (!ctx->dbg->site_hits_full_reported) {
+            ctx->dbg->site_hits_full_reported = true;
+            wlx_dbg_warn(ctx, file, line,
+                "duplicate-id check stopped: more than %d widget sites this frame "
+                "(WLX_DBG_SITE_HITS_MAX); later sites are not checked",
+                (int)(sites_cap * 3 / 4));
+        }
+    } else {
         size_t dslot = base & (sites_cap - 1);
         for (size_t p = 0; p < sites_cap; p++) {
             size_t idx = (dslot + p) & (sites_cap - 1);
@@ -20357,7 +20420,7 @@ static inline void wlx_dbg_widget_begin(WLX_Context *ctx, WLX_Rect cell,
         if (!wlx_dbg_widget_in_content_slot(ctx)) {
             wlx_dbg_warn_once(ctx, file, line,
                 "widget requested height %.0f but slot is only %.0fpx "
-                "\xe2\x80\x94 content will be clipped",
+                "- content will be clipped",
                 height, cell.h);
         }
     }
@@ -20372,12 +20435,12 @@ static inline void wlx_dbg_split_begin(WLX_Context *ctx) {
     // One-time explanation of split's internal structure
     static bool split_explained = false;
     if (!split_explained) {
-        fprintf(stderr,
-            "wollix [DEBUG]: wlx_split_begin creates:\n"
+        wlx_dbg_emit(ctx, NULL, 0,
+            "wlx_split_begin creates:\n"
             "  [1] outer VERT layout (fill_size, default=FLEX(1))\n"
             "  [2] inner HORZ layout (first_size + second_size)\n"
             "  [3] auto-height scroll panel per pane\n"
-            "  Do not add your own scroll panels unless nesting is intended.\n");
+            "  Do not add your own scroll panels unless nesting is intended.");
         split_explained = true;
     }
 }
@@ -20410,6 +20473,21 @@ static inline void wlx_dbg_split_end(WLX_Context *ctx) {
 }
 
 #endif // WLX_DEBUG
+
+// Defined after the debug context so a WLX_DEBUG build can reach into it;
+// a build without WLX_DEBUG has no warnings to route.
+WLXDEF void wlx_set_debug_warn_handler(WLX_Context *ctx, WLX_Debug_Warn_Fn fn, void *user) {
+#ifdef WLX_DEBUG
+    // The debug context is otherwise allocated by the first frame; a
+    // handler set before it needs somewhere to live.
+    wlx_dbg_init(ctx);
+    if (ctx->dbg == NULL) return;
+    ctx->dbg->warn_cb = fn;
+    ctx->dbg->warn_user_data = user;
+#else
+    (void)ctx; (void)fn; (void)user;
+#endif
+}
 
 // ============================================================================
 // Frame check implementation (WLX_FRAME_CHECK only)

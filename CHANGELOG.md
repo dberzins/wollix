@@ -40,6 +40,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **`wlx_set_debug_warn_handler` routes a debug build's warnings.** A
+  `WLX_DEBUG` build's warnings (a widget hit twice without an id push, a
+  clipped widget, an option struct not built from its defaults) go to the
+  receiver it installs, which can be set before the first frame. Without
+  one they print through `WLX_ERROR_PRINT`, the sink contract errors use,
+  so they also reach the console on bare WASM, where `stderr` printed
+  nothing. The receiver was reachable only through the debug context's
+  private struct, which does not exist before the first frame.
 - **Fonts on the web.**
   - `wlx_wasm_font_load(path)` loads a font file served beside the page
     and returns its handle at once, for the theme's `font` or an option's
@@ -175,6 +183,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   state that a re-bind resets, and `wlx_context_init_sdl3` drops the
   retained text of the renderer before, as the Raylib and web inits clear
   their caches.
+- **A debug build's once-per-site warnings stay once per site.** Once
+  `WLX_DEBUG` had warned at 64 distinct sites, every further new site
+  warned on every frame it was reached. One line now says further sites
+  are suppressed, and they stay silent. The duplicate-id check, which
+  stops tracking past 384 widget sites in a frame, now says when it
+  stops. One warning carried a non-ASCII dash.
 - **Menu and image misuse reports instead of aborting.** A `wlx_menu_end`
   with no menu open, a `wlx_menu_item` or `wlx_submenu_begin` outside a
   menu body, and a menu nested deeper than `WLX_MENU_STACK_MAX` aborted
