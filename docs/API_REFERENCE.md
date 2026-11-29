@@ -534,7 +534,7 @@ shape, this member included, is the frozen v2 contract.
 | `draw_rect` | Fill a rectangle with a solid color |
 | `draw_rect_lines` | Draw a rectangle outline with given thickness, inside the rect: the stroke's outer edge is the rect's edge, and a stroke too thick for the rect (`w` or `h` at most `2 * thick`) fills it. Sub-pixel values (`thick < 1`) are rendered as 1px with alpha scaled proportionally (e.g. 0.3 → 1px at 30% opacity) |
 | `draw_rect_rounded` | Fill a rounded rectangle |
-| `draw_rect_rounded_lines` | Draw a rounded rectangle outline, inside the rect like `draw_rect_lines`. The corner keeps its outer radius (`roundness` times half the shorter side); the inner radius is that less `thick`, never below 0 |
+| `draw_rect_rounded_lines` | Draw a rounded rectangle outline, inside the rect like `draw_rect_lines`. The corner keeps its outer radius (`roundness` times half the shorter side); the inner radius is that less `thick`, never below 0. The core never hands a fill and an outline the same edge: a fill under an opaque border stops at the border's centre line |
 | `draw_circle` | Optional native circle fill; `NULL` falls back through rounded-rect drawing |
 | `draw_ring` | Optional native ring draw; `NULL` falls back through rounded-outline drawing |
 | `draw_line` | Draw a line segment |
@@ -4045,6 +4045,16 @@ Injected fields: `front_color`, `back_color`.
 
 Injected fields: `border_color`, `border_width`, `roundness`, `corner_radius`,
 `rounded_segments`, plus the eight per-side fields below.
+
+A border is drawn inside the element's rect. Under an opaque border
+(alpha 255, at least 1 unit wide) the fill reaches the border's centre
+line, not the rect's edge: it is inset by half `border_width`, with its
+corner radius reduced by as much. That way the fill's edge lies under the
+border, and an anti-aliased backend never blends the fill through the
+border's outer edge. Under a translucent or sub-pixel border, or one too
+thick for the rect, the fill takes the whole rect. A gradient fill keeps
+the colour of every row inside the border. The toggle and slider tracks
+follow the same rule.
 
 #### Absolute corner radius (`corner_radius`)
 

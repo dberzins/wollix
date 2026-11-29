@@ -183,8 +183,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   keeping the corner's outer radius. A border too thick for its rect
   fills it, which on the web also stops a sharp one spilling out. On
   Raylib, a rounded border at least as thick as its corner radius has
-  square corners. The `WLX_Backend` contract states the rule for custom
-  backends.
+  square corners. Raylib now builds a rounded border from corner rings
+  and side rects on the fill's own corners, so it lands in the same place
+  on Raylib 5.5 and on newer builds, and a 1 px one is no longer a line
+  centred on the edge. A fill under an opaque border stops at the
+  border's centre line (boxes, buttons, containers, and the toggle and
+  slider tracks), so the fill no longer shows through the border's
+  anti-aliased edge on the web. The `WLX_Backend` contract states the
+  rule for custom backends.
 - **The text and effect entries for custom widgets can be called from any
   source file.** `wlx_measure_text`, `wlx_measure_text_slice`,
   `wlx_draw_text`, `wlx_draw_text_slice`, `wlx_cmd_record_shadow`,

@@ -224,6 +224,11 @@ static int test_span_assert_hits = 0;
 // clamp at min/2, and container decor resolution.
 #include "test_corner_radius.c"
 
+// A fill under an opaque border stops at the border's centre line: box,
+// gradient, circle, toggle and slider tracks; translucent and thin borders
+// keep the whole fill.
+#include "test_fill_under_border.c"
+
 // Slice-only backend contract: readiness with only the slice text callbacks,
 // deferred replay and immediate draws routed through draw_text_slice.
 #include "test_slice_backend.c"
@@ -378,6 +383,7 @@ int main(void) {
     RUN_SUITE(glow_shadow);
     RUN_SUITE(gradient);
     RUN_SUITE(corner_radius);
+    RUN_SUITE(fill_under_border);
     RUN_SUITE(slice_backend);
     RUN_SUITE(list_clipper);
     RUN_SUITE(offscreen_cull);

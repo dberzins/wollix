@@ -234,9 +234,10 @@ TEST(layout_background_rounded) {
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
 
-    // Layout bg rounded draw
+    // Layout bg rounded draw. It stops under the opaque 1 unit border: the
+    // 200 square inset by 0.5, its corner radius 10 less 0.5 on a 199 side.
     ASSERT_TRUE(_rec_draw_rect_rounded_count >= 1);
-    ASSERT_EQ_F(_rec_draw_rect_rounded_last_rn, 0.1f, 0.001f);
+    ASSERT_EQ_F(_rec_draw_rect_rounded_last_rn, 2.0f * 9.5f / 199.0f, 0.0001f);
     // Rounded border drawn
     ASSERT_TRUE(_rec_draw_rect_rounded_lines_count >= 1);
     wlx_context_destroy(&ctx);

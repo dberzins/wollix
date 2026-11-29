@@ -1033,70 +1033,171 @@ TEST(raylib_text_cache_keeps_strings_used_every_frame_beside_new_ones) {
 // Outlines
 // ============================================================================
 
-// The rounded-outline calls the adapter hands Raylib, recorded.
+// The rounded fill and outline calls the adapter hands Raylib, recorded.
+// A rounded outline is rings and rects whose geometry the adapter states
+// itself; DrawRectangleRoundedLinesEx, whose placement differs between
+// Raylib versions, must not be called.
+typedef struct {
+    Vector2 center;
+    float   inner, outer, start, end;
+    int     segments;
+} RO_Ring;
+
 static struct {
-    int       lines, fills;
-    Rectangle rec;
-    float     roundness, thick;
+    int       rounded_lines, fills, square_lines, ring_count, rect_count;
+    Rectangle fill_rec;          // the last DrawRectangleRounded
+    float     fill_roundness;
+    int       fill_segments;
+    Rectangle square_rec;        // the last DrawRectangleLinesEx
+    float     square_thick;
+    RO_Ring   rings[8];
+    Rectangle rects[8];
 } ro;
 
 void DrawRectangleRoundedLinesEx(Rectangle rec, float roundness, int segments, float lineThick, Color color) {
-    (void)segments; (void)color;
-    ro.lines++;
-    ro.rec = rec;
-    ro.roundness = roundness;
-    ro.thick = lineThick;
+    (void)rec; (void)roundness; (void)segments; (void)lineThick; (void)color;
+    ro.rounded_lines++;
 }
 
 void DrawRectangleRounded(Rectangle rec, float roundness, int segments, Color color) {
-    (void)segments; (void)color;
+    (void)color;
     ro.fills++;
-    ro.rec = rec;
-    ro.roundness = roundness;
+    ro.fill_rec = rec;
+    ro.fill_roundness = roundness;
+    ro.fill_segments = segments;
 }
 
-static void ro_draw(WLX_Rect r, float roundness, float thick) {
+void DrawRectangleLinesEx(Rectangle rec, float lineThick, Color color) {
+    (void)color;
+    ro.square_lines++;
+    ro.square_rec = rec;
+    ro.square_thick = lineThick;
+}
+
+void DrawRing(Vector2 center, float innerRadius, float outerRadius, float startAngle, float endAngle, int segments, Color color) {
+    (void)color;
+    if (ro.ring_count < 8) {
+        ro.rings[ro.ring_count] = (RO_Ring){ center, innerRadius, outerRadius, startAngle, endAngle, segments };
+    }
+    ro.ring_count++;
+}
+
+void DrawRectangleRec(Rectangle rec, Color color) {
+    (void)color;
+    if (ro.rect_count < 8) ro.rects[ro.rect_count] = rec;
+    ro.rect_count++;
+}
+
+static void ro_outline(WLX_Rect r, float roundness, int segments, float thick) {
     memset(&ro, 0, sizeof ro);
-    wlx_raylib_draw_rect_rounded_lines(r, roundness, 8, thick, (WLX_Color){ 1, 2, 3, 255 }, NULL);
+    wlx_raylib_draw_rect_rounded_lines(r, roundness, segments, thick, (WLX_Color){ 1, 2, 3, 255 }, NULL);
 }
 
-// Raylib strokes a rounded outline outside the rect it is given, and its
-// corner radius is roundness * the shorter side / 2. Outlines lie inside
-// the rect: the adapter hands over the rect inset by the stroke, with the
-// roundness whose radius plus the stroke is the corner's outer radius.
+// The corner geometry DrawRectangleRounded draws for a rect: its radius is
+// roundness (at most 1) times the shorter side / 2, and its corner centres
+// sit that radius in from each side.
+static float ro_fill_radius(Rectangle rec, float roundness) {
+    if (roundness > 1.0f) roundness = 1.0f;
+    return rec.width > rec.height ? (rec.height * roundness) / 2 : (rec.width * roundness) / 2;
+}
+
+// Each ring is a quarter on one of the fill's corner centres, from the
+// fill's radius in by the stroke; the sides lie inside the rect, between
+// the corners, `thick` wide.
+static void ro_check_outline(WLX_Rect r, float roundness, float thick) {
+    Rectangle rec = { r.x, r.y, r.w, r.h };
+    float radius = ro_fill_radius(rec, roundness);
+    float left = rec.x + radius, right = (rec.x + rec.width) - radius;
+    float top = rec.y + radius, bottom = (rec.y + rec.height) - radius;
+    const RO_Ring want[4] = {
+        { { left,  top },    radius - thick, radius, 180.0f, 270.0f, 0 },
+        { { right, top },    radius - thick, radius, 270.0f, 360.0f, 0 },
+        { { right, bottom }, radius - thick, radius,   0.0f,  90.0f, 0 },
+        { { left,  bottom }, radius - thick, radius,  90.0f, 180.0f, 0 },
+    };
+    ASSERT_EQ_INT(0, ro.rounded_lines);
+    ASSERT_EQ_INT(4, ro.ring_count);
+    for (int k = 0; k < 4; k++) {
+        ASSERT_EQ_F(want[k].center.x, ro.rings[k].center.x, 0.0f);
+        ASSERT_EQ_F(want[k].center.y, ro.rings[k].center.y, 0.0f);
+        ASSERT_EQ_F(want[k].inner, ro.rings[k].inner, 0.0f);
+        ASSERT_EQ_F(want[k].outer, ro.rings[k].outer, 0.0f);
+        ASSERT_EQ_F(want[k].start, ro.rings[k].start, 0.0f);
+        ASSERT_EQ_F(want[k].end, ro.rings[k].end, 0.0f);
+    }
+    for (int k = 0; k < ro.rect_count && k < 8; k++) {
+        Rectangle q = ro.rects[k];
+        ASSERT_TRUE(q.x >= rec.x && q.y >= rec.y);
+        ASSERT_TRUE(q.x + q.width <= rec.x + rec.width && q.y + q.height <= rec.y + rec.height);
+        bool horizontal = q.height == thick && q.x == left && q.width == right - left;
+        bool vertical = q.width == thick && q.y == top && q.height == bottom - top;
+        ASSERT_TRUE(horizontal || vertical);
+    }
+}
+
+// Outlines lie inside the rect, on the fill's own corners.
 TEST(raylib_rounded_outline_lies_inside_the_rect) {
-    // 100x40 at roundness 0.5: outer radius 10. A 4 px stroke goes on the
-    // rect inset by 4 (92x32) with inner radius 6, roundness 12 / 32.
-    ro_draw((WLX_Rect){ 10, 20, 100, 40 }, 0.5f, 4.0f);
-    ASSERT_EQ_INT(1, ro.lines);
-    ASSERT_EQ_F(14.0f, ro.rec.x, 0.0f);
-    ASSERT_EQ_F(24.0f, ro.rec.y, 0.0f);
-    ASSERT_EQ_F(92.0f, ro.rec.width, 0.0f);
-    ASSERT_EQ_F(32.0f, ro.rec.height, 0.0f);
-    ASSERT_EQ_F(0.375f, ro.roundness, 1e-6f);
-    ASSERT_EQ_F(4.0f, ro.thick, 0.0f);
-    // Raylib's outer radius: its radius of the inset rect plus the stroke.
-    ASSERT_EQ_F(10.0f, ro.roundness * 32.0f / 2.0f + ro.thick, 1e-4f);
+    // 100x40 at roundness 0.5: corner radius 10. A 4 px stroke: rings from
+    // 6 to 10 on centres 10 in from each side, sides 4 wide between them.
+    ro_outline((WLX_Rect){ 10, 20, 100, 40 }, 0.5f, 8, 4.0f);
+    ro_check_outline((WLX_Rect){ 10, 20, 100, 40 }, 0.5f, 4.0f);
+    ASSERT_EQ_INT(4, ro.rect_count);
+    ASSERT_EQ_F(20.0f, ro.rects[0].x, 0.0f);
+    ASSERT_EQ_F(20.0f, ro.rects[0].y, 0.0f);
+    ASSERT_EQ_F(80.0f, ro.rects[0].width, 0.0f);
+    ASSERT_EQ_F(4.0f, ro.rects[0].height, 0.0f);
+
+    // A 1 px stroke is drawn the same way, never as a line on the edge.
+    ro_outline((WLX_Rect){ 10, 20, 100, 40 }, 0.5f, 8, 1.0f);
+    ro_check_outline((WLX_Rect){ 10, 20, 100, 40 }, 0.5f, 1.0f);
+
+    // A pill at a half-pixel position: no straight left and right sides.
+    ro_outline((WLX_Rect){ 10.5f, 20.5f, 32, 18 }, 1.0f, 16, 1.0f);
+    ro_check_outline((WLX_Rect){ 10.5f, 20.5f, 32, 18 }, 1.0f, 1.0f);
+    ASSERT_EQ_INT(2, ro.rect_count);
 
     // A corner radius no larger than the stroke leaves no inner radius:
     // the stroke stays inside, square.
-    ro_draw((WLX_Rect){ 0, 0, 100, 40 }, 0.1f, 4.0f);
-    ASSERT_EQ_INT(1, ro.lines);
-    ASSERT_EQ_F(4.0f, ro.rec.x, 0.0f);
-    ASSERT_EQ_F(92.0f, ro.rec.width, 0.0f);
-    ASSERT_EQ_F(0.0f, ro.roundness, 0.0f);
+    ro_outline((WLX_Rect){ 0, 0, 100, 40 }, 0.1f, 8, 4.0f);
+    ASSERT_EQ_INT(0, ro.rounded_lines);
+    ASSERT_EQ_INT(0, ro.ring_count);
+    ASSERT_EQ_INT(1, ro.square_lines);
+    ASSERT_EQ_F(0.0f, ro.square_rec.x, 0.0f);
+    ASSERT_EQ_F(100.0f, ro.square_rec.width, 0.0f);
+    ASSERT_EQ_F(4.0f, ro.square_thick, 0.0f);
+}
+
+// A fill and its outline draw one corner polygon: the same segment count,
+// resolved by the adapter where Raylib would pick one itself (below 4).
+TEST(raylib_rounded_fill_and_outline_share_the_segment_count) {
+    WLX_Rect r = { 10, 20, 100, 40 };   // corner radius 10
+    int counts[] = { 0, 8 };
+    for (size_t k = 0; k < sizeof counts / sizeof counts[0]; k++) {
+        memset(&ro, 0, sizeof ro);
+        wlx_raylib_draw_rect_rounded(r, 0.5f, counts[k], (WLX_Color){ 1, 2, 3, 255 }, NULL);
+        int fill_segments = ro.fill_segments;
+        ro_outline(r, 0.5f, counts[k], 2.0f);
+        ASSERT_EQ_INT(4, ro.ring_count);
+        for (int i = 0; i < 4; i++) ASSERT_EQ_INT(fill_segments, ro.rings[i].segments);
+        ASSERT_TRUE(fill_segments >= 1);
+    }
+    // Raylib's own count for a 10 px radius at its 0.5 px error rate.
+    memset(&ro, 0, sizeof ro);
+    wlx_raylib_draw_rect_rounded(r, 0.5f, 0, (WLX_Color){ 1, 2, 3, 255 }, NULL);
+    ASSERT_EQ_INT(2, ro.fill_segments);
 }
 
 // A stroke too thick for its rect fills the rect, with its own roundness.
 TEST(raylib_rounded_outline_too_thick_fills) {
-    ro_draw((WLX_Rect){ 5, 6, 40, 8 }, 0.5f, 4.0f);
-    ASSERT_EQ_INT(0, ro.lines);
+    ro_outline((WLX_Rect){ 5, 6, 40, 8 }, 0.5f, 8, 4.0f);
+    ASSERT_EQ_INT(0, ro.rounded_lines);
+    ASSERT_EQ_INT(0, ro.ring_count);
     ASSERT_EQ_INT(1, ro.fills);
-    ASSERT_EQ_F(5.0f, ro.rec.x, 0.0f);
-    ASSERT_EQ_F(6.0f, ro.rec.y, 0.0f);
-    ASSERT_EQ_F(40.0f, ro.rec.width, 0.0f);
-    ASSERT_EQ_F(8.0f, ro.rec.height, 0.0f);
-    ASSERT_EQ_F(0.5f, ro.roundness, 0.0f);
+    ASSERT_EQ_F(5.0f, ro.fill_rec.x, 0.0f);
+    ASSERT_EQ_F(6.0f, ro.fill_rec.y, 0.0f);
+    ASSERT_EQ_F(40.0f, ro.fill_rec.width, 0.0f);
+    ASSERT_EQ_F(8.0f, ro.fill_rec.height, 0.0f);
+    ASSERT_EQ_F(0.5f, ro.fill_roundness, 0.0f);
 }
 
 // ============================================================================
@@ -1122,6 +1223,7 @@ SUITE(adapter_raylib) {
     RUN_TEST(raylib_clipboard_get_is_capped);
     RUN_TEST(raylib_rounded_outline_lies_inside_the_rect);
     RUN_TEST(raylib_rounded_outline_too_thick_fills);
+    RUN_TEST(raylib_rounded_fill_and_outline_share_the_segment_count);
     RUN_TEST(raylib_text_places_glyphs_like_draw_text_ex);
     RUN_TEST(raylib_text_looks_a_codepoint_up_once);
     RUN_TEST(raylib_text_table_follows_a_font_changed_in_place);

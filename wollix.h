@@ -738,7 +738,9 @@ typedef struct {
     // edge is the rect's edge. A rounded stroke keeps the corner's outer
     // radius (roundness * the shorter side / 2), its inner radius that less
     // thick, never below 0. A stroke too thick for its rect (rect.w or
-    // rect.h at most 2 * thick) fills the rect.
+    // rect.h at most 2 * thick) fills the rect. The core draws a fill under
+    // an opaque border only to the border's centre line, so a fill and its
+    // outline never share an edge.
     void (*draw_rect_lines)(WLX_Rect rect, float thick, WLX_Color color, void *user);
     void (*draw_rect_rounded)(WLX_Rect rect, float roundness, int segments, WLX_Color color, void *user);
     void (*draw_rect_rounded_lines)(WLX_Rect rect, float roundness, int segments, float thick, WLX_Color color, void *user);
@@ -8637,6 +8639,32 @@ static inline void wlx_draw_rect_rounded_corners(WLX_Context *ctx, WLX_Rect rect
         wlx_draw_rect(ctx, (WLX_Rect){ rect.x, rect.y + rect.h - r, r, r }, color);
 }
 
+// The rect a fill takes under a border: under an opaque border, the rect
+// inset by half the border width, with the corner radius reduced by as
+// much, so the fill stops at the border's centre line. Outlines lie inside
+// their rect, so a full fill would end on the border's outer edge, and an
+// anti-aliased renderer blends the fill through that shared edge (a fringe
+// around the border on the web's canvas). A translucent border shows what
+// is beneath it, and one under 1 unit is drawn faded (the sub-pixel outline
+// rule), so under those the fill stays whole; so it does under a border
+// too thick for its rect, which fills the rect. Updates *roundness to the
+// returned rect's.
+static inline WLX_Rect wlx_fill_rect_under_border(WLX_Rect rect, float *roundness,
+        float border_width, WLX_Color border) {
+    if (border.a != 255 || border_width < 1.0f) return rect;
+    if (rect.w - 2.0f * border_width <= 0.0f || rect.h - 2.0f * border_width <= 0.0f) return rect;
+    float half = border_width * 0.5f;
+    float side = rect.w < rect.h ? rect.w : rect.h;
+    float ratio = *roundness < 0.0f ? 0.0f : (*roundness > 1.0f ? 1.0f : *roundness);
+    float r = ratio * side * 0.5f;
+    float inner_r = r > half ? r - half : 0.0f;
+    // A full pill or circle stays one exactly, so a square rect keeps the
+    // circle path.
+    *roundness = ratio >= 1.0f ? 1.0f : 2.0f * inner_r / (side - border_width);
+    return (WLX_Rect){ rect.x + half, rect.y + half,
+                       rect.w - border_width, rect.h - border_width };
+}
+
 static inline void wlx_draw_box(WLX_Context *ctx, WLX_Rect rect, WLX_Box_Style style)
 {
     bool has_fill = !wlx_color_is_zero(style.fill);
@@ -8707,13 +8735,29 @@ static inline void wlx_draw_box(WLX_Context *ctx, WLX_Rect rect, WLX_Box_Style s
 
     bool has_border = style.border_width > 0 && !wlx_color_is_zero(style.border);
     if (!has_fill && !has_border && !has_gradient) return;
+
+    WLX_Rect fill_rect = rect;
+    float fill_roundness = style.roundness;
+    if (has_border) {
+        fill_rect = wlx_fill_rect_under_border(rect, &fill_roundness,
+                                               style.border_width, style.border);
+    }
+    if (has_gradient) {
+        // The stops move in with the fill's edges, so every row inside
+        // keeps the colour the whole-rect gradient gave it.
+        float t = rect.h > 0.0f ? (fill_rect.y - rect.y) / rect.h : 0.0f;
+        WLX_Color top = wlx_color_lerp(style.gradient_top, grad_bottom, t);
+        WLX_Color bottom = wlx_color_lerp(style.gradient_top, grad_bottom, 1.0f - t);
+        wlx_draw_box_gradient(ctx, fill_rect, top, bottom, fill_roundness, segs);
+    }
     if (style.roundness > 0) {
-        if (has_gradient)   wlx_draw_box_gradient(ctx, rect, style.gradient_top, grad_bottom, style.roundness, segs);
-        else if (has_fill)  wlx_draw_rect_rounded_corners(ctx, rect, style.roundness, segs, style.fill, style.rounded_corners);
+        if (has_fill && !has_gradient) {
+            wlx_draw_rect_rounded_corners(ctx, fill_rect, fill_roundness, segs,
+                                          style.fill, style.rounded_corners);
+        }
         if (has_border) wlx_draw_rect_rounded_lines(ctx, rect, style.roundness, segs, style.border_width, style.border);
     } else {
-        if (has_gradient)   wlx_draw_box_gradient(ctx, rect, style.gradient_top, grad_bottom, style.roundness, segs);
-        else if (has_fill)  wlx_draw_rect(ctx, rect, style.fill);
+        if (has_fill && !has_gradient) wlx_draw_rect(ctx, fill_rect, style.fill);
         if (has_border) wlx_draw_rect_lines(ctx, rect, style.border_width, style.border);
     }
 }
@@ -17735,7 +17779,13 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
     WLX_Color color_track = wlx_color_hover_tint(
         opt.track_color, is_hover || is_active, inter.disabled, opt.hover_brightness);
     WLX_Rect track_rect = { track_x, track_y, track_w, opt.track_height };
-    wlx_draw_rect_rounded(ctx, track_rect, opt.roundness, opt.rounded_segments, color_track);
+    WLX_Rect track_fill = track_rect;
+    float track_fill_roundness = opt.roundness;
+    if (opt.border_width > 0) {
+        track_fill = wlx_fill_rect_under_border(track_rect, &track_fill_roundness,
+                                                opt.border_width, opt.border_color);
+    }
+    wlx_draw_rect_rounded(ctx, track_fill, track_fill_roundness, opt.rounded_segments, color_track);
 
     // Draw track border
     if (opt.border_width > 0) {
@@ -18092,7 +18142,13 @@ WLXDEF bool wlx_toggle_impl(WLX_Context *ctx, const char *label, bool *value, WL
     WLX_Color color_track = on ? opt.track_active_color : opt.track_color;
     color_track = wlx_color_hover_tint(
         color_track, inter.hover, inter.disabled, opt.hover_brightness);
-    wlx_draw_rect_rounded(ctx, track_rect, 1.0f, segs, color_track);
+    WLX_Rect track_fill = track_rect;
+    float track_fill_roundness = 1.0f;
+    if (opt.border_width > 0) {
+        track_fill = wlx_fill_rect_under_border(track_rect, &track_fill_roundness,
+                                                opt.border_width, opt.border_color);
+    }
+    wlx_draw_rect_rounded(ctx, track_fill, track_fill_roundness, segs, color_track);
 
     if (opt.border_width > 0) {
         wlx_draw_rect_rounded_lines(ctx, track_rect, 1.0f,

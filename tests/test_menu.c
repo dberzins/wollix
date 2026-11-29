@@ -554,7 +554,10 @@ TEST(menu_button_face_draws_like_a_button_in_a_short_slot) {
     Test_Stream da = _mfe_record_slot(&a, true, 10.0f);
     Test_Stream db = _mfe_record_slot(&b, false, 10.0f);
     ASSERT_TRUE(da.count >= 2 && db.count >= 2);
-    ASSERT_EQ_F(db.cmds[0].rect.h, 20.0f, 0.01f);
+    // The face spans the 20 unit slot: its border (the second command)
+    // takes the whole rect, the fill stops under the opaque border.
+    ASSERT_EQ_INT(2, db.cmds[1].kind);
+    ASSERT_EQ_F(db.cmds[1].rect.h, 20.0f, 0.01f);
     ASSERT_EQ_F(da.cmds[0].rect.h, db.cmds[0].rect.h, 0.01f);
     ASSERT_TRUE(test_stream_equal(&da, &db));
     wlx_context_destroy(&a);
