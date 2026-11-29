@@ -2769,7 +2769,8 @@ if (wlx_menu_item(ctx, "More...", .keep_open = true))
 if (wlx_submenu_begin(ctx, &submenu_open)) { ... wlx_menu_end(ctx); }
 ```
 
-Menus nest at most `WLX_MENU_STACK_MAX` (4) levels deep.
+Menus nest at most `WLX_MENU_STACK_MAX` (4) levels deep; a deeper menu
+is reported through the error surface and stays closed.
 
 ## `wlx_menu_button_begin`
 

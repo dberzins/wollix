@@ -7,8 +7,9 @@
 //   - wlx_scissor_scope_begin aborts on scissor-stack overflow
 //   - wlx_prepare_content_sizes clamps (warn + no CONTENT tracking) instead of
 //     smashing the stack when a CONTENT layout exceeds WLX_CONTENT_SLOTS_MAX
-//   - wlx_menu_end / wlx_menu_item / wlx_submenu_begin abort on an empty
-//     menu stack instead of indexing menu_stack[-1]
+//   - a menu end with no menu open and a menu nested past its cap report
+//     and return instead of touching the menu stack out of bounds; the
+//     frame completes
 //   - the sub-arena size_t-overflow guards abort instead of wrapping to an
 //     undersized reserve (out-of-bounds writes), and so does the editor's
 //     line-index growth
@@ -130,24 +131,34 @@ static void trigger_overlay_end_without_begin(void) {
     wlx_overlay_end(&ctx);   // empty layout stack: count - 1 would wrap
 }
 
-static void trigger_menu_stack_overflow(void) {
+static void menu_nesting_past_the_cap_frame(void) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 800, 600);
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
-    static bool open = true;
+    static bool open[WLX_MENU_STACK_MAX + 1];
+    int opened = 0;
     for (int i = 0; i <= WLX_MENU_STACK_MAX; i++) {
+        open[i] = true;
         wlx_push_id(&ctx, (size_t)i + 1);
-        (void)wlx_menu_begin(&ctx, &open, 10, 10);
+        if (wlx_menu_begin(&ctx, &open[i], 10, 10)) opened++;   // the last is reported, closed
+        wlx_pop_id(&ctx);
     }
+    for (int i = 0; i < opened; i++) wlx_menu_end(&ctx);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
 }
 
-static void trigger_menu_end_without_begin(void) {
+static void menu_end_without_begin_frame(void) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 800, 600);
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_menu_end(&ctx);      // empty menu stack: count would go to -1
+    wlx_menu_end(&ctx);      // no menu open: reported, nothing touched
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
 }
 
 static void trigger_sub_arena_reserve_overflow(void) {
@@ -183,12 +194,12 @@ TEST(hard_assert_fires_on_overlay_end_without_begin) {
     ASSERT_TRUE(run_in_child(trigger_overlay_end_without_begin) == CHILD_ABORTED);
 }
 
-TEST(hard_assert_fires_on_menu_stack_overflow) {
-    ASSERT_TRUE(run_in_child(trigger_menu_stack_overflow) == CHILD_ABORTED);
+TEST(menu_nesting_past_the_cap_returns_in_release) {
+    ASSERT_TRUE(run_in_child(menu_nesting_past_the_cap_frame) == CHILD_EXITED_CLEAN);
 }
 
-TEST(hard_assert_fires_on_menu_end_without_begin) {
-    ASSERT_TRUE(run_in_child(trigger_menu_end_without_begin) == CHILD_ABORTED);
+TEST(menu_end_without_begin_returns_in_release) {
+    ASSERT_TRUE(run_in_child(menu_end_without_begin_frame) == CHILD_EXITED_CLEAN);
 }
 
 TEST(hard_assert_fires_on_sub_arena_reserve_overflow) {
@@ -491,8 +502,8 @@ SUITE(hard_assert) {
     RUN_TEST(hard_assert_fires_on_scissor_stack_overflow);
     RUN_TEST(content_slots_over_max_clamps_instead_of_corrupting);
     RUN_TEST(hard_assert_fires_on_overlay_end_without_begin);
-    RUN_TEST(hard_assert_fires_on_menu_stack_overflow);
-    RUN_TEST(hard_assert_fires_on_menu_end_without_begin);
+    RUN_TEST(menu_nesting_past_the_cap_returns_in_release);
+    RUN_TEST(menu_end_without_begin_returns_in_release);
     RUN_TEST(hard_assert_fires_on_sub_arena_reserve_overflow);
     RUN_TEST(hard_assert_fires_on_sub_arena_alloc_count_overflow);
     RUN_TEST(hard_assert_fires_on_editor_index_reserve_overflow);

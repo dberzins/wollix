@@ -1550,7 +1550,8 @@ typedef enum {
     WLX_ERR_GRID_BOUNDS,      // cell or span outside rows x cols
     WLX_ERR_UNBALANCED_END,   // end or pop without a matching begin or push, an end of
                               // the wrong kind, or an id still pushed at wlx_end
-    WLX_ERR_NO_LAYOUT,        // widget placed with no layout open
+    WLX_ERR_NO_LAYOUT,        // widget placed with no layout open, or a menu
+                              // item or submenu outside a menu body
     WLX_ERR_BAD_ARGUMENT,     // count 0 or negative, px <= 0, required NULL
     WLX_ERR_LIMIT,            // a documented limit exceeded (WLX_CONTENT_SLOTS_MAX ...)
     WLX_ERR_BACKEND,          // backend table not ready at wlx_begin
@@ -1626,9 +1627,11 @@ sites the default prints one suppression line and stays silent.
 | `wlx_layout_end` / `wlx_grid_end` / `wlx_panel_end` on a scroll panel or overlay | `WLX_ERR_UNBALANCED_END` | Reported once, naming that container's begin; it is closed with its own end, so one container closes |
 | `wlx_scroll_panel_end` / `wlx_overlay_end` with a container opened inside it still open | `WLX_ERR_UNBALANCED_END` | Reported once, naming the open container's begin; the containers inside are closed with their own ends, then the panel or overlay |
 | `wlx_overlay_end` with no overlay open | `WLX_ERR_UNBALANCED_END` | Returns; nothing is closed (with no layout open at all it stays a hard assert) |
+| `wlx_menu_end` with no menu open | `WLX_ERR_UNBALANCED_END` | Returns; nothing is closed |
 | A layout still open at `wlx_end` | `WLX_ERR_UNBALANCED_END` | Reported once, naming the innermost open begin; a clip it (or a scroll panel) holds is released, the frame finishes, and the next `wlx_begin` resets the pool |
 | An id still pushed at `wlx_end` (once every layout is closed) | `WLX_ERR_UNBALANCED_END` | Reported once; the next `wlx_begin` resets the id stack |
 | A widget with no layout open | `WLX_ERR_NO_LAYOUT` | The widget takes the root rect (`ctx->rect`), as a root container does |
+| `wlx_menu_item` or `wlx_submenu_begin` outside a menu body | `WLX_ERR_NO_LAYOUT` | Returns `false`: the item is not drawn and takes no slot; the submenu is closed |
 | `wlx_layout_auto_slot`, `wlx_grid_auto_row_px`, `wlx_grid_cell`, `wlx_slot_style`, `wlx_grid_cell_style` with no layout open, or inside a layout of the wrong kind | `WLX_ERR_NO_LAYOUT` / `WLX_ERR_BAD_ARGUMENT` | Returns |
 | `wlx_list_clipper_begin` outside a scroll panel | `WLX_ERR_BAD_ARGUMENT` | The parent rect stands in for the viewport at offset 0: the rows that fit it are built |
 | A slot, row or column count of `0` or above `WLX_MAX_SLOT_COUNT` (a negative `int`, converted) | `WLX_ERR_BAD_ARGUMENT` | Clamped to 1 |
@@ -1637,8 +1640,10 @@ sites the default prints one suppression line and stays silent.
 | Positional `.pos` on a dynamic layout | `WLX_ERR_BAD_ARGUMENT` | Taken in sequence |
 | A required pointer that is NULL (`buffer`, `value`, `active`, `selected`, `open`, `length`) | `WLX_ERR_BAD_ARGUMENT` | The widget returns `false` and draws nothing; a dropdown with `options == NULL` and a nonzero count shows no options |
 | A `wlx_inputbox` / `wlx_textarea` buffer with no NUL inside `buffer_size` | `WLX_ERR_BAD_ARGUMENT` | The buffer is terminated at its last byte and the widget runs; nothing reads or writes past `buffer_size` |
+| A `wlx_image` texture with `width` or `height` at most 0 (unloaded) | `WLX_ERR_BAD_ARGUMENT` | Nothing is drawn; the widget still takes its slot |
 | More slots than `WLX_CONTENT_SLOTS_MAX` with CONTENT sizes | `WLX_ERR_LIMIT` | CONTENT tracking is off for that layout; its CONTENT slots take their minimum size |
 | A grid with a CONTENT column and more columns than `WLX_CONTENT_SLOTS_MAX` | `WLX_ERR_LIMIT` | CONTENT tracking is off for that grid's columns, which take their minimum size; its rows are unaffected |
+| A menu nested deeper than `WLX_MENU_STACK_MAX` | `WLX_ERR_LIMIT` | The begin returns `false` (closed) for that menu; the menus outside it stay open |
 | No usable backend table at `wlx_begin` | `WLX_ERR_BACKEND` | Reported, then fatal (`WLX_HARD_ASSERT`): there is no frame without a table |
 | `get_content_scale` returns a value outside `[WLX_CONTENT_SCALE_MIN, WLX_CONTENT_SCALE_MAX]`, or NaN | `WLX_ERR_BACKEND_ANSWER` | Reported at `wlx_begin`; the frame runs at 1.0 |
 | `wlx_split_next` / `wlx_split_end` with no split open, or `wlx_split_end` without `wlx_split_next` (`WLX_DEBUG` builds only) | `WLX_ERR_UNBALANCED_END` | Reported; the call goes on (the structural damage of a missing or stray split call is reported in every build by the scroll-panel and layout ends) |
@@ -3082,10 +3087,9 @@ button surface, [`WLX_Image_Scale`](#wlx_image_scale),
 
 Draws an application-supplied `WLX_Texture` inside the widget rect.
 Non-interactive: it takes no input and returns nothing. The texture must
-have `width > 0` and `height > 0`. An unloaded texture fails
-`WLX_IMAGE_ASSERT_TEXTURE_VALID` (an `assert` by default, overridable
-before the include); with the check compiled out, it draws nothing and
-the widget still takes its slot. Under a `WLX_SIZE_CONTENT` width the
+have `width > 0` and `height > 0`. An unloaded texture is reported
+through the error surface (`WLX_ERR_BAD_ARGUMENT`); it draws nothing,
+and the widget still takes its slot. Under a `WLX_SIZE_CONTENT` width the
 widget's intrinsic width is `src.w`, or the texture's width when
 `src.w <= 0`.
 
@@ -3940,7 +3944,10 @@ Escape, or an outside press clears `*open`; a click on a nested
 (sub)menu's item dismisses the whole chain. `wlx_submenu_begin` (or a
 nested `wlx_menu_begin` for manual placement)
 opens a submenu on the next layer. Nesting is capped at
-`WLX_MENU_STACK_MAX` (4, overridable). Persistent state: `WLX_Menu_State`
+`WLX_MENU_STACK_MAX` (4, overridable); a menu past the cap is reported
+(`WLX_ERR_LIMIT`) and stays closed. An item or submenu outside a menu
+body, and a `wlx_menu_end` with no menu open, are reported and do
+nothing. Persistent state: `WLX_Menu_State`
 (previous frame's item count sizes the chrome; one-frame adaptation).
 
 **Option structs:** `WLX_Menu_Opt` (begin), `WLX_Menu_Item_Opt` (item)

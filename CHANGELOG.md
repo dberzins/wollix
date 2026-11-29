@@ -175,6 +175,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   state that a re-bind resets, and `wlx_context_init_sdl3` drops the
   retained text of the renderer before, as the Raylib and web inits clear
   their caches.
+- **Menu and image misuse reports instead of aborting.** A `wlx_menu_end`
+  with no menu open, a `wlx_menu_item` or `wlx_submenu_begin` outside a
+  menu body, and a menu nested deeper than `WLX_MENU_STACK_MAX` aborted
+  release builds. An unloaded `wlx_image` texture failed a plain `assert`
+  in debug builds. Each now reports through the error surface and
+  degrades: the end is ignored, the item is not drawn, the submenu or
+  over-deep menu stays closed, and the image draws nothing in its slot.
+  The `WLX_IMAGE_ASSERT_TEXTURE_VALID` override macro is gone; an error
+  handler sees the report instead.
 - **Rounded borders lie inside their rect on Raylib and on the web.**
   Raylib drew a rounded outline outside the widget's rect, and the web
   centred it on the rect's edge, so the same border sat up to its width

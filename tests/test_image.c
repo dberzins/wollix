@@ -253,41 +253,6 @@ TEST(image_fill_matching_aspect_no_crop) {
 }
 
 // ============================================================================
-// Empty / unloaded texture: no draw, no crash, frame still closes
-// ============================================================================
-
-TEST(image_empty_texture_emits_no_draw) {
-    WLX_Context ctx;
-    img_begin_square(&ctx);
-    wlx_image(&ctx, img_make_texture(0, 0));
-    img_end(&ctx);
-
-    ASSERT_EQ_INT(_img_draw_count, 0);
-}
-
-TEST(image_empty_texture_does_not_break_subsequent_widgets) {
-    // Two-slot layout: empty image in slot 0, real image in slot 1.
-    // The frame must close cleanly so the second widget gets a valid slot.
-    img_rec_reset();
-    WLX_Context ctx = {0};
-    ctx.backend = img_rec_backend();
-    ctx.theme   = &wlx_theme_dark;
-    ctx.rect    = wlx_rect(0, 0, 200, 200);
-    test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_layout_begin(&ctx, 2, WLX_VERT);
-    wlx_image(&ctx, img_make_texture(0, 0));
-    wlx_image(&ctx, img_make_texture(50, 50));
-    wlx_layout_end(&ctx);
-    test_frame_end(&ctx);
-
-    ASSERT_EQ_INT(_img_draw_count, 1);
-    // Slot 1 is the bottom half of the root: y in [100, 200).
-    ASSERT_EQ_F(_img_last_dst.y, 100.0f, 0.001f);
-    ASSERT_EQ_F(_img_last_dst.h, 100.0f, 0.001f);
-    wlx_context_destroy(&ctx);
-}
-
-// ============================================================================
 // Tint + opacity resolution
 // ============================================================================
 
@@ -373,8 +338,6 @@ SUITE(image) {
     RUN_TEST(image_fill_portrait_vertical_crop_bottom_anchor);
     RUN_TEST(image_fill_matching_aspect_no_crop);
 
-    RUN_TEST(image_empty_texture_emits_no_draw);
-    RUN_TEST(image_empty_texture_does_not_break_subsequent_widgets);
 
     RUN_TEST(image_default_tint_resolves_to_white);
     RUN_TEST(image_explicit_tint_passes_through);

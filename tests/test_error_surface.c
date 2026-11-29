@@ -1346,8 +1346,119 @@ TEST(split_nests_past_tracker_depth) {
 }
 #endif
 
+// --- Menus and images: misuse reports and degrades ---
+
+// An unloaded texture is reported at the widget's site and draws nothing;
+// the widget still takes its slot, so the next one lands where it would.
+TEST(image_unloaded_texture_reports_and_keeps_its_slot) {
+    img_rec_reset();
+    WLX_Context ctx;
+    es_init(&ctx);
+    ctx.backend = img_rec_backend();
+    ctx.rect = wlx_rect(0, 0, 200, 200);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 2, WLX_VERT);
+    wlx_image(&ctx, img_make_texture(0, 0));
+    ASSERT_EQ_INT(1, es_count);
+    ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
+    ASSERT_TRUE(es_same_file(es_last.file));
+    wlx_image(&ctx, img_make_texture(50, 50));
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    ASSERT_EQ_INT(1, es_count);
+    ASSERT_EQ_INT(1, _img_draw_count);
+    // Slot 1 is the bottom half of the root: y in [100, 200).
+    ASSERT_EQ_F(_img_last_dst.y, 100.0f, 0.001f);
+    ASSERT_EQ_F(_img_last_dst.h, 100.0f, 0.001f);
+    wlx_context_destroy(&ctx);
+}
+
+// A wlx_menu_end with no menu open is reported and touches nothing; the
+// frame completes and a menu afterwards opens and closes normally.
+TEST(menu_end_without_begin_reports_and_returns) {
+    WLX_Context ctx;
+    es_init(&ctx);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 1, WLX_VERT);
+    size_t layouts = ctx.arena.layouts.count;
+    wlx_menu_end(&ctx);
+    ASSERT_EQ_INT(1, es_count);
+    ASSERT_EQ_INT(WLX_ERR_UNBALANCED_END, (int)es_last.code);
+    ASSERT_EQ_INT(0, ctx.menu_stack_count);
+    ASSERT_EQ_INT((int)layouts, (int)ctx.arena.layouts.count);
+    bool open = true;
+    if (wlx_menu_begin(&ctx, &open, 10, 10)) {
+        (void)wlx_menu_item(&ctx, "a");
+        wlx_menu_end(&ctx);
+    }
+    ASSERT_EQ_INT(0, ctx.menu_stack_count);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    ASSERT_EQ_INT(1, es_count);
+    wlx_context_destroy(&ctx);
+}
+
+// An item or a submenu outside a menu body is reported at its site and
+// returns false: nothing is drawn, no slot is taken, the submenu's flag
+// is left alone.
+TEST(menu_item_and_submenu_outside_a_menu_report) {
+    WLX_Context ctx;
+    es_init(&ctx);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 2, WLX_VERT);
+    size_t cmds = ctx.arena.commands.count;
+    size_t index_before = es_top(&ctx)->index;
+    ASSERT_FALSE(wlx_menu_item(&ctx, "stray"));
+    ASSERT_EQ_INT(1, es_count);
+    ASSERT_EQ_INT(WLX_ERR_NO_LAYOUT, (int)es_last.code);
+    ASSERT_TRUE(es_same_file(es_last.file));
+    bool sub = true;
+    ASSERT_FALSE(wlx_submenu_begin(&ctx, &sub));
+    ASSERT_EQ_INT(2, es_count);
+    ASSERT_EQ_INT(WLX_ERR_NO_LAYOUT, (int)es_last.code);
+    ASSERT_TRUE(sub);
+    ASSERT_EQ_INT((int)cmds, (int)ctx.arena.commands.count);
+    ASSERT_EQ_INT((int)index_before, (int)es_top(&ctx)->index);
+    ASSERT_EQ_INT(0, ctx.menu_stack_count);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
+}
+
+// A menu nested past WLX_MENU_STACK_MAX is reported and stays closed; the
+// menus outside it stay open and close with their own ends.
+TEST(menu_nesting_past_the_cap_reports_and_stays_closed) {
+    WLX_Context ctx;
+    es_init(&ctx);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 1, WLX_VERT);
+    bool open[WLX_MENU_STACK_MAX + 1];
+    int opened = 0;
+    for (int i = 0; i <= WLX_MENU_STACK_MAX; i++) {
+        open[i] = true;
+        wlx_push_id(&ctx, (size_t)i + 1);
+        if (wlx_menu_begin(&ctx, &open[i], 10.0f + 20.0f * (float)i, 10)) opened++;
+        wlx_pop_id(&ctx);
+    }
+    ASSERT_EQ_INT(WLX_MENU_STACK_MAX, opened);
+    ASSERT_EQ_INT(1, es_count);
+    ASSERT_EQ_INT(WLX_ERR_LIMIT, (int)es_last.code);
+    ASSERT_TRUE(es_same_file(es_last.file));
+    ASSERT_EQ_INT(WLX_MENU_STACK_MAX, ctx.menu_stack_count);
+    for (int i = 0; i < opened; i++) wlx_menu_end(&ctx);
+    ASSERT_EQ_INT(0, ctx.menu_stack_count);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    ASSERT_EQ_INT(1, es_count);
+    wlx_context_destroy(&ctx);
+}
+
 SUITE(error_surface) {
     RUN_TEST(error_handler_receives_record);
+    RUN_TEST(image_unloaded_texture_reports_and_keeps_its_slot);
+    RUN_TEST(menu_end_without_begin_reports_and_returns);
+    RUN_TEST(menu_item_and_submenu_outside_a_menu_report);
+    RUN_TEST(menu_nesting_past_the_cap_reports_and_stays_closed);
     RUN_TEST(error_handler_null_restores_default);
     RUN_TEST(begin_report_names_no_stale_layout);
     RUN_TEST(error_count_is_never_throttled);

@@ -241,9 +241,6 @@
  *     Checks a span-colour callback answer that does not advance or points
  *     past the document; the answer is clamped either way.
  *
- * WLX_IMAGE_ASSERT_TEXTURE_VALID(tex)  (default: assert width, height > 0)
- *     wlx_image's unloaded-texture check; the draw is skipped either way.
- *
  * ---------------------------------------------------------------------------
  * DEBUG MACROS
  * ---------------------------------------------------------------------------
@@ -2295,7 +2292,8 @@ typedef enum {
     WLX_ERR_GRID_BOUNDS,      // cell or span outside rows x cols
     WLX_ERR_UNBALANCED_END,   // end or pop without a matching begin or push, an end of
                               // the wrong kind, or an id still pushed at wlx_end
-    WLX_ERR_NO_LAYOUT,        // widget placed with no layout open
+    WLX_ERR_NO_LAYOUT,        // widget placed with no layout open, or a menu
+                              // item or submenu outside a menu body
     WLX_ERR_BAD_ARGUMENT,     // count 0 or negative, px <= 0, required NULL
     WLX_ERR_LIMIT,            // a documented limit exceeded (WLX_CONTENT_SLOTS_MAX ...)
     WLX_ERR_BACKEND,          // backend table not ready at wlx_begin
@@ -18035,17 +18033,11 @@ WLXDEF void wlx_image_impl(WLX_Context *ctx, WLX_Texture texture, WLX_Image_Opt 
     WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, wly, file, line);
     WLX_Rect wr = frame.rect;
 
-    // Empty / unloaded texture: assert under WLX_DEBUG, no-op the draw in
-    // release. The frame still closes so layout indices and IDs stay
-    // consistent for subsequent widgets. Tests that intentionally exercise
-    // the no-op path may pre-define WLX_IMAGE_ASSERT_TEXTURE_VALID as a noop.
-    #ifndef WLX_IMAGE_ASSERT_TEXTURE_VALID
-    #define WLX_IMAGE_ASSERT_TEXTURE_VALID(tex) \
-        assert((tex).width > 0 && (tex).height > 0 \
-               && "wlx_image: texture appears unloaded (width/height <= 0)")
-    #endif
-    WLX_IMAGE_ASSERT_TEXTURE_VALID(texture);
-    if (texture.width <= 0 || texture.height <= 0) {
+    // An unloaded texture is reported and draws nothing. The widget still
+    // takes its slot, so the widgets after it keep their places and ids.
+    if (!WLX_CONTRACT_AT(ctx, texture.width > 0 && texture.height > 0, WLX_ERR_BAD_ARGUMENT,
+            "wlx_image: the texture is unloaded (width or height <= 0); nothing is drawn",
+            file, line)) {
         wlx_widget_frame_end(ctx, frame);
         return;
     }
@@ -18978,10 +18970,12 @@ static bool wlx_menu_frame_push(WLX_Context *ctx, bool *open,
     WLX_Menu_State *state, float x, float y, const WLX_Menu_Opt *style,
     float row_opacity, bool claim_before, bool scope_pushed, const char *file, int line)
 {
-    // Overflow would write past the stack (memory corruption in release
-    // builds), so this guard survives NDEBUG.
-    WLX_HARD_ASSERT(ctx->menu_stack_count < WLX_MENU_STACK_MAX,
-        "wlx_menu_begin: menu nesting exceeds WLX_MENU_STACK_MAX");
+    // A menu past the nesting cap would write past the stack: it is
+    // reported and stays closed, as when the stack cannot be allocated.
+    if (!WLX_CONTRACT_AT(ctx, ctx->menu_stack_count < WLX_MENU_STACK_MAX, WLX_ERR_LIMIT,
+            "wlx_menu_begin: menu nesting exceeds WLX_MENU_STACK_MAX; the menu stays closed",
+            file, line))
+        return wlx_menu_closed(ctx, state, scope_pushed);
     if (ctx->menu_stack == NULL) {
         ctx->menu_stack = (WLX_Menu_Frame *)wlx_calloc(WLX_MENU_STACK_MAX, sizeof(WLX_Menu_Frame));
         if (ctx->menu_stack == NULL) return wlx_menu_closed(ctx, state, scope_pushed);
@@ -19145,11 +19139,11 @@ WLXDEF bool wlx_submenu_begin_impl(WLX_Context *ctx, bool *open,
     if (!WLX_CONTRACT_AT(ctx, open != NULL, WLX_ERR_BAD_ARGUMENT,
             "wlx_submenu_begin: open must not be NULL; the submenu is closed", file, line))
         return false;
-    // An empty stack would index before its first entry (out-of-bounds
-    // read of the parent frame in release builds), so this guard survives
-    // NDEBUG.
-    WLX_HARD_ASSERT(ctx->menu_stack_count > 0,
-        "wlx_submenu_begin outside a menu body");
+    // Outside a menu body there is no parent frame to read: reported, and
+    // the submenu is closed.
+    if (!WLX_CONTRACT_AT(ctx, ctx->menu_stack_count > 0, WLX_ERR_NO_LAYOUT,
+            "wlx_submenu_begin outside a menu body; the submenu is closed", file, line))
+        return false;
     WLX_Menu_Frame *parent = &ctx->menu_stack[ctx->menu_stack_count - 1];
     wlx_resolve_opt_submenu(parent, &opt);
 
@@ -19184,11 +19178,11 @@ WLXDEF bool wlx_menu_item_impl(WLX_Context *ctx, const char *text,
 {
     // No from_defaults check: every default of WLX_Menu_Item_Opt is zero,
     // so a zero-initialised struct is the defaults.
-    // An empty stack would index before its first entry (the row-cursor
-    // write below would corrupt memory in release builds), so this guard
-    // survives NDEBUG.
-    WLX_HARD_ASSERT(ctx->menu_stack_count > 0,
-        "wlx_menu_item outside wlx_menu_begin/wlx_menu_end");
+    // Outside a menu body there is no frame to count the row in: reported,
+    // and the item is neither drawn nor clicked.
+    if (!WLX_CONTRACT_AT(ctx, ctx->menu_stack_count > 0, WLX_ERR_NO_LAYOUT,
+            "wlx_menu_item outside wlx_menu_begin/wlx_menu_end; nothing is drawn", file, line))
+        return false;
     WLX_Menu_Frame *mf = &ctx->menu_stack[ctx->menu_stack_count - 1];
     mf->row_cursor++;
 
@@ -19211,11 +19205,11 @@ WLXDEF bool wlx_menu_item_impl(WLX_Context *ctx, const char *text,
 
 WLXDEF void wlx_menu_end(WLX_Context *ctx)
 {
-    // An unmatched end would drive menu_stack_count to -1 and write through
-    // a garbage frame (memory corruption in release builds), so this guard
-    // survives NDEBUG.
-    WLX_HARD_ASSERT(ctx->menu_stack_count > 0,
-        "wlx_menu_end without a matching wlx_menu_begin");
+    // An unmatched end has no frame to close: reported, and nothing is
+    // touched.
+    if (!WLX_CONTRACT(ctx, ctx->menu_stack_count > 0, WLX_ERR_UNBALANCED_END,
+            "wlx_menu_end without a matching menu begin; ignored"))
+        return;
     WLX_Menu_Frame *mf = &ctx->menu_stack[--ctx->menu_stack_count];
     mf->state->item_count = mf->row_cursor;
 

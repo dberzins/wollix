@@ -2,9 +2,6 @@
 // Single-TU build: all test files are #included here.
 
 #define WLX_DEBUG
-// Disable the wlx_image empty-texture assert so test_image can exercise the
-// safe no-op fallback path without aborting the runner.
-#define WLX_IMAGE_ASSERT_TEXTURE_VALID(tex) ((void)(tex))
 // The span-colour contract check counts instead of aborting, so the suite
 // can exercise the release clamp and pin that the check fired.
 static int test_span_assert_hits = 0;
