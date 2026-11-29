@@ -581,7 +581,7 @@ TEST(editor_vertical_thumb_floors_on_long_document) {
     int tx = (int)(want.x + want.w * 0.5f);
     int ty = (int)(want.y + want.h * 0.5f);
     ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, tx, ty, true, true, 0.0f, 0, NULL);
-    ASSERT_TRUE(st->caret.dragging_scrollbar);
+    ASSERT_TRUE(st->caret.vbar.active);
     ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, tx, 500, true, false, 0.0f, 0, NULL);
     ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, tx, 500, false, false, 0.0f, 0, NULL);
 

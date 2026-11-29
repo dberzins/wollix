@@ -1662,6 +1662,17 @@ typedef struct WLX_Cmd_Range {
     int    parent_range_idx;   // WLX_NO_RANGE for root
 } WLX_Cmd_Range;
 
+// One scrollbar thumb's drag gesture, embedded by every thumb owner (the
+// text widgets' vertical bar, the editor's horizontal bar, scroll panels).
+// POD; the zero value is idle, and a release returns it to zero.
+typedef struct {
+    bool active;         // a press on the thumb is held
+    float offset;        // pointer offset from the thumb start at the press
+    // Content length the drag maps through, frozen at the press by an owner
+    // whose live range follows the drag's own output; 0 = the live range.
+    float frozen_range;
+} WLX_Thumb_Drag;
+
 // Shared caret/selection/gesture state for text-editing widgets. POD; the
 // zero value is the default state. Embedded FIRST in each widget state so
 // the zero-fill contract of wlx_get_state_impl covers it unchanged.
@@ -1694,9 +1705,8 @@ typedef struct {
     // Previous frame's caret offset: caret-follow compares against it to
     // detect motion and keep the caret inside the view.
     size_t prev_cursor_pos;
-    // Scrollbar thumb drag gesture (primary axis).
-    bool dragging_scrollbar;
-    float sb_drag_offset;  // pointer offset from thumb start at drag start
+    // Vertical scrollbar thumb drag gesture.
+    WLX_Thumb_Drag vbar;
     // Composition: the tentative span the input method's current string
     // occupies in the buffer. Ordinary bytes to every consumer, never
     // journaled; dropped and re-applied by the key handler on a frame that
@@ -1735,9 +1745,8 @@ typedef struct WLX_Scroll_Panel_State {
     float content_height;
     bool auto_height;
     WLX_Rect panel_rect;
-    bool dragging_scrollbar;  // true while dragging the scrollbar thumb
-    float drag_offset;        // mouse offset from scrollbar thumb top when drag started
-    bool hovered;             // mouse is over this panel's rect this frame
+    WLX_Thumb_Drag vbar;      // scrollbar thumb drag gesture
+    bool hovered;            // mouse is over this panel's rect this frame
     float wheel_scroll_speed;
     bool pushed_scope;        // true when a scope id was pushed at begin; popped in wlx_scroll_panel_end
 
@@ -13836,37 +13845,52 @@ static inline float wlx_clampf(float v, float lo, float hi) {
     return v < lo ? lo : (v > hi ? hi : v);
 }
 
-// One raw-mouse scrollbar thumb gesture (press-hit -> drag_offset -> track
-// mapping -> release), either axis. Raw mouse is deliberate: a focused text
-// field owns active_id, which would starve a drag interaction of
-// acquisition for as long as the field has focus (and no id also means no
-// call-site collision). The thumb rect doubles as the press target and the
-// mapping length; a caller with a frozen drag range passes the frozen
-// thumb size and max_scroll while dragging (the press only ever sees the
-// live rect - the range is frozen at the press, when both agree). When
-// out_track_pos is non-NULL it receives the mapped thumb position on a
-// live drag frame and is left untouched otherwise. Returns the updated
-// scroll offset.
+// True when the pointer belongs to the caller's layer: its topmost
+// candidate (arbitrated at frame begin) sits on the layer currently being
+// built, so an overlay under the pointer keeps base-layer consumers (wheel,
+// tooltip, a scrollbar thumb's press) from reacting. Bootstrap frames have
+// no arbitration data and gate nothing.
+static inline bool wlx_pointer_on_current_layer(WLX_Context *ctx) {
+    return !ctx->interaction.arbitrate
+        || ctx->current_layer == ctx->interaction.pointer_layer;
+}
+
+// One scrollbar thumb gesture (press on the thumb -> offset -> track
+// mapping -> release), either axis, on the raw mouse rather than an
+// interaction query: a focused text field owns active_id, which would
+// starve a drag interaction of acquisition for as long as the field has
+// focus (and no id also means no call-site collision). Skipping the query
+// skips its arbitration too, so the press repeats it: the pointer must be
+// over the thumb inside the layer's container clips (a thumb scrolled or
+// clipped out of view takes nothing), and the pointer's topmost candidate
+// must sit on the layer being built (an overlay over the thumb owns the
+// press). The thumb rect doubles as the press target and the mapping
+// length; a caller with a frozen drag range passes the frozen thumb size
+// and max_scroll while dragging (the press only ever sees the live rect -
+// the range is frozen at the press, when both agree). When out_track_pos
+// is non-NULL it receives the mapped thumb position on a live drag frame
+// and is left untouched otherwise. A release zeroes the gesture. Returns
+// the updated scroll offset.
 static float wlx_thumb_drag_update(WLX_Context *ctx, WLX_Rect track, WLX_Rect thumb,
     bool vertical, float max_scroll, float scroll,
-    bool *dragging, float *drag_offset, float *out_track_pos)
+    WLX_Thumb_Drag *drag, float *out_track_pos)
 {
     float mouse_p = vertical ? (float)ctx->input.mouse_y : (float)ctx->input.mouse_x;
     float track_p = vertical ? track.y : track.x;
     float track_l = vertical ? track.h - thumb.h : track.w - thumb.w;
-    if (ctx->input.mouse_clicked && wlx_rect_contains(thumb,
-            (float)ctx->input.mouse_x, (float)ctx->input.mouse_y)) {
-        *dragging = true;
-        *drag_offset = mouse_p - (vertical ? thumb.y : thumb.x);
+    if (ctx->input.mouse_clicked && wlx_interaction_mouse_over(ctx, thumb)
+            && wlx_pointer_on_current_layer(ctx)) {
+        drag->active = true;
+        drag->offset = mouse_p - (vertical ? thumb.y : thumb.x);
     }
-    if (*dragging && ctx->input.mouse_down) {
+    if (drag->active && ctx->input.mouse_down) {
         if (track_l > 0.0f) {
-            float pos = wlx_clampf(mouse_p - track_p - *drag_offset, 0.0f, track_l);
+            float pos = wlx_clampf(mouse_p - track_p - drag->offset, 0.0f, track_l);
             scroll = (pos / track_l) * max_scroll;
             if (out_track_pos != NULL) *out_track_pos = pos;
         }
     } else if (!ctx->input.mouse_down) {
-        *dragging = false;
+        *drag = (WLX_Thumb_Drag){0};
     }
     return scroll;
 }
@@ -13898,16 +13922,6 @@ static const float WLX_TEXT_CARET_BLINK_PERIOD = 1.0f;
 // editor.
 static const uint8_t WLX_TEXT_SELECTION_FALLBACK_ALPHA = 90;
 static const float WLX_TEXT_CARET_VISIBLE_FRACTION = 0.5f;
-
-// True when the pointer belongs to the caller's layer: its topmost
-// candidate (arbitrated at frame begin) sits on the layer currently being
-// built, so an overlay under the pointer keeps base-layer consumers (wheel,
-// tooltip) from reacting. Bootstrap frames have no arbitration data and
-// gate nothing.
-static inline bool wlx_pointer_on_current_layer(WLX_Context *ctx) {
-    return !ctx->interaction.arbitrate
-        || ctx->current_layer == ctx->interaction.pointer_layer;
-}
 
 // Consume the wheel on one axis when it can move: scroll toward the delta,
 // clamp to [0, max], zero the context delta so enclosing panels do not
@@ -17053,10 +17067,9 @@ static WLX_Inputbox_Lines wlx_inputbox_build_lines(WLX_Context *ctx,
     if (sb_visible && !inter.disabled) {
         WLX_Rect sb_rect = wlx_scrollbar_rect(sb_track, content_h, state->scroll_y, sb_w);
         state->scroll_y = wlx_thumb_drag_update(ctx, sb_track, sb_rect, true,
-            max_scroll, state->scroll_y,
-            &state->caret.dragging_scrollbar, &state->caret.sb_drag_offset, NULL);
+            max_scroll, state->scroll_y, &state->caret.vbar, NULL);
     } else {
-        state->caret.dragging_scrollbar = false;
+        state->caret.vbar = (WLX_Thumb_Drag){0};
     }
 
     if (max_scroll > 0.0f) {
@@ -17151,7 +17164,7 @@ static void wlx_inputbox_caret_input(WLX_Context *ctx, const WLX_Inputbox_Opt *o
                     il->sb_w, il->sb_track.h },
         (float)ctx->input.mouse_x, (float)ctx->input.mouse_y);
     bool press = ctx->input.mouse_clicked && !sb_strip_hit
-        && !state->caret.dragging_scrollbar
+        && !state->caret.vbar.active
         && wlx_rect_contains(input_rect,
             (float)ctx->input.mouse_x, (float)ctx->input.mouse_y);
     WLX_Inputbox_Mouse_Ctx mouse_ctx = {
@@ -17409,7 +17422,7 @@ static void wlx_inputbox_draw_content(WLX_Context *ctx, const WLX_Inputbox_Opt *
     if (il->sb_visible) {
         wlx_scrollbar_thumb_draw(ctx,
             wlx_scrollbar_rect(il->sb_track, il->content_h, state->scroll_y, il->sb_w),
-            state->caret.dragging_scrollbar);
+            state->caret.vbar.active);
     }
 }
 
@@ -18209,21 +18222,21 @@ static inline void wlx_scrollbar_handle_drag(
     WLX_Interaction sb_inter = wlx_get_interaction(
         ctx, sb_rect, WLX_INTERACT_HOVER | WLX_INTERACT_DRAG, file, line);
 
-    if (sb_inter.active && !state->dragging_scrollbar) {
-        state->dragging_scrollbar = true;
-        state->drag_offset = (float)ctx->input.mouse_y - sb_rect.y;
+    if (sb_inter.active && !state->vbar.active) {
+        state->vbar.active = true;
+        state->vbar.offset = (float)ctx->input.mouse_y - sb_rect.y;
     }
-    if (sb_inter.active && state->dragging_scrollbar) {
+    if (sb_inter.active && state->vbar.active) {
         float scrollbar_track = panel_rect.h - sb_rect.h;
         if (scrollbar_track > 0) {
-            float new_pos = (float)ctx->input.mouse_y - panel_rect.y - state->drag_offset;
+            float new_pos = (float)ctx->input.mouse_y - panel_rect.y - state->vbar.offset;
             if (new_pos < 0) new_pos = 0;
             if (new_pos > scrollbar_track) new_pos = scrollbar_track;
             state->scroll_offset = (new_pos / scrollbar_track) * max_scroll;
         }
     }
     if (!sb_inter.active) {
-        state->dragging_scrollbar = false;
+        state->vbar = (WLX_Thumb_Drag){0};
     }
 }
 
@@ -18239,7 +18252,7 @@ static inline void wlx_scroll_panel_begin_content_layout(
     // Draw scrollbar bar (interaction was already handled before this call).
     if (sb_visible) {
         bool sb_hover = wlx_interaction_mouse_over(ctx, sb_rect);
-        WLX_Color sb_draw_color = (state->dragging_scrollbar || sb_hover) ?
+        WLX_Color sb_draw_color = (state->vbar.active || sb_hover) ?
             wlx_color_brightness(opt->scrollbar_color, opt->scrollbar_hover_brightness) :
             opt->scrollbar_color;
         wlx_draw_rect(ctx, sb_rect, sb_draw_color);
@@ -18370,7 +18383,7 @@ WLXDEF void wlx_scroll_panel_begin_impl(WLX_Context *ctx, float content_height, 
     if (sb_visible) {
         wlx_scrollbar_handle_drag(ctx, frame.state, frame.rect, sb_rect, frame.max_scroll, file, line);
     } else {
-        frame.state->dragging_scrollbar = false;
+        frame.state->vbar = (WLX_Thumb_Drag){0};
     }
 
     // Clamp scroll offset.

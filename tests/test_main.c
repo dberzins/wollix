@@ -41,6 +41,8 @@ static int test_span_assert_hits = 0;
 // field builds one row), the row scrolls horizontally with caret-follow,
 // drag auto-scroll and the horizontal wheel, and the view resets on blur.
 #include "test_input_hscroll.c"
+// Text-field scroll gestures: where a scrollbar thumb takes a press.
+#include "test_text_gestures.c"
 #include "test_frame_time.c"
 // Frame demand: wlx_frame_delay and the frame requests - when the next frame
 // is needed (input, a request, or a change in what was drawn).
@@ -322,6 +324,7 @@ int main(void) {
     RUN_SUITE(input_multiline);
     RUN_SUITE(input_scroll);
     RUN_SUITE(input_hscroll);
+    RUN_SUITE(text_gestures);
     RUN_SUITE(auto_layout);
     RUN_SUITE(fuzz);
     RUN_SUITE(edge_cases);

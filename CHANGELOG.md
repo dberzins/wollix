@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (Breaking)
+
+- **A scrollbar thumb's drag state has one shape.** The thumb gesture
+  fields of the internal widget states become one embedded struct,
+  `WLX_Thumb_Drag` (`active`, `offset`, `frozen_range`). Code that read
+  them directly renames:
+  - `WLX_Text_Edit_State`, the `caret` of an inputbox or an editor:
+    `dragging_scrollbar` -> `vbar.active`, `sb_drag_offset` ->
+    `vbar.offset`;
+  - `WLX_Editor_State`: `dragging_hbar` -> `hbar.active`,
+    `hb_drag_offset` -> `hbar.offset`, `hb_drag_content_w` ->
+    `hbar.frozen_range`;
+  - `WLX_Scroll_Panel_State`: `dragging_scrollbar` -> `vbar.active`,
+    `drag_offset` -> `vbar.offset`.
+
+  A release now returns the whole struct to zero; the offset and the
+  frozen range used to keep their last values.
+
 ### Added
 
 - **Fonts on the web.**
@@ -121,6 +139,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A text field's scrollbar thumb takes a press only where the pointer
+  belongs to it.** The thumbs of the inputbox and of the editor (both
+  bars) tested only their own rect. A press on an overlay over a thumb,
+  such as a dropdown list or a menu over a textarea, also dragged the
+  field under it, and a thumb that a scroll panel had scrolled out of view
+  still took presses at its hidden position. A press now needs the pointer
+  over the thumb inside the clips of its containers, and the thumb's layer
+  on top there, as a scroll panel's own thumb already did.
 - **Layouts agree on which slots follow their parent.** Two checks that
   walk up the layouts (whether a grid with share or FLEX rows takes its
   height from its own report, and the `WLX_DEBUG` "FLEX in an auto-height

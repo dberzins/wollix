@@ -1403,7 +1403,10 @@ jumped up and lost its caret. Where several rows were meant, set
     dragging it never moves the caret, starts a selection, or blurs the
     field. The thumb is never shorter than 20px: over long content its
     length floors and its travel maps the scroll range onto the remaining
-    track.
+    track. A press goes to the thumb only where the pointer belongs to
+    the field: an overlay over the thumb takes the press, and so does
+    whatever lies under a thumb that a scroll panel or `.clip` layout cuts
+    out of view.
   - **Drag-select auto-scroll**: dragging a selection past the top or bottom
     edge scrolls toward the pointer (speed grows with the overshoot), so a
     selection can span more than one viewport.
@@ -1697,7 +1700,8 @@ position — clicking there places the caret at the next row's start.
   proportional thumb would be a fraction of a pixel, so the length floors and
   the thumb's travel maps the scroll range onto the remaining track (the
   track end still means the document end, and a held thumb stays under the
-  pointer).
+  pointer). As in the inputbox, an overlay over a thumb, or a container
+  that clips it out of view, takes the press.
 - Under `.wrap` the vertical thumb is an **approximation**: it maps hard
   lines (as if nothing wrapped), so it moves at uneven speed through
   heavily wrapped regions and a drag lands on a hard line. It is

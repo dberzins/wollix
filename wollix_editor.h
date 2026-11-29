@@ -47,14 +47,12 @@ typedef struct {
     // measured window - the same documented approximation class.
     float scroll_x;
     float max_line_w;
-    // Horizontal scrollbar thumb drag gesture.
-    bool dragging_hbar;
-    float hb_drag_offset;
-    // Thumb range frozen at drag start. The live range's reach floor
-    // follows scroll_x - the drag's own output: a held thumb mapped
-    // through the live range re-maps to a new scroll_x every frame and
-    // the view creeps or oscillates near a long line's end.
-    float hb_drag_content_w;
+    // Horizontal scrollbar thumb drag gesture. Its frozen_range is the
+    // content width at drag start: the live range's reach floor follows
+    // scroll_x - the drag's own output - so a held thumb mapped through
+    // the live range re-maps to a new scroll_x every frame and the view
+    // creeps or oscillates near a long line's end.
+    WLX_Thumb_Drag hbar;
     // True while a visible line was width-truncated by the window build (its
     // true width is unknown): the horizontal scroll limit stays open one
     // band past the current reach. Only the limit follows this flag - the
@@ -1528,8 +1526,7 @@ static void wlx_editor_scroll_resolve(const WLX_Editor_Frame *f, WLX_Editor_Scro
         WLX_Rect sb_rect = wlx_scrollbar_rect(eb->sb_track, content_h, *scroll_y, eb->sb_w);
         float drag_pos = -1.0f;
         *scroll_y = wlx_thumb_drag_update(ctx, eb->sb_track, sb_rect, true,
-            max_scroll_y, *scroll_y,
-            &state->caret.dragging_scrollbar, &state->caret.sb_drag_offset, &drag_pos);
+            max_scroll_y, *scroll_y, &state->caret.vbar, &drag_pos);
         if (drag_pos >= 0.0f) {
             if (wrap_geom
                 && drag_pos >= (eb->sb_track.h - sb_rect.h) - WLX_EDITOR_ROW_EPSILON) {
@@ -1548,7 +1545,7 @@ static void wlx_editor_scroll_resolve(const WLX_Editor_Frame *f, WLX_Editor_Scro
             }
         }
     } else {
-        state->caret.dragging_scrollbar = false;
+        state->caret.vbar = (WLX_Thumb_Drag){0};
     }
 
     if (eb->hb_visible && !inter.disabled && h_content_w > 0.0f) {
@@ -1559,19 +1556,18 @@ static void wlx_editor_scroll_resolve(const WLX_Editor_Frame *f, WLX_Editor_Scro
         // While not dragging both ranges agree, so the press always
         // hits the live thumb.
         float map_w = h_content_w;
-        if (state->dragging_hbar) {
-            map_w = state->hb_drag_content_w;
+        if (state->hbar.active) {
+            map_w = state->hbar.frozen_range;
             if (map_w < eb->band.w) map_w = eb->band.w;
         }
         WLX_Rect hb_rect = wlx_scrollbar_rect_h(eb->hb_track, eb->band.w, map_w, state->scroll_x);
-        bool was_dragging = state->dragging_hbar;
+        bool was_dragging = state->hbar.active;
         state->scroll_x = wlx_thumb_drag_update(ctx, eb->hb_track, hb_rect, false,
-            map_w - eb->band.w, state->scroll_x,
-            &state->dragging_hbar, &state->hb_drag_offset, NULL);
-        if (!was_dragging && state->dragging_hbar)
-            state->hb_drag_content_w = h_content_w;
+            map_w - eb->band.w, state->scroll_x, &state->hbar, NULL);
+        if (!was_dragging && state->hbar.active)
+            state->hbar.frozen_range = h_content_w;
     } else {
-        state->dragging_hbar = false;
+        state->hbar = (WLX_Thumb_Drag){0};
     }
 }
 
@@ -2027,7 +2023,7 @@ static void wlx_editor_draw_carets_and_bars(const WLX_Editor_Frame *f,
     if (eb->sb_visible) {
         wlx_scrollbar_thumb_draw(ctx,
             wlx_scrollbar_rect(eb->sb_track, content_h, scroll_y, eb->sb_w),
-            state->caret.dragging_scrollbar);
+            state->caret.vbar.active);
     }
     // The thumb range is refreshed from the post-build state: scroll_x
     // and the max-seen width may both have changed since the
@@ -2040,12 +2036,12 @@ static void wlx_editor_draw_carets_and_bars(const WLX_Editor_Frame *f,
     // A live drag draws from the gesture's frozen range so the thumb
     // stays rigid under the pointer while scroll feedback shifts the
     // live range.
-    if (state->dragging_hbar && state->hb_drag_content_w > band.w)
-        h_content_w = state->hb_drag_content_w;
+    if (state->hbar.active && state->hbar.frozen_range > band.w)
+        h_content_w = state->hbar.frozen_range;
     if (eb->hb_visible && h_content_w > 0.0f) {
         wlx_scrollbar_thumb_draw(ctx,
             wlx_scrollbar_rect_h(eb->hb_track, band.w, h_content_w, state->scroll_x),
-            state->dragging_hbar);
+            state->hbar.active);
     }
 }
 
@@ -2174,7 +2170,7 @@ static bool wlx_editor_caret_input(const WLX_Editor_Frame *f, WLX_Editor_Scroll 
                         input_rect.y + input_rect.h - eb->hb_track.y }, mx, my);
         bool gutter_hit = eb->gutter_w > 0.0f && wlx_rect_contains(eb->gutter_rect, mx, my);
         bool press = ctx->input.mouse_clicked && !sb_strip_hit && !hb_strip_hit
-            && !gutter_hit && !state->caret.dragging_scrollbar && !state->dragging_hbar
+            && !gutter_hit && !state->caret.vbar.active && !state->hbar.active
             && wlx_rect_contains(input_rect, mx, my);
         WLX_Editor_Mouse_User mouse_user = { .f = f, .scr = scr };
         WLX_Text_Mouse_Ops mouse_ops = {
@@ -2531,7 +2527,7 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
         //   overshoot; revealing the caret's partly visible edge row on
         //   top of it would move the view a row a frame instead.
         if (inter.focused && idx != NULL && idx->count > 0 && wrap_geom
-            && !state->caret.dragging_scrollbar && !state->caret.drag_scrolling
+            && !state->caret.vbar.active && !state->caret.drag_scrolling
             && (caret_moved || wlx_text_edit_caret_moved(&state->caret, changed))) {
             wlx_editor_caret_follow_wrapped(&f);
         } else if (inter.focused && idx != NULL && idx->count > 0 && !opt.wrap

@@ -262,11 +262,11 @@ TEST(scroll_thumb_drag_maps_to_offset) {
     // Press the thumb (at scroll 0 it spans y 4..31) and drag far past the
     // bottom: the position clamps to the track end -> max_scroll.
     sc_frame_mouse(&ctx, buf, sizeof(buf), 390, 10, true, true);
-    ASSERT_TRUE(st->caret.dragging_scrollbar);
+    ASSERT_TRUE(st->caret.vbar.active);
     sc_frame_mouse(&ctx, buf, sizeof(buf), 390, 100, true, false);
     ASSERT_EQ_INT(48, (int)st->scroll_y);
     sc_frame_mouse(&ctx, buf, sizeof(buf), 390, 100, false, false);
-    ASSERT_FALSE(st->caret.dragging_scrollbar);
+    ASSERT_FALSE(st->caret.vbar.active);
 
     // Press the thumb at its new position (y 28.96..56) and drag past the
     // top: clamps to 0.
@@ -293,7 +293,7 @@ TEST(scroll_thumb_press_keeps_caret_and_focus) {
     // caret, start a selection, or blur the field.
     bool focused = sc_frame_mouse(&ctx, buf, sizeof(buf), 390, 10, true, true);
     ASSERT_TRUE(focused);
-    ASSERT_TRUE(st->caret.dragging_scrollbar);
+    ASSERT_TRUE(st->caret.vbar.active);
     ASSERT_EQ_INT(8, (int)st->caret.cursor_pos);
     ASSERT_EQ_INT(8, (int)st->caret.selection_anchor);
     ASSERT_FALSE(st->caret.mouse_selecting);
@@ -345,7 +345,7 @@ TEST(scroll_hidden_scrollbar_keeps_wheel) {
     WLX_Inputbox_State *st = sc_state(&ctx);
     ASSERT_TRUE(st != NULL);
     ASSERT_EQ_INT(2, (int)st->caret.cursor_pos);
-    ASSERT_FALSE(st->caret.dragging_scrollbar);
+    ASSERT_FALSE(st->caret.vbar.active);
     sc_frame_mouse_nobar(&ctx, buf, sizeof(buf), 390, 6, false, false);
 
     // Wheel scrolling is unaffected by the hidden bar.

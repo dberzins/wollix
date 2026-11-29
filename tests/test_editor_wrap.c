@@ -239,7 +239,7 @@ TEST(editor_wrap_thumb_drag_to_track_end_reaches_document_end) {
     int ty = (int)(thumb.y + thumb.h * 0.5f);
 
     ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, tx, ty, true, true, 0.0f);
-    ASSERT_TRUE(state->caret.dragging_scrollbar);
+    ASSERT_TRUE(state->caret.vbar.active);
     ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, tx, 500, true, false, 0.0f);
     ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, tx, 500, false, false, 0.0f);
 

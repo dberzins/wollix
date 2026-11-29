@@ -520,7 +520,7 @@ TEST(caret_scrollbar_press_excluded) {
     // the caret (thumb spans y 4..24.6 at scroll 0).
     ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, 390, 60, false, false, 0.0f, 0, NULL);
     ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, 390, 10, true, true, 0.0f, 0, NULL);
-    ASSERT_TRUE(st->caret.dragging_scrollbar);
+    ASSERT_TRUE(st->caret.vbar.active);
     ASSERT_EQ_INT((long)caret_before, (long)st->caret.cursor_pos);
     wlx_context_destroy(&ctx);
 }

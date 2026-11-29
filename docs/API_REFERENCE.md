@@ -1194,8 +1194,7 @@ typedef struct {
     float   content_height;
     bool    auto_height;
     WLX_Rect panel_rect;
-    bool    dragging_scrollbar;
-    float   drag_offset;
+    WLX_Thumb_Drag vbar;    // scrollbar thumb drag gesture
     bool    hovered;
     float   wheel_scroll_speed;
     bool    pushed_scope;   // a scope id was pushed at begin
@@ -1205,6 +1204,21 @@ typedef struct {
 ```
 
 Persistent state for `scroll_panel` widgets (managed internally).
+
+### `WLX_Thumb_Drag`
+
+```c
+typedef struct {
+    bool  active;        // a press on the thumb is held
+    float offset;        // pointer offset from the thumb start at the press
+    float frozen_range;  // content length frozen at the press; 0 = the live range
+} WLX_Thumb_Drag;
+```
+
+One scrollbar thumb's drag gesture (managed internally). The scroll panel
+state, the text widgets' shared caret state (`vbar`) and the editor state
+(`hbar`) embed it. The zero value is idle, and a release returns it to
+zero.
 
 ### `WLX_State_Map`
 
