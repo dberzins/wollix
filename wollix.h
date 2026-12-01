@@ -12011,6 +12011,27 @@ static inline bool wlx_text_tab_seg_next(const char *text, size_t end,
 //        (one backend  tab stop
 //        run each)     multiple
 //
+// The x after the bytes [from, to) from *x: each tab-free segment measured
+// in one call, each tab rounded up to the next tab stop. *out_h, when
+// given, is raised to the tallest segment. Returns false when a measure
+// fails, with *x holding the segments measured before it.
+static bool wlx_text_tab_walk(WLX_Context *ctx, const char *text, size_t length,
+    WLX_Text_Style style, float tab_advance, size_t from, size_t to, float *x, float *out_h)
+{
+    size_t pos = from;
+    WLX_Text_Tab_Seg seg;
+    while (wlx_text_tab_seg_next(text, to, &pos, &seg)) {
+        if (seg.end > seg.start) {
+            float seg_w = 0.0f, seg_h = 0.0f;
+            if (!wlx_measure_text_range(ctx, text, length, seg.start, seg.end, style, &seg_w, &seg_h)) return false;
+            *x += seg_w;
+            if (out_h != NULL && seg_h > *out_h) *out_h = seg_h;
+        }
+        if (seg.tab_after) *x = wlx_tab_stop_next(*x, tab_advance);
+    }
+    return true;
+}
+
 // A non-positive tab_advance or a tab-free precheck measures the whole
 // prefix in one backend call, so run metrics (kerning, shaping) are
 // exact on the existing paths. A has_tab overestimate is safe: the
@@ -12030,17 +12051,7 @@ static bool wlx_text_measure_prefix_tabs_known(const WLX_Text_Measure_Args *args
 
     float x = 0.0f;
     float h = 0.0f;
-    size_t pos = start;
-    WLX_Text_Tab_Seg seg;
-    while (wlx_text_tab_seg_next(text, end, &pos, &seg)) {
-        if (seg.end > seg.start) {
-            float seg_w = 0.0f, seg_h = 0.0f;
-            if (!wlx_measure_text_range(ctx, text, length, seg.start, seg.end, style, &seg_w, &seg_h)) return false;
-            x += seg_w;
-            if (seg_h > h) h = seg_h;
-        }
-        if (seg.tab_after) x = wlx_tab_stop_next(x, tab_advance);
-    }
+    if (!wlx_text_tab_walk(ctx, text, length, style, tab_advance, start, end, &x, &h)) return false;
     if (h <= 0.0f) {
         float empty_w = 0.0f;
         wlx_measure_text_range(ctx, text, length, start, start, style, &empty_w, &h);
@@ -15637,44 +15648,24 @@ static bool wlx_text_range_extents(const WLX_Text_Measure_Args *m,
     return true;
 }
 
-// Selection highlight over prepared line records: per line, intersect the
-// selection byte range with the line's visible range; the covered span is
-// the difference of two tab-aware prefix measures, so highlights line up
+// How a marked byte range is drawn over the line records.
+typedef enum {
+    WLX_TEXT_MARK_BAND,       // a filled band the line's height: a selection
+    WLX_TEXT_MARK_UNDERLINE,  // a caret-width line along the row's bottom: a composition
+} WLX_Text_Mark;
+
+// Mark the byte range [lo_byte, hi_byte) over prepared line records: per
+// line, intersect the range with the line's visible range; the covered span
+// is the difference of two tab-aware prefix measures, so the mark lines up
 // with the tab-expanded glyph positions (a zero tab_advance routes every
-// measure through the single-range path for tab-free widgets). Runs before
-// the text draw so the glyphs render on top; clipped to the band so wide
-// lines cannot spill over the field chrome. See wlx_text_range_extents for
-// the idx / geom hooks.
-static void wlx_text_draw_selection(WLX_Rect band, const WLX_Text_Measure_Args *m,
+// measure through the single-range path for tab-free widgets). A band runs
+// before the text draw so the glyphs render on top. Clipped to the band so
+// wide lines cannot spill over the field chrome. See wlx_text_range_extents
+// for the idx / geom hooks.
+static void wlx_text_draw_range(WLX_Rect band, const WLX_Text_Measure_Args *m,
     const WLX_Editor_Line_Index *idx, WLX_Text_Geom_Store *geom,
     const WLX_Text_Line_Record *lines, size_t count,
-    size_t sel_min, size_t sel_max, WLX_Color color)
-{
-    WLX_Context *ctx = m->ctx;
-    if (sel_min >= sel_max || m->length == 0 || color.a == 0) return;
-    if (lines == NULL || count == 0) return;
-
-    WLX_Scissor_Scope sc = wlx_scissor_scope_begin(ctx, band);
-    for (size_t i = 0; i < count; i++) {
-        const WLX_Text_Line_Record *line = &lines[i];
-        size_t lo = sel_min > line->visible_start ? sel_min : line->visible_start;
-        size_t hi = sel_max < line->visible_end ? sel_max : line->visible_end;
-        if (lo >= hi) continue;
-        float x0, x1;
-        if (!wlx_text_range_extents(m, idx, geom, line, lo, hi, &x0, &x1))
-            continue;
-        wlx_draw_rect(ctx, (WLX_Rect){ line->origin_x + x0, line->origin_y, x1 - x0, line->line_h }, color);
-    }
-    wlx_scissor_scope_end(ctx, sc);
-}
-
-// Underline the byte range [lo, hi) over the given records: a caret-width
-// line along the bottom of each record's row, the visual of a composition
-// string in progress. Same extents as the selection band.
-static void wlx_text_draw_underline(WLX_Rect band, const WLX_Text_Measure_Args *m,
-    const WLX_Editor_Line_Index *idx, WLX_Text_Geom_Store *geom,
-    const WLX_Text_Line_Record *lines, size_t count,
-    size_t lo_byte, size_t hi_byte, WLX_Color color)
+    size_t lo_byte, size_t hi_byte, WLX_Color color, WLX_Text_Mark mark)
 {
     WLX_Context *ctx = m->ctx;
     if (lo_byte >= hi_byte || m->length == 0 || color.a == 0) return;
@@ -15689,8 +15680,12 @@ static void wlx_text_draw_underline(WLX_Rect band, const WLX_Text_Measure_Args *
         float x0, x1;
         if (!wlx_text_range_extents(m, idx, geom, line, lo, hi, &x0, &x1))
             continue;
-        float y = line->origin_y + line->line_h - WLX_TEXT_CARET_WIDTH * 0.5f;
-        wlx_draw_line(ctx, line->origin_x + x0, y, line->origin_x + x1, y, WLX_TEXT_CARET_WIDTH, color);
+        if (mark == WLX_TEXT_MARK_BAND) {
+            wlx_draw_rect(ctx, (WLX_Rect){ line->origin_x + x0, line->origin_y, x1 - x0, line->line_h }, color);
+        } else {
+            float y = line->origin_y + line->line_h - WLX_TEXT_CARET_WIDTH * 0.5f;
+            wlx_draw_line(ctx, line->origin_x + x0, y, line->origin_x + x1, y, WLX_TEXT_CARET_WIDTH, color);
+        }
     }
     wlx_scissor_scope_end(ctx, sc);
 }
@@ -15764,20 +15759,12 @@ static inline WLX_Color wlx_text_span_piece_color(const WLX_Text_Span_Draw_Args 
 static float wlx_text_span_measure_to(const WLX_Text_Span_Draw_Args *a,
     size_t from, size_t to, float x, bool has_tab)
 {
-    float w = 0.0f, h = 0.0f;
     if (!has_tab) {
+        float w = 0.0f, h = 0.0f;
         wlx_measure_text_range(a->ctx, a->text, a->len, from, to, a->ts, &w, &h);
         return x + w;
     }
-    size_t p = from;
-    WLX_Text_Tab_Seg seg;
-    while (wlx_text_tab_seg_next(a->text, to, &p, &seg)) {
-        if (seg.end > seg.start) {
-            wlx_measure_text_range(a->ctx, a->text, a->len, seg.start, seg.end, a->ts, &w, &h);
-            x += w;
-        }
-        if (seg.tab_after) x = wlx_tab_stop_next(x, a->tab_advance);
-    }
+    (void)wlx_text_tab_walk(a->ctx, a->text, a->len, a->ts, a->tab_advance, from, to, &x, NULL);
     return x;
 }
 
@@ -17818,11 +17805,11 @@ static void wlx_inputbox_draw_content(WLX_Context *ctx, const WLX_Inputbox_Opt *
     // measures, which a tab advance of 0 selects.
     WLX_Text_Measure_Args m = { ctx, disp_text, disp_len, ts, 0.0f, 0.0f };
     if (inter.focused && wlx_text_edit_has_selection(&state->caret)) {
-        wlx_text_draw_selection(text_rect, &m,
+        wlx_text_draw_range(text_rect, &m,
             NULL, NULL, il->lines, il->line_count,
             wlx_inputbox_display_offset(buffer, ib->buf_len, wlx_text_edit_selection_min(&state->caret), opt->password),
             wlx_inputbox_display_offset(buffer, ib->buf_len, wlx_text_edit_selection_max(&state->caret), opt->password),
-            opt->selection_color);
+            opt->selection_color, WLX_TEXT_MARK_BAND);
     }
 
     // A composition string in progress: underlined, its selected clause
@@ -17831,17 +17818,17 @@ static void wlx_inputbox_draw_content(WLX_Context *ctx, const WLX_Inputbox_Opt *
     WLX_Text_Preedit_Ranges pr;
     if (wlx_text_edit_preedit_ranges(ctx, &state->caret, inter.focused, buffer, ib->buf_len, &pr)) {
         if (pr.clause_end > pr.clause_start) {
-            wlx_text_draw_selection(text_rect, &m,
+            wlx_text_draw_range(text_rect, &m,
                 NULL, NULL, il->lines, il->line_count,
                 wlx_inputbox_display_offset(buffer, ib->buf_len, pr.clause_start, opt->password),
                 wlx_inputbox_display_offset(buffer, ib->buf_len, pr.clause_end, opt->password),
-                opt->selection_color);
+                opt->selection_color, WLX_TEXT_MARK_BAND);
         }
-        wlx_text_draw_underline(text_rect, &m,
+        wlx_text_draw_range(text_rect, &m,
             NULL, NULL, il->lines, il->line_count,
             wlx_inputbox_display_offset(buffer, ib->buf_len, pr.span_start, opt->password),
             wlx_inputbox_display_offset(buffer, ib->buf_len, pr.span_end, opt->password),
-            ts.color);
+            ts.color, WLX_TEXT_MARK_UNDERLINE);
     }
 
     wlx_draw_text_lines_fitted(ctx, text_rect, disp_text, disp_len, ts, il->lines, il->line_count);

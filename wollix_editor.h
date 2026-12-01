@@ -1879,11 +1879,11 @@ static void wlx_editor_draw_preedit(const WLX_Editor_Frame *f,
     WLX_Rect band = f->eb.band;
     WLX_Text_Measure_Args m = { f->ctx, f->doc, f->doc_len, f->ts, f->tab_advance, 0.0f };
     if (pr.clause_end > pr.clause_start) {
-        wlx_text_draw_selection(band, &m, f->idx, f->geom, lines, win_count,
-            pr.clause_start, pr.clause_end, f->opt->selection_color);
+        wlx_text_draw_range(band, &m, f->idx, f->geom, lines, win_count,
+            pr.clause_start, pr.clause_end, f->opt->selection_color, WLX_TEXT_MARK_BAND);
     }
-    wlx_text_draw_underline(band, &m, f->idx, f->geom, lines, win_count,
-        pr.span_start, pr.span_end, f->ts.color);
+    wlx_text_draw_range(band, &m, f->idx, f->geom, lines, win_count,
+        pr.span_start, pr.span_end, f->ts.color, WLX_TEXT_MARK_UNDERLINE);
 }
 
 // Gutter numbers: the index position of each visible record,
@@ -2559,8 +2559,8 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
             size_t sel_min = wlx_text_edit_selection_min(&state->caret);
             size_t sel_max = wlx_text_edit_selection_max(&state->caret);
             WLX_Text_Measure_Args m = { ctx, doc, doc_len, ts, tab_advance, 0.0f };
-            wlx_text_draw_selection(band, &m, idx, geom, lines, win_count,
-                sel_min, sel_max, opt.selection_color);
+            wlx_text_draw_range(band, &m, idx, geom, lines, win_count,
+                sel_min, sel_max, opt.selection_color, WLX_TEXT_MARK_BAND);
         }
 
         wlx_editor_draw_preedit(&f, lines, win_count);
