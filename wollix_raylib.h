@@ -36,9 +36,8 @@
 #define WLX_RAYLIB_TEXT_CACHE_CAP 2048
 #endif
 
-// Linear-probe window for the open-addressed measurement table. Lookups walk
-// up to this many slots starting at (text_hash & (N-1)) before declaring a
-// miss. 8 slots is the locked default. A miss whose window holds no free
+// Slots a lookup reads, from the one the text hash names, before it
+// misses. 8 slots is the locked default. A miss whose window holds no free
 // slot evicts the entry used longest ago, so the strings a frame repeats
 // survive a table filled by everything measured before them.
 #ifndef WLX_RAYLIB_TEXT_CACHE_PROBE_LIMIT
@@ -46,45 +45,18 @@
 #endif
 
 #if WLX_RAYLIB_TEXT_CACHE_CAP > 0
-// Pick the smallest power of two strictly greater than CAP * 5/3 so the load
-// factor at full CAP stays below 0.6. For the default CAP=2048 this resolves
-// to 4096 slots (load factor max 0.5). Hardcoded list covers caps up to 65536.
-#define WLX_RAYLIB_TEXT_CACHE__MIN_SLOTS \
-    ((unsigned)((WLX_RAYLIB_TEXT_CACHE_CAP) * 5 / 3 + 1))
-#define WLX_RAYLIB_TEXT_CACHE__POW2_GE(x) \
-    ((x) <= 1u     ? 1u     : (x) <= 2u     ? 2u     : (x) <= 4u     ? 4u     : \
-     (x) <= 8u     ? 8u     : (x) <= 16u    ? 16u    : (x) <= 32u    ? 32u    : \
-     (x) <= 64u    ? 64u    : (x) <= 128u   ? 128u   : (x) <= 256u   ? 256u   : \
-     (x) <= 512u   ? 512u   : (x) <= 1024u  ? 1024u  : (x) <= 2048u  ? 2048u  : \
-     (x) <= 4096u  ? 4096u  : (x) <= 8192u  ? 8192u  : (x) <= 16384u ? 16384u : \
-     (x) <= 32768u ? 32768u : 65536u)
-#define WLX_RAYLIB_TEXT_CACHE_SLOTS \
-    WLX_RAYLIB_TEXT_CACHE__POW2_GE(WLX_RAYLIB_TEXT_CACHE__MIN_SLOTS)
+// The table is the core's cache index (WLX_Cache_Index) over these slots,
+// with each slot's measured size at the same position. The slot count is
+// the smallest power of two above CAP * 5/3, so a table holding CAP entries
+// stays under 0.6 load: 4096 slots at the default.
+#define WLX_RAYLIB_TEXT_CACHE_SLOTS WLX_CACHE_SLOTS_FOR(WLX_RAYLIB_TEXT_CACHE_CAP)
 
-typedef struct {
-    uintptr_t font_handle;
-    uint32_t  font_size_bits;
-    uint32_t  spacing_bits;
-    uint32_t  text_len;
-    uint64_t  text_hash;
-    float     w;
-    float     h;
-    uint32_t  generation;
-    uint32_t  used;         // the frame of its last hit or store
-} WLX_Raylib_Text_Cache_Entry;
-
-static WLX_Raylib_Text_Cache_Entry
-    g_wlx_raylib_text_cache[WLX_RAYLIB_TEXT_CACHE_SLOTS] = {0};
-// Generation 0 marks an entry as stale/empty. wlx_raylib_text_cache_clear()
-// bumps the generation; the next store into a slot rewrites its generation.
-static uint32_t g_wlx_raylib_text_cache_generation = 1;
-// Slot chosen by the most recent lookup miss; consumed by the next store.
-static size_t   g_wlx_raylib_text_cache_pending_slot = 0;
-static bool     g_wlx_raylib_text_cache_pending_valid = false;
-// Frames seen, counted where the core asks for the frame time (exactly once
-// per frame, whichever input handler the application uses). Ages are
-// differences, so a wrap after four billion frames is harmless.
-static uint32_t g_wlx_raylib_text_cache_frame = 0;
+static WLX_Cache_Slot g_wlx_raylib_text_slots[WLX_RAYLIB_TEXT_CACHE_SLOTS];
+static WLX_Cache_Size g_wlx_raylib_text_sizes[WLX_RAYLIB_TEXT_CACHE_SLOTS];
+// Frames are counted where the core asks for the frame time
+// (wlx_raylib_get_frame_time).
+static WLX_Cache_Index g_wlx_raylib_text_cache =
+    WLX_CACHE_INDEX_INIT(g_wlx_raylib_text_slots, WLX_RAYLIB_TEXT_CACHE_PROBE_LIMIT);
 #endif
 
 // Codepoints below this get a per-font table from codepoint to glyph index,
@@ -116,16 +88,11 @@ static size_t g_wlx_raylib_glyph_table_next = 0;
 #define WLX_RAYLIB__GLYPH_TABLES 0
 #endif
 
-// Cache key: (font_handle, font_size_bits, spacing_bits, text_len, and the
-// core's wlx_hash_fnv1a64 over the text) without storing the original
-// bytes; hash collisions therefore manifest as false-positive hits and are
-// tracked by text_cache_collision_rejections.
-
-static inline uint32_t wlx_raylib_text_cache_float_bits(float v) {
-    union { float f; uint32_t u; } pun;
-    pun.f = v;
-    return pun.u;
-}
+// Cache key: the core's wlx_cache_key (font handle, size, spacing, byte
+// length and wlx_hash_fnv1a64 of the text), without the bytes themselves; a
+// hash collision is therefore a false hit. text_cache_collision_rejections
+// counts entries of the same style and length but another hash met in a
+// probe window.
 
 #ifdef WLX_PERF
 typedef struct {
@@ -317,10 +284,21 @@ static inline bool wlx_raylib_text_input_push(WLX_Context *ctx, size_t *text_len
     return true;
 }
 
+static inline void wlx_raylib_text_cache_clear(void);
+
 static inline void wlx_process_raylib_input(WLX_Context *ctx) {
     static bool prev_mouse_down = false;
     static bool prev_right_down = false;
     static bool prev_middle_down = false;
+
+#if WLX_RAYLIB_TEXT_CACHE_CAP > 0
+    // The measurements were taken in a text environment the context has
+    // since left (a style transform, a content-scale change): drop them,
+    // as the web adapter does.
+    if (wlx_cache_env_changed(&g_wlx_raylib_text_cache, ctx->text_env_generation)) {
+        wlx_raylib_text_cache_clear();
+    }
+#endif
 
     Vector2 mouse_pos = GetMousePosition();
     ctx->input.mouse_x = (int)mouse_pos.x;
@@ -697,114 +675,36 @@ static inline void wlx_raylib_draw_text(const char *text, float x, float y, WLX_
     WLX_RAYLIB_SCOPE_END(text_draw_ns);
 }
 
-// Probe the open-addressed measurement cache for the given key. On hit,
-// writes (w, h), stamps the entry with the current frame and returns true.
-// On miss, picks the displacement target for the next store (the first
-// stale slot in the probe window, else the live entry used longest ago),
-// increments text_cache_misses (and text_cache_evictions if displacing a
-// live entry), and returns false. On every call increments
-// text_cache_lookups. When CAP=0 the helper is a forced miss with no counter
-// activity. The pending slot index is stashed in a backend-local global,
-// consumed by the next wlx_raylib_text_cache_store call.
-static inline bool wlx_raylib_text_cache_lookup(uintptr_t font_handle,
-        WLX_Text_Style style, size_t len, uint64_t text_hash,
-        float *out_w, float *out_h) {
+// Look the measurement up. A hit writes (w, h) and returns true; a miss
+// returns false and names in *slot where wlx_raylib_text_cache_store puts
+// the measurement. With CAP 0 every lookup is a miss and nothing is
+// counted.
+static inline bool wlx_raylib_text_cache_lookup(const WLX_Cache_Key *key,
+        float *out_w, float *out_h, size_t *slot) {
 #if WLX_RAYLIB_TEXT_CACHE_CAP > 0
-    WLX_RAYLIB_PERF_INC(text_cache_lookups);
-
-    uint32_t font_size_bits = wlx_raylib_text_cache_float_bits((float)style.font_size);
-    uint32_t spacing_bits   = wlx_raylib_text_cache_float_bits((float)style.spacing);
-    uint32_t generation     = g_wlx_raylib_text_cache_generation;
-    uint32_t frame          = g_wlx_raylib_text_cache_frame;
-    size_t   mask  = (size_t)WLX_RAYLIB_TEXT_CACHE_SLOTS - 1u;
-    size_t   start = (size_t)(text_hash & (uint64_t)mask);
-
-    size_t   target = start;
-    bool     target_is_stale = false;
-    uint32_t target_age = 0;
-
-    for (size_t step = 0; step < WLX_RAYLIB_TEXT_CACHE_PROBE_LIMIT; ++step) {
-        size_t slot = (start + step) & mask;
-        WLX_Raylib_Text_Cache_Entry *e = &g_wlx_raylib_text_cache[slot];
-        bool occupied = (e->generation == generation);
-
-        if (occupied) {
-            if (e->font_handle == font_handle
-                    && e->font_size_bits == font_size_bits
-                    && e->spacing_bits == spacing_bits
-                    && e->text_len == (uint32_t)len
-                    && e->text_hash == text_hash) {
-                WLX_RAYLIB_PERF_INC(text_cache_hits);
-                *out_w = e->w;
-                *out_h = e->h;
-                e->used = frame;
-                g_wlx_raylib_text_cache_pending_valid = false;
-                return true;
-            }
-            // (font, size, spacing, len) match but hash differs -> probe-window
-            // collision among same-shape entries. Counts the case where the
-            // probe walk finds a same-length entry for the same effective
-            // text style; any nonzero count signals hash distribution issues
-            // worth investigating.
-            if (e->font_handle == font_handle
-                    && e->font_size_bits == font_size_bits
-                    && e->spacing_bits == spacing_bits
-                    && e->text_len == (uint32_t)len) {
-                WLX_RAYLIB_PERF_INC(text_cache_collision_rejections);
-            }
-            // While no stale slot has turned up, the oldest live entry is
-            // the displacement target: never one this frame used, unless all
-            // were.
-            uint32_t age = frame - e->used;
-            if (!target_is_stale && age > target_age) {
-                target = slot;
-                target_age = age;
-            }
-        } else if (!target_is_stale) {
-            // First stale slot in probe window: prefer it as displacement
-            // target so live entries near the start slot survive.
-            target = slot;
-            target_is_stale = true;
-        }
-    }
-
-    WLX_RAYLIB_PERF_INC(text_cache_misses);
-    if (!target_is_stale) {
-        // Probe window is full of live entries with different keys: the
-        // target is the one used longest ago (the hash's own slot on a tie).
-        WLX_RAYLIB_PERF_INC(text_cache_evictions);
-    }
-    g_wlx_raylib_text_cache_pending_slot  = target;
-    g_wlx_raylib_text_cache_pending_valid = true;
-    return false;
+    WLX_Cache_Find f = wlx_cache_find(&g_wlx_raylib_text_cache, key);
+    WLX_CACHE_PERF_COUNT(WLX_RAYLIB_PERF_INC, f);
+    *slot = f.slot;
+    if (!f.hit) return false;
+    *out_w = g_wlx_raylib_text_sizes[f.slot].w;
+    *out_h = g_wlx_raylib_text_sizes[f.slot].h;
+    return true;
 #else
-    (void)font_handle; (void)style; (void)len; (void)text_hash;
-    (void)out_w; (void)out_h;
+    WLX_UNUSED(key); WLX_UNUSED(out_w); WLX_UNUSED(out_h);
+    *slot = 0;
     return false;
 #endif
 }
 
-// Write a freshly measured (w, h) into the slot chosen by the most recent
-// lookup miss. No-op when CAP=0 or when no pending miss exists.
-static inline void wlx_raylib_text_cache_store(uintptr_t font_handle,
-        WLX_Text_Style style, size_t len, uint64_t text_hash,
+// Keep a fresh measurement in the slot its lookup's miss named.
+static inline void wlx_raylib_text_cache_store(const WLX_Cache_Key *key, size_t slot,
         float w, float h) {
 #if WLX_RAYLIB_TEXT_CACHE_CAP > 0
-    if (!g_wlx_raylib_text_cache_pending_valid) return;
-    WLX_Raylib_Text_Cache_Entry *e =
-        &g_wlx_raylib_text_cache[g_wlx_raylib_text_cache_pending_slot];
-    e->font_handle    = font_handle;
-    e->font_size_bits = wlx_raylib_text_cache_float_bits((float)style.font_size);
-    e->spacing_bits   = wlx_raylib_text_cache_float_bits((float)style.spacing);
-    e->text_len       = (uint32_t)len;
-    e->text_hash      = text_hash;
-    e->w              = w;
-    e->h              = h;
-    e->generation     = g_wlx_raylib_text_cache_generation;
-    e->used           = g_wlx_raylib_text_cache_frame;
-    g_wlx_raylib_text_cache_pending_valid = false;
+    wlx_cache_fill(&g_wlx_raylib_text_cache, slot, key);
+    g_wlx_raylib_text_sizes[slot].w = w;
+    g_wlx_raylib_text_sizes[slot].h = h;
 #else
-    (void)font_handle; (void)style; (void)len; (void)text_hash; (void)w; (void)h;
+    WLX_UNUSED(key); WLX_UNUSED(slot); WLX_UNUSED(w); WLX_UNUSED(h);
 #endif
 }
 
@@ -831,15 +731,15 @@ static inline void wlx_raylib_draw_text_slice(const char *text, size_t len,
 static inline void wlx_raylib_measure_text_slice(const char *text, size_t slice_len,
         WLX_Text_Style style, float *out_w, float *out_h, void *user) {
     WLX_UNUSED(user);
-    if (out_w == NULL || out_h == NULL) return;
-    if (text == NULL) { text = ""; slice_len = 0; }
+    if (!wlx_measure_args(&text, &slice_len, out_w, out_h)) return;
 
     WLX_RAYLIB_SCOPE_BEGIN();
     WLX_RAYLIB_PERF_INC(measure_text_calls);
 
-    uint64_t hash = wlx_hash_fnv1a64(text, slice_len);
-    if (wlx_raylib_text_cache_lookup((uintptr_t)style.font, style, slice_len,
-                                     hash, out_w, out_h)) {
+    WLX_Cache_Key key = wlx_cache_key(style.font, style.font_size, style.spacing,
+                                      slice_len, wlx_hash_fnv1a64(text, slice_len));
+    size_t slot;
+    if (wlx_raylib_text_cache_lookup(&key, out_w, out_h, &slot)) {
         WLX_RAYLIB_SCOPE_END(text_measure_ns);
         return;
     }
@@ -861,8 +761,7 @@ static inline void wlx_raylib_measure_text_slice(const char *text, size_t slice_
                                  wlx_raylib_effective_spacing(style));
     *out_w = size.x;
     *out_h = size.y;
-    wlx_raylib_text_cache_store((uintptr_t)style.font, style, slice_len, hash,
-                                *out_w, *out_h);
+    wlx_raylib_text_cache_store(&key, slot, *out_w, *out_h);
 
     wlx_cstr_tmp_end(&tmp);
     WLX_RAYLIB_SCOPE_END(text_measure_ns);
@@ -933,12 +832,11 @@ static inline size_t wlx_raylib_measure_text_advances(const char *text, size_t l
     return filled;
 }
 
-// Flush backend-owned Raylib measurement-cache state. O(1) invalidation via
-// generation bump: every entry stores its generation at write time and the
-// lookup helper compares against the current generation. No table-wide scan
-// needed; the next store into a stale slot displaces it transparently.
-// Auto-called from wlx_context_init_raylib. Callers must invoke this before
-// UnloadFont() on any Raylib Font passed to the backend.
+// Flush backend-owned Raylib measurement-cache state: O(1), the core index's
+// generation bump (wlx_cache_clear). Auto-called from wlx_context_init_raylib
+// and when the context's text environment changes. Callers must invoke this
+// before UnloadFont() on any Raylib Font passed to the backend. The cache
+// counters start over.
 // The glyph tables are released too. They do not depend on it: every entry
 // is checked against its font when it is read.
 static inline void wlx_raylib_text_cache_clear(void) {
@@ -949,29 +847,10 @@ static inline void wlx_raylib_text_cache_clear(void) {
     g_wlx_raylib_glyph_table_next = 0;
 #endif
 #if WLX_RAYLIB_TEXT_CACHE_CAP > 0
-    g_wlx_raylib_text_cache_generation++;
-    if (g_wlx_raylib_text_cache_generation == 0) {
-        // 32-bit generation wrap: 0 is reserved for "stale/empty", so on
-        // wraparound we must scan the table once to clear stored generations.
-        // In practice this happens only after 4 billion clears.
-        for (size_t i = 0; i < WLX_RAYLIB_TEXT_CACHE_SLOTS; ++i) {
-            g_wlx_raylib_text_cache[i].generation = 0;
-        }
-        g_wlx_raylib_text_cache_generation = 1;
-    }
-    g_wlx_raylib_text_cache_pending_valid = false;
+    wlx_cache_clear(&g_wlx_raylib_text_cache);
 #endif
 #ifdef WLX_PERF
-    g_wlx_perf_raylib_state.current.text_cache_lookups = 0;
-    g_wlx_perf_raylib_state.current.text_cache_hits = 0;
-    g_wlx_perf_raylib_state.current.text_cache_misses = 0;
-    g_wlx_perf_raylib_state.current.text_cache_evictions = 0;
-    g_wlx_perf_raylib_state.current.text_cache_collision_rejections = 0;
-    g_wlx_perf_raylib_state.last.text_cache_lookups = 0;
-    g_wlx_perf_raylib_state.last.text_cache_hits = 0;
-    g_wlx_perf_raylib_state.last.text_cache_misses = 0;
-    g_wlx_perf_raylib_state.last.text_cache_evictions = 0;
-    g_wlx_perf_raylib_state.last.text_cache_collision_rejections = 0;
+    WLX_CACHE_PERF_RESET(g_wlx_perf_raylib_state);
 #endif
 }
 
@@ -1003,12 +882,13 @@ static inline void wlx_raylib_end_scissor(void *user) {
 // call on it is the adapter's own reading, the wait included, whether or not
 // a later iteration calls the helper; in a loop that never calls the helper
 // it is GetFrameTime(), as it always was. The core calls it exactly once per
-// frame, so it also counts the frame for the measurement cache's eviction
-// order.
+// frame, whatever input handler the application passes, which makes it this
+// adapter's frame hook: it counts the frame for the measurement cache's
+// eviction order.
 static inline float wlx_raylib_get_frame_time(void *user) {
     WLX_UNUSED(user);
 #if WLX_RAYLIB_TEXT_CACHE_CAP > 0
-    g_wlx_raylib_text_cache_frame++;
+    wlx_cache_next_frame(&g_wlx_raylib_text_cache);
 #endif
     return g_wlx_raylib_frame.frame_timed ? g_wlx_raylib_frame.frame_time : GetFrameTime();
 }
@@ -1225,6 +1105,9 @@ static inline WLX_Font wlx_font_from_raylib(Font *font) {
 static inline void wlx_context_init_raylib(WLX_Context *ctx) {
     ctx->backend = wlx_backend_raylib();
     wlx_raylib_text_cache_clear();
+#if WLX_RAYLIB_TEXT_CACHE_CAP > 0
+    (void)wlx_cache_env_changed(&g_wlx_raylib_text_cache, ctx->text_env_generation);
+#endif
 #ifdef WLX_PERF
     wlx_perf_raylib_install_timer(ctx);
 #endif

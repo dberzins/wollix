@@ -201,35 +201,28 @@ TEST(wasm_text_cache_keeps_a_frames_strings_in_a_full_table) {
     }
 }
 
-// A string measured on every frame stays in the table however many new
-// strings pass beside it: each hit stamps the entry with the current frame,
-// so the eviction that makes room for the new ones takes entries used
-// longest ago, never this frame's. 80 strings a frame beside 64 new ones a
-// frame, for six tables' worth of new strings: after the first frame the 80
-// never reach the host. An eviction by age of storage alone would drop them
-// once the new strings had filled the table.
-TEST(wasm_text_cache_keeps_strings_used_every_frame_beside_new_ones) {
+// NULL outputs measure nothing: no host call and no write, the rule every
+// adapter shares (wlx_measure_args).
+TEST(wasm_measure_with_null_outputs_does_nothing) {
     tc_reset();
     WLX_Text_Style s = tc_style(0, 14, 0);
-    char buf[16];
-    int frames = 6 * (int)WLX_WASM_TEXT_CACHE_SLOTS / 64;
-    int hot_misses = 0;
-    for (int frame = 0; frame < frames; frame++) {
-        tc_next_frame();
-        int before = g_tc_host_calls;
-        for (int i = 0; i < 80; i++) {
-            int n = snprintf(buf, sizeof buf, "hot%d", i);
-            float w = tc_measure(buf, (size_t)n, s);
-            ASSERT_EQ_F(tc_host_width(buf, (uint32_t)n, 0, 14), w, 0.0f);
-        }
-        if (frame > 0) hot_misses += g_tc_host_calls - before;
-        for (int i = 0; i < 64; i++) {
-            int n = snprintf(buf, sizeof buf, "new%d", frame * 64 + i);
-            tc_measure(buf, (size_t)n, s);
-        }
-    }
-    ASSERT_EQ_INT(0, hot_misses);
+    float w = -1.0f;
+    wlx_wasm_measure_text_slice("abc", 3, s, &w, NULL, NULL);
+    wlx_wasm_measure_text_slice("abc", 3, s, NULL, NULL, NULL);
+    ASSERT_EQ_INT(0, g_tc_host_calls);
+    ASSERT_EQ_F(-1.0f, w, 0.0f);
 }
+
+#ifdef WLX_PERF
+// A clear starts the cache counters over, as on Raylib.
+TEST(wasm_text_cache_clear_zeroes_the_cache_counters) {
+    g_wlx_perf_wasm_state.current.text_cache_hits = 5;
+    g_wlx_perf_wasm_state.last.text_cache_misses = 7;
+    wlx_wasm_text_cache_clear();
+    ASSERT_EQ_INT(0, (int)g_wlx_perf_wasm_state.current.text_cache_hits);
+    ASSERT_EQ_INT(0, (int)g_wlx_perf_wasm_state.last.text_cache_misses);
+}
+#endif
 
 SUITE(wasm_text_cache) {
     RUN_TEST(wasm_text_cache_hit_makes_no_host_call);
@@ -238,5 +231,8 @@ SUITE(wasm_text_cache) {
     RUN_TEST(wasm_text_cache_c_string_and_slice_share_an_entry);
     RUN_TEST(wasm_text_cache_clears_when_the_text_environment_changes);
     RUN_TEST(wasm_text_cache_keeps_a_frames_strings_in_a_full_table);
-    RUN_TEST(wasm_text_cache_keeps_strings_used_every_frame_beside_new_ones);
+    RUN_TEST(wasm_measure_with_null_outputs_does_nothing);
+#ifdef WLX_PERF
+    RUN_TEST(wasm_text_cache_clear_zeroes_the_cache_counters);
+#endif
 }

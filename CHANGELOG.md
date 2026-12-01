@@ -85,6 +85,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **The Raylib and web measurement caches run on one index in the core.**
+  They looked up, evicted and cleared alike but were written twice. Now
+  both look entries up, evict and clear through one shared index, with
+  the same results as before. Two rules converge:
+  - The Raylib cache now also clears when the core's text environment
+    changes (a style transform, or a content-scale change), at the next
+    `wlx_process_raylib_input`, as the web cache always did.
+  - `wlx_wasm_text_cache_clear` now also resets the `text_cache_*` perf
+    counters, as `wlx_raylib_text_cache_clear` does.
 - **Including an adapter header from C++ stops with a message.**
   `wollix_raylib.h`, `wollix_sdl3.h` and `wollix_wasm.h` were documented
   as not includable from C++ but carried `extern "C"` guards, and a C++
@@ -185,6 +194,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **The web adapter's measure ignores NULL size outputs.** It wrote the
+  host's measurement through them, which in a browser lands at address 0
+  of linear memory. It now measures nothing, as the Raylib and SDL3
+  adapters do; NULL text still measures as the empty string.
 - **A paste on Raylib is capped like one on SDL3 and the web.** The
   Raylib adapter handed the core Raylib's clipboard string as it was; it
   is now copied under `WLX_RAYLIB_CLIPBOARD_MAX` (16 MiB by default, the

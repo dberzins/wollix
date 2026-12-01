@@ -1000,33 +1000,30 @@ TEST(raylib_text_cache_key_tells_font_size_and_spacing_apart) {
     ASSERT_EQ_INT(4, rt.measure_text_ex);
 }
 
-// A string measured on every frame stays in the table however many new
-// strings pass beside it: each hit stamps the entry with the current frame,
-// so the eviction that makes room takes entries used longest ago. 80
-// strings a frame beside 64 new ones, for six tables' worth of new strings:
-// after the first frame the 80 never reach MeasureTextEx. An eviction by
-// age of storage alone would drop them once the table had filled.
-TEST(raylib_text_cache_keeps_strings_used_every_frame_beside_new_ones) {
-    WLX_Text_Style s = { .font = WLX_FONT_DEFAULT, .font_size = 14 };
-    char buf[16];
+// A change of the context's text environment (a style transform, a content
+// scale) drops the measurements at the next input step, as on the web; a
+// steady one keeps them.
+TEST(raylib_text_cache_clears_when_the_text_environment_changes) {
+    WLX_Context ctx;
+    RT_Font f;
     float w, h;
+    test_ctx_init(&ctx, 400, 300);
     rt_reset();
-    int frames = 6 * (int)WLX_RAYLIB_TEXT_CACHE_SLOTS / 64;
-    int hot_misses = 0;
-    for (int frame = 0; frame < frames; frame++) {
-        (void)wlx_raylib_get_frame_time(NULL);
-        int before = rt.measure_text_ex;
-        for (int i = 0; i < 80; i++) {
-            int n = snprintf(buf, sizeof buf, "hot%d", i);
-            wlx_raylib_measure_text_slice(buf, (size_t)n, s, &w, &h, NULL);
-        }
-        if (frame > 0) hot_misses += rt.measure_text_ex - before;
-        for (int i = 0; i < 64; i++) {
-            int n = snprintf(buf, sizeof buf, "new%d", frame * 64 + i);
-            wlx_raylib_measure_text_slice(buf, (size_t)n, s, &w, &h, NULL);
-        }
-    }
-    ASSERT_EQ_INT(0, hot_misses);
+    rt_font_set(&f, (int[]){ 'A' }, 1);
+    WLX_Text_Style s = rt_style(&f);
+    wlx_process_raylib_input(&ctx);              // adopt this context's environment
+    wlx_raylib_measure_text_slice("abc", 3, s, &w, &h, NULL);
+    wlx_process_raylib_input(&ctx);
+    wlx_raylib_measure_text_slice("abc", 3, s, &w, &h, NULL);
+    ASSERT_EQ_INT(1, rt.measure_text_ex);
+
+    ctx.text_env_generation++;
+    wlx_process_raylib_input(&ctx);
+    wlx_raylib_measure_text_slice("abc", 3, s, &w, &h, NULL);
+    ASSERT_EQ_INT(2, rt.measure_text_ex);
+    wlx_raylib_measure_text_slice("abc", 3, s, &w, &h, NULL);
+    ASSERT_EQ_INT(2, rt.measure_text_ex);
+    wlx_context_destroy(&ctx);
 }
 
 // ============================================================================
@@ -1237,7 +1234,7 @@ SUITE(adapter_raylib) {
     RUN_TEST(raylib_text_cache_keeps_a_frames_strings_in_a_full_table);
     RUN_TEST(raylib_text_cache_clear_drops_the_measurements);
     RUN_TEST(raylib_text_cache_key_tells_font_size_and_spacing_apart);
-    RUN_TEST(raylib_text_cache_keeps_strings_used_every_frame_beside_new_ones);
+    RUN_TEST(raylib_text_cache_clears_when_the_text_environment_changes);
     RUN_TEST(raylib_wait_blocks_until_an_event);
     RUN_TEST(raylib_wait_keeps_typed_text);
     RUN_TEST(raylib_wait_keeps_edges);

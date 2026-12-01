@@ -4576,7 +4576,8 @@ disable contract.
 The table is sized to the smallest power of two strictly greater than
 `CAP × 5/3` (load factor below 0.6 at full cap; default `2048` → `4096`
 slots). Probe walks visit at most `WLX_RAYLIB_TEXT_CACHE_PROBE_LIMIT` slots
-before declaring a miss.
+before declaring a miss. The Raylib and web adapters run their tables on
+one index in the core, so they look up, evict and clear alike.
 
 ### `WLX_RAYLIB_TEXT_CACHE_PROBE_LIMIT`
 
@@ -4641,7 +4642,9 @@ become stale on the next lookup. The static table is never scanned at flush
 time; the next store into a stale slot displaces it transparently. The
 `text_cache_*` perf counters are also reset.
 
-Auto-called from `wlx_context_init_raylib`. Callers **must** invoke this
+Auto-called from `wlx_context_init_raylib`, and by the adapter when the
+core's text environment changes (a style transform, or a content-scale
+change), at the next `wlx_process_raylib_input`, as on the web. Callers **must** invoke this
 before `UnloadFont()` on any Raylib `Font` previously passed to the backend:
 cached measurements are keyed by the `Font *` address and a freshly-loaded
 font reusing that address would produce wrong cached widths. The auto-call
@@ -5342,7 +5345,8 @@ Size the web adapter's measurement cache.
   bytes. The bytes are not stored, so a hash collision is a false hit,
   as in the Raylib cache.
 - **Its memory:** the default of 2048 entries takes 4096 slots of 40
-  bytes, about 160 KiB of linear memory. The table is zero-initialised,
+  bytes (32 for the core index's slot, 8 for the measured size), about
+  160 KiB of linear memory. The table is zero-initialised,
   so none of it adds to the module's size.
 - **Lookups and eviction:** a lookup walks at most `PROBE_LIMIT` slots.
   A miss whose probe window is full evicts the entry used longest ago,
@@ -5368,7 +5372,8 @@ static inline void wlx_wasm_text_cache_clear(void);
 
 Drop every cached measurement, in O(1): the entries carry a generation,
 and this bumps it. Call it when text measures differently for a reason
-the key does not carry. `wlx_context_init_wasm` calls it.
+the key does not carry. `wlx_context_init_wasm` calls it. The
+`text_cache_*` perf counters are also reset, as on Raylib.
 
 ### `WLX_WASM_CLIPBOARD_MAX`, `WLX_RAYLIB_CLIPBOARD_MAX`, `WLX_SDL3_CLIPBOARD_MAX`
 

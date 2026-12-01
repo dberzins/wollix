@@ -466,19 +466,20 @@ static inline void wlx_perf_wasm_present_end(void) {
 // Whole-string measures (measure_text, measure_text_slice) are answered from
 // a table when the same bytes were measured before in the same font, size
 // and spacing, so a frame that repeats an earlier one makes no measuring
-// call into the host. The key is (font handle, font size, spacing, length,
-// the core's wlx_hash_fnv1a64 of the bytes); the bytes are not stored, so a
-// hash collision is a false hit. Entries carry a generation, which makes a
-// clear one increment, and the frame they were last used in: a miss whose
-// probe window is full evicts the entry used longest ago, so the strings a
-// frame repeats survive a table filled by everything measured earlier (the
-// line numbers of a long document paged through, for example). The frame
-// count advances where the core asks for the frame time, exactly once per
-// frame. The adapter clears the table itself whenever
-// ctx->text_env_generation moves (a style transform, a content-scale
-// change); wlx_wasm_text_cache_clear() is for an application that changes
-// something the key cannot see. Batched advances are not cached here: the
-// core keeps them per line.
+// call into the host. The table is the core's cache index (WLX_Cache_Index)
+// over this adapter's slots, with each slot's measured size at the same
+// position. The key is the core's wlx_cache_key (font handle, font size,
+// spacing, length, wlx_hash_fnv1a64 of the bytes); the bytes are not stored,
+// so a hash collision is a false hit. A miss whose probe window is full
+// evicts the entry used longest ago, so the strings a frame repeats survive
+// a table filled by everything measured earlier (the line numbers of a long
+// document paged through, for example). The frame count advances where the
+// core asks for the frame time, exactly once per frame. The adapter clears
+// the table itself whenever ctx->text_env_generation moves (a font that
+// arrived, a style transform, a content-scale change);
+// wlx_wasm_text_cache_clear() is for an application that changes something
+// the key cannot see. Batched advances are not cached here: the core keeps
+// them per line.
 
 // Capacity in entries (default 2048, as on Raylib). 0 compiles the cache
 // out, and every measure crosses into the host.
@@ -492,142 +493,58 @@ static inline void wlx_perf_wasm_present_end(void) {
 #endif
 
 #if WLX_WASM_TEXT_CACHE_CAP > 0
-// The smallest power of two strictly greater than CAP * 5/3, so a full table
-// stays under 0.6 load: 4096 slots at the default.
-#define WLX_WASM_TEXT_CACHE__MIN_SLOTS \
-    ((unsigned)((WLX_WASM_TEXT_CACHE_CAP) * 5 / 3 + 1))
-#define WLX_WASM_TEXT_CACHE__POW2_GE(x) \
-    ((x) <= 1u     ? 1u     : (x) <= 2u     ? 2u     : (x) <= 4u     ? 4u     : \
-     (x) <= 8u     ? 8u     : (x) <= 16u    ? 16u    : (x) <= 32u    ? 32u    : \
-     (x) <= 64u    ? 64u    : (x) <= 128u   ? 128u   : (x) <= 256u   ? 256u   : \
-     (x) <= 512u   ? 512u   : (x) <= 1024u  ? 1024u  : (x) <= 2048u  ? 2048u  : \
-     (x) <= 4096u  ? 4096u  : (x) <= 8192u  ? 8192u  : (x) <= 16384u ? 16384u : \
-     (x) <= 32768u ? 32768u : 65536u)
-#define WLX_WASM_TEXT_CACHE_SLOTS \
-    WLX_WASM_TEXT_CACHE__POW2_GE(WLX_WASM_TEXT_CACHE__MIN_SLOTS)
-
-typedef struct {
-    WLX_Font font;
-    int32_t  font_size;
-    int32_t  spacing;
-    uint32_t text_len;
-    uint64_t text_hash;
-    float    w;
-    float    h;
-    uint32_t generation;     // 0: never written
-    uint32_t used;           // the frame of its last hit or store
-} WLX_Wasm_Text_Cache_Entry;
+// The smallest power of two above CAP * 5/3, so a full table stays under
+// 0.6 load: 4096 slots at the default.
+#define WLX_WASM_TEXT_CACHE_SLOTS WLX_CACHE_SLOTS_FOR(WLX_WASM_TEXT_CACHE_CAP)
 
 // Zero-initialised, so the table costs linear memory and not module size.
-static WLX_Wasm_Text_Cache_Entry g_wlx_wasm_text_cache[WLX_WASM_TEXT_CACHE_SLOTS];
-// The live generation; an entry holding any other value is empty.
-static uint32_t g_wlx_wasm_text_cache_generation = 1;
-// Frames seen, counted by the frame-time callback; ages are differences, so
-// a wrap after four billion frames is harmless.
-static uint32_t g_wlx_wasm_text_cache_frame = 0;
-// The slot the last miss chose, for the store that follows it.
-static size_t   g_wlx_wasm_text_cache_pending_slot = 0;
-static bool     g_wlx_wasm_text_cache_pending = false;
+static WLX_Cache_Slot g_wlx_wasm_text_slots[WLX_WASM_TEXT_CACHE_SLOTS];
+static WLX_Cache_Size g_wlx_wasm_text_sizes[WLX_WASM_TEXT_CACHE_SLOTS];
+static WLX_Cache_Index g_wlx_wasm_text_cache =
+    WLX_CACHE_INDEX_INIT(g_wlx_wasm_text_slots, WLX_WASM_TEXT_CACHE_PROBE_LIMIT);
 #endif
 
-// The ctx->text_env_generation the table was filled under.
-static uint32_t g_wlx_wasm_text_cache_env = 0;
-
-// Drop every cached measurement: O(1), a generation bump. An application
-// calls it when text measures differently for a reason the key does not
-// carry (a font it replaced under the same handle, for example).
+// Drop every cached measurement: O(1), the core index's generation bump. An
+// application calls it when text measures differently for a reason the key
+// does not carry (a font it replaced under the same handle, for example).
+// The cache counters start over.
 static inline void wlx_wasm_text_cache_clear(void) {
 #if WLX_WASM_TEXT_CACHE_CAP > 0
-    g_wlx_wasm_text_cache_generation++;
-    if (g_wlx_wasm_text_cache_generation == 0) {
-        // The generation wrapped. 0 marks "never written", so every entry is
-        // reset once, after four billion clears.
-        for (size_t i = 0; i < (size_t)WLX_WASM_TEXT_CACHE_SLOTS; ++i) {
-            g_wlx_wasm_text_cache[i].generation = 0;
-        }
-        g_wlx_wasm_text_cache_generation = 1;
-    }
-    g_wlx_wasm_text_cache_pending = false;
+    wlx_cache_clear(&g_wlx_wasm_text_cache);
+#endif
+#ifdef WLX_PERF
+    WLX_CACHE_PERF_RESET(g_wlx_perf_wasm_state);
 #endif
 }
 
-// On a hit, writes (w, h) and returns true. On a miss, chooses the slot the
-// next store fills (the first empty one in the probe window, else the one
-// used longest ago, evicting it) and returns false.
-static inline bool wlx_wasm_text_cache_lookup(WLX_Text_Style style, size_t len,
-        uint64_t text_hash, float *out_w, float *out_h) {
+// On a hit, writes (w, h) and returns true. On a miss, returns false and
+// names in *slot where wlx_wasm_text_cache_store keeps the measurement.
+static inline bool wlx_wasm_text_cache_lookup(const WLX_Cache_Key *key,
+        float *out_w, float *out_h, size_t *slot) {
 #if WLX_WASM_TEXT_CACHE_CAP > 0
-    WLX_WASM_PERF_INC(text_cache_lookups);
-    uint32_t generation = g_wlx_wasm_text_cache_generation;
-    uint32_t frame = g_wlx_wasm_text_cache_frame;
-    size_t mask  = (size_t)WLX_WASM_TEXT_CACHE_SLOTS - 1u;
-    size_t start = (size_t)(text_hash & (uint64_t)mask);
-    size_t target = start;
-    bool   target_empty = false;
-    uint32_t target_age = 0;
-
-    for (size_t step = 0; step < (size_t)WLX_WASM_TEXT_CACHE_PROBE_LIMIT; ++step) {
-        size_t slot = (start + step) & mask;
-        WLX_Wasm_Text_Cache_Entry *e = &g_wlx_wasm_text_cache[slot];
-        if (e->generation == generation) {
-            bool same_shape = e->font == style.font
-                && e->font_size == (int32_t)style.font_size
-                && e->spacing == (int32_t)style.spacing
-                && e->text_len == (uint32_t)len;
-            if (same_shape && e->text_hash == text_hash) {
-                WLX_WASM_PERF_INC(text_cache_hits);
-                *out_w = e->w;
-                *out_h = e->h;
-                e->used = frame;
-                g_wlx_wasm_text_cache_pending = false;
-                return true;
-            }
-            // Same style and length, other bytes, inside one probe window:
-            // a count that keeps growing would point at the hash.
-            if (same_shape) WLX_WASM_PERF_INC(text_cache_collision_rejections);
-            uint32_t age = frame - e->used;
-            if (!target_empty && age > target_age) {
-                target = slot;
-                target_age = age;
-            }
-        } else if (!target_empty) {
-            target = slot;
-            target_empty = true;
-        }
-    }
-
-    WLX_WASM_PERF_INC(text_cache_misses);
-    if (!target_empty) WLX_WASM_PERF_INC(text_cache_evictions);
-    g_wlx_wasm_text_cache_pending_slot = target;
-    g_wlx_wasm_text_cache_pending = true;
-    return false;
+    WLX_Cache_Find f = wlx_cache_find(&g_wlx_wasm_text_cache, key);
+    WLX_CACHE_PERF_COUNT(WLX_WASM_PERF_INC, f);
+    *slot = f.slot;
+    if (!f.hit) return false;
+    *out_w = g_wlx_wasm_text_sizes[f.slot].w;
+    *out_h = g_wlx_wasm_text_sizes[f.slot].h;
+    return true;
 #else
-    WLX_UNUSED(style); WLX_UNUSED(len); WLX_UNUSED(text_hash);
-    WLX_UNUSED(out_w); WLX_UNUSED(out_h);
+    WLX_UNUSED(key); WLX_UNUSED(out_w); WLX_UNUSED(out_h);
+    *slot = 0;
     return false;
 #endif
 }
 
-// Fills the slot the last miss chose; nothing without a pending miss.
-static inline void wlx_wasm_text_cache_store(WLX_Text_Style style, size_t len,
-        uint64_t text_hash, float w, float h) {
+// Keeps a fresh measurement in the slot its lookup's miss named.
+static inline void wlx_wasm_text_cache_store(const WLX_Cache_Key *key, size_t slot,
+        float w, float h) {
 #if WLX_WASM_TEXT_CACHE_CAP > 0
-    if (!g_wlx_wasm_text_cache_pending) return;
-    WLX_Wasm_Text_Cache_Entry *e =
-        &g_wlx_wasm_text_cache[g_wlx_wasm_text_cache_pending_slot];
-    e->font       = style.font;
-    e->font_size  = (int32_t)style.font_size;
-    e->spacing    = (int32_t)style.spacing;
-    e->text_len   = (uint32_t)len;
-    e->text_hash  = text_hash;
-    e->w          = w;
-    e->h          = h;
-    e->generation = g_wlx_wasm_text_cache_generation;
-    e->used       = g_wlx_wasm_text_cache_frame;
-    g_wlx_wasm_text_cache_pending = false;
+    wlx_cache_fill(&g_wlx_wasm_text_cache, slot, key);
+    g_wlx_wasm_text_sizes[slot].w = w;
+    g_wlx_wasm_text_sizes[slot].h = h;
 #else
-    WLX_UNUSED(style); WLX_UNUSED(len); WLX_UNUSED(text_hash);
-    WLX_UNUSED(w); WLX_UNUSED(h);
+    WLX_UNUSED(key); WLX_UNUSED(slot); WLX_UNUSED(w); WLX_UNUSED(h);
 #endif
 }
 
@@ -736,18 +653,20 @@ static inline void wlx_wasm_measure_text_slice(
         const char *text, size_t len, WLX_Text_Style style,
         float *out_w, float *out_h, void *user) {
     WLX_UNUSED(user);
+    if (!wlx_measure_args(&text, &len, out_w, out_h)) return;
     WLX_WASM_SCOPE_BEGIN();
     WLX_WASM_PERF_INC(measure_text_calls);
-    if (text == NULL) len = 0;
-    uint64_t hash = wlx_hash_fnv1a64(text, len);
-    if (wlx_wasm_text_cache_lookup(style, len, hash, out_w, out_h)) {
+    WLX_Cache_Key key = wlx_cache_key(style.font, style.font_size, style.spacing,
+                                      len, wlx_hash_fnv1a64(text, len));
+    size_t slot;
+    if (wlx_wasm_text_cache_lookup(&key, out_w, out_h, &slot)) {
         WLX_WASM_SCOPE_END(text_measure_ns);
         return;
     }
     wlx_wasm_import_measure_text_slice(
         text, (uint32_t)len, style.font, style.font_size,
         out_w, out_h);
-    wlx_wasm_text_cache_store(style, len, hash, *out_w, *out_h);
+    wlx_wasm_text_cache_store(&key, slot, *out_w, *out_h);
     WLX_WASM_SCOPE_END(text_measure_ns);
 }
 
@@ -821,12 +740,13 @@ static inline void wlx_wasm_end_scissor(void *user) {
     WLX_WASM_SCOPE_END(scissor_ns);
 }
 
-// The core calls it exactly once per frame, so it also counts the frame for
-// the measurement cache's eviction order.
+// The core calls it exactly once per frame, whatever input handler the
+// application passes, which makes it this adapter's frame hook: it counts
+// the frame for the measurement cache's eviction order.
 static inline float wlx_wasm_get_frame_time(void *user) {
     WLX_UNUSED(user);
 #if WLX_WASM_TEXT_CACHE_CAP > 0
-    g_wlx_wasm_text_cache_frame++;
+    wlx_cache_next_frame(&g_wlx_wasm_text_cache);
 #endif
     return wlx_wasm_import_get_frame_time();
 }
@@ -1040,10 +960,11 @@ static inline WLX_Input_State *wlx_wasm_get_input_ptr(void) {
 static inline void wlx_process_wasm_input(WLX_Context *ctx) {
     ctx->input = wlx_wasm_input_state;
     if (g_wlx_wasm_font_poll != NULL) g_wlx_wasm_font_poll(ctx);
-    if (ctx->text_env_generation != g_wlx_wasm_text_cache_env) {
-        g_wlx_wasm_text_cache_env = ctx->text_env_generation;
+#if WLX_WASM_TEXT_CACHE_CAP > 0
+    if (wlx_cache_env_changed(&g_wlx_wasm_text_cache, ctx->text_env_generation)) {
         wlx_wasm_text_cache_clear();
     }
+#endif
 }
 
 // Tell the host when the next frame is needed. Call it once per frame,
@@ -1082,7 +1003,9 @@ static inline void wlx_wasm_schedule_frame(WLX_Context *ctx) {
 static inline void wlx_context_init_wasm(WLX_Context *ctx) {
     ctx->backend = wlx_backend_wasm();
     wlx_wasm_text_cache_clear();
-    g_wlx_wasm_text_cache_env = ctx->text_env_generation;
+#if WLX_WASM_TEXT_CACHE_CAP > 0
+    (void)wlx_cache_env_changed(&g_wlx_wasm_text_cache, ctx->text_env_generation);
+#endif
 #ifdef WLX_PERF
     wlx_perf_wasm_install_timer(ctx);
 #endif

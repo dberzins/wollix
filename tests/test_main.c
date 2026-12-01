@@ -119,6 +119,7 @@ static int test_span_assert_hits = 0;
 
 // WASM measurement cache: whole-string measures answered without the host
 #include "test_wasm_text_cache.c"
+#include "test_cache_index.c"
 
 // WASM fonts: the load call, the host's font count, the per-frame poll
 #include "test_wasm_fonts.c"
@@ -373,6 +374,7 @@ int main(void) {
     RUN_SUITE(wasm_pool);
     RUN_SUITE(wasm_schedule);
     RUN_SUITE(wasm_text_cache);
+    RUN_SUITE(cache_index);
     RUN_SUITE(wasm_fonts);
     RUN_SUITE(dyn_offsets);
     RUN_SUITE(text_layout);

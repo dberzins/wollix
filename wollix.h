@@ -5542,6 +5542,214 @@ static inline void wlx_cstr_tmp_end(WLX_CStr_Tmp *t) {
     if (t->heap) wlx_free(t->ptr);
 }
 
+// The argument rule of an adapter's measure callback, one for every
+// adapter: NULL outputs measure nothing (returns false), NULL text measures
+// as the empty string.
+static inline bool wlx_measure_args(const char **text, size_t *len,
+        const float *out_w, const float *out_h) {
+    if (out_w == NULL || out_h == NULL) return false;
+    if (*text == NULL) { *text = ""; *len = 0; }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// The adapters' cache index
+// ---------------------------------------------------------------------------
+// One index for the backend adapters' text caches. Each adapter owns its
+// storage: a power-of-two array of slots, and its payload (a measured
+// size, a retained text object) in an array parallel to it, at the same
+// position. A lookup reads a window of probe_limit slots from the one the
+// text hash names and never scans the table. A miss takes the first empty
+// slot in the window, else the slot used longest ago. Slots carry the frame
+// of their last hit or fill, so the strings a frame repeats survive a table
+// that everything measured before them filled. The adapter counts frames
+// (wlx_cache_next_frame, exactly once per frame) and clears in O(1)
+// (wlx_cache_clear: a slot of another generation is empty).
+
+// The smallest power of two at or above x, for x up to 65536.
+#define WLX_CACHE_POW2_GE(x) \
+    ((x) <= 1u     ? 1u     : (x) <= 2u     ? 2u     : (x) <= 4u     ? 4u     : \
+     (x) <= 8u     ? 8u     : (x) <= 16u    ? 16u    : (x) <= 32u    ? 32u    : \
+     (x) <= 64u    ? 64u    : (x) <= 128u   ? 128u   : (x) <= 256u   ? 256u   : \
+     (x) <= 512u   ? 512u   : (x) <= 1024u  ? 1024u  : (x) <= 2048u  ? 2048u  : \
+     (x) <= 4096u  ? 4096u  : (x) <= 8192u  ? 8192u  : (x) <= 16384u ? 16384u : \
+     (x) <= 32768u ? 32768u : 65536u)
+
+// The slot count for a capacity of `cap` entries: the smallest power of two
+// above cap * 5/3, so `cap` entries keep the table under 0.6 load (4096
+// slots for 2048).
+#define WLX_CACHE_SLOTS_FOR(cap) WLX_CACHE_POW2_GE((unsigned)((cap) * 5 / 3 + 1))
+
+// A cached string's key: the bytes' hash and length, and the text style
+// they were measured or shaped in.
+typedef struct {
+    uint64_t  hash;       // wlx_hash_fnv1a64 of the bytes
+    uintptr_t font;       // the style's font handle, or the adapter's resolved font
+    int32_t   size;
+    int32_t   spacing;
+    uint32_t  len;        // byte length
+} WLX_Cache_Key;
+
+// The one spelling of the key for every adapter: size and spacing as the
+// integers WLX_Text_Style carries.
+static inline WLX_Cache_Key wlx_cache_key(uintptr_t font, int size, int spacing,
+        size_t len, uint64_t hash) {
+    WLX_Cache_Key k;
+    k.hash = hash;
+    k.font = font;
+    k.size = (int32_t)size;
+    k.spacing = (int32_t)spacing;
+    k.len = (uint32_t)len;
+    return k;
+}
+
+typedef struct {
+    WLX_Cache_Key key;
+    uint32_t generation;   // the index's generation when filled; any other value is empty
+    uint32_t used;         // the frame of its last hit or fill
+} WLX_Cache_Slot;
+
+typedef struct {
+    WLX_Cache_Slot *slots;
+    uint32_t slot_count;   // a power of two
+    uint32_t probe_limit;  // slots a lookup reads (at most slot_count)
+    uint32_t generation;   // live generation, never 0: zeroed slots are empty
+    uint32_t frame;        // frames counted; ages are differences, so a wrap is harmless
+    uint32_t env;          // the text environment the entries were measured under
+} WLX_Cache_Index;
+
+// The payload of a measurement cache: the size measured for the key.
+typedef struct {
+    float w;
+    float h;
+} WLX_Cache_Size;
+
+// A static index over a static slot array: generation 1, frame 0.
+#define WLX_CACHE_INDEX_INIT(slot_array, limit) \
+    { (slot_array), (uint32_t)(sizeof(slot_array) / sizeof((slot_array)[0])), \
+      (uint32_t)(limit), 1u, 0u, 0u }
+
+// What a lookup found, for the adapter's fill and its perf counters.
+typedef struct {
+    size_t   slot;        // the hit, or on a miss the slot the fill takes
+    bool     hit;
+    bool     evicts;      // a miss whose slot holds a live entry
+    uint32_t collisions;  // live slots in the window with the key's font, size, spacing
+                          // and length but another hash: a count that keeps growing
+                          // points at the hash
+    uint32_t steps;       // slots read
+} WLX_Cache_Find;
+
+// Look the key up. A hit stamps its slot with the current frame. A miss
+// names the slot to fill: the first empty one in the window, else the one
+// used longest ago (the window's first slot on a tie), so never one this
+// frame used while an older one is there.
+static inline WLX_Cache_Find wlx_cache_find(WLX_Cache_Index *ix, const WLX_Cache_Key *k) {
+    WLX_Cache_Find f = {0};
+    uint32_t mask = ix->slot_count - 1u;
+    uint32_t start = (uint32_t)(k->hash & (uint64_t)mask);
+    uint32_t limit = ix->probe_limit < ix->slot_count ? ix->probe_limit : ix->slot_count;
+    bool target_empty = false;
+    uint32_t target_age = 0;
+    f.slot = start;
+    for (uint32_t step = 0; step < limit; ++step) {
+        uint32_t slot = (start + step) & mask;
+        WLX_Cache_Slot *s = &ix->slots[slot];
+        f.steps++;
+        if (s->generation == ix->generation) {
+            bool same_shape = s->key.font == k->font && s->key.size == k->size
+                && s->key.spacing == k->spacing && s->key.len == k->len;
+            if (same_shape && s->key.hash == k->hash) {
+                s->used = ix->frame;
+                f.slot = slot;
+                f.hit = true;
+                return f;
+            }
+            if (same_shape) f.collisions++;
+            uint32_t age = ix->frame - s->used;
+            if (!target_empty && age > target_age) {
+                f.slot = slot;
+                target_age = age;
+            }
+        } else if (!target_empty) {
+            f.slot = slot;
+            target_empty = true;
+        }
+    }
+    f.evicts = !target_empty;
+    return f;
+}
+
+// Take `slot` (a miss's) for the key, used this frame. The adapter writes
+// its payload at the same position.
+static inline void wlx_cache_fill(WLX_Cache_Index *ix, size_t slot, const WLX_Cache_Key *k) {
+    WLX_Cache_Slot *s = &ix->slots[slot];
+    s->key = *k;
+    s->generation = ix->generation;
+    s->used = ix->frame;
+}
+
+// Empty one slot, whose payload the adapter has released.
+static inline void wlx_cache_drop(WLX_Cache_Index *ix, size_t slot) {
+    ix->slots[slot].generation = 0;
+}
+
+// Empty every slot: one increment. 0 marks a slot never filled, so after
+// four billion clears the generation wraps and every slot is reset once.
+static inline void wlx_cache_clear(WLX_Cache_Index *ix) {
+    if (++ix->generation == 0) {
+        for (uint32_t i = 0; i < ix->slot_count; ++i) ix->slots[i].generation = 0;
+        ix->generation = 1;
+    }
+}
+
+// Count a frame, for the eviction order. The adapter calls it exactly once
+// per frame.
+static inline void wlx_cache_next_frame(WLX_Cache_Index *ix) {
+    ix->frame++;
+}
+
+// Whether the context's text environment moved since the entries were
+// measured (a font that arrived, a style transform, a content-scale
+// change); it records the new one. The adapter then runs its own clear,
+// which empties the index and resets the adapter's own state with it.
+static inline bool wlx_cache_env_changed(WLX_Cache_Index *ix, uint32_t env) {
+    if (env == ix->env) return false;
+    ix->env = env;
+    return true;
+}
+
+// Count one lookup in an adapter's perf counters, through its increment
+// macro (a no-op without WLX_PERF).
+#define WLX_CACHE_PERF_COUNT(INC, f) do { \
+    INC(text_cache_lookups); \
+    for (uint32_t wlx_c_ = 0; wlx_c_ < (f).collisions; ++wlx_c_) \
+        INC(text_cache_collision_rejections); \
+    if ((f).hit) { \
+        INC(text_cache_hits); \
+    } else { \
+        INC(text_cache_misses); \
+        if ((f).evicts) INC(text_cache_evictions); \
+    } \
+} while (0)
+
+#ifdef WLX_PERF
+// The cache counters every adapter's perf frame carries, zeroed in the
+// frame being captured and the last one: a clear starts them over.
+#define WLX_CACHE_PERF_RESET(state) do { \
+    (state).current.text_cache_lookups = 0; \
+    (state).current.text_cache_hits = 0; \
+    (state).current.text_cache_misses = 0; \
+    (state).current.text_cache_evictions = 0; \
+    (state).current.text_cache_collision_rejections = 0; \
+    (state).last.text_cache_lookups = 0; \
+    (state).last.text_cache_hits = 0; \
+    (state).last.text_cache_misses = 0; \
+    (state).last.text_cache_evictions = 0; \
+    (state).last.text_cache_collision_rejections = 0; \
+} while (0)
+#endif
+
 // The style a text callback receives: the context's style transform
 // applied to the nominal style, at the backend boundary only.
 static inline WLX_Text_Style wlx_style_at_boundary(const WLX_Context *ctx, WLX_Text_Style style) {
