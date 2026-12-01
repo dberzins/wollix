@@ -194,6 +194,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A string measured in many text styles stays in the Raylib and web
+  measurement caches.** Every style of one string started its lookup at
+  the same slot, and a lookup reads only eight. A string in more than
+  eight styles kept evicting its own entries: N styles were measured
+  again N - 7 times every frame. The core does this every frame by
+  measuring a space in each text style it lays out, so a page with ten
+  styles re-measured three spaces a frame. The style now offsets where
+  the lookup starts. A string in a single style starts where it did.
 - **The web adapter's measure ignores NULL size outputs.** It wrote the
   host's measurement through them, which in a browser lands at address 0
   of linear memory. It now measures nothing, as the Raylib and SDL3

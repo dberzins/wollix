@@ -36,10 +36,11 @@
 #define WLX_RAYLIB_TEXT_CACHE_CAP 2048
 #endif
 
-// Slots a lookup reads, from the one the text hash names, before it
-// misses. 8 slots is the locked default. A miss whose window holds no free
-// slot evicts the entry used longest ago, so the strings a frame repeats
-// survive a table filled by everything measured before them.
+// Slots a lookup reads, from the key's home (its text hash mixed with its
+// style), before it misses. 8 slots is the locked default. A miss whose
+// window holds no free slot evicts the entry used longest ago, so the
+// strings a frame repeats survive a table filled by everything measured
+// before them.
 #ifndef WLX_RAYLIB_TEXT_CACHE_PROBE_LIMIT
 #define WLX_RAYLIB_TEXT_CACHE_PROBE_LIMIT 8
 #endif

@@ -487,7 +487,8 @@ static inline void wlx_perf_wasm_present_end(void) {
 #define WLX_WASM_TEXT_CACHE_CAP 2048
 #endif
 
-// Slots a lookup walks, from the one its hash names, before it misses.
+// Slots a lookup walks, from the key's home (its text hash mixed with its
+// style), before it misses.
 #ifndef WLX_WASM_TEXT_CACHE_PROBE_LIMIT
 #define WLX_WASM_TEXT_CACHE_PROBE_LIMIT 8
 #endif

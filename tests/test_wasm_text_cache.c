@@ -168,36 +168,25 @@ TEST(wasm_text_cache_clears_when_the_text_environment_changes) {
     wlx_context_destroy(&ctx);
 }
 
-// A table filled well past its slots by earlier frames (a long document's
-// line numbers, paged through) still keeps what the current frames repeat:
-// a miss in a full probe window evicts the entry used longest ago, never one
-// this frame used. Frames are counted by the frame-time callback, whatever
-// input handler runs. Every answer stays the host's.
-TEST(wasm_text_cache_keeps_a_frames_strings_in_a_full_table) {
+// The frame-time callback is the adapter's frame hook: the core calls it
+// exactly once per frame, whatever input handler runs, and each call counts
+// one frame for the measurement cache's eviction order (the core suite
+// covers the order itself).
+TEST(wasm_frame_hook_counts_each_frame_for_the_cache) {
+    uint32_t before = g_wlx_wasm_text_cache.frame;
+    for (int i = 0; i < 3; i++) tc_next_frame();
+    ASSERT_EQ_INT(3, (int)(g_wlx_wasm_text_cache.frame - before));
+}
+
+// A space measured at ten sizes every frame, as the core's line-height probe
+// does in a page of ten text styles, crosses into the host once per size.
+TEST(wasm_text_cache_keeps_a_space_in_many_sizes) {
     tc_reset();
-    tc_next_frame();
-    WLX_Text_Style s = tc_style(0, 14, 0);
-    char buf[16];
-
-    // Earlier frames: three tables' worth of distinct strings, 64 a frame.
-    int filler = 3 * (int)WLX_WASM_TEXT_CACHE_SLOTS;
-    for (int i = 0; i < filler; i++) {
-        if (i % 64 == 0) tc_next_frame();
-        int n = snprintf(buf, sizeof buf, "x%d", i);
-        tc_measure(buf, (size_t)n, s);
-    }
-
-    // The current frames: 80 strings, the same each frame.
-    for (int frame = 0; frame < 4; frame++) {
+    for (int frame = 0; frame < 5; frame++) {
         tc_next_frame();
         g_tc_host_calls = 0;
-        for (int i = 0; i < 80; i++) {
-            int n = snprintf(buf, sizeof buf, "%d", 3150 + i);
-            float w = tc_measure(buf, (size_t)n, s);
-            ASSERT_EQ_F(tc_host_width(buf, (uint32_t)n, 0, 14), w, 0.0f);
-        }
-        if (frame == 0) ASSERT_EQ_INT(80, g_tc_host_calls);   // all new
-        else ASSERT_EQ_INT(0, g_tc_host_calls);               // all kept
+        for (int size = 10; size < 20; size++) tc_measure(" ", 1, tc_style(0, size, 0));
+        ASSERT_EQ_INT(frame == 0 ? 10 : 0, g_tc_host_calls);
     }
 }
 
@@ -230,7 +219,8 @@ SUITE(wasm_text_cache) {
     RUN_TEST(wasm_text_cache_clear_drops_every_entry);
     RUN_TEST(wasm_text_cache_c_string_and_slice_share_an_entry);
     RUN_TEST(wasm_text_cache_clears_when_the_text_environment_changes);
-    RUN_TEST(wasm_text_cache_keeps_a_frames_strings_in_a_full_table);
+    RUN_TEST(wasm_frame_hook_counts_each_frame_for_the_cache);
+    RUN_TEST(wasm_text_cache_keeps_a_space_in_many_sizes);
     RUN_TEST(wasm_measure_with_null_outputs_does_nothing);
 #ifdef WLX_PERF
     RUN_TEST(wasm_text_cache_clear_zeroes_the_cache_counters);

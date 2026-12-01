@@ -16,10 +16,13 @@ static void ci_reset(void) {
     ci_index = init;
 }
 
-// A key whose hash names `home` as its first slot; `id` tells keys of one
-// home apart through the hash's high bits.
+// A key of one style whose home is `home`, found by trying hashes; `id`
+// starts the search apart, so keys of one home differ.
 static WLX_Cache_Key ci_key(uint32_t home, uint32_t id) {
-    return wlx_cache_key(1, 14, 0, 4, ((uint64_t)id << 32) | home);
+    for (uint64_t h = (uint64_t)id << 32; ; h++) {
+        WLX_Cache_Key k = wlx_cache_key(1, 14, 0, 4, h);
+        if (wlx_cache_home(&ci_index, &k) == home) return k;
+    }
 }
 
 // Look the key up and, on a miss, fill the slot the lookup named. Returns
@@ -117,14 +120,15 @@ TEST(cache_index_keeps_entries_used_every_frame_beside_new_ones) {
 // the window, counts as a collision.
 TEST(cache_index_key_tells_every_part_apart) {
     ci_reset();
-    WLX_Cache_Key base = wlx_cache_key(1, 14, 0, 4, 7);
+    WLX_Cache_Key base = ci_key(9, 0);
+    uint64_t h = base.hash;
     WLX_Cache_Key keys[6] = {
         base,
-        wlx_cache_key(2, 14, 0, 4, 7),
-        wlx_cache_key(1, 15, 0, 4, 7),
-        wlx_cache_key(1, 14, 1, 4, 7),
-        wlx_cache_key(1, 14, 0, 5, 7),
-        wlx_cache_key(1, 14, 0, 4, 7 + ((uint64_t)1 << 40)),
+        wlx_cache_key(2, 14, 0, 4, h),
+        wlx_cache_key(1, 15, 0, 4, h),
+        wlx_cache_key(1, 14, 1, 4, h),
+        wlx_cache_key(1, 14, 0, 5, h),
+        ci_key(9, 1),                    // the first's home and style, another hash
     };
     for (int i = 0; i < 6; i++) ASSERT_FALSE(ci_use(keys[i]));
     for (int i = 0; i < 6; i++) ASSERT_TRUE(ci_use(keys[i]));
@@ -133,6 +137,29 @@ TEST(cache_index_key_tells_every_part_apart) {
     WLX_Cache_Find f = wlx_cache_find(&ci_index, &keys[5]);
     ASSERT_TRUE(f.hit);
     ASSERT_EQ_INT(1, (int)f.collisions);
+}
+
+// One string in many text styles keeps an entry in every style: the core
+// measures a space in each style that asks for its line height, every frame.
+// Equal hashes do not share a window, so twelve styles of one string (more
+// than a window holds), one font at twelve sizes and twelve fonts at one
+// size, all hit after the first frame. With the home taken from the hash
+// alone they shared one window of eight and five missed every frame.
+TEST(cache_index_keeps_one_string_in_many_styles) {
+    uint64_t h = wlx_hash_fnv1a64(" ", 1);
+    for (int shape = 0; shape < 2; shape++) {
+        ci_reset();
+        int steady_misses = 0;
+        for (int frame = 0; frame < 6; frame++) {
+            wlx_cache_next_frame(&ci_index);
+            for (int s = 0; s < 12; s++) {
+                WLX_Cache_Key k = shape == 0 ? wlx_cache_key(1, 10 + s, 0, 1, h)
+                                             : wlx_cache_key((uintptr_t)(100 + s), 14, 0, 1, h);
+                if (!ci_use(k) && frame > 0) steady_misses++;
+            }
+        }
+        ASSERT_EQ_INT(0, steady_misses);
+    }
 }
 
 // A clear empties every slot in one step; the generation's wrap resets every
@@ -190,6 +217,7 @@ SUITE(cache_index) {
     RUN_TEST(cache_index_keeps_a_frames_entries_in_a_full_table);
     RUN_TEST(cache_index_keeps_entries_used_every_frame_beside_new_ones);
     RUN_TEST(cache_index_key_tells_every_part_apart);
+    RUN_TEST(cache_index_keeps_one_string_in_many_styles);
     RUN_TEST(cache_index_clear_empties_every_slot_and_survives_the_wrap);
     RUN_TEST(cache_index_drop_empties_one_slot);
     RUN_TEST(cache_index_reports_a_text_environment_change_once);

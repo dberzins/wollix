@@ -925,39 +925,20 @@ TEST(raylib_text_advances_share_the_table) {
     ASSERT_EQ_INT(2, rt.lookups);
 }
 
-// A table filled well past its slots by earlier frames (a long document's
-// line numbers, paged through, or the other pages of an application) still
-// keeps the strings the current frames repeat: a miss in a full probe window
-// evicts the entry used longest ago, never one this frame used. Frames are
-// counted by the frame-time callback, which the core calls once a frame.
-TEST(raylib_text_cache_keeps_a_frames_strings_in_a_full_table) {
-    WLX_Text_Style s = { .font = WLX_FONT_DEFAULT, .font_size = 14 };
-    char buf[16];
-    float w, h;
-    rt_reset();
-    wlx_raylib_text_cache_clear();
-    (void)wlx_raylib_get_frame_time(NULL);
-
-    // Earlier frames: three tables' worth of distinct strings, 64 a frame.
-    int filler = 3 * (int)WLX_RAYLIB_TEXT_CACHE_SLOTS;
-    for (int i = 0; i < filler; i++) {
-        if (i % 64 == 0) (void)wlx_raylib_get_frame_time(NULL);
-        int n = snprintf(buf, sizeof buf, "x%d", i);
-        wlx_raylib_measure_text_slice(buf, (size_t)n, s, &w, &h, NULL);
+// The frame-time callback is the adapter's frame hook: the core calls it
+// exactly once per frame, whatever input handler runs, and each call counts
+// one frame for the measurement cache's eviction order (the core suite
+// covers the order itself). Three frames through wlx_begin, three counted.
+TEST(raylib_frame_hook_counts_each_frame_for_the_cache) {
+    WLX_Context ctx;
+    ra_ctx_init(&ctx);
+    uint32_t before = g_wlx_raylib_text_cache.frame;
+    for (int i = 0; i < 3; i++) {
+        wlx_begin(&ctx, (WLX_Rect){ 0, 0, 400, 300 }, wlx_process_raylib_input);
+        wlx_end(&ctx);
     }
-
-    // The current frames: 80 strings, the same each frame.
-    for (int frame = 0; frame < 4; frame++) {
-        (void)wlx_raylib_get_frame_time(NULL);
-        rt.measure_text_ex = 0;
-        for (int i = 0; i < 80; i++) {
-            int n = snprintf(buf, sizeof buf, "%d", 3150 + i);
-            wlx_raylib_measure_text_slice(buf, (size_t)n, s, &w, &h, NULL);
-            ASSERT_EQ_F((float)n * 7.0f + (float)(unsigned char)buf[n - 1] / 256.0f, w, 0.0f);
-        }
-        if (frame == 0) ASSERT_EQ_INT(80, rt.measure_text_ex);   // all new
-        else ASSERT_EQ_INT(0, rt.measure_text_ex);               // all kept
-    }
+    ASSERT_EQ_INT(3, (int)(g_wlx_raylib_text_cache.frame - before));
+    wlx_context_destroy(&ctx);
 }
 
 // The measurement half of wlx_raylib_text_cache_clear: a measure kept in
@@ -998,6 +979,24 @@ TEST(raylib_text_cache_key_tells_font_size_and_spacing_apart) {
     }
     for (int i = 0; i < 4; i++) wlx_raylib_measure_text_slice("abc", 3, styles[i], &w, &h, NULL);
     ASSERT_EQ_INT(4, rt.measure_text_ex);
+}
+
+// A space measured at ten sizes every frame, as the core's line-height probe
+// does in a page of ten text styles, reaches MeasureTextEx once per size:
+// its entries do not share one probe window. When they did, three of them
+// were measured again every frame.
+TEST(raylib_text_cache_keeps_a_space_in_many_sizes) {
+    float w, h;
+    rt_reset();
+    for (int frame = 0; frame < 5; frame++) {
+        (void)wlx_raylib_get_frame_time(NULL);
+        rt.measure_text_ex = 0;
+        for (int size = 10; size < 20; size++) {
+            WLX_Text_Style s = { .font = WLX_FONT_DEFAULT, .font_size = size };
+            wlx_raylib_measure_text_slice(" ", 1, s, &w, &h, NULL);
+        }
+        ASSERT_EQ_INT(frame == 0 ? 10 : 0, rt.measure_text_ex);
+    }
 }
 
 // A change of the context's text environment (a style transform, a content
@@ -1231,10 +1230,11 @@ SUITE(adapter_raylib) {
     RUN_TEST(raylib_text_more_fonts_than_tables);
     RUN_TEST(raylib_text_cache_clear_releases_the_tables);
     RUN_TEST(raylib_text_advances_share_the_table);
-    RUN_TEST(raylib_text_cache_keeps_a_frames_strings_in_a_full_table);
+    RUN_TEST(raylib_frame_hook_counts_each_frame_for_the_cache);
     RUN_TEST(raylib_text_cache_clear_drops_the_measurements);
     RUN_TEST(raylib_text_cache_key_tells_font_size_and_spacing_apart);
     RUN_TEST(raylib_text_cache_clears_when_the_text_environment_changes);
+    RUN_TEST(raylib_text_cache_keeps_a_space_in_many_sizes);
     RUN_TEST(raylib_wait_blocks_until_an_event);
     RUN_TEST(raylib_wait_keeps_typed_text);
     RUN_TEST(raylib_wait_keeps_edges);

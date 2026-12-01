@@ -4586,8 +4586,10 @@ one index in the core, so they look up, evict and clear alike.
 ```
 
 Linear-probe window length for the open-addressed Raylib measurement cache.
-Default `8`. Lookups walk up to this many slots starting at
-`text_hash & (slots - 1)` before declaring a miss.
+Default `8`. Lookups walk up to this many slots before declaring a miss,
+starting at the key's home: the text hash, offset by a mix of the font,
+size and spacing. So one string in many styles (the core measures a space
+in every style it lays out) does not crowd one window.
 
 A miss whose window holds no free slot evicts the entry used longest ago.
 Entries carry the frame of their last use, counted by the adapter's

@@ -5558,8 +5558,8 @@ static inline bool wlx_measure_args(const char **text, size_t *len,
 // One index for the backend adapters' text caches. Each adapter owns its
 // storage: a power-of-two array of slots, and its payload (a measured
 // size, a retained text object) in an array parallel to it, at the same
-// position. A lookup reads a window of probe_limit slots from the one the
-// text hash names and never scans the table. A miss takes the first empty
+// position. A lookup reads a window of probe_limit slots from the key's
+// home and never scans the table. A miss takes the first empty
 // slot in the window, else the slot used longest ago. Slots carry the frame
 // of their last hit or fill, so the strings a frame repeats survive a table
 // that everything measured before them filled. The adapter counts frames
@@ -5629,6 +5629,25 @@ typedef struct {
     { (slot_array), (uint32_t)(sizeof(slot_array) / sizeof((slot_array)[0])), \
       (uint32_t)(limit), 1u, 0u, 0u }
 
+// The slot a key's probe window starts at: the text hash, offset by a mix of
+// the key's style (font, size and spacing). The core measures one string in
+// many styles in every frame (a space, in each style that asks for its line
+// height), and equal hashes must not share a window: a window holds
+// probe_limit entries, so one string in more styles than that would evict
+// its own entries every frame. The style enters as an offset rather than
+// through the mix of the hash itself, so the strings of one style keep the
+// placement their hash gives them: FNV-1a's low bits spread similar strings
+// (numbered labels, a line's prefixes) more evenly than a random placement,
+// which fills windows sooner at the same load.
+static inline uint32_t wlx_cache_home(const WLX_Cache_Index *ix, const WLX_Cache_Key *k) {
+    uint64_t style = ((uint64_t)(uint32_t)k->size << 32) | (uint64_t)(uint32_t)k->spacing;
+    uint64_t off = ((uint64_t)k->font * 0x9E3779B97F4A7C15ull) ^ (style * 0xBF58476D1CE4E5B9ull);
+    off ^= off >> 31;
+    off *= 0x94D049BB133111EBull;
+    off ^= off >> 29;
+    return (uint32_t)(k->hash + off) & (ix->slot_count - 1u);
+}
+
 // What a lookup found, for the adapter's fill and its perf counters.
 typedef struct {
     size_t   slot;        // the hit, or on a miss the slot the fill takes
@@ -5640,14 +5659,15 @@ typedef struct {
     uint32_t steps;       // slots read
 } WLX_Cache_Find;
 
-// Look the key up. A hit stamps its slot with the current frame. A miss
-// names the slot to fill: the first empty one in the window, else the one
-// used longest ago (the window's first slot on a tie), so never one this
-// frame used while an older one is there.
+// Look the key up in the window from its home (wlx_cache_home). A hit
+// stamps its slot with the current frame. A miss names the slot to fill: the
+// first empty one in the window, else the one used longest ago (the window's
+// first slot on a tie), so never one this frame used while an older one is
+// there.
 static inline WLX_Cache_Find wlx_cache_find(WLX_Cache_Index *ix, const WLX_Cache_Key *k) {
     WLX_Cache_Find f = {0};
     uint32_t mask = ix->slot_count - 1u;
-    uint32_t start = (uint32_t)(k->hash & (uint64_t)mask);
+    uint32_t start = wlx_cache_home(ix, k);
     uint32_t limit = ix->probe_limit < ix->slot_count ? ix->probe_limit : ix->slot_count;
     bool target_empty = false;
     uint32_t target_age = 0;
