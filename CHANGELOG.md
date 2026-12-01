@@ -85,6 +85,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **The SDL3 retained-text cache runs on the same core index.** Before,
+  it had its own hashed index, and a new string at a full table read all
+  4096 entries to find the one used longest ago. Now:
+  - A lookup reads at most `WLX_SDL3_TEXT_CACHE_PROBE_LIMIT` slots (8, a
+    new knob) and never scans the table.
+  - A miss whose window is full destroys the entry used longest ago in
+    that window, counted in frames as on Raylib and the web. Before, the
+    LRU entry was taken from the whole table.
+  - The table is sized like the other two caches: `WLX_SDL3_TEXT_CACHE_CAP`
+    (4096) entries at under 0.6 load, so 8192 slots and about 1.1 MiB of
+    static storage instead of 640 KiB.
+  - The `text_cache_probe_steps` counter now counts the slots the lookups
+    read.
 - **The Raylib and web measurement caches run on one index in the core.**
   They looked up, evicted and cleared alike but were written twice. Now
   both look entries up, evict and clear through one shared index, with

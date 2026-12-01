@@ -4929,17 +4929,34 @@ gallery-sized `1024` to cover an editor viewport's working set; with the
 editor's retained line geometry the steady-state working set has since
 collapsed to viewport-line scale, so lowering it back is a candidate).
 Each live entry owns a
-`TTF_CreateText`-derived `TTF_Text *` keyed by `(variant, slice_len,
-fnv1a64(text bytes))` with stored `text_len` plus the bytes themselves for
-collision-rejecting hit verification. A hashed index with twice as many slots
-as entries finds an entry, so a lookup reads one or two slots whatever the
-fill (the `text_cache_probe_steps` perf counter); only a new string arriving at
-a full table scans the entries for the one used longest ago, which it evicts.
+`TTF_CreateText`-derived `TTF_Text *` keyed by `(variant, length,
+fnv1a64(text bytes))`, with the bytes themselves stored for
+collision-rejecting hit verification. The table runs on the same core index
+as the Raylib and web caches, sized the same way: the smallest power of two
+above `CAP × 5/3` slots (`8192` at the default). A lookup reads at most
+`WLX_SDL3_TEXT_CACHE_PROBE_LIMIT` slots whatever the fill (the
+`text_cache_probe_steps` perf counter) and never scans the table. A miss
+whose window is full destroys the entry used longest ago in it, counted in
+frames by the adapter's frame-time callback, so the strings a frame repeats
+survive a table every earlier page filled. The table is about 1.1 MiB of
+static storage at the default (`104`-byte entries beside `40`-byte index
+slots).
 Setting the cap to `0` disables retention
 at compile time; every measurement and draw then falls back to the Stage 1
 per-call `TTF_CreateText` path against the resolved variant. The retained cache
 also depends on backend-owned font variants — if `WLX_SDL3_FONT_VARIANT_CAP` is
 `0`, retention is automatically disabled regardless of `WLX_SDL3_TEXT_CACHE_CAP`.
+
+### `WLX_SDL3_TEXT_CACHE_PROBE_LIMIT`
+
+```c
+// #define WLX_SDL3_TEXT_CACHE_PROBE_LIMIT 8
+```
+
+Slots a retained-text lookup reads, from the key's home (the text hash,
+offset by a mix of the variant), before it misses. Default `8`, as on Raylib
+and the web. A miss whose window holds no free slot destroys the entry used
+longest ago in it.
 
 ### `WLX_SDL3_TEXT_INLINE_CAP`
 
@@ -4999,9 +5016,10 @@ top of the variant cache:
 - Draw (`wlx_sdl3_draw_text(_slice)`) reuses the retained `TTF_Text *` across
   frames; per-frame `TTF_CreateText` / `TTF_DestroyText` cost approaches the
   count of newly observed strings rather than the count of draw commands.
-- Retention is bounded by `WLX_SDL3_TEXT_CACHE_CAP`. When the table fills, the
-  least-recently-used entry is destroyed synchronously with `TTF_DestroyText`.
-- Hash collisions are detected by storing `text_len` and the original bytes;
+- Retention is bounded by `WLX_SDL3_TEXT_CACHE_CAP`. When a lookup's probe
+  window is full, the window's least recently used entry is destroyed
+  synchronously with `TTF_DestroyText`.
+- Hash collisions are detected by storing the original bytes;
   on collision the entry is evicted and treated as a miss.
 - Variant eviction (LRU or `TTF_GetFontGeneration` change) cascade-evicts every
   retained entry that referenced the variant before the variant `TTF_Font *`

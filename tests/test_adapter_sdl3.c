@@ -754,54 +754,67 @@ static WLX_Perf_SDL3_Frame sa_cache_measure(SA_Cache *c, int size, int from, int
 
 static int sa_cache_live(void) {
     int n = 0;
-    for (int i = 0; i < WLX_SDL3_TEXT_CACHE_CAP; i++) n += g_wlx_sdl3_text_cache[i].text != NULL;
+    for (int i = 0; i < (int)WLX_SDL3_TEXT_CACHE_SLOTS; i++) n += g_wlx_sdl3_text_cache[i].text != NULL;
     return n;
 }
 
-// The index holds every live entry once and nothing else, and each entry's
-// probe from its home reaches it before an empty slot.
+// One frame, as the core counts it: the adapter's frame-time callback.
+static void sa_cache_next_frame(void) {
+    (void)wlx_sdl3_get_frame_time(NULL);
+}
+
+// The index and the entries agree: a slot is live exactly while its entry
+// holds a TTF_Text, and every live key sits inside the probe window from its
+// home, where a lookup reads.
 static bool sa_cache_index_consistent(void) {
-    int used = 0;
-    for (int s = 0; s < WLX_SDL3_TEXT_INDEX_SLOTS; s++) {
-        int v = g_wlx_sdl3_text_index[s];
-        if (v == 0) continue;
-        used++;
-        if (v < 1 || v > WLX_SDL3_TEXT_CACHE_CAP || g_wlx_sdl3_text_cache[v - 1].text == NULL) return false;
-    }
-    if (used != sa_cache_live()) return false;
-    for (int i = 0; i < WLX_SDL3_TEXT_CACHE_CAP; i++) {
-        const WLX_SDL3_Text_Cache_Entry *e = &g_wlx_sdl3_text_cache[i];
-        if (e->text == NULL) continue;
-        size_t s = wlx_sdl3_text_index_home(e->font_variant, e->text_hash);
-        while (g_wlx_sdl3_text_index[s] != i + 1) {
-            if (g_wlx_sdl3_text_index[s] == 0) return false;
-            s = wlx_sdl3_text_index_next(s);
-        }
+    const WLX_Cache_Index *ix = &g_wlx_sdl3_text_index;
+    uint32_t mask = ix->slot_count - 1u;
+    for (uint32_t i = 0; i < ix->slot_count; i++) {
+        bool live = g_wlx_sdl3_text_slots[i].generation == ix->generation;
+        if (live != (g_wlx_sdl3_text_cache[i].text != NULL)) return false;
+        if (!live) continue;
+        uint32_t home = wlx_cache_home(ix, &g_wlx_sdl3_text_slots[i].key);
+        if (((i - home) & mask) >= ix->probe_limit) return false;
     }
     return true;
 }
 #endif
 
-// A lookup reads one or two index slots however full the table is: nearly a
-// table of strings goes in, each miss taking an unused entry, and every one
-// is found again, then the same after a clear. A table walked from its first
-// entry reads about half the entries per hit, and a miss that searches for a
-// free entry reads every used one.
+// Live entries of one font variant.
+static int sa_cache_live_for(TTF_Font *variant) {
+    int n = 0;
+    for (int i = 0; i < (int)WLX_SDL3_TEXT_CACHE_SLOTS; i++) {
+        n += g_wlx_sdl3_text_cache[i].text != NULL
+            && g_wlx_sdl3_text_slots[i].key.font == (uintptr_t)variant;
+    }
+    return n;
+}
+
+// A lookup reads at most one probe window however full the table is: nearly
+// a capacity of strings goes in, then every one is looked up again, then
+// the same after a clear. Below the capacity a full window, the only cause
+// of an eviction, stays rare. Before the core index, a table walked from its
+// first entry read about half the entries per hit, and a miss that searched
+// for a free entry read every used one.
 TEST(sdl3_text_cache_lookup_cost_holds_at_any_fill) {
 #if WLX_SDL3_HAS_TEXT_CACHE
     SA_Cache c;
     ASSERT_TRUE(sa_cache_open(&c));
     const int n = WLX_SDL3_TEXT_CACHE_CAP * 31 / 32;
+    const uint64_t window = WLX_SDL3_TEXT_CACHE_PROBE_LIMIT;
     for (int round = 0; round < 2; round++) {
+        sa_cache_next_frame();
         WLX_Perf_SDL3_Frame f = sa_cache_measure(&c, 16, 0, n);
         ASSERT_EQ_INT(n, f.text_cache_misses);
         ASSERT_EQ_INT(n, f.text_cache_creates);
-        ASSERT_EQ_INT(0, f.text_cache_evictions);
-        ASSERT_TRUE(f.text_cache_probe_steps < (uint64_t)(4 * n));
+        ASSERT_TRUE(f.text_cache_evictions * 100 <= (uint64_t)n);
+        ASSERT_TRUE(f.text_cache_probe_steps <= window * (uint64_t)n);
+        uint64_t evicted = f.text_cache_evictions;
+        sa_cache_next_frame();
         f = sa_cache_measure(&c, 16, 0, n);
-        ASSERT_EQ_INT(n, f.text_cache_hits);
-        ASSERT_EQ_INT(0, f.text_cache_misses);
-        ASSERT_TRUE(f.text_cache_probe_steps < (uint64_t)(4 * n));
+        ASSERT_EQ_INT(n, f.text_cache_hits + f.text_cache_misses);
+        ASSERT_TRUE(f.text_cache_misses <= 2 * evicted);
+        ASSERT_TRUE(f.text_cache_probe_steps <= window * (uint64_t)n);
         ASSERT_TRUE(sa_cache_index_consistent());
         wlx_sdl3_text_cache_clear();
     }
@@ -809,33 +822,54 @@ TEST(sdl3_text_cache_lookup_cost_holds_at_any_fill) {
 #endif
 }
 
-// A full table evicts the entry used longest ago: after the first half is
-// used again, new strings evict the oldest of the second half, and the
-// first half is all still there.
-TEST(sdl3_text_cache_full_table_evicts_least_recently_used) {
+// A table filled well past its slots by earlier frames still keeps the
+// strings the current frames repeat: a full window evicts the entry used
+// longest ago, counted in frames by the adapter's frame-time callback, never
+// one this frame used, and each eviction destroys its TTF_Text.
+TEST(sdl3_text_cache_full_window_evicts_least_recently_used) {
 #if WLX_SDL3_HAS_TEXT_CACHE
     SA_Cache c;
     ASSERT_TRUE(sa_cache_open(&c));
-    const int cap = WLX_SDL3_TEXT_CACHE_CAP, half = cap / 2;
-    WLX_Perf_SDL3_Frame f = sa_cache_measure(&c, 16, 0, cap);
-    ASSERT_EQ_INT(0, f.text_cache_evictions);
-    sa_cache_measure(&c, 16, 0, half);
-    f = sa_cache_measure(&c, 16, cap, cap + 10);
-    ASSERT_EQ_INT(10, f.text_cache_misses);
-    ASSERT_EQ_INT(10, f.text_cache_evictions);
-    f = sa_cache_measure(&c, 16, 0, half);
-    ASSERT_EQ_INT(half, f.text_cache_hits);
-    f = sa_cache_measure(&c, 16, cap, cap + 10);
-    ASSERT_EQ_INT(10, f.text_cache_hits);
-    f = sa_cache_measure(&c, 16, half, half + 10);
-    ASSERT_EQ_INT(10, f.text_cache_misses);
+    const int filler = 2 * (int)WLX_SDL3_TEXT_CACHE_SLOTS;
+    uint64_t evictions = 0, destroys = 0;
+    for (int i = 0; i < filler; i += 64) {
+        sa_cache_next_frame();
+        WLX_Perf_SDL3_Frame f = sa_cache_measure(&c, 16, i, i + 64);
+        evictions += f.text_cache_evictions;
+        destroys += f.text_cache_destroys;
+    }
+    ASSERT_TRUE(evictions > 0);
+    ASSERT_EQ_INT((int)evictions, (int)destroys);
+    for (int frame = 0; frame < 4; frame++) {
+        sa_cache_next_frame();
+        WLX_Perf_SDL3_Frame f = sa_cache_measure(&c, 16, 90000, 90080);
+        ASSERT_EQ_INT(frame == 0 ? 80 : 0, f.text_cache_misses);
+    }
     ASSERT_TRUE(sa_cache_index_consistent());
     sa_cache_close(&c);
 #endif
 }
 
+// The frame-time callback is the adapter's frame hook: the core calls it
+// exactly once per frame, whatever input handler runs, and each call counts
+// one frame for the retained-text cache's eviction order (the core suite
+// covers the order itself). Three frames through wlx_begin, three counted.
+TEST(sdl3_frame_hook_counts_each_frame_for_the_cache) {
+#if WLX_SDL3_HAS_TEXT_CACHE
+    SA_Cache c;
+    ASSERT_TRUE(sa_cache_open(&c));
+    uint32_t before = g_wlx_sdl3_text_index.frame;
+    for (int i = 0; i < 3; i++) {
+        wlx_begin(c.ctx, wlx_sdl3_root_rect(), wlx_process_sdl3_input);
+        wlx_end(c.ctx);
+    }
+    ASSERT_EQ_INT(3, (int)(g_wlx_sdl3_text_index.frame - before));
+    sa_cache_close(&c);
+#endif
+}
+
 // Removing entries keeps the others findable: two sizes are measured in
-// turn, so their entries sit mixed in the index, then every entry of one
+// turn, so their entries sit mixed in the table, then every entry of one
 // size is evicted (as closing its font variant does) and the other size is
 // all hits.
 TEST(sdl3_text_cache_index_holds_through_removals) {
@@ -843,19 +877,24 @@ TEST(sdl3_text_cache_index_holds_through_removals) {
     SA_Cache c;
     ASSERT_TRUE(sa_cache_open(&c));
     const int m = WLX_SDL3_TEXT_CACHE_CAP * 3 / 8;
+    sa_cache_next_frame();
     for (int i = 0; i < m; i++) {
         sa_cache_measure(&c, 16, i, i + 1);
         sa_cache_measure(&c, 17, i, i + 1);
     }
-    ASSERT_EQ_INT(2 * m, sa_cache_live());
+    TTF_Font *v16 = wlx_sdl3_get_font_variant(c.font, 16, 0, 1.0f);
     TTF_Font *v17 = wlx_sdl3_get_font_variant(c.font, 17, 0, 1.0f);
-    ASSERT_TRUE(v17 != NULL);
+    ASSERT_TRUE(v16 != NULL && v17 != NULL);
+    int live16 = sa_cache_live_for(v16);
+    ASSERT_TRUE(live16 * 50 >= m * 49);              // a full window is rare
+    ASSERT_EQ_INT(live16 + sa_cache_live_for(v17), sa_cache_live());
     wlx_sdl3_evict_text_cache_for_variant(v17);
-    ASSERT_EQ_INT(m, sa_cache_live());
+    ASSERT_EQ_INT(live16, sa_cache_live());
     ASSERT_TRUE(sa_cache_index_consistent());
+    sa_cache_next_frame();
     WLX_Perf_SDL3_Frame f = sa_cache_measure(&c, 16, 0, m);
-    ASSERT_EQ_INT(m, f.text_cache_hits);
-    ASSERT_EQ_INT(0, f.text_cache_misses);
+    ASSERT_EQ_INT(live16, f.text_cache_hits);
+    ASSERT_EQ_INT(m - live16, f.text_cache_misses);
     f = sa_cache_measure(&c, 17, 0, m);
     ASSERT_EQ_INT(m, f.text_cache_misses);
     ASSERT_TRUE(sa_cache_index_consistent());
@@ -873,7 +912,7 @@ TEST(sdl3_text_cache_stale_match_is_replaced) {
     for (int k = 0; k < 2; k++) {
         sa_cache_measure(&c, 16, 0, 64);
         WLX_SDL3_Text_Cache_Entry *e = NULL;
-        for (int i = 0; i < WLX_SDL3_TEXT_CACHE_CAP && e == NULL; i++) {
+        for (int i = 0; i < (int)WLX_SDL3_TEXT_CACHE_SLOTS && e == NULL; i++) {
             if (g_wlx_sdl3_text_cache[i].text != NULL
                     && memcmp(g_wlx_sdl3_text_cache[i].inline_bytes, "label 00007", 11) == 0) {
                 e = &g_wlx_sdl3_text_cache[i];
@@ -891,7 +930,7 @@ TEST(sdl3_text_cache_stale_match_is_replaced) {
         ASSERT_TRUE(sa_cache_index_consistent());
         f = sa_cache_measure(&c, 16, 0, 64);
         ASSERT_EQ_INT(64, f.text_cache_hits);
-        for (int i = 0; i < WLX_SDL3_TEXT_CACHE_CAP; i++) {
+        for (int i = 0; i < (int)WLX_SDL3_TEXT_CACHE_SLOTS; i++) {
             if (g_wlx_sdl3_text_cache[i].text != NULL
                     && memcmp(g_wlx_sdl3_text_cache[i].inline_bytes, "label 00007", 11) == 0) {
                 ASSERT_EQ_F(w_before, g_wlx_sdl3_text_cache[i].cached_w, 0.0f);
@@ -1196,7 +1235,8 @@ SUITE(adapter_sdl3) {
     RUN_TEST(sdl3_ttf_advances_end_at_the_measure);
     RUN_TEST(sdl3_ttf_measure_holds_across_scale);
     RUN_TEST(sdl3_text_cache_lookup_cost_holds_at_any_fill);
-    RUN_TEST(sdl3_text_cache_full_table_evicts_least_recently_used);
+    RUN_TEST(sdl3_text_cache_full_window_evicts_least_recently_used);
+    RUN_TEST(sdl3_frame_hook_counts_each_frame_for_the_cache);
     RUN_TEST(sdl3_text_cache_index_holds_through_removals);
     RUN_TEST(sdl3_text_cache_stale_match_is_replaced);
     RUN_TEST(sdl3_rebind_drops_retained_text);
