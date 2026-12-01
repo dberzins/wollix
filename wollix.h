@@ -4935,7 +4935,7 @@ static void wlx_frame_check_replay_begin(WLX_Context *ctx);
 static void wlx_frame_check_record(WLX_Context *ctx, int kind, uint64_t digest, WLX_Rect where);
 static void wlx_frame_check_finish(WLX_Context *ctx, bool output_changed, bool input_active);
 static void wlx_frame_check_destroy(WLX_Context *ctx);
-static WLX_Rect wlx_frame_check_cmd_rect(const WLX_Cmd *c, float dx, float dy);
+static WLX_Rect wlx_frame_check_cmd_rect(const WLX_Cmd *c);
 #endif
 
 // Forward declarations for debug hook functions (defined at end of file).
@@ -8330,34 +8330,99 @@ static inline uint64_t wlx_digest_texture(uint64_t h, WLX_Texture t) {
     return wlx_digest_i32(h, t.height);
 }
 
+// A recorded command at its replay position: its range's offsets added to
+// every coordinate it draws at (rects, centres, line ends, the text pen,
+// the texture's destination). Sizes, radii, the texture's source rect and
+// the shadow's own offsets are not positions and stay as recorded. The
+// offsets are added unconditionally, so a coordinate comes out exactly as
+// the old per-call additions produced it. The frame digest, the backend
+// dispatch and the frame check all read the one translated copy. No
+// default case, so a new command type cannot be added without one here.
+static inline WLX_Cmd wlx_cmd_translated(const WLX_Cmd *c, float dx, float dy) {
+    WLX_Cmd t = *c;
+    switch (t.type) {
+        case WLX_CMD_RECT:
+            t.data.rect.rect = wlx_rect_offset(t.data.rect.rect, dx, dy);
+            break;
+        case WLX_CMD_RECT_LINES:
+            t.data.rect_lines.rect = wlx_rect_offset(t.data.rect_lines.rect, dx, dy);
+            break;
+        case WLX_CMD_RECT_ROUNDED:
+            t.data.rect_rounded.rect = wlx_rect_offset(t.data.rect_rounded.rect, dx, dy);
+            break;
+        case WLX_CMD_RECT_ROUNDED_LINES:
+            t.data.rect_rounded_lines.rect = wlx_rect_offset(t.data.rect_rounded_lines.rect, dx, dy);
+            break;
+        case WLX_CMD_CIRCLE:
+            t.data.circle.cx += dx;
+            t.data.circle.cy += dy;
+            break;
+        case WLX_CMD_RING:
+            t.data.ring.cx += dx;
+            t.data.ring.cy += dy;
+            break;
+        case WLX_CMD_LINE:
+            t.data.line.x1 += dx;
+            t.data.line.y1 += dy;
+            t.data.line.x2 += dx;
+            t.data.line.y2 += dy;
+            break;
+        case WLX_CMD_TEXT:
+            t.data.text.x += dx;
+            t.data.text.y += dy;
+            break;
+        case WLX_CMD_TEXTURE:
+            t.data.texture.dst = wlx_rect_offset(t.data.texture.dst, dx, dy);
+            break;
+        case WLX_CMD_SCISSOR_BEGIN:
+            t.data.scissor_begin.rect = wlx_rect_offset(t.data.scissor_begin.rect, dx, dy);
+            break;
+        case WLX_CMD_SCISSOR_END:
+            break;
+        case WLX_CMD_SHADOW:
+            t.data.shadow.rect = wlx_rect_offset(t.data.shadow.rect, dx, dy);
+            break;
+        case WLX_CMD_GLOW:
+            t.data.glow.rect = wlx_rect_offset(t.data.glow.rect, dx, dy);
+            break;
+        case WLX_CMD_GRADIENT_V:
+            t.data.gradient_v.rect = wlx_rect_offset(t.data.gradient_v.rect, dx, dy);
+            break;
+        case WLX_CMD_TYPE_COUNT:
+            break;
+    }
+    return t;
+}
+
 // Fold one replayed command into the frame digest: its type and exactly the
-// arguments wlx_replay_dispatch_cmd passes on for it, offsets applied. The
-// command is folded on its own first, so the frame check can keep that
-// value per command, and then into the frame's running digest. No default
-// case, so a new command type cannot be added without one here.
-static inline void wlx_frame_digest_cmd(WLX_Context *ctx, const WLX_Cmd *c, float dx, float dy) {
+// arguments wlx_replay_dispatch_cmd passes on for it, read from the same
+// translated command (wlx_cmd_translated), so the two agree on every
+// position. The command is folded on its own first, so the frame check can
+// keep that value per command, and then into the frame's running digest. No
+// default case, so a new command type cannot be added without one here.
+static inline void wlx_frame_digest_cmd(WLX_Context *ctx, const WLX_Cmd *c) {
     uint64_t h = wlx_digest_u64(WLX_FRAME_DIGEST_SEED, (uint64_t)c->type);
     switch (c->type) {
         case WLX_CMD_RECT:
-            h = wlx_digest_rect(h, wlx_rect_offset(c->data.rect.rect, dx, dy));
+            h = wlx_digest_rect(h, c->data.rect.rect);
             h = wlx_digest_color(h, c->data.rect.color);
             break;
 
         case WLX_CMD_RECT_LINES:
-            h = wlx_digest_rect(h, wlx_rect_offset(c->data.rect_lines.rect, dx, dy));
+            h = wlx_digest_rect(h, c->data.rect_lines.rect);
             h = wlx_digest_f32(h, c->data.rect_lines.thick);
             h = wlx_digest_color(h, c->data.rect_lines.color);
             break;
 
         case WLX_CMD_RECT_ROUNDED:
-            h = wlx_digest_rect(h, wlx_rect_offset(c->data.rect_rounded.rect, dx, dy));
+            h = wlx_digest_rect(h, c->data.rect_rounded.rect);
             h = wlx_digest_f32(h, c->data.rect_rounded.roundness);
             h = wlx_digest_i32(h, c->data.rect_rounded.segments);
             h = wlx_digest_color(h, c->data.rect_rounded.color);
             break;
 
         case WLX_CMD_RECT_ROUNDED_LINES:
-            h = wlx_digest_rect(h, wlx_rect_offset(c->data.rect_rounded_lines.rect, dx, dy));
+            h = wlx_digest_rect(h, c->data.rect_rounded_lines.rect);
             h = wlx_digest_f32(h, c->data.rect_rounded_lines.roundness);
             h = wlx_digest_i32(h, c->data.rect_rounded_lines.segments);
             h = wlx_digest_f32(h, c->data.rect_rounded_lines.thick);
@@ -8365,16 +8430,16 @@ static inline void wlx_frame_digest_cmd(WLX_Context *ctx, const WLX_Cmd *c, floa
             break;
 
         case WLX_CMD_CIRCLE:
-            h = wlx_digest_f32(h, c->data.circle.cx + dx);
-            h = wlx_digest_f32(h, c->data.circle.cy + dy);
+            h = wlx_digest_f32(h, c->data.circle.cx);
+            h = wlx_digest_f32(h, c->data.circle.cy);
             h = wlx_digest_f32(h, c->data.circle.radius);
             h = wlx_digest_i32(h, c->data.circle.segments);
             h = wlx_digest_color(h, c->data.circle.color);
             break;
 
         case WLX_CMD_RING:
-            h = wlx_digest_f32(h, c->data.ring.cx + dx);
-            h = wlx_digest_f32(h, c->data.ring.cy + dy);
+            h = wlx_digest_f32(h, c->data.ring.cx);
+            h = wlx_digest_f32(h, c->data.ring.cy);
             h = wlx_digest_f32(h, c->data.ring.inner_r);
             h = wlx_digest_f32(h, c->data.ring.outer_r);
             h = wlx_digest_i32(h, c->data.ring.segments);
@@ -8382,10 +8447,10 @@ static inline void wlx_frame_digest_cmd(WLX_Context *ctx, const WLX_Cmd *c, floa
             break;
 
         case WLX_CMD_LINE:
-            h = wlx_digest_f32(h, c->data.line.x1 + dx);
-            h = wlx_digest_f32(h, c->data.line.y1 + dy);
-            h = wlx_digest_f32(h, c->data.line.x2 + dx);
-            h = wlx_digest_f32(h, c->data.line.y2 + dy);
+            h = wlx_digest_f32(h, c->data.line.x1);
+            h = wlx_digest_f32(h, c->data.line.y1);
+            h = wlx_digest_f32(h, c->data.line.x2);
+            h = wlx_digest_f32(h, c->data.line.y2);
             h = wlx_digest_f32(h, c->data.line.thick);
             h = wlx_digest_color(h, c->data.line.color);
             break;
@@ -8393,8 +8458,8 @@ static inline void wlx_frame_digest_cmd(WLX_Context *ctx, const WLX_Cmd *c, floa
         case WLX_CMD_TEXT:
             h = wlx_digest_bytes(h, (const char *)&wlx_pool_scratch(ctx)[c->data.text.text_off],
                 c->data.text.text_len);
-            h = wlx_digest_f32(h, c->data.text.x + dx);
-            h = wlx_digest_f32(h, c->data.text.y + dy);
+            h = wlx_digest_f32(h, c->data.text.x);
+            h = wlx_digest_f32(h, c->data.text.y);
             h = wlx_digest_u64(h, (uint64_t)c->data.text.style.font);
             h = wlx_digest_i32(h, c->data.text.style.font_size);
             h = wlx_digest_color(h, c->data.text.style.color);
@@ -8404,19 +8469,19 @@ static inline void wlx_frame_digest_cmd(WLX_Context *ctx, const WLX_Cmd *c, floa
         case WLX_CMD_TEXTURE:
             h = wlx_digest_texture(h, c->data.texture.texture);
             h = wlx_digest_rect(h, c->data.texture.src);
-            h = wlx_digest_rect(h, wlx_rect_offset(c->data.texture.dst, dx, dy));
+            h = wlx_digest_rect(h, c->data.texture.dst);
             h = wlx_digest_color(h, c->data.texture.tint);
             break;
 
         case WLX_CMD_SCISSOR_BEGIN:
-            h = wlx_digest_rect(h, wlx_rect_offset(c->data.scissor_begin.rect, dx, dy));
+            h = wlx_digest_rect(h, c->data.scissor_begin.rect);
             break;
 
         case WLX_CMD_SCISSOR_END:
             break;
 
         case WLX_CMD_SHADOW:
-            h = wlx_digest_rect(h, wlx_rect_offset(c->data.shadow.rect, dx, dy));
+            h = wlx_digest_rect(h, c->data.shadow.rect);
             h = wlx_digest_color(h, c->data.shadow.color);
             h = wlx_digest_f32(h, c->data.shadow.offset_x);
             h = wlx_digest_f32(h, c->data.shadow.offset_y);
@@ -8427,7 +8492,7 @@ static inline void wlx_frame_digest_cmd(WLX_Context *ctx, const WLX_Cmd *c, floa
             break;
 
         case WLX_CMD_GLOW:
-            h = wlx_digest_rect(h, wlx_rect_offset(c->data.glow.rect, dx, dy));
+            h = wlx_digest_rect(h, c->data.glow.rect);
             h = wlx_digest_color(h, c->data.glow.color);
             h = wlx_digest_f32(h, c->data.glow.spread);
             h = wlx_digest_i32(h, c->data.glow.rings);
@@ -8436,7 +8501,7 @@ static inline void wlx_frame_digest_cmd(WLX_Context *ctx, const WLX_Cmd *c, floa
             break;
 
         case WLX_CMD_GRADIENT_V:
-            h = wlx_digest_rect(h, wlx_rect_offset(c->data.gradient_v.rect, dx, dy));
+            h = wlx_digest_rect(h, c->data.gradient_v.rect);
             h = wlx_digest_color(h, c->data.gradient_v.top);
             h = wlx_digest_color(h, c->data.gradient_v.bottom);
             h = wlx_digest_f32(h, c->data.gradient_v.roundness);
@@ -8447,55 +8512,59 @@ static inline void wlx_frame_digest_cmd(WLX_Context *ctx, const WLX_Cmd *c, floa
             break;
     }
     ctx->frame_digest = wlx_digest_u64(ctx->frame_digest, h);
-    WLX_FRAME_CHECK_HOOK(record, ctx, (int)c->type, h, wlx_frame_check_cmd_rect(c, dx, dy));
+    WLX_FRAME_CHECK_HOOK(record, ctx, (int)c->type, h, wlx_frame_check_cmd_rect(c));
 }
 
-static inline void wlx_replay_dispatch_cmd(WLX_Context *ctx, WLX_Cmd *c,
+// Replay one recorded command at its range's offset: translated once, then
+// folded into the frame digest and passed to the backend from that one copy.
+static inline void wlx_replay_dispatch_cmd(WLX_Context *ctx, const WLX_Cmd *rec,
                                            float dx, float dy) {
-    wlx_frame_digest_cmd(ctx, c, dx, dy);
+    WLX_Cmd t = wlx_cmd_translated(rec, dx, dy);
+    const WLX_Cmd *c = &t;
+    wlx_frame_digest_cmd(ctx, c);
     WLX_PERF_HOOK(backend_callback_begin, ctx, c->type);
     switch (c->type) {
         case WLX_CMD_RECT:
-            ctx->backend.draw_rect(wlx_rect_offset(c->data.rect.rect, dx, dy),
+            ctx->backend.draw_rect(c->data.rect.rect,
                 c->data.rect.color, ctx->backend.user);
             break;
 
         case WLX_CMD_RECT_LINES:
-            ctx->backend.draw_rect_lines(wlx_rect_offset(c->data.rect_lines.rect, dx, dy),
+            ctx->backend.draw_rect_lines(c->data.rect_lines.rect,
                 c->data.rect_lines.thick, c->data.rect_lines.color, ctx->backend.user);
             break;
 
         case WLX_CMD_RECT_ROUNDED:
-            ctx->backend.draw_rect_rounded(wlx_rect_offset(c->data.rect_rounded.rect, dx, dy),
+            ctx->backend.draw_rect_rounded(c->data.rect_rounded.rect,
                 c->data.rect_rounded.roundness, c->data.rect_rounded.segments,
                 c->data.rect_rounded.color, ctx->backend.user);
             break;
 
         case WLX_CMD_RECT_ROUNDED_LINES:
             ctx->backend.draw_rect_rounded_lines(
-                wlx_rect_offset(c->data.rect_rounded_lines.rect, dx, dy),
+                c->data.rect_rounded_lines.rect,
                 c->data.rect_rounded_lines.roundness, c->data.rect_rounded_lines.segments,
                 c->data.rect_rounded_lines.thick, c->data.rect_rounded_lines.color, ctx->backend.user);
             break;
 
         case WLX_CMD_CIRCLE:
             ctx->backend.draw_circle(
-                c->data.circle.cx + dx, c->data.circle.cy + dy,
+                c->data.circle.cx, c->data.circle.cy,
                 c->data.circle.radius, c->data.circle.segments,
                 c->data.circle.color, ctx->backend.user);
             break;
 
         case WLX_CMD_RING:
             ctx->backend.draw_ring(
-                c->data.ring.cx + dx, c->data.ring.cy + dy,
+                c->data.ring.cx, c->data.ring.cy,
                 c->data.ring.inner_r, c->data.ring.outer_r,
                 c->data.ring.segments, c->data.ring.color, ctx->backend.user);
             break;
 
         case WLX_CMD_LINE:
             ctx->backend.draw_line(
-                c->data.line.x1 + dx, c->data.line.y1 + dy,
-                c->data.line.x2 + dx, c->data.line.y2 + dy,
+                c->data.line.x1, c->data.line.y1,
+                c->data.line.x2, c->data.line.y2,
                 c->data.line.thick, c->data.line.color, ctx->backend.user);
             break;
 
@@ -8505,19 +8574,19 @@ static inline void wlx_replay_dispatch_cmd(WLX_Context *ctx, WLX_Cmd *c,
             // placed it, and owns the legacy NUL-terminated fallback.
             wlx_draw_text_span_immediate(ctx,
                 (const char *)&wlx_pool_scratch(ctx)[c->data.text.text_off],
-                c->data.text.text_len, c->data.text.x + dx, c->data.text.y + dy,
+                c->data.text.text_len, c->data.text.x, c->data.text.y,
                 c->data.text.style);
             break;
 
         case WLX_CMD_TEXTURE:
             ctx->backend.draw_texture(
                 c->data.texture.texture, c->data.texture.src,
-                wlx_rect_offset(c->data.texture.dst, dx, dy),
+                c->data.texture.dst,
                 c->data.texture.tint, ctx->backend.user);
             break;
 
         case WLX_CMD_SCISSOR_BEGIN:
-            ctx->backend.begin_scissor(wlx_rect_offset(c->data.scissor_begin.rect, dx, dy),
+            ctx->backend.begin_scissor(c->data.scissor_begin.rect,
                 ctx->backend.user);
             break;
 
@@ -8526,20 +8595,20 @@ static inline void wlx_replay_dispatch_cmd(WLX_Context *ctx, WLX_Cmd *c,
             break;
 
         case WLX_CMD_SHADOW:
-            wlx_render_shadow(ctx, wlx_rect_offset(c->data.shadow.rect, dx, dy), c->data.shadow.color,
+            wlx_render_shadow(ctx, c->data.shadow.rect, c->data.shadow.color,
                 c->data.shadow.offset_x, c->data.shadow.offset_y,
                 c->data.shadow.blur, c->data.shadow.layers,
                 c->data.shadow.roundness, c->data.shadow.rounded_segs);
             break;
 
         case WLX_CMD_GLOW:
-            wlx_render_glow(ctx, wlx_rect_offset(c->data.glow.rect, dx, dy), c->data.glow.color,
+            wlx_render_glow(ctx, c->data.glow.rect, c->data.glow.color,
                 c->data.glow.spread, c->data.glow.rings,
                 c->data.glow.roundness, c->data.glow.rounded_segs);
             break;
 
         case WLX_CMD_GRADIENT_V:
-            wlx_render_gradient_v(ctx, wlx_rect_offset(c->data.gradient_v.rect, dx, dy),
+            wlx_render_gradient_v(ctx, c->data.gradient_v.rect,
                 c->data.gradient_v.top, c->data.gradient_v.bottom,
                 c->data.gradient_v.roundness, c->data.gradient_v.rounded_segs);
             break;
@@ -20829,33 +20898,34 @@ static void wlx_frame_check_record(WLX_Context *ctx, int kind, uint64_t digest, 
 }
 
 // Where a command draws, for the report: its rect where it has one, the
-// box around it otherwise, the pen position for text.
-static WLX_Rect wlx_frame_check_cmd_rect(const WLX_Cmd *c, float dx, float dy) {
+// box around it otherwise, the pen position for text. `c` is the translated
+// command the replay dispatched.
+static WLX_Rect wlx_frame_check_cmd_rect(const WLX_Cmd *c) {
     switch (c->type) {
-        case WLX_CMD_RECT:               return wlx_rect_offset(c->data.rect.rect, dx, dy);
-        case WLX_CMD_RECT_LINES:         return wlx_rect_offset(c->data.rect_lines.rect, dx, dy);
-        case WLX_CMD_RECT_ROUNDED:       return wlx_rect_offset(c->data.rect_rounded.rect, dx, dy);
-        case WLX_CMD_RECT_ROUNDED_LINES: return wlx_rect_offset(c->data.rect_rounded_lines.rect, dx, dy);
+        case WLX_CMD_RECT:               return c->data.rect.rect;
+        case WLX_CMD_RECT_LINES:         return c->data.rect_lines.rect;
+        case WLX_CMD_RECT_ROUNDED:       return c->data.rect_rounded.rect;
+        case WLX_CMD_RECT_ROUNDED_LINES: return c->data.rect_rounded_lines.rect;
         case WLX_CMD_CIRCLE: {
             float r = c->data.circle.radius;
-            return (WLX_Rect){ c->data.circle.cx + dx - r, c->data.circle.cy + dy - r, 2.0f * r, 2.0f * r };
+            return (WLX_Rect){ c->data.circle.cx - r, c->data.circle.cy - r, 2.0f * r, 2.0f * r };
         }
         case WLX_CMD_RING: {
             float r = c->data.ring.outer_r;
-            return (WLX_Rect){ c->data.ring.cx + dx - r, c->data.ring.cy + dy - r, 2.0f * r, 2.0f * r };
+            return (WLX_Rect){ c->data.ring.cx - r, c->data.ring.cy - r, 2.0f * r, 2.0f * r };
         }
         case WLX_CMD_LINE: {
-            float x1 = c->data.line.x1 + dx, y1 = c->data.line.y1 + dy;
-            float x2 = c->data.line.x2 + dx, y2 = c->data.line.y2 + dy;
+            float x1 = c->data.line.x1, y1 = c->data.line.y1;
+            float x2 = c->data.line.x2, y2 = c->data.line.y2;
             float x = x1 < x2 ? x1 : x2, y = y1 < y2 ? y1 : y2;
             return (WLX_Rect){ x, y, (x1 < x2 ? x2 : x1) - x, (y1 < y2 ? y2 : y1) - y };
         }
-        case WLX_CMD_TEXT:          return (WLX_Rect){ c->data.text.x + dx, c->data.text.y + dy, 0.0f, 0.0f };
-        case WLX_CMD_TEXTURE:       return wlx_rect_offset(c->data.texture.dst, dx, dy);
-        case WLX_CMD_SCISSOR_BEGIN: return wlx_rect_offset(c->data.scissor_begin.rect, dx, dy);
-        case WLX_CMD_SHADOW:        return wlx_rect_offset(c->data.shadow.rect, dx, dy);
-        case WLX_CMD_GLOW:          return wlx_rect_offset(c->data.glow.rect, dx, dy);
-        case WLX_CMD_GRADIENT_V:    return wlx_rect_offset(c->data.gradient_v.rect, dx, dy);
+        case WLX_CMD_TEXT:          return (WLX_Rect){ c->data.text.x, c->data.text.y, 0.0f, 0.0f };
+        case WLX_CMD_TEXTURE:       return c->data.texture.dst;
+        case WLX_CMD_SCISSOR_BEGIN: return c->data.scissor_begin.rect;
+        case WLX_CMD_SHADOW:        return c->data.shadow.rect;
+        case WLX_CMD_GLOW:          return c->data.glow.rect;
+        case WLX_CMD_GRADIENT_V:    return c->data.gradient_v.rect;
         case WLX_CMD_SCISSOR_END:
         case WLX_CMD_TYPE_COUNT:
             break;

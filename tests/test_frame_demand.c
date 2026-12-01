@@ -117,23 +117,75 @@ TEST(frame_digest_follows_the_range_offset) {
     WLX_Cmd c = { .type = WLX_CMD_RECT,
                   .data.rect = { { 10, 20, 100, 30 }, { 200, 10, 10, 255 } } };
 
+    // The replay digests the command translated by its range offset.
+    WLX_Cmd at[4] = { wlx_cmd_translated(&c, 0.0f, 0.0f), wlx_cmd_translated(&c, 0.0f, 5.0f),
+                      wlx_cmd_translated(&c, 5.0f, 0.0f), wlx_cmd_translated(&c, 0.0f, 0.0f) };
     ctx.frame_digest = WLX_FRAME_DIGEST_SEED;
-    wlx_frame_digest_cmd(&ctx, &c, 0.0f, 0.0f);
+    wlx_frame_digest_cmd(&ctx, &at[0]);
     uint64_t at_rest = ctx.frame_digest;
     ctx.frame_digest = WLX_FRAME_DIGEST_SEED;
-    wlx_frame_digest_cmd(&ctx, &c, 0.0f, 5.0f);
+    wlx_frame_digest_cmd(&ctx, &at[1]);
     uint64_t moved_y = ctx.frame_digest;
     ctx.frame_digest = WLX_FRAME_DIGEST_SEED;
-    wlx_frame_digest_cmd(&ctx, &c, 5.0f, 0.0f);
+    wlx_frame_digest_cmd(&ctx, &at[2]);
     uint64_t moved_x = ctx.frame_digest;
     ctx.frame_digest = WLX_FRAME_DIGEST_SEED;
-    wlx_frame_digest_cmd(&ctx, &c, 0.0f, 0.0f);
+    wlx_frame_digest_cmd(&ctx, &at[3]);
 
     ASSERT_TRUE(ctx.frame_digest == at_rest);     // the fold is a function of its input
     ASSERT_TRUE(moved_y != at_rest);
     ASSERT_TRUE(moved_x != at_rest);
     ASSERT_TRUE(moved_x != moved_y);
     wlx_context_destroy(&ctx);
+}
+
+// A command of `type` with every payload byte set from a float pattern
+// (1, 2, 3, ...), so each field holds a distinct value.
+static WLX_Cmd _fd_cmd_pattern(WLX_Cmd_Type type) {
+    WLX_Cmd c;
+    float f[sizeof c.data / sizeof(float)];
+    for (size_t i = 0; i < sizeof f / sizeof f[0]; i++) f[i] = (float)(i + 1);
+    memset(&c, 0, sizeof c);
+    c.type = type;
+    memcpy(&c.data, f, sizeof f);
+    return c;
+}
+
+// Every position a replayed command draws at moves by its range offset, and
+// nothing else does: sizes, radii, thicknesses, the texture's source rect,
+// the shadow's own offsets, colours and the text's bytes come through as
+// recorded. The digest, the backend dispatch and the frame check all read
+// this one translated copy, so a position it missed would agree everywhere
+// and be wrong everywhere; this table is what states it.
+TEST(replay_translates_every_position_and_nothing_else) {
+    const float dx = 3.0f, dy = 7.0f;
+    for (int ty = 0; ty < WLX_CMD_TYPE_COUNT; ty++) {
+        WLX_Cmd c = _fd_cmd_pattern((WLX_Cmd_Type)ty);
+        WLX_Cmd want = c;
+        switch ((WLX_Cmd_Type)ty) {
+            case WLX_CMD_RECT: want.data.rect.rect.x += dx; want.data.rect.rect.y += dy; break;
+            case WLX_CMD_RECT_LINES: want.data.rect_lines.rect.x += dx; want.data.rect_lines.rect.y += dy; break;
+            case WLX_CMD_RECT_ROUNDED: want.data.rect_rounded.rect.x += dx; want.data.rect_rounded.rect.y += dy; break;
+            case WLX_CMD_RECT_ROUNDED_LINES:
+                want.data.rect_rounded_lines.rect.x += dx; want.data.rect_rounded_lines.rect.y += dy; break;
+            case WLX_CMD_CIRCLE: want.data.circle.cx += dx; want.data.circle.cy += dy; break;
+            case WLX_CMD_RING: want.data.ring.cx += dx; want.data.ring.cy += dy; break;
+            case WLX_CMD_LINE:
+                want.data.line.x1 += dx; want.data.line.y1 += dy;
+                want.data.line.x2 += dx; want.data.line.y2 += dy; break;
+            case WLX_CMD_TEXT: want.data.text.x += dx; want.data.text.y += dy; break;
+            case WLX_CMD_TEXTURE: want.data.texture.dst.x += dx; want.data.texture.dst.y += dy; break;
+            case WLX_CMD_SCISSOR_BEGIN: want.data.scissor_begin.rect.x += dx; want.data.scissor_begin.rect.y += dy; break;
+            case WLX_CMD_SCISSOR_END: break;
+            case WLX_CMD_SHADOW: want.data.shadow.rect.x += dx; want.data.shadow.rect.y += dy; break;
+            case WLX_CMD_GLOW: want.data.glow.rect.x += dx; want.data.glow.rect.y += dy; break;
+            case WLX_CMD_GRADIENT_V: want.data.gradient_v.rect.x += dx; want.data.gradient_v.rect.y += dy; break;
+            case WLX_CMD_TYPE_COUNT: break;
+        }
+        WLX_Cmd got = wlx_cmd_translated(&c, dx, dy);
+        if (memcmp(&got, &want, sizeof got) != 0) printf("    command type %d\n", ty);
+        ASSERT_TRUE(memcmp(&got, &want, sizeof got) == 0);
+    }
 }
 
 TEST(frame_digest_sees_text_bytes_and_colour) {
@@ -1061,6 +1113,7 @@ SUITE(frame_demand) {
     RUN_TEST(frame_delay_static_ui_settles_to_unset);
     RUN_TEST(frame_digest_equal_for_identical_frames);
     RUN_TEST(frame_digest_follows_the_range_offset);
+    RUN_TEST(replay_translates_every_position_and_nothing_else);
     RUN_TEST(frame_digest_sees_text_bytes_and_colour);
     RUN_TEST(frame_digest_folds_every_backend_argument);
     RUN_TEST(frame_delay_input_asks_for_the_following_frame);
