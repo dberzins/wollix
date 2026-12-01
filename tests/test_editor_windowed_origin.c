@@ -591,6 +591,53 @@ TEST(origin_editing_at_far_depth_keeps_caret_visible_and_exact) {
     }
 }
 
+// The caret query anchored at the middle of a giant line whose origin sits
+// near its end, then near its end again: the caret-anchored retreat re-anchors half a budget before
+// the caret, more than a budget behind the old origin, so its x is the gap
+// estimate (the average advance times the units between), not a stitch.
+// On the additive mock that estimate is exact, so the new origin lands on
+// 5px a byte; so does the far advance's on the way back. The query runs on its own: inside a frame the window build
+// re-anchors to the view afterwards and hides the retreat's estimate.
+TEST(origin_caret_jump_back_reanchors_exact) {
+    for (int spaced = 0; spaced < 2; spaced++) {
+        WLX_Context ctx;
+        wo_ctx_init(&ctx, false);
+        static char buf[8200];
+        size_t len = wo_fill_giant(buf, sizeof(buf));
+        // The second pass breaks the line into 16-byte words: the new
+        // origin then starts a word (the snap inside the backscan window).
+        if (spaced) for (size_t i = 15; i < len; i += 16) buf[i] = ' ';
+        wo_frame(&ctx, buf, sizeof(buf), &len);
+        ASSERT_TRUE(wo_state(&ctx) != NULL);
+        wo_frame_full(&ctx, buf, sizeof(buf), &len, 20, 10, true, 0.0f, 0, NULL, NULL);
+        wo_frame_key(&ctx, buf, sizeof(buf), &len, WLX_KEY_END, 0);
+        WLX_Text_Geom_Entry *e = wo_entry(&ctx, 0);
+        ASSERT_TRUE(e != NULL);
+        size_t far_origin = e->origin_rel;
+        ASSERT_TRUE(far_origin > 3 * 1024);
+
+        size_t mid = len / 2 + 5;       // half a budget back is then mid-word
+        (void)wo_caret_x(&ctx, buf, len, mid);
+        e = wo_entry(&ctx, 0);
+        ASSERT_TRUE(e->origin_rel < mid);
+        ASSERT_TRUE(mid - e->origin_rel <= 1024);              // half a budget, snapped
+        ASSERT_TRUE(far_origin - e->origin_rel > 1024);        // past a stitch's reach
+        wo_assert_origin_exact(&ctx, 0);
+        if (spaced) ASSERT_EQ_INT(' ', (long)buf[e->origin_rel - 1]);
+
+        // And forward again: a caret more than a budget past the coverage
+        // takes the far advance, whose x is the same kind of estimate.
+        size_t back_origin = e->origin_rel;
+        size_t far = len - 300;
+        (void)wo_caret_x(&ctx, buf, len, far);
+        e = wo_entry(&ctx, 0);
+        ASSERT_TRUE(e->origin_rel > back_origin + 1024);
+        ASSERT_TRUE(e->origin_rel < far);
+        wo_assert_origin_exact(&ctx, 0);
+        wlx_context_destroy(&ctx);
+    }
+}
+
 // ============================================================================
 // Near-content regime: origins stay at line starts
 // ============================================================================
@@ -758,6 +805,7 @@ SUITE(editor_windowed_origin) {
     RUN_TEST(origin_tab_stops_restart_at_origin);
     RUN_TEST(origin_end_reaches_line_end_and_view_follows);
     RUN_TEST(origin_editing_at_far_depth_keeps_caret_visible_and_exact);
+    RUN_TEST(origin_caret_jump_back_reanchors_exact);
     RUN_TEST(origin_near_content_keeps_line_start_origins);
     RUN_TEST(origin_backscan_counts_bytes);
 }

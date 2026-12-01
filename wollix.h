@@ -12867,6 +12867,28 @@ static size_t wlx_text_geom_snap_origin(const char *text, size_t length, size_t 
     return candidate;
 }
 
+// A re-anchor's new origin: `n` units back from `from`, never before
+// `floor`, snapped to a word start inside the backscan window. *out_steps
+// gets the units walked and *out_snap the bytes the snap moved further
+// back (either may be NULL); an x estimate counts both as units.
+static size_t wlx_text_geom_pick_origin(const char *text, size_t length, size_t line_start,
+    size_t from, size_t floor, size_t n, size_t *out_steps, size_t *out_snap)
+{
+    size_t steps = 0;
+    size_t cand = wlx_text_geom_units_back(text, length, from, floor, n, &steps);
+    size_t snapped = wlx_text_geom_snap_origin(text, length, line_start, cand);
+    if (out_steps != NULL) *out_steps = steps;
+    if (out_snap != NULL) *out_snap = cand - snapped;
+    return snapped;
+}
+
+// The x an origin estimate puts a position at: `from_x` moved by `units`
+// units of the average advance `ua` (negative units move left). Bytes may
+// stand in for units here: the estimate is documented as approximate.
+static inline float wlx_text_geom_estimate_x(float from_x, float ua, float units) {
+    return from_x + ua * units;
+}
+
 // Move a no-wrap entry's measure origin to the line-relative offset
 // new_rel and set the new origin's absolute x, dropping the stored
 // units so the scan restarts at the new origin.
@@ -12970,12 +12992,10 @@ static void wlx_text_geom_window_linear(const WLX_Text_Build_Inputs *inputs,
         } else {
             float ua = wlx_text_geom_avg_advance(inputs->geom, e, inputs->line_h);
             size_t back_n = (size_t)((e->origin_x - target_x) / ua) + 1;
-            size_t steps = 0;
-            size_t cand = wlx_text_geom_units_back(text, length,
-                line_start + e->origin_rel, line_start, back_n, &steps);
-            size_t snapped = wlx_text_geom_snap_origin(text, length, line_start, cand);
-            // Snap distance in bytes ~ units: deliberate inside the x estimate.
-            float est = e->origin_x - ua * ((float)steps + (float)(cand - snapped));
+            size_t steps = 0, snap = 0;
+            size_t snapped = wlx_text_geom_pick_origin(text, length, line_start,
+                line_start + e->origin_rel, line_start, back_n, &steps, &snap);
+            float est = wlx_text_geom_estimate_x(e->origin_x, ua, -((float)steps + (float)snap));
             if (snapped <= line_start) {
                 wlx_text_geom_set_origin(&margs, e, 0, 0.0f, false);
             } else if (snapped < line_start + e->origin_rel) {
@@ -13038,7 +13058,7 @@ static void wlx_text_geom_window_linear(const WLX_Text_Build_Inputs *inputs,
             size_t steps = 0;
             size_t cand = wlx_text_geom_units_fwd(text, length,
                 line_start + e->scan_rel, gap_n, &steps);
-            est_x = cov_right + ua * (float)steps;
+            est_x = wlx_text_geom_estimate_x(cov_right, ua, (float)steps);
             if (steps < gap_n) {
                 // The line ended inside the gap: anchor a budget's worth
                 // of units before its end so the tail stays measurable.
@@ -13047,7 +13067,7 @@ static void wlx_text_geom_window_linear(const WLX_Text_Build_Inputs *inputs,
                 size_t back_steps = 0;
                 cand = wlx_text_geom_units_back(text, length, cand,
                     line_start + e->scan_rel, back_n, &back_steps);
-                est_x -= ua * (float)back_steps;
+                est_x = wlx_text_geom_estimate_x(est_x, ua, -(float)back_steps);
             }
             if (est_x > view_x) {
                 // Estimated landing right of the view's left edge (a target
@@ -13059,11 +13079,10 @@ static void wlx_text_geom_window_linear(const WLX_Text_Build_Inputs *inputs,
                 size_t back_steps = 0;
                 cand = wlx_text_geom_units_back(text, length, cand,
                     line_start + e->scan_rel, over, &back_steps);
-                est_x -= ua * (float)back_steps;
+                est_x = wlx_text_geom_estimate_x(est_x, ua, -(float)back_steps);
             }
             size_t snapped = wlx_text_geom_snap_origin(text, length, line_start, cand);
-            // Snap distance in bytes ~ units: deliberate inside the x estimate.
-            est_x -= ua * (float)(cand - snapped);
+            est_x = wlx_text_geom_estimate_x(est_x, ua, -(float)(cand - snapped));
             if (snapped > line_start + e->origin_rel) new_rel = snapped - line_start;
         }
         if (new_rel > e->origin_rel) {
@@ -13100,15 +13119,13 @@ static WLX_EXTENSION_USED void wlx_text_geom_ensure_caret(const WLX_Text_Measure
 
     if (offset_rel < e->origin_rel) {
         // Retreat: the offset is behind the origin.
-        size_t steps = 0;
-        size_t cand = wlx_text_geom_units_back(text, length, line_start + offset_rel,
-            line_start, budget / WLX_TEXT_GEOM_ANCHOR_HEADROOM_DIV, &steps);
-        cand = wlx_text_geom_snap_origin(text, length, line_start, cand);
+        size_t cand = wlx_text_geom_pick_origin(text, length, line_start, line_start + offset_rel,
+            line_start, budget / WLX_TEXT_GEOM_ANCHOR_HEADROOM_DIV, NULL, NULL);
         float ua = wlx_text_geom_avg_advance(s, e, line_h);
         size_t gap = wlx_text_units_between(text, length, cand,
             line_start + e->origin_rel, WLX_TEXT_GEOM_FAR_GAP_BUDGETS * budget, NULL);
         float est = gap < WLX_TEXT_GEOM_FAR_GAP_BUDGETS * budget
-            ? e->origin_x - ua * (float)gap
+            ? wlx_text_geom_estimate_x(e->origin_x, ua, -(float)gap)
             : e->origin_x * ((float)(cand - line_start) / (float)e->origin_rel);
         wlx_text_geom_set_origin(args, e,
             cand <= line_start ? 0 : cand - line_start, est,
@@ -13129,20 +13146,18 @@ static WLX_EXTENSION_USED void wlx_text_geom_ensure_caret(const WLX_Text_Measure
                 size_t cov_end = e->units > 0 ? e->scan_rel : e->origin_rel;
                 float cov_right = e->units > 0
                     ? e->origin_x + e->advances[e->units - 1] : e->origin_x;
-                size_t steps = 0;
-                size_t cand = wlx_text_geom_units_back(text, length,
+                size_t cand = wlx_text_geom_pick_origin(text, length, line_start,
                     line_start + offset_rel, line_start + cov_end,
-                    budget / WLX_TEXT_GEOM_ANCHOR_HEADROOM_DIV, &steps);
-                cand = wlx_text_geom_snap_origin(text, length, line_start, cand);
+                    budget / WLX_TEXT_GEOM_ANCHOR_HEADROOM_DIV, NULL, NULL);
                 if (cand > line_start + e->origin_rel) {
                     size_t gap = wlx_text_units_between(text, length,
                         line_start + cov_end, cand, WLX_TEXT_GEOM_FAR_GAP_BUDGETS * budget, NULL);
                     float est = gap < WLX_TEXT_GEOM_FAR_GAP_BUDGETS * budget
-                        ? cov_right + ua * (float)gap
-                        // Past the probe cap the gap estimate goes
-                        // byte-proportional - bytes ~ units is acceptable
-                        // inside the documented x estimate.
-                        : cov_right + ua * (float)(cand - (line_start + cov_end));
+                        ? wlx_text_geom_estimate_x(cov_right, ua, (float)gap)
+                        // Past the probe cap the gap estimate counts bytes
+                        // as units.
+                        : wlx_text_geom_estimate_x(cov_right, ua,
+                              (float)(cand - (line_start + cov_end)));
                     wlx_text_geom_set_origin(args, e, cand - line_start, est, false);
                     wlx_text_geom_ensure_offset(args, e, offset_rel);
                 }
