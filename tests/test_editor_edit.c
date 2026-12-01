@@ -900,7 +900,10 @@ static void is_row_case(const Is_Row *r) {
     ASSERT_TRUE(wlx_text_geom_acquire(&idx->geom, 6, 8) != NULL);
     WLX_Text_Undo_Journal *j = wlx_text_undo_get(&ctx, id, 8, 0, false);
     ASSERT_TRUE(j != NULL);
-    wlx_text_undo_record(j, 0, NULL, 0, 1, 1, 1);
+    // One recorded step, as a key handler's transaction would leave it.
+    WLX_Text_Undo_Txn txn = { .j = j };
+    wlx_text_undo_txn_begin(&txn, 1, 1);
+    wlx_text_undo_record(&txn, 0, NULL, 0, 1, 1, 1);
     ASSERT_EQ_INT(1, (long)j->undo.count);
 
     WLX_Editor_State st;

@@ -1987,9 +1987,12 @@ typedef struct {
     size_t arena_cap;
 } WLX_Text_Undo_Stack;
 
+// A widget's history, kept across frames. What one key-handler invocation
+// needs while it records (the transaction) lives on that invocation's
+// stack instead (WLX_Text_Undo_Txn), so nothing here can go stale between
+// frames.
 typedef struct {
     WLX_Id id;              // widget id
-    uint32_t touch;         // cache clock at the last lookup; a diagnostic, nothing reads it
     WLX_Text_Undo_Stack undo;
     WLX_Text_Undo_Stack redo;
     uint32_t next_group;    // last step id handed out
@@ -2000,33 +2003,15 @@ typedef struct {
     size_t expected_len;
     uint32_t revision_seen;
     bool guard_seen;
-    // Transaction: one key-handler invocation. Every primitive call inside
-    // records under txn_group; the first record decides whether the
-    // transaction continues the newest entry's step (coalescing) or opens
-    // a new one. replaying routes recordings to the opposite stack.
-    bool in_txn;
-    bool replaying;
-    bool txn_first;
+    // The newest step was a replay: the next edit opens a step of its own
+    // rather than coalescing into it.
     bool last_was_replay;
-    uint8_t cls;            // class the current handler path declared
-    uint32_t txn_group;
-    size_t txn_caret0;      // caret pair at transaction start (re-seated by a replay)
-    size_t txn_anchor0;
-    bool alloc_failed;      // a record could not be kept; the step is void
-    // Replay: the direction being applied and the caret pairs its mirror
-    // entries carry (the step's own, not the replay's working carets).
-    bool replay_redo;
-    size_t rep_caret_before;
-    size_t rep_anchor_before;
-    size_t rep_caret_after;
-    size_t rep_anchor_after;
 } WLX_Text_Undo_Journal;
 
 typedef struct {
     WLX_Text_Undo_Journal *items;
     size_t count;
     size_t capacity;
-    uint32_t clock;
 } WLX_Text_Undo_Cache;
 
 // Handle returned by wlx_get_state() - gives access to both the ID and the data pointer
@@ -15688,6 +15673,32 @@ static void wlx_text_undo_stack_free(WLX_Text_Undo_Stack *s) {
     wlx_zero_struct(*s);
 }
 
+// One key-handler invocation's undo transaction, on the stack of the edit
+// phase that runs it (wlx_text_edit_phase) and lent to the primitives:
+// the widget's journal and the scratch recording needs while the handler
+// runs. Every primitive call inside records under one step; the first
+// record decides whether the transaction continues the newest entry's
+// step (coalescing) or opens a new one. A replay routes its recordings to
+// the opposite stack and stamps the step's own caret pairs on them. A NULL
+// transaction pointer keeps no history.
+typedef struct {
+    WLX_Text_Undo_Journal *j;
+    bool first;               // the next record is the transaction's first
+    uint8_t cls;              // class the current handler path declared
+    uint32_t group;           // the step the transaction's records land in
+    size_t caret0;            // caret pair at transaction start (re-seated by a replay)
+    size_t anchor0;
+    bool alloc_failed;        // a record could not be kept; the step is void
+    // Replay: the direction being applied and the caret pairs its mirror
+    // entries carry (the step's own, not the replay's working carets).
+    bool replaying;
+    bool replay_redo;
+    size_t rep_caret_before;
+    size_t rep_anchor_before;
+    size_t rep_caret_after;
+    size_t rep_anchor_after;
+} WLX_Text_Undo_Txn;
+
 #if WLX_TEXT_UNDO_ENTRIES != 0
 
 static inline void wlx_text_undo_stack_reset(WLX_Text_Undo_Stack *s) {
@@ -15703,7 +15714,6 @@ static void wlx_text_undo_clear(WLX_Text_Undo_Journal *j, size_t length) {
     wlx_text_undo_stack_reset(&j->redo);
     j->expected_len = length;
     j->last_was_replay = false;
-    j->alloc_failed = false;
 }
 
 static WLX_Text_Undo_Journal *wlx_text_undo_find(WLX_Context *ctx, WLX_Id id) {
@@ -15772,7 +15782,6 @@ static WLX_Text_Undo_Journal *wlx_text_undo_get(WLX_Context *ctx, WLX_Id id,
         wlx_text_undo_clear(j, length);
         j->revision_seen = revision;
     }
-    j->touch = ++cache->clock;
     return j;
 }
 
@@ -15834,39 +15843,37 @@ static bool wlx_text_undo_make_room(WLX_Text_Undo_Stack *s, size_t need_bytes,
 
 // Stack a recording lands on: the replay of an undo records onto the redo
 // stack and the replay of a redo onto the undo stack.
-static inline WLX_Text_Undo_Stack *wlx_text_undo_target(WLX_Text_Undo_Journal *j) {
-    if (!j->replaying) return &j->undo;
-    return j->replay_redo ? &j->undo : &j->redo;
+static inline WLX_Text_Undo_Stack *wlx_text_undo_target(WLX_Text_Undo_Txn *t) {
+    if (!t->replaying) return &t->j->undo;
+    return t->replay_redo ? &t->j->undo : &t->j->redo;
 }
 
-// Open the transaction one key-handler invocation forms. The caret pair it
-// starts from is the before-state its first record keeps and the
-// continuity test for coalescing into the newest step.
-static inline void wlx_text_undo_txn_begin(WLX_Text_Undo_Journal *j, size_t caret,
+// Open (or re-open) the transaction one key-handler invocation forms. The
+// caret pair it starts from is the before-state its first record keeps
+// and the continuity test for coalescing into the newest step.
+static inline void wlx_text_undo_txn_begin(WLX_Text_Undo_Txn *t, size_t caret,
     size_t anchor)
 {
-    if (j == NULL) return;
-    j->in_txn = true;
-    j->txn_first = true;
-    j->cls = WLX_TEXT_UNDO_CLS_NONE;
-    j->txn_caret0 = caret;
-    j->txn_anchor0 = anchor;
+    if (t == NULL) return;
+    t->first = true;
+    t->cls = WLX_TEXT_UNDO_CLS_NONE;
+    t->caret0 = caret;
+    t->anchor0 = anchor;
 }
 
 // Close the transaction at the document length any later history must
 // find unchanged. A record that could not be kept has already dropped the
 // history; the flag is spent here.
-static inline void wlx_text_undo_txn_end(WLX_Text_Undo_Journal *j, size_t length) {
-    if (j == NULL) return;
-    j->in_txn = false;
-    j->expected_len = length;
-    j->alloc_failed = false;
+static inline void wlx_text_undo_txn_end(WLX_Text_Undo_Txn *t, size_t length) {
+    if (t == NULL) return;
+    t->j->expected_len = length;
+    t->alloc_failed = false;
 }
 
 // Name the handler path about to mutate: the class decides which steps
 // may coalesce and which always stand alone.
-static inline void wlx_text_undo_set_class(WLX_Text_Undo_Journal *j, uint8_t cls) {
-    if (j != NULL) j->cls = cls;
+static inline void wlx_text_undo_set_class(WLX_Text_Undo_Txn *t, uint8_t cls) {
+    if (t != NULL) t->cls = cls;
 }
 
 // Coalescing: the first record of a transaction may extend the newest
@@ -15879,24 +15886,24 @@ static inline void wlx_text_undo_set_class(WLX_Text_Undo_Journal *j, uint8_t cls
 // at its inserted end, a Backspace delete ending at its start or a Delete
 // at its start, the latter two on an entry that inserted nothing); and the
 // entry is still below the run bound. Returns the entry to extend or NULL.
-static WLX_Text_Undo_Entry *wlx_text_undo_coalesce_target(WLX_Text_Undo_Journal *j,
+static WLX_Text_Undo_Entry *wlx_text_undo_coalesce_target(const WLX_Text_Undo_Txn *t,
     size_t start, size_t removed_len, size_t inserted_len)
 {
-    WLX_Text_Undo_Stack *s = &j->undo;
-    if (j->last_was_replay || s->count == 0) return NULL;
+    WLX_Text_Undo_Stack *s = &t->j->undo;
+    if (t->j->last_was_replay || s->count == 0) return NULL;
     WLX_Text_Undo_Entry *e = &s->entries[s->count - 1];
-    if (e->cls != j->cls) return NULL;
-    if (j->txn_caret0 != e->caret_after || j->txn_anchor0 != e->anchor_after) return NULL;
+    if (e->cls != t->cls) return NULL;
+    if (t->caret0 != e->caret_after || t->anchor0 != e->anchor_after) return NULL;
     if (e->removed_len + e->inserted_len >= (size_t)WLX_TEXT_UNDO_GROUP_BYTES) return NULL;
-    if (j->cls == WLX_TEXT_UNDO_CLS_TYPING) {
+    if (t->cls == WLX_TEXT_UNDO_CLS_TYPING) {
         return (removed_len == 0 && inserted_len > 0
             && start == e->start + e->inserted_len) ? e : NULL;
     }
-    if (j->cls == WLX_TEXT_UNDO_CLS_BACKSPACE) {
+    if (t->cls == WLX_TEXT_UNDO_CLS_BACKSPACE) {
         return (inserted_len == 0 && removed_len > 0 && e->inserted_len == 0
             && start + removed_len == e->start) ? e : NULL;
     }
-    if (j->cls == WLX_TEXT_UNDO_CLS_DELETE) {
+    if (t->cls == WLX_TEXT_UNDO_CLS_DELETE) {
         return (inserted_len == 0 && removed_len > 0 && e->inserted_len == 0
             && start == e->start) ? e : NULL;
     }
@@ -15908,28 +15915,27 @@ static WLX_Text_Undo_Entry *wlx_text_undo_coalesce_target(WLX_Text_Undo_Journal 
 // by inserted_len bytes. The first record of a transaction either extends
 // the newest step (coalescing) or opens a new one and drops the redo
 // history; a replay records the mirror entry on the opposite stack under
-// the replayed step's id. Outside a transaction the record forms a step of
-// its own. On allocation failure the history is dropped rather than left
-// with a gap.
-static void wlx_text_undo_record(WLX_Text_Undo_Journal *j, size_t start,
+// the replayed step's id. Every record belongs to the open transaction of
+// one key-handler invocation. On allocation failure the history is dropped
+// rather than left with a gap.
+static void wlx_text_undo_record(WLX_Text_Undo_Txn *t, size_t start,
     const char *removed, size_t removed_len, size_t inserted_len,
     size_t caret, size_t anchor)
 {
-    if (j == NULL || (removed_len == 0 && inserted_len == 0)) return;
-    bool implicit = !j->in_txn;
-    if (implicit) wlx_text_undo_txn_begin(j, caret, anchor);
-    WLX_Text_Undo_Stack *s = wlx_text_undo_target(j);
-    bool first = j->txn_first;
-    j->txn_first = false;
-    if (first && !j->replaying) {
+    if (t == NULL || (removed_len == 0 && inserted_len == 0)) return;
+    WLX_Text_Undo_Journal *j = t->j;
+    WLX_Text_Undo_Stack *s = wlx_text_undo_target(t);
+    bool first = t->first;
+    t->first = false;
+    if (first && !t->replaying) {
         wlx_text_undo_stack_reset(&j->redo);
-        WLX_Text_Undo_Entry *e = wlx_text_undo_coalesce_target(j, start, removed_len, inserted_len);
+        WLX_Text_Undo_Entry *e = wlx_text_undo_coalesce_target(t, start, removed_len, inserted_len);
         j->last_was_replay = false;
         if (e != NULL) {
-            j->txn_group = e->group;
+            t->group = e->group;
             if (!wlx_text_undo_make_room(s, removed_len, e->group, false)) {
                 wlx_text_undo_stack_reset(&j->undo);
-                j->alloc_failed = true;
+                t->alloc_failed = true;
             } else {
                 e = &s->entries[s->count - 1];
                 if (inserted_len > 0) {
@@ -15950,31 +15956,30 @@ static void wlx_text_undo_record(WLX_Text_Undo_Journal *j, size_t start,
                     e->removed_len += removed_len;
                 }
             }
-            if (implicit) j->in_txn = false;
             return;
         }
-        j->txn_group = ++j->next_group;
+        t->group = ++j->next_group;
     }
-    if (!wlx_text_undo_make_room(s, removed_len, j->txn_group, true)) {
+    if (!wlx_text_undo_make_room(s, removed_len, t->group, true)) {
         wlx_text_undo_stack_reset(&j->undo);
         wlx_text_undo_stack_reset(&j->redo);
-        j->alloc_failed = true;
+        t->alloc_failed = true;
     } else {
         WLX_Text_Undo_Entry *e = &s->entries[s->count++];
-        e->group = j->txn_group;
-        e->cls = j->cls;
+        e->group = t->group;
+        e->cls = t->cls;
         e->start = start;
         e->removed_len = removed_len;
         e->inserted_len = inserted_len;
         e->arena_off = s->arena_used;
-        if (j->replaying) {
-            e->caret_before = j->rep_caret_before;
-            e->anchor_before = j->rep_anchor_before;
-            e->caret_after = j->rep_caret_after;
-            e->anchor_after = j->rep_anchor_after;
+        if (t->replaying) {
+            e->caret_before = t->rep_caret_before;
+            e->anchor_before = t->rep_anchor_before;
+            e->caret_after = t->rep_caret_after;
+            e->anchor_after = t->rep_anchor_after;
         } else {
-            e->caret_before = first ? j->txn_caret0 : caret;
-            e->anchor_before = first ? j->txn_anchor0 : anchor;
+            e->caret_before = first ? t->caret0 : caret;
+            e->anchor_before = first ? t->anchor0 : anchor;
             e->caret_after = caret;
             e->anchor_after = anchor;
         }
@@ -15983,17 +15988,17 @@ static void wlx_text_undo_record(WLX_Text_Undo_Journal *j, size_t start,
             s->arena_used += removed_len;
         }
     }
-    if (implicit) j->in_txn = false;
 }
 
 // Close a primitive's record: the caret pair it left behind (a replay's
 // mirror entries keep the step's own pairs instead) and the document
 // length any later history must find unchanged.
-static void wlx_text_undo_note_caret_after(WLX_Text_Undo_Journal *j,
+static void wlx_text_undo_note_caret_after(WLX_Text_Undo_Txn *t,
     size_t caret, size_t anchor, size_t length)
 {
-    if (j == NULL) return;
-    if (!j->replaying && j->undo.count > 0) {
+    if (t == NULL) return;
+    WLX_Text_Undo_Journal *j = t->j;
+    if (!t->replaying && j->undo.count > 0) {
         WLX_Text_Undo_Entry *e = &j->undo.entries[j->undo.count - 1];
         e->caret_after = caret;
         e->anchor_after = anchor;
@@ -16019,28 +16024,28 @@ static inline WLX_Text_Undo_Journal *wlx_text_undo_get(WLX_Context *ctx, WLX_Id 
     WLX_UNUSED(revision); WLX_UNUSED(password);
     return NULL;
 }
-static inline void wlx_text_undo_record(WLX_Text_Undo_Journal *j, size_t start,
+static inline void wlx_text_undo_record(WLX_Text_Undo_Txn *t, size_t start,
     const char *removed, size_t removed_len, size_t inserted_len,
     size_t caret, size_t anchor)
 {
-    WLX_UNUSED(j); WLX_UNUSED(start); WLX_UNUSED(removed); WLX_UNUSED(removed_len);
+    WLX_UNUSED(t); WLX_UNUSED(start); WLX_UNUSED(removed); WLX_UNUSED(removed_len);
     WLX_UNUSED(inserted_len); WLX_UNUSED(caret); WLX_UNUSED(anchor);
 }
-static inline void wlx_text_undo_note_caret_after(WLX_Text_Undo_Journal *j,
+static inline void wlx_text_undo_note_caret_after(WLX_Text_Undo_Txn *t,
     size_t caret, size_t anchor, size_t length)
 {
-    WLX_UNUSED(j); WLX_UNUSED(caret); WLX_UNUSED(anchor); WLX_UNUSED(length);
+    WLX_UNUSED(t); WLX_UNUSED(caret); WLX_UNUSED(anchor); WLX_UNUSED(length);
 }
-static inline void wlx_text_undo_txn_begin(WLX_Text_Undo_Journal *j, size_t caret,
+static inline void wlx_text_undo_txn_begin(WLX_Text_Undo_Txn *t, size_t caret,
     size_t anchor)
 {
-    WLX_UNUSED(j); WLX_UNUSED(caret); WLX_UNUSED(anchor);
+    WLX_UNUSED(t); WLX_UNUSED(caret); WLX_UNUSED(anchor);
 }
-static inline void wlx_text_undo_txn_end(WLX_Text_Undo_Journal *j, size_t length) {
-    WLX_UNUSED(j); WLX_UNUSED(length);
+static inline void wlx_text_undo_txn_end(WLX_Text_Undo_Txn *t, size_t length) {
+    WLX_UNUSED(t); WLX_UNUSED(length);
 }
-static inline void wlx_text_undo_set_class(WLX_Text_Undo_Journal *j, uint8_t cls) {
-    WLX_UNUSED(j); WLX_UNUSED(cls);
+static inline void wlx_text_undo_set_class(WLX_Text_Undo_Txn *t, uint8_t cls) {
+    WLX_UNUSED(t); WLX_UNUSED(cls);
 }
 
 #endif  // WLX_TEXT_UNDO_ENTRIES
@@ -16096,7 +16101,7 @@ static void wlx_text_edit_span_add(WLX_Text_Edit_Span *span, size_t start,
 // primitive's own, not its callers': an end past the length is fatal.
 // Returns true when bytes were removed.
 static bool wlx_text_edit_delete_selection(char *buffer, size_t *length, size_t *cursor,
-    size_t *anchor, WLX_Text_Edit_Span *span, WLX_Text_Undo_Journal *undo) {
+    size_t *anchor, WLX_Text_Edit_Span *span, WLX_Text_Undo_Txn *undo) {
     size_t sel_min = *cursor < *anchor ? *cursor : *anchor;
     size_t sel_max = *cursor > *anchor ? *cursor : *anchor;
     WLX_HARD_ASSERT(sel_max <= *length,
@@ -16122,7 +16127,7 @@ static bool wlx_text_edit_delete_selection(char *buffer, size_t *length, size_t 
 // the length is fatal. Returns the number of bytes inserted.
 static size_t wlx_text_edit_insert(char *buffer, size_t buffer_cap, size_t *length,
     size_t *cursor, size_t *anchor, const char *text, size_t len,
-    WLX_Text_Edit_Span *span, WLX_Text_Undo_Journal *undo)
+    WLX_Text_Edit_Span *span, WLX_Text_Undo_Txn *undo)
 {
     WLX_HARD_ASSERT(*cursor <= *length,
         "text edit insert: caret past the document length");
@@ -16155,10 +16160,11 @@ static size_t wlx_text_edit_insert(char *buffer, size_t buffer_cap, size_t *leng
 // restored to the step's before-state (undo) or after-state (redo); on
 // either exit it is then bounded to the length and becomes the open
 // transaction's before-pair. Returns true when the buffer changed.
-static bool wlx_text_undo_apply(WLX_Text_Undo_Journal *j, bool redo,
+static bool wlx_text_undo_apply(WLX_Text_Undo_Txn *t, bool redo,
     WLX_Text_Edit_State *st, char *buffer, size_t buffer_cap, size_t *length,
     WLX_Text_Edit_Span *span)
 {
+    WLX_Text_Undo_Journal *j = t->j;
     WLX_Text_Undo_Stack *src = redo ? &j->redo : &j->undo;
     if (src->count == 0) return false;
     uint32_t group = src->entries[src->count - 1].group;
@@ -16176,15 +16182,15 @@ static bool wlx_text_undo_apply(WLX_Text_Undo_Journal *j, bool redo,
         len = len - e->inserted_len + e->removed_len;
     }
 
-    j->rep_caret_before = src->entries[first].caret_before;
-    j->rep_anchor_before = src->entries[first].anchor_before;
-    j->rep_caret_after = src->entries[src->count - 1].caret_after;
-    j->rep_anchor_after = src->entries[src->count - 1].anchor_after;
-    j->replaying = true;
-    j->replay_redo = redo;
-    j->txn_first = false;
-    j->txn_group = group;
-    j->cls = WLX_TEXT_UNDO_CLS_REPLAY;
+    t->rep_caret_before = src->entries[first].caret_before;
+    t->rep_anchor_before = src->entries[first].anchor_before;
+    t->rep_caret_after = src->entries[src->count - 1].caret_after;
+    t->rep_anchor_after = src->entries[src->count - 1].anchor_after;
+    t->replaying = true;
+    t->replay_redo = redo;
+    t->first = false;
+    t->group = group;
+    t->cls = WLX_TEXT_UNDO_CLS_REPLAY;
     bool changed = false;
     bool intact = true;
     while (src->count > first && intact) {
@@ -16197,28 +16203,29 @@ static bool wlx_text_undo_apply(WLX_Text_Undo_Journal *j, bool redo,
         size_t cur = e.start;
         size_t anc = e.start + e.inserted_len;
         if (e.inserted_len > 0
-            && wlx_text_edit_delete_selection(buffer, length, &cur, &anc, span, j)) {
+            && wlx_text_edit_delete_selection(buffer, length, &cur, &anc, span, t)) {
             changed = true;
         }
         if (e.removed_len > 0) {
             cur = e.start;
             anc = e.start;
             size_t ins = wlx_text_edit_insert(buffer, buffer_cap, length, &cur, &anc,
-                src->arena + e.arena_off, e.removed_len, span, j);
+                src->arena + e.arena_off, e.removed_len, span, t);
             if (ins > 0) changed = true;
             if (ins != e.removed_len) intact = false;
         }
-        if (j->alloc_failed) intact = false;
+        if (t->alloc_failed) intact = false;
     }
-    j->replaying = false;
+    t->replaying = false;
     // A later record in this same transaction opens a step of its own.
-    j->txn_first = true;
+    t->first = true;
     if (intact) {
-        st->cursor_pos = redo ? j->rep_caret_after : j->rep_caret_before;
-        st->selection_anchor = redo ? j->rep_anchor_after : j->rep_anchor_before;
+        st->cursor_pos = redo ? t->rep_caret_after : t->rep_caret_before;
+        st->selection_anchor = redo ? t->rep_anchor_after : t->rep_anchor_before;
         j->last_was_replay = true;
     } else {
         wlx_text_undo_clear(j, *length);
+        t->alloc_failed = false;
     }
     // The replay moved the document under the handler's entry clamp: bound
     // the caret pair to what is left and re-open the transaction there, so
@@ -16226,16 +16233,16 @@ static bool wlx_text_undo_apply(WLX_Text_Undo_Journal *j, bool redo,
     // document (the replay-side twin of the composition re-open).
     if (st->cursor_pos > *length) st->cursor_pos = *length;
     if (st->selection_anchor > *length) st->selection_anchor = *length;
-    j->txn_caret0 = st->cursor_pos;
-    j->txn_anchor0 = st->selection_anchor;
+    t->caret0 = st->cursor_pos;
+    t->anchor0 = st->selection_anchor;
     return changed;
 }
 #else
-static inline bool wlx_text_undo_apply(WLX_Text_Undo_Journal *j, bool redo,
+static inline bool wlx_text_undo_apply(WLX_Text_Undo_Txn *t, bool redo,
     WLX_Text_Edit_State *st, char *buffer, size_t buffer_cap, size_t *length,
     WLX_Text_Edit_Span *span)
 {
-    WLX_UNUSED(j); WLX_UNUSED(redo); WLX_UNUSED(st); WLX_UNUSED(buffer);
+    WLX_UNUSED(t); WLX_UNUSED(redo); WLX_UNUSED(st); WLX_UNUSED(buffer);
     WLX_UNUSED(buffer_cap); WLX_UNUSED(length); WLX_UNUSED(span);
     return false;
 }
@@ -16256,7 +16263,7 @@ typedef struct {
 // One key-handler invocation's target, built once per call by the widget:
 // the caret state, the length-explicit buffer (buffer_cap bytes, *length
 // in use), the capability gates, the two sinks every mutation reports to
-// (the frame's edit span and the undo journal, either NULL), and the
+// (the frame's edit span and the undo transaction, either NULL), and the
 // widget's identity for the composition (id, see wlx_text_composing) and
 // for the span's staleness guard (the caller's revision).
 typedef struct {
@@ -16266,7 +16273,7 @@ typedef struct {
     size_t *length;
     WLX_Text_Edit_Caps caps;
     WLX_Text_Edit_Span *span;
-    WLX_Text_Undo_Journal *undo;
+    WLX_Text_Undo_Txn *undo;  // the edit phase's transaction, lent for the call
     WLX_Id id;
     uint32_t revision;
 } WLX_Text_Edit;
@@ -16811,7 +16818,8 @@ static bool wlx_text_edit_handle_keys(WLX_Context *ctx, const WLX_Text_Edit *e)
 // adopts it under the same journal; any other frame does nothing. The
 // caller fills e's state, buffer, caps, span and revision; the phase sets
 // e->id to the interaction's id (it hashes the same site and id stack as
-// the persistent state) and e->undo. Returns true when the text mutated;
+// the persistent state) and lends e->undo its own transaction for the call
+// (NULL again on return). Returns true when the text mutated;
 // a caller that keeps a trailing NUL writes it only then (on any other
 // frame the byte at *e->length is still the terminator it was).
 static bool wlx_text_edit_phase(WLX_Context *ctx, WLX_Text_Edit *e, WLX_Interaction inter,
@@ -16820,9 +16828,13 @@ static bool wlx_text_edit_phase(WLX_Context *ctx, WLX_Text_Edit *e, WLX_Interact
     if (!inter.focused && !wlx_text_edit_composing(e->st)) return false;
     e->id = inter.id;
     if (inter.focused && inter.just_focused) wlx_text_edit_preedit_on_focus(ctx, e->st, e->id);
-    e->undo = wlx_text_undo_get(ctx, e->id, *e->length, e->revision, no_history);
-    if (!inter.focused) return wlx_text_edit_adopt_preedit(e);
-    return wlx_text_edit_handle_keys(ctx, e);
+    WLX_Text_Undo_Txn txn = { .j = wlx_text_undo_get(ctx, e->id, *e->length,
+                                                     e->revision, no_history) };
+    e->undo = txn.j != NULL ? &txn : NULL;
+    bool changed = inter.focused ? wlx_text_edit_handle_keys(ctx, e)
+                                 : wlx_text_edit_adopt_preedit(e);
+    e->undo = NULL;
+    return changed;
 }
 
 // Widget-specific hooks for the shared pointer driver. The driver owns the

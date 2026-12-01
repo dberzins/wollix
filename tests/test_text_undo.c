@@ -820,6 +820,36 @@ TEST(undo_chord_plus_key_keeps_before_caret_in_document) {
     wlx_context_destroy(&ctx);
 }
 
+// An edit in the same frame as an undo is a new step: the replay hands the
+// transaction back with its first record unspent, so the edit drops the
+// redo history and undoes on its own, not under the replayed step's id.
+// A guard of the transaction's scratch (no test held it before).
+TEST(undo_chord_plus_key_opens_a_step_of_its_own) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    tu_reset_fixture();
+    char buf[64] = "";
+
+    tu_focus(&ctx, buf, sizeof(buf));
+    tu_type(&ctx, buf, sizeof(buf), "hello");
+    test_set_clipboard(" world");
+    tu_key(&ctx, buf, sizeof(buf), WLX_KEY_V, test_command_mod());
+    ASSERT_EQ_STR(buf, "hello world");
+    WLX_Text_Undo_Journal *j = tu_journal(&ctx);
+    ASSERT_TRUE(j != NULL);
+
+    // Undo the paste and Backspace in one frame; the chord's modifier is
+    // held for both keys, so the Backspace is a word delete.
+    tu_keys2(&ctx, buf, sizeof(buf), WLX_KEY_Z, WLX_KEY_BACKSPACE, tu_undo_mod());
+    ASSERT_EQ_STR(buf, "");
+    ASSERT_EQ_INT(0, (long)j->redo.count);      // the new edit dropped the redo history
+    tu_key(&ctx, buf, sizeof(buf), WLX_KEY_Z, tu_undo_mod());
+    ASSERT_EQ_STR(buf, "hello");                // the word delete undoes alone
+    tu_key(&ctx, buf, sizeof(buf), WLX_KEY_Z, tu_undo_mod());
+    ASSERT_EQ_STR(buf, "");                     // then the typed run
+    wlx_context_destroy(&ctx);
+}
+
 TEST(undo_held_chord_repeats_and_empty_stack_is_noop) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
@@ -1711,6 +1741,7 @@ SUITE(text_undo) {
     RUN_TEST(undo_typing_over_selection_restores_selection);
     RUN_TEST(undo_new_edit_clears_redo_and_replay_ends_coalescing);
     RUN_TEST(undo_chord_plus_key_keeps_before_caret_in_document);
+    RUN_TEST(undo_chord_plus_key_opens_a_step_of_its_own);
     RUN_TEST(undo_altgr_chord_types_and_is_not_a_command);
     RUN_TEST(undo_held_chord_repeats_and_empty_stack_is_noop);
     RUN_TEST(undo_multibyte_runs_restore_on_boundaries);

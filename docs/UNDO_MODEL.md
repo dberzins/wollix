@@ -151,9 +151,8 @@ and its cache item zeroed in place, id 0 marking it free for the next
 widget; a password switch retires it the same way. An item keeps its
 index in the cache, though the array itself moves when it grows. The
 rest is freed by a typed sweep in `wlx_context_destroy`, next to the
-line-index sweep. Each item also carries a `touch` stamp (the cache clock
-at its last lookup), kept as a diagnostic: liveness comes from the state
-map, since a journal is touched only while focused.
+line-index sweep. Liveness comes from the state map, since a journal is
+looked up only while its widget is focused.
 
 ---
 
@@ -256,12 +255,13 @@ Both entries share group 7, so one `command+Z` reverts both: it deletes
 `XY` at 3, inserts `lo` at 3, and restores caret pair `(3,5)`, the original
 selection.
 
-### 3.4 `WLX_Text_Undo_Journal` (200 bytes)
+### 3.4 `WLX_Text_Undo_Journal` (128 bytes)
+
+The history a widget keeps across frames: the persistent fields only.
 
 ```c
 typedef struct {
     WLX_Id   id;              // widget id
-    uint32_t touch;           // cache clock at the last lookup
     WLX_Text_Undo_Stack undo;
     WLX_Text_Undo_Stack redo;
     uint32_t next_group;      // last step id handed out
@@ -271,30 +271,42 @@ typedef struct {
     uint32_t revision_seen;   // caller revision seen with it
     bool     guard_seen;      // false until the first lookup adopted length/revision
 
-    // transaction (section 5)
-    bool     in_txn;          // inside one key-handler invocation
-    bool     replaying;       // an apply is running: records go to the opposite stack
-    bool     txn_first;       // the next record is the transaction's first
     bool     last_was_replay; // the newest transaction was an undo/redo: no coalescing into it
-    uint8_t  cls;             // class the current handler path declared
-    uint32_t txn_group;       // step id records in this transaction carry
-    size_t   txn_caret0, txn_anchor0;   // caret pair at transaction start (re-seated by a replay)
-    bool     alloc_failed;    // a record could not be kept; the step is void
-
-    // replay (section 7)
-    bool     replay_redo;     // true while applying a redo (mirror goes to the undo stack)
-    size_t   rep_caret_before, rep_anchor_before;   // the replayed step's caret pairs,
-    size_t   rep_caret_after,  rep_anchor_after;    // stamped onto its mirror entries
 } WLX_Text_Undo_Journal;
 ```
 
-### 3.5 `WLX_Text_Undo_Cache`
+### 3.5 `WLX_Text_Undo_Txn`
+
+What one key-handler invocation needs while it records. It lives on the
+stack of the edit phase (`wlx_text_edit_phase`) that runs the handler,
+which lends it to the primitives through the edit context. Nothing in it
+outlives the frame, so none of it can go stale on the journal between
+frames.
+
+```c
+typedef struct {
+    WLX_Text_Undo_Journal *j;
+    // transaction (section 5)
+    bool     first;           // the next record is the transaction's first
+    uint8_t  cls;             // class the current handler path declared
+    uint32_t group;           // step id records in this transaction carry
+    size_t   caret0, anchor0; // caret pair at transaction start (re-seated by a replay)
+    bool     alloc_failed;    // a record could not be kept; the step is void
+
+    // replay (section 7)
+    bool     replaying;       // an apply is running: records go to the opposite stack
+    bool     replay_redo;     // true while applying a redo (mirror goes to the undo stack)
+    size_t   rep_caret_before, rep_anchor_before;   // the replayed step's caret pairs,
+    size_t   rep_caret_after,  rep_anchor_after;    // stamped onto its mirror entries
+} WLX_Text_Undo_Txn;
+```
+
+### 3.6 `WLX_Text_Undo_Cache`
 
 ```c
 typedef struct {
     WLX_Text_Undo_Journal *items;
     size_t count, capacity;
-    uint32_t clock;           // advanced on every lookup; stamps `touch`
 } WLX_Text_Undo_Cache;
 ```
 
@@ -332,17 +344,15 @@ wlx_text_edit_insert(buffer, buffer_cap, length, cursor, anchor, text, len, span
 
 ```mermaid
 flowchart TD
-    start["record(start, removed, removed_len, inserted_len, caret, anchor)"] --> null{"journal NULL or nothing to record?"}
+    start["record(start, removed, removed_len, inserted_len, caret, anchor)"] --> null{"transaction NULL or nothing to record?"}
     null -- "yes" --> done["return"]
-    null -- "no" --> txn{"inside a handler transaction?"}
-    txn -- "no" --> implicit["open an implicit one-record transaction"] --> target
-    txn -- "yes" --> target["target stack = undo, or the opposite stack while replaying"]
+    null -- "no" --> target["target stack = undo, or the opposite stack while replaying"]
     target --> first{"first record of the transaction?"}
     first -- "no" --> push
-    first -- "yes, replaying" --> push["make room, push entry under txn_group"]
+    first -- "yes, replaying" --> push["make room, push entry under group"]
     first -- "yes, not replaying" --> clearredo["clear the redo stack"] --> coalesce{"newest undo entry extendable?<br/>(section 6)"}
-    coalesce -- "yes" --> extend["extend it in place, txn_group = its step"] --> done2["return"]
-    coalesce -- "no" --> newstep["txn_group = ++next_group"] --> push
+    coalesce -- "yes" --> extend["extend it in place, group = its step"] --> done2["return"]
+    coalesce -- "no" --> newstep["group = ++next_group"] --> push
     push --> carets{"caret pairs"}
     carets -- "replaying" --> rep["copy the replayed step's pairs (rep_*)"]
     carets -- "first record" --> before["caret_before = transaction start pair"]
@@ -383,8 +393,8 @@ clamps the caret pair and closed before it returns.
 ```
 wlx_text_edit_handle_keys(ctx, e)         <- e: the WLX_Text_Edit target; the widget fills
                                              caret state, buffer, caps, span (the inputbox
-                                             none) and revision, wlx_text_edit_phase sets
-                                             id and undo
+                                             none) and revision; wlx_text_edit_phase sets
+                                             id and lends undo, its own transaction
     clamp caret pair to *length
     txn_begin(undo, caret, anchor)        <- snapshot the before-state, class = NONE
     compose (section 10)                  <- a frame that begins with or applies a span
@@ -407,21 +417,22 @@ wlx_text_edit_handle_keys(ctx, e)         <- e: the WLX_Text_Edit target; the wi
 
 Each bracketed path mutates through `wlx_text_edit_replace(e, cls, bytes,
 len)`, which sets the class before its primitive calls; the tentative
-span's own edits call the primitives directly with the journal `NULL`.
+span's own edits call the primitives directly with no transaction (`NULL`).
 The class is per path, not per key: Backspace on a live selection
 is `SELECTION`, a word delete is `WORD_DELETE`, and only the plain
 unit delete is `BACKSPACE`.
 
 A replay moves the document under the entry clamp, so the before-state
 snapshot is not final. `apply` clamps the caret pair to the new length
-and re-seats `txn_caret0` / `txn_anchor0` from it (section 7.2 step 6).
+and re-seats the transaction's `caret0` / `anchor0` from it (section 7.2
+step 6).
 A key later in the same frame then records a before-pair inside the
 document it found, and undoing that step restores a caret the document
 can hold. The composition path re-opens the transaction the same way
 after it drops a tentative span.
 
 Every primitive call inside a transaction records under the transaction's
-`txn_group`, so a frame that runs two primitives makes a two-entry step:
+`group`, so a frame that runs two primitives makes a two-entry step:
 
 | Frame | Primitive calls | Entries | One step? |
 |---|---|---|---|
@@ -437,10 +448,10 @@ Every primitive call inside a transaction records under the transaction's
 The `group` id comes from `next_group`, a per-journal counter that only
 ever increases; a replayed step keeps its original id on both stacks.
 
-Outside a transaction the primitives still work: `record` opens an
-implicit one-record transaction. Nothing in Wollix relies on it (the
-handler always opens one), but a NULL-safe primitive should not depend on
-its caller's ceremony.
+Every record belongs to a transaction. The edit phase opens one on its
+stack for each focused frame (and for the frame that adopts a held
+composition) and lends it to the primitives; a primitive called with no
+transaction (`NULL`) keeps no history.
 
 ---
 
@@ -541,8 +552,8 @@ apply(j, redo, st, buffer, buffer_cap, length, span)
          len = len - inserted_len + removed_len
          require len <= buffer_cap
      any failure: clear both stacks, return false (the buffer changed under the journal)
-  4. stamp the step's caret pairs into rep_*; replaying = true; replay_redo = redo;
-     txn_group = the step id; cls = REPLAY
+  4. stamp the step's caret pairs into the transaction's rep_*; replaying = true;
+     replay_redo = redo; group = the step id; cls = REPLAY
   5. for each entry, newest first:
          pop it (count--, arena_used -= removed_len; its bytes stay in place)
          if inserted_len > 0: caret = start, anchor = start + inserted_len;
@@ -551,9 +562,9 @@ apply(j, redo, st, buffer, buffer_cap, length, span)
              insert(arena + arena_off, removed_len)   -> records a mirror entry
          a primitive that could not do exactly its job voids the step: clear the
              history, keep the handler's caret pair, continue at step 6
-  6. replaying = false; txn_first = true (a later record in this frame starts its own step)
+  6. replaying = false; first = true (a later record in this frame starts its own step)
      intact: caret pair = rep before-pair (undo) or after-pair (redo); last_was_replay = true
-     both exits: caret pair clamped to *length; txn_caret0 / txn_anchor0 re-seated from it
+     both exits: caret pair clamped to *length; caret0 / anchor0 re-seated from it
      return whether the buffer changed
 ```
 
@@ -621,7 +632,8 @@ entry slots.
 
 ### 7.4 Replay ends coalescing
 
-After an apply, `last_was_replay` is true and `txn_first` is reset. The
+After an apply, `last_was_replay` is true and the transaction's `first`
+is reset. The
 next recorded edit opens a new step even if it would otherwise extend the
 newest entry: the entry beneath a just-undone step is an older run the
 user did not intend to continue. Any non-replay record then sets
@@ -833,20 +845,20 @@ every build, for the destroy and retire sweeps. "Handler" below means
 | `wlx_text_undo_get(ctx, id, length, revision, password)` | find or create a widget's journal; run the staleness guard; release the journal of a password field | `wlx_text_edit_phase`, the one edit phase of every text widget |
 | `wlx_text_undo_find(ctx, id)` | lookup without creation | `get`, `clear_if_present`, `drop`, tests |
 | `wlx_text_undo_drop(ctx, id)` | free and remove a journal | `get` for password fields |
-| `wlx_text_undo_clear(j, length)` | reset both stacks, re-arm the guard, forget replay state | the guard, `apply` on an infeasible step or a replay that did not complete, `clear_if_present` |
+| `wlx_text_undo_clear(j, length)` | reset both stacks, re-arm the guard, forget that the newest step was a replay | the guard, `apply` on an infeasible step or a replay that did not complete, `clear_if_present` |
 | `wlx_text_undo_clear_if_present(ctx, id, length)` | clear when a journal exists | the editor's non-edit rebuild branch |
 | `wlx_text_undo_journal_release(j)` | free both stacks and zero the cache item in place | `drop`, the destroy sweep in `wlx_context_destroy`, the state-reclaim retire sweep (`wlx_state_caches_retire`) |
 | `wlx_text_undo_stack_free(s)` | free one stack's arrays | `journal_release` |
 | `wlx_text_undo_stack_reset(s)` | empty a stack, keep its arrays | `clear`, redo clearing, allocation failure |
-| `wlx_text_undo_target(j)` | the stack a record lands on (undo, or the opposite stack while replaying) | `record` |
-| `wlx_text_undo_txn_begin(j, caret, anchor)` | open a transaction: before-state snapshot, class NONE | handler entry, the composition stage after it drops a span, `wlx_text_edit_adopt_preedit`, `record`'s implicit path |
-| `wlx_text_undo_txn_end(j, length)` | close it: `expected_len`, spend `alloc_failed` | `wlx_text_edit_finish` (the handler's one exit), `wlx_text_edit_adopt_preedit` |
-| `wlx_text_undo_set_class(j, cls)` | declare the handler path about to mutate | `wlx_text_edit_replace` (every journaled path of the handler, and the adopt, which commits through it under `COMPOSE`) |
-| `wlx_text_undo_coalesce_target(j, start, removed_len, inserted_len)` | the newest undo entry to extend, or NULL (section 6) | `record` |
+| `wlx_text_undo_target(t)` | the stack a record lands on (undo, or the opposite stack while replaying) | `record` |
+| `wlx_text_undo_txn_begin(t, caret, anchor)` | open (or re-open) the phase's transaction: before-state snapshot, class NONE | handler entry, the composition stage after it drops a span, `wlx_text_edit_adopt_preedit` |
+| `wlx_text_undo_txn_end(t, length)` | close it: the journal's `expected_len`, spend `alloc_failed` | `wlx_text_edit_finish` (the handler's one exit), `wlx_text_edit_adopt_preedit` |
+| `wlx_text_undo_set_class(t, cls)` | declare the handler path about to mutate | `wlx_text_edit_replace` (every journaled path of the handler, and the adopt, which commits through it under `COMPOSE`) |
+| `wlx_text_undo_coalesce_target(t, start, removed_len, inserted_len)` | the newest undo entry to extend, or NULL (section 6) | `record` |
 | `wlx_text_undo_make_room(s, need_bytes, current_group, need_entry)` | eviction and growth (section 8) | `record` |
-| `wlx_text_undo_record(j, start, removed, removed_len, inserted_len, caret, anchor)` | record one primitive mutation before its memmove (section 4) | both primitives |
-| `wlx_text_undo_note_caret_after(j, caret, anchor, length)` | close the record with the after-pair and the new length | both primitives |
-| `wlx_text_undo_apply(j, redo, st, buffer, buffer_cap, length, span)` | undo or redo the newest step by replay (section 7) | the handler's chord branch |
+| `wlx_text_undo_record(t, start, removed, removed_len, inserted_len, caret, anchor)` | record one primitive mutation before its memmove (section 4) | both primitives |
+| `wlx_text_undo_note_caret_after(t, caret, anchor, length)` | close the record with the after-pair and the new length | both primitives |
+| `wlx_text_undo_apply(t, redo, st, buffer, buffer_cap, length, span)` | undo or redo the newest step by replay (section 7) | the handler's chord branch |
 
 Signature changes the journal introduced, for orientation when reading
 older notes: `wlx_text_edit_delete_selection` and `wlx_text_edit_insert`
@@ -940,7 +952,6 @@ past the length dies with `SIGABRT`, not `SIGSEGV`).
   tentative span records nothing, the commit is one `COMPOSE` step.
 - **Whole-journal eviction** follows the widget's state entry (section
   2): when the state map reclaims the entry, the journal goes with it.
-  The `touch` stamp is a diagnostic only.
 - **Storage.** The journal hooks the two primitives, which are exactly the
   seam a gap buffer or piece table would re-implement; it adds no
   O(document) work of its own and takes no position on storage.
