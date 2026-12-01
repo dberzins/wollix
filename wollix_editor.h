@@ -2397,7 +2397,11 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
 
     // Editing runs before any geometry (wlx_editor_edit_stage); the line
     // index is fetched first so the stage can probe the pre-edit bytes.
-    WLX_Editor_Line_Index *idx = wlx_editor_index_get(ctx, persistent.id);
+    // One id keys every record the editor keeps beside its state: the
+    // interaction's, which also names the undo journal, the composition
+    // owner and the input anchor (it equals persistent.id: both are
+    // wlx_widget_id of this call site).
+    WLX_Editor_Line_Index *idx = wlx_editor_index_get(ctx, inter.id);
     WLX_Editor_Edit ed = wlx_editor_edit_stage(ctx, &opt, state, inter, idx,
         buffer, buffer_cap, length);
     bool changed = ed.changed;
@@ -2426,7 +2430,7 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
 
         // Line index guard: patch, rescan or nothing (wlx_editor_index_sync).
         WLX_Text_Geom_Store *geom = idx != NULL ? &idx->geom : NULL;
-        bool doc_rebuilt = wlx_editor_index_sync(ctx, persistent.id, state, idx, &ed);
+        bool doc_rebuilt = wlx_editor_index_sync(ctx, inter.id, state, idx, &ed);
         size_t line_count = idx != NULL ? idx->count : 0;
         float content_h = (float)line_count * line_h;
 
