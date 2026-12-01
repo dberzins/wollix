@@ -915,9 +915,202 @@ static size_t wlx_editor_wrap_hit(const WLX_Text_Build_Inputs *inputs,
     return wlx_editor_wrap_offset_at_row_x(inputs, idx, hl, hr, content_x);
 }
 
+// ---------------------------------------------------------------------------
+// Record piece drawer: tab boundaries and colour spans
+// ---------------------------------------------------------------------------
+//
+// Draws one visible record as pieces cut at two boundary sets: the tab
+// boundaries of tab expansion and the edges of the colour spans an
+// optional callback names. Per record the cheapest authoritative tier
+// wins:
+//
+//   1. no tab and no interior span edge -> one draw call for the run
+//   2. a covering entry validates every
+//      tab boundary                     -> pieces drawn at the stored
+//                                          advances (zero backend measures)
+//   3. otherwise                        -> each span placed at the
+//                                          record-x rule (the prefix
+//                                          measure from the record's
+//                                          start, as caret and selection),
+//                                          its tab segments measured
+//
+// Piece x replays in the record-relative frame both wrap modes share. A
+// passive consumer: reads the entry the caller found, never moves a
+// measure origin, retains nothing. With no callback the record is one
+// span in the record's colour, which is exactly the tab walk.
+//
+// A callback's answer is enforced here, in this order: the end is clipped
+// to the document and to the record's visible end, snapped forward to a
+// text unit boundary (a grapheme cluster never draws in two colours), and
+// advanced one unit when it does not progress. A zero colour draws in the
+// record's style colour; a non-zero colour takes the theme's disabled
+// shift and the widget's effective opacity, the two transforms the
+// widget's own colours went through.
+
+// An answer that does not advance or points past the document is an
+// application bug: asserted under WLX_DEBUG, clamped in release. A test
+// that exercises the clamp pre-defines the macro.
+#ifndef WLX_TEXT_SPAN_ASSERT
+  #ifdef WLX_DEBUG
+    #define WLX_TEXT_SPAN_ASSERT(cond) assert(cond)
+  #else
+    #define WLX_TEXT_SPAN_ASSERT(cond) ((void)0)
+  #endif
+#endif
+
+typedef struct {
+    WLX_Context *ctx;
+    const char *text;
+    size_t len;
+    const WLX_Text_Line_Record *line;
+    WLX_Text_Style ts;                  // the record's style; ts.color is the base colour
+    float tab_advance;
+    const WLX_Text_Geom_Entry *entry;   // the covering entry, or NULL to measure
+    size_t line_index;                  // hard line facts the query carries
+    size_t line_start;
+    size_t line_next;
+    WLX_Text_Span_Color_Fn span_color;  // NULL -> one span in the base colour
+    void *span_user;
+    const WLX_Theme *theme;
+    bool disabled;
+    float opacity;                      // the widget's effective opacity
+} WLX_Text_Span_Draw_Args;
+
+static inline WLX_Color wlx_text_span_piece_color(const WLX_Text_Span_Draw_Args *a, WLX_Color c) {
+    if (wlx_color_is_zero(c)) return a->ts.color;
+    if (a->disabled && a->theme != NULL && !wlx_is_float_unset(a->theme->disabled_brightness))
+        c = wlx_color_brightness(c, a->theme->disabled_brightness);
+    return wlx_color_apply_opacity(c, a->opacity);
+}
+
+// Record-relative x at `to` by the measuring rule from `x` at `from`:
+// segment measures between tabs, next-tab-stop rounding at each tab.
+static float wlx_text_span_measure_to(const WLX_Text_Span_Draw_Args *a,
+    size_t from, size_t to, float x, bool has_tab)
+{
+    if (!has_tab) {
+        float w = 0.0f, h = 0.0f;
+        wlx_measure_text_range(a->ctx, a->text, a->len, from, to, a->ts, &w, &h);
+        return x + w;
+    }
+    (void)wlx_text_tab_walk(a->ctx, a->text, a->len, a->ts, a->tab_advance, from, to, &x, NULL);
+    return x;
+}
+
+static void wlx_text_draw_record_spans(const WLX_Text_Span_Draw_Args *a)
+{
+    WLX_Context *ctx = a->ctx;
+    const WLX_Text_Line_Record *line = a->line;
+    const char *text = a->text;
+    size_t len = a->len;
+    const WLX_Text_Geom_Entry *e = a->entry;
+    size_t vs = line->visible_start;
+    size_t ve = line->visible_end;
+    if (vs >= ve) return;
+
+    // Tab presence: definitive from a covering entry's first-tab fact
+    // (absent when the line's first measured tab is missing or at/after
+    // the record's end; a first tab before the record start, an earlier
+    // wrapped row, leaves presence unknown and the segment walk below
+    // degenerates to whole pieces), else a byte scan.
+    bool has_tab = false;
+    if (a->tab_advance > 0.0f) {
+        if (e != NULL) {
+            has_tab = wlx_text_pen_has_tab(wlx_text_geom_first_tab_abs(e), ve);
+        } else {
+            for (size_t b = vs; b < ve; b++) {
+                if (text[b] == '\t') { has_tab = true; break; }
+            }
+        }
+    }
+    // Every tab's unit boundary must be a stored unit end before the
+    // stored advances place anything; a mismatch measures the record.
+    bool replay = e != NULL;
+    if (replay && has_tab) {
+        for (size_t b = vs; b < ve && replay; b++) {
+            if (text[b] == '\t'
+                && wlx_text_geom_unit_index(e, b + 1 - e->line_start) == SIZE_MAX)
+                replay = false;
+        }
+    }
+
+    WLX_Text_Measure_Args m = { ctx, text, len, a->ts, a->tab_advance, line->line_h };
+    float x = 0.0f;
+    size_t pos = vs;
+    while (pos < ve) {
+        WLX_Color color = {0};
+        size_t end = ve;
+        if (a->span_color != NULL) {
+            WLX_Text_Span_Query q = {
+                .text = text, .length = len, .line = a->line_index,
+                .line_start = a->line_start, .line_next = a->line_next,
+                .offset = pos, .limit = ve,
+            };
+            size_t raw_end = ve;
+            color = a->span_color(&q, &raw_end, a->span_user);
+            WLX_TEXT_SPAN_ASSERT(raw_end > pos && raw_end <= len
+                && "span_color: the span end must advance past the offset and stay inside the document");
+            end = raw_end;
+            if (end > len) end = len;
+            if (end > ve) end = ve;
+            end = wlx_text_unit_ceil(text, len, end);
+            if (end > ve) end = ve;
+            if (end <= pos) {
+                end = wlx_text_unit_next(text, len, pos);
+                if (end > ve) end = ve;
+                if (end <= pos) break;
+            }
+        }
+
+        WLX_Text_Style pts = a->ts;
+        pts.color = wlx_text_span_piece_color(a, color);
+        float span_x = x;
+        if (!has_tab) {
+            wlx_draw_text_range(ctx, text, len, pos, end, line->origin_x + x, line->origin_y, pts);
+        } else {
+            // A tab is a single-byte unit, so the advance at its unit end
+            // is the following segment's tab-stop start in the record's
+            // frame; the validation above proved every tab's boundary.
+            size_t p = pos;
+            WLX_Text_Tab_Seg seg;
+            while (wlx_text_tab_seg_next(text, end, &p, &seg)) {
+                if (seg.end > seg.start) {
+                    wlx_draw_text_range(ctx, text, len, seg.start, seg.end,
+                        line->origin_x + x, line->origin_y, pts);
+                    if (!replay) {
+                        float seg_w = 0.0f, seg_h = 0.0f;
+                        wlx_measure_text_range(ctx, text, len, seg.start, seg.end, a->ts, &seg_w, &seg_h);
+                        x += seg_w;
+                    }
+                }
+                if (seg.tab_after) {
+                    if (replay) wlx_text_geom_advance_at(e, seg.end + 1 - e->line_start, &x);
+                    else x = wlx_tab_stop_next(x, a->tab_advance);
+                }
+            }
+        }
+        if (end >= ve) break;
+        // x at the span end for the next span: a stored unit end under
+        // replay (the end is a unit boundary of the same predicate that
+        // produced the entry's unit ends, so a miss is a defect), else the
+        // record-x rule the caret and the selection read: the prefix
+        // measure from the record's start. A sum of the spans' own widths
+        // would drift from it by the kerning at each span edge.
+        bool placed = replay && wlx_text_geom_advance_at(e, end - e->line_start, &x);
+        if (replay && !placed) {
+            WLX_TEXT_SPAN_ASSERT(false && "span edge is not a stored unit end");
+            replay = false;
+        }
+        if (!placed && !wlx_text_record_x_at(&m, NULL, vs, end, &x)) {
+            x = wlx_text_span_measure_to(a, pos, end, span_x, has_tab);
+        }
+        pos = end;
+    }
+}
+
 // Draw the window records clipped to the band (window content routinely
-// overflows it on both axes): each visible record goes to the core's
-// record piece drawer, which cuts it at tab boundaries and at the edges
+// overflows it on both axes): each visible record goes to the record
+// piece drawer (above), which cuts it at tab boundaries and at the edges
 // of the optional colour spans and places the pieces from the stored
 // advances of the covering entry found here (measuring only without
 // one). A passive consumer: reads via find only, never moves a measure
