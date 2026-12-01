@@ -242,6 +242,25 @@ TEST(perf_arena_highwater_nondecreasing) {
     wlx_context_destroy(&ctx);
 }
 
+// grow_count counts the times an arena's buffer grew in the frame, one per
+// reallocation, where the arena grows. One 3000-byte request on the empty
+// scratch arena grows it once, though that one growth doubles its capacity
+// several times on the way; the same frame again grows nothing.
+TEST(perf_arena_grow_count_counts_each_growth_once) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    for (int frame = 0; frame < 2; frame++) {
+        test_frame_begin(&ctx, 0, 0, false, false);
+        (void)wlx_sub_arena_alloc(&ctx.arena.scratch, 3000);
+        test_frame_end(&ctx);
+        const WLX_Perf_Frame *f = wlx_perf_get_last_frame(&ctx);
+        ASSERT_TRUE(f != NULL);
+        ASSERT_TRUE(f->arena[WLX_ARENA_SCRATCH].capacity >= 3000);
+        ASSERT_EQ_INT(frame == 0 ? 1 : 0, (int)f->arena[WLX_ARENA_SCRATCH].grow_count);
+    }
+    wlx_context_destroy(&ctx);
+}
+
 // wlx_perf_reset() clears the last frame but preserves the context pointer.
 TEST(perf_reset_clears_snapshot) {
     WLX_Context ctx;
@@ -295,6 +314,29 @@ TEST(perf_timer_available_when_set) {
     const WLX_Perf_Frame *f = wlx_perf_get_last_frame(&ctx);
     ASSERT_TRUE(f != NULL);
     ASSERT_TRUE(f->timer_available);
+
+    wlx_context_destroy(&ctx);
+}
+
+// Each timed phase of the core records into its own total: with a timer
+// that ticks on every read, the input, range, offset-lookup, dispatch and
+// backend-callback spans each take time, and the dispatch, which holds the
+// callbacks, takes at least as much as they do.
+TEST(perf_phase_spans_record_into_their_own_totals) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    _perf_mock_timer_counter = 0;
+    wlx_perf_set_timer(&ctx, perf_mock_timer, NULL);
+    perf_run_rect_frame(&ctx, 4);
+
+    const WLX_Perf_Frame *f = wlx_perf_get_last_frame(&ctx);
+    ASSERT_TRUE(f != NULL);
+    ASSERT_TRUE(f->timings.input_ns > 0);
+    ASSERT_TRUE(f->timings.range_accum_ns > 0);
+    ASSERT_TRUE(f->timings.offset_lookup_ns > 0);
+    ASSERT_TRUE(f->timings.dispatch_ns > 0);
+    ASSERT_TRUE(f->timings.backend_callback_ns > 0);
+    ASSERT_TRUE(f->timings.dispatch_ns >= f->timings.backend_callback_ns);
 
     wlx_context_destroy(&ctx);
 }
@@ -654,9 +696,11 @@ SUITE(perf) {
     RUN_TEST(perf_text_counters_match_backend_calls);
     RUN_TEST(perf_arena_highwater_commands);
     RUN_TEST(perf_arena_highwater_nondecreasing);
+    RUN_TEST(perf_arena_grow_count_counts_each_growth_once);
     RUN_TEST(perf_reset_clears_snapshot);
     RUN_TEST(perf_no_timer_fields_zero);
     RUN_TEST(perf_timer_available_when_set);
+    RUN_TEST(perf_phase_spans_record_into_their_own_totals);
     RUN_TEST(perf_immediate_mode_zero_commands);
     RUN_TEST(perf_steady_state_zero_allocations);
     RUN_TEST(perf_churn_zero_allocations);

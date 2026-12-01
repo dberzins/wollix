@@ -1339,6 +1339,7 @@ typedef struct {
     size_t capacity;
     size_t item_size;
     size_t high_water;
+    size_t grows;           // times the buffer grew since init (one per reallocation)
     WLX_Allocator *allocator;
 } WLX_Sub_Arena;
 
@@ -1358,6 +1359,7 @@ static inline void wlx_sub_arena_init(WLX_Sub_Arena *sa, size_t item_size,
     sa->capacity = 0;
     sa->item_size = item_size;
     sa->high_water = 0;
+    sa->grows = 0;
     sa->allocator = allocator;
 }
 
@@ -1414,6 +1416,7 @@ static inline void wlx_sub_arena_reserve(WLX_Sub_Arena *sa, size_t needed) {
     WLX_HARD_ASSERT(new_items != NULL, "Unable to allocate more RAM");
     sa->items = new_items;
     sa->capacity = new_capacity;
+    sa->grows++;
 }
 
 static inline size_t wlx_sub_arena_alloc(WLX_Sub_Arena *sa, size_t n) {
@@ -1505,39 +1508,36 @@ typedef struct {
 } WLX_Arena_Pool_Config;
 
 // X-macro enumerating all nine sub-arenas in WLX_Arena_Pool.
-// Columns: (name, item_size, alloc_group)
+// Columns: (name, group, item_size, alloc_group)
 //   name        - field on WLX_Arena_Pool; accessed as pool->name / ctx->arena.name
+//   group       - its WLX_Arena_Group under WLX_PERF, as WLX_ARENA_<group>
 //   item_size   - byte size per element passed to wlx_sub_arena_init
 //   alloc_group - name of a local WLX_Allocator * variable in wlx_arena_pool_init
 //                 (contig = contiguous group, gen = general group)
 #define WLX_ARENA_POOL_FIELDS(X) \
-    X(slot_size_offsets, sizeof(float),                    contig) \
-    X(dyn_offsets,       sizeof(float),                    contig) \
-    X(scratch,           1,                                gen)    \
-    X(commands,          sizeof(WLX_Cmd),                  gen)    \
-    X(cmd_ranges,        sizeof(WLX_Cmd_Range),            gen)    \
-    X(layouts,           sizeof(WLX_Layout),               gen)    \
-    X(scroll_panels,     sizeof(WLX_Scroll_Panel_State *), gen)    \
-    X(id_stack,          sizeof(WLX_Id),                   gen)    \
-    X(opacity_stack,     sizeof(float),                    gen)
+    X(slot_size_offsets, SLOT_SIZE_OFFSETS, sizeof(float),                    contig) \
+    X(dyn_offsets,       DYN_OFFSETS,       sizeof(float),                    contig) \
+    X(scratch,           SCRATCH,           1,                                gen)    \
+    X(commands,          COMMANDS,          sizeof(WLX_Cmd),                  gen)    \
+    X(cmd_ranges,        CMD_RANGES,        sizeof(WLX_Cmd_Range),            gen)    \
+    X(layouts,           LAYOUTS,           sizeof(WLX_Layout),               gen)    \
+    X(scroll_panels,     SCROLL_PANELS,     sizeof(WLX_Scroll_Panel_State *), gen)    \
+    X(id_stack,          ID_STACK,          sizeof(WLX_Id),                   gen)    \
+    X(opacity_stack,     OPACITY_STACK,     sizeof(float),                    gen)
 
 #ifdef WLX_PERF
+// The perf frame's index for each sub-arena: WLX_ARENA_SLOT_SIZE_OFFSETS,
+// WLX_ARENA_DYN_OFFSETS, ... in the X-macro's order.
 typedef enum {
-    WLX_ARENA_SLOT_SIZE_OFFSETS,
-    WLX_ARENA_DYN_OFFSETS,
-    WLX_ARENA_SCRATCH,
-    WLX_ARENA_COMMANDS,
-    WLX_ARENA_CMD_RANGES,
-    WLX_ARENA_LAYOUTS,
-    WLX_ARENA_SCROLL_PANELS,
-    WLX_ARENA_ID_STACK,
-    WLX_ARENA_OPACITY_STACK,
+#define WLX_ARENA_GROUP_NAME(name, group, item_size, alloc_group) WLX_ARENA_##group,
+    WLX_ARENA_POOL_FIELDS(WLX_ARENA_GROUP_NAME)
+#undef WLX_ARENA_GROUP_NAME
     WLX_ARENA_GROUP_COUNT,
 } WLX_Arena_Group;
 #endif
 
 typedef struct {
-#define WLX_ARENA_FIELD(name, item_size, alloc_group) WLX_Sub_Arena name;
+#define WLX_ARENA_FIELD(name, group, item_size, alloc_group) WLX_Sub_Arena name;
     WLX_ARENA_POOL_FIELDS(WLX_ARENA_FIELD)
 #undef WLX_ARENA_FIELD
 } WLX_Arena_Pool;
@@ -2031,21 +2031,21 @@ static inline void wlx_arena_pool_init(WLX_Arena_Pool *pool,
     WLX_Allocator *contig = cfg ? cfg->contiguous : NULL;
     WLX_Allocator *gen    = cfg ? cfg->general    : NULL;
     assert(pool != NULL);
-#define WLX_ARENA_INIT(name, item_size, alloc_group) wlx_sub_arena_init(&pool->name, (item_size), (alloc_group));
+#define WLX_ARENA_INIT(name, group, item_size, alloc_group) wlx_sub_arena_init(&pool->name, (item_size), (alloc_group));
     WLX_ARENA_POOL_FIELDS(WLX_ARENA_INIT)
 #undef WLX_ARENA_INIT
 }
 
 static inline void wlx_arena_pool_reset(WLX_Arena_Pool *pool) {
     assert(pool != NULL);
-#define WLX_ARENA_RESET(name, item_size, alloc_group) wlx_sub_arena_reset(&pool->name);
+#define WLX_ARENA_RESET(name, group, item_size, alloc_group) wlx_sub_arena_reset(&pool->name);
     WLX_ARENA_POOL_FIELDS(WLX_ARENA_RESET)
 #undef WLX_ARENA_RESET
 }
 
 static inline void wlx_arena_pool_destroy(WLX_Arena_Pool *pool) {
     assert(pool != NULL);
-#define WLX_ARENA_DESTROY(name, item_size, alloc_group) wlx_sub_arena_destroy(&pool->name);
+#define WLX_ARENA_DESTROY(name, group, item_size, alloc_group) wlx_sub_arena_destroy(&pool->name);
     WLX_ARENA_POOL_FIELDS(WLX_ARENA_DESTROY)
 #undef WLX_ARENA_DESTROY
 }
@@ -19964,7 +19964,7 @@ typedef struct WLX_Perf_Context {
     uint64_t offset_start_ns;
     uint64_t dispatch_start_ns;
     uint64_t callback_start_ns;
-    size_t frame_start_capacity[WLX_ARENA_GROUP_COUNT];
+    size_t frame_start_grows[WLX_ARENA_GROUP_COUNT];   // each sub-arena's grows at frame begin
     bool capturing;
 } WLX_Perf_Context;
 
@@ -19987,73 +19987,34 @@ static inline void wlx_perf_init(WLX_Context *ctx) {
     wlx_perf_allocator_sink = saved_sink;
 }
 
-static inline void wlx_perf_set_start_capacity(WLX_Perf_Context *perf,
-    WLX_Arena_Group group, const WLX_Sub_Arena *arena)
-{
-    perf->frame_start_capacity[group] = arena->capacity;
-}
-
+// Each sub-arena's growth count at frame begin; the frame's grow_count is
+// what it adds by frame end.
 static inline void wlx_perf_capture_start_capacities(WLX_Context *ctx) {
     WLX_Perf_Context *perf = (WLX_Perf_Context *)ctx->perf;
-    wlx_perf_set_start_capacity(perf, WLX_ARENA_SLOT_SIZE_OFFSETS, &ctx->arena.slot_size_offsets);
-    wlx_perf_set_start_capacity(perf, WLX_ARENA_DYN_OFFSETS, &ctx->arena.dyn_offsets);
-    wlx_perf_set_start_capacity(perf, WLX_ARENA_SCRATCH, &ctx->arena.scratch);
-    wlx_perf_set_start_capacity(perf, WLX_ARENA_COMMANDS, &ctx->arena.commands);
-    wlx_perf_set_start_capacity(perf, WLX_ARENA_CMD_RANGES, &ctx->arena.cmd_ranges);
-    wlx_perf_set_start_capacity(perf, WLX_ARENA_LAYOUTS, &ctx->arena.layouts);
-    wlx_perf_set_start_capacity(perf, WLX_ARENA_SCROLL_PANELS, &ctx->arena.scroll_panels);
-    wlx_perf_set_start_capacity(perf, WLX_ARENA_ID_STACK, &ctx->arena.id_stack);
-    wlx_perf_set_start_capacity(perf, WLX_ARENA_OPACITY_STACK, &ctx->arena.opacity_stack);
-}
-
-static inline size_t wlx_perf_capacity_grow_count(size_t start_capacity, size_t end_capacity) {
-    size_t count = 0;
-    size_t cap = start_capacity;
-
-    if (end_capacity <= start_capacity) return 0;
-    if (cap == 0) {
-        count++;
-        cap = WLX_DA_INIT_CAP;
-    }
-    while (cap < end_capacity) {
-        assert(cap <= SIZE_MAX / 2 && "size_t overflow in perf arena growth count");
-        cap *= 2;
-        count++;
-    }
-    return count;
+#define WLX_ARENA_START(name, group, item_size, alloc_group) \
+    perf->frame_start_grows[WLX_ARENA_##group] = ctx->arena.name.grows;
+    WLX_ARENA_POOL_FIELDS(WLX_ARENA_START)
+#undef WLX_ARENA_START
 }
 
 static inline void wlx_perf_snapshot_arena(WLX_Perf_Arena_Stats *out,
-    const WLX_Sub_Arena *arena, size_t start_capacity)
+    const WLX_Sub_Arena *arena, size_t start_grows)
 {
     out->count = arena->count;
     out->capacity = arena->capacity;
     out->high_water = arena->high_water;
-    out->grow_count = wlx_perf_capacity_grow_count(start_capacity, arena->capacity);
+    out->grow_count = arena->grows - start_grows;
     out->bytes_used = arena->count * arena->item_size;
     out->bytes_capacity = arena->capacity * arena->item_size;
 }
 
 static inline void wlx_perf_capture_arenas(WLX_Context *ctx) {
     WLX_Perf_Context *perf = (WLX_Perf_Context *)ctx->perf;
-    wlx_perf_snapshot_arena(&perf->current.arena[WLX_ARENA_SLOT_SIZE_OFFSETS],
-        &ctx->arena.slot_size_offsets, perf->frame_start_capacity[WLX_ARENA_SLOT_SIZE_OFFSETS]);
-    wlx_perf_snapshot_arena(&perf->current.arena[WLX_ARENA_DYN_OFFSETS],
-        &ctx->arena.dyn_offsets, perf->frame_start_capacity[WLX_ARENA_DYN_OFFSETS]);
-    wlx_perf_snapshot_arena(&perf->current.arena[WLX_ARENA_SCRATCH],
-        &ctx->arena.scratch, perf->frame_start_capacity[WLX_ARENA_SCRATCH]);
-    wlx_perf_snapshot_arena(&perf->current.arena[WLX_ARENA_COMMANDS],
-        &ctx->arena.commands, perf->frame_start_capacity[WLX_ARENA_COMMANDS]);
-    wlx_perf_snapshot_arena(&perf->current.arena[WLX_ARENA_CMD_RANGES],
-        &ctx->arena.cmd_ranges, perf->frame_start_capacity[WLX_ARENA_CMD_RANGES]);
-    wlx_perf_snapshot_arena(&perf->current.arena[WLX_ARENA_LAYOUTS],
-        &ctx->arena.layouts, perf->frame_start_capacity[WLX_ARENA_LAYOUTS]);
-    wlx_perf_snapshot_arena(&perf->current.arena[WLX_ARENA_SCROLL_PANELS],
-        &ctx->arena.scroll_panels, perf->frame_start_capacity[WLX_ARENA_SCROLL_PANELS]);
-    wlx_perf_snapshot_arena(&perf->current.arena[WLX_ARENA_ID_STACK],
-        &ctx->arena.id_stack, perf->frame_start_capacity[WLX_ARENA_ID_STACK]);
-    wlx_perf_snapshot_arena(&perf->current.arena[WLX_ARENA_OPACITY_STACK],
-        &ctx->arena.opacity_stack, perf->frame_start_capacity[WLX_ARENA_OPACITY_STACK]);
+#define WLX_ARENA_CAPTURE(name, group, item_size, alloc_group) \
+    wlx_perf_snapshot_arena(&perf->current.arena[WLX_ARENA_##group], \
+        &ctx->arena.name, perf->frame_start_grows[WLX_ARENA_##group]);
+    WLX_ARENA_POOL_FIELDS(WLX_ARENA_CAPTURE)
+#undef WLX_ARENA_CAPTURE
 }
 
 WLXDEF void wlx_perf_set_timer(WLX_Context *ctx, WLX_Perf_Timestamp_Fn timestamp_fn, void *user) {
@@ -20105,16 +20066,29 @@ static inline void wlx_perf_frame_begin(WLX_Context *ctx) {
     perf->begin_start_ns = perf->frame_start_ns;
 }
 
+// A frame is being captured: the hooks below record nothing otherwise.
+static inline bool wlx_perf_capturing(const WLX_Context *ctx) {
+    return ctx != NULL && ctx->perf != NULL && ctx->perf->capturing;
+}
+
+// One timed span of a frame phase: the begin stamps its start, the end adds
+// the time since to the phase's total. Callers check wlx_perf_capturing.
+static inline void wlx_perf_span_begin(WLX_Context *ctx, uint64_t *start) {
+    *start = wlx_perf_now(ctx);
+}
+
+static inline void wlx_perf_span_end(WLX_Context *ctx, uint64_t start, uint64_t *total) {
+    *total += wlx_perf_elapsed(start, wlx_perf_now(ctx));
+}
+
 static inline void wlx_perf_input_begin(WLX_Context *ctx) {
-    if (!ctx || !ctx->perf || !ctx->perf->capturing) return;
-    ctx->perf->input_start_ns = wlx_perf_now(ctx);
+    if (wlx_perf_capturing(ctx)) wlx_perf_span_begin(ctx, &ctx->perf->input_start_ns);
 }
 
 static inline void wlx_perf_input_end(WLX_Context *ctx) {
-    uint64_t now;
-    if (!ctx || !ctx->perf || !ctx->perf->capturing) return;
-    now = wlx_perf_now(ctx);
-    ctx->perf->current.timings.input_ns += wlx_perf_elapsed(ctx->perf->input_start_ns, now);
+    if (wlx_perf_capturing(ctx)) {
+        wlx_perf_span_end(ctx, ctx->perf->input_start_ns, &ctx->perf->current.timings.input_ns);
+    }
 }
 
 static inline void wlx_perf_begin_end(WLX_Context *ctx) {
@@ -20134,53 +20108,46 @@ static inline void wlx_perf_end_begin(WLX_Context *ctx) {
 }
 
 static inline void wlx_perf_range_begin(WLX_Context *ctx) {
-    if (!ctx || !ctx->perf || !ctx->perf->capturing) return;
-    ctx->perf->range_start_ns = wlx_perf_now(ctx);
+    if (wlx_perf_capturing(ctx)) wlx_perf_span_begin(ctx, &ctx->perf->range_start_ns);
 }
 
 static inline void wlx_perf_range_end(WLX_Context *ctx) {
-    uint64_t now;
-    if (!ctx || !ctx->perf || !ctx->perf->capturing) return;
-    now = wlx_perf_now(ctx);
-    ctx->perf->current.timings.range_accum_ns += wlx_perf_elapsed(ctx->perf->range_start_ns, now);
+    if (wlx_perf_capturing(ctx)) {
+        wlx_perf_span_end(ctx, ctx->perf->range_start_ns, &ctx->perf->current.timings.range_accum_ns);
+    }
 }
 
 static inline void wlx_perf_offset_begin(WLX_Context *ctx) {
-    if (!ctx || !ctx->perf || !ctx->perf->capturing) return;
-    ctx->perf->offset_start_ns = wlx_perf_now(ctx);
+    if (wlx_perf_capturing(ctx)) wlx_perf_span_begin(ctx, &ctx->perf->offset_start_ns);
 }
 
 static inline void wlx_perf_offset_end(WLX_Context *ctx) {
-    uint64_t now;
-    if (!ctx || !ctx->perf || !ctx->perf->capturing) return;
-    now = wlx_perf_now(ctx);
-    ctx->perf->current.timings.offset_lookup_ns += wlx_perf_elapsed(ctx->perf->offset_start_ns, now);
+    if (wlx_perf_capturing(ctx)) {
+        wlx_perf_span_end(ctx, ctx->perf->offset_start_ns, &ctx->perf->current.timings.offset_lookup_ns);
+    }
 }
 
 static inline void wlx_perf_dispatch_begin(WLX_Context *ctx) {
-    if (!ctx || !ctx->perf || !ctx->perf->capturing) return;
-    ctx->perf->dispatch_start_ns = wlx_perf_now(ctx);
+    if (wlx_perf_capturing(ctx)) wlx_perf_span_begin(ctx, &ctx->perf->dispatch_start_ns);
 }
 
 static inline void wlx_perf_dispatch_end(WLX_Context *ctx) {
-    uint64_t now;
-    if (!ctx || !ctx->perf || !ctx->perf->capturing) return;
-    now = wlx_perf_now(ctx);
-    ctx->perf->current.timings.dispatch_ns += wlx_perf_elapsed(ctx->perf->dispatch_start_ns, now);
+    if (wlx_perf_capturing(ctx)) {
+        wlx_perf_span_end(ctx, ctx->perf->dispatch_start_ns, &ctx->perf->current.timings.dispatch_ns);
+    }
 }
 
 static inline void wlx_perf_backend_callback_begin(WLX_Context *ctx, WLX_Cmd_Type type) {
     WLX_UNUSED(type);
-    if (!ctx || !ctx->perf || !ctx->perf->capturing) return;
-    ctx->perf->callback_start_ns = wlx_perf_now(ctx);
+    if (wlx_perf_capturing(ctx)) wlx_perf_span_begin(ctx, &ctx->perf->callback_start_ns);
 }
 
 static inline void wlx_perf_backend_callback_end(WLX_Context *ctx, WLX_Cmd_Type type) {
-    uint64_t now;
     WLX_UNUSED(type);
-    if (!ctx || !ctx->perf || !ctx->perf->capturing) return;
-    now = wlx_perf_now(ctx);
-    ctx->perf->current.timings.backend_callback_ns += wlx_perf_elapsed(ctx->perf->callback_start_ns, now);
+    if (wlx_perf_capturing(ctx)) {
+        wlx_perf_span_end(ctx, ctx->perf->callback_start_ns,
+                          &ctx->perf->current.timings.backend_callback_ns);
+    }
 }
 
 static inline void wlx_perf_command_record(WLX_Context *ctx, WLX_Cmd_Type type) {

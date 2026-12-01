@@ -1256,6 +1256,7 @@ typedef struct {
     size_t capacity;
     size_t item_size;
     size_t high_water;
+    size_t grows;           // times the buffer grew since init (one per reallocation)
     WLX_Allocator *allocator;
 } WLX_Sub_Arena;
 ```

@@ -85,6 +85,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **`WLX_Perf_Arena_Stats.grow_count` counts growths where they happen.**
+  It is now the number of times the arena's buffer was reallocated in the
+  frame. Before, it was derived from the frame's start and end capacities
+  by assuming a doubling from `WLX_DA_INIT_CAP`. That counted one large
+  growth several times: a single 3000-byte request on an empty scratch
+  arena reported 5. (`WLX_PERF` builds only.)
 - **The SDL3 retained-text cache runs on the same core index.** Before,
   it had its own hashed index, and a new string at a full table read all
   4096 entries to find the one used longest ago. Now:
