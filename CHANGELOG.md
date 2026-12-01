@@ -213,6 +213,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Editor colour spans line up with the caret on a kerning backend when
+  the line is measured.** With no stored geometry for a line (a
+  `span_color` editor's first frame, or a line outside the retained
+  window), the editor placed each colour span at the sum of the spans
+  before it. On a backend that kerns (SDL3, the web), that drifted from
+  the caret and the selection by the kerning at each span edge: in
+  "AV|X", the X drew a pixel right of the caret after the V. Spans are
+  now placed by the same prefix measure the caret uses.
 - **A string measured in many text styles stays in the Raylib and web
   measurement caches.** Every style of one string started its lookup at
   the same slot, and a lookup reads only eight. A string in more than

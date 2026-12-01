@@ -517,6 +517,65 @@ TEST(span_color_edge_on_tab_and_tab_inside_span) {
     }
 }
 
+// A kerning stand-in: 5px a byte, less 1px for every "AV" pair, as a font
+// that kerns the pair measures it.
+static void sc_kerning_measure_slice(const char *text, size_t len, WLX_Text_Style style,
+    float *out_w, float *out_h, void *user)
+{
+    (void)user;
+    float w = 5.0f * (float)len;
+    for (size_t i = 0; i + 1 < len; i++) {
+        if (text[i] == 'A' && text[i + 1] == 'V') w -= 1.0f;
+    }
+    if (out_w) *out_w = w;
+    if (out_h) *out_h = (float)(style.font_size > 0 ? style.font_size : 10);
+}
+
+// With no covering entry the drawer measures, and it places each span
+// where the caret and the selection put that offset: the prefix measure
+// from the record's start (wlx_text_record_x_at). On a kerning backend the
+// sum of the pieces' own widths is not that prefix: "AV" measures 9 where
+// "A" and "V" measure 5 each, so an "X" after them belongs at 9, not 10.
+TEST(span_color_measured_spans_sit_where_the_caret_does) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 100);
+    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.measure_text_slice = sc_kerning_measure_slice;
+    static const size_t edges[] = { 1, 2 };
+    SC_Cb cb = { .mode = SC_MODE_EDGES, .edges = edges, .edge_count = 2, .a = SC_RED_ };
+    char buf[] = "AVX";
+    sc_reset_pieces();
+    sc_q_reset();
+    test_frame_begin(&ctx, 0, 0, false, false);
+    WLX_Text_Line_Record rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.visible_start = 0;
+    rec.visible_end = 3;
+    rec.origin_x = 9.0f;
+    rec.origin_y = 4.0f;
+    rec.line_h = 10.0f;
+    WLX_Text_Span_Draw_Args args = {
+        .ctx = &ctx, .text = buf, .len = 3, .line = &rec,
+        .ts = { .font_size = 10, .color = { 255, 255, 255, 255 } },
+        .tab_advance = 20.0f, .entry = NULL,
+        .line_index = 0, .line_start = 0, .line_next = 3,
+        .span_color = sc_cb, .span_user = &cb,
+        .theme = ctx.theme, .disabled = false, .opacity = 1.0f,
+    };
+    wlx_text_draw_record_spans(&args);
+    test_frame_end(&ctx);
+
+    WLX_Text_Measure_Args m = { &ctx, buf, 3, args.ts, args.tab_advance, 10.0f };
+    float caret_after_v = 0.0f;
+    ASSERT_TRUE(wlx_text_record_x_at(&m, NULL, 0, 2, &caret_after_v));
+    ASSERT_EQ_F(9.0f, caret_after_v, 0.01f);
+    ASSERT_EQ_INT(3, sc_piece_count);
+    SC_EXPECT_PIECE(0, "A", 9.0f, 4.0f);
+    SC_EXPECT_PIECE(1, "V", 9.0f + 5.0f, 4.0f);
+    SC_EXPECT_PIECE(2, "X", 9.0f + caret_after_v, 4.0f);
+    wlx_context_destroy(&ctx);
+}
+
 // ============================================================================
 // Rows and windows query from their own start
 // ============================================================================
@@ -830,6 +889,7 @@ SUITE(editor_span_color) {
     RUN_TEST(span_color_end_at_or_before_offset_progresses_one_unit);
     RUN_TEST(span_color_end_clipped_to_record_and_document);
     RUN_TEST(span_color_edge_on_tab_and_tab_inside_span);
+    RUN_TEST(span_color_measured_spans_sit_where_the_caret_does);
     RUN_TEST(span_color_span_crosses_wrapped_row);
     RUN_TEST(span_color_span_crosses_windowed_origin);
     RUN_TEST(span_color_zero_is_front_color);

@@ -15703,7 +15703,11 @@ static void wlx_text_draw_range(WLX_Rect band, const WLX_Text_Measure_Args *m,
 //   2. a covering entry validates every
 //      tab boundary                     -> pieces drawn at the stored
 //                                          advances (zero backend measures)
-//   3. otherwise                        -> per-piece measure + draw
+//   3. otherwise                        -> each span placed at the
+//                                          record-x rule (the prefix
+//                                          measure from the record's
+//                                          start, as caret and selection),
+//                                          its tab segments measured
 //
 // Piece x replays in the record-relative frame both wrap modes share. A
 // passive consumer: reads the entry the caller found, never moves a
@@ -15805,6 +15809,7 @@ static WLX_EXTENSION_USED void wlx_text_draw_record_spans(const WLX_Text_Span_Dr
         }
     }
 
+    WLX_Text_Measure_Args m = { ctx, text, len, a->ts, a->tab_advance, line->line_h };
     float x = 0.0f;
     size_t pos = vs;
     while (pos < ve) {
@@ -15863,15 +15868,16 @@ static WLX_EXTENSION_USED void wlx_text_draw_record_spans(const WLX_Text_Span_Dr
         // x at the span end for the next span: a stored unit end under
         // replay (the end is a unit boundary of the same predicate that
         // produced the entry's unit ends, so a miss is a defect), else the
-        // measuring rule from the span's start.
-        if (replay) {
-            if (!wlx_text_geom_advance_at(e, end - e->line_start, &x)) {
-                WLX_TEXT_SPAN_ASSERT(false && "span edge is not a stored unit end");
-                x = wlx_text_span_measure_to(a, pos, end, span_x, has_tab);
-                replay = false;
-            }
-        } else if (!has_tab) {
-            x = wlx_text_span_measure_to(a, pos, end, span_x, false);
+        // record-x rule the caret and the selection read: the prefix
+        // measure from the record's start. A sum of the spans' own widths
+        // would drift from it by the kerning at each span edge.
+        bool placed = replay && wlx_text_geom_advance_at(e, end - e->line_start, &x);
+        if (replay && !placed) {
+            WLX_TEXT_SPAN_ASSERT(false && "span edge is not a stored unit end");
+            replay = false;
+        }
+        if (!placed && !wlx_text_record_x_at(&m, NULL, vs, end, &x)) {
+            x = wlx_text_span_measure_to(a, pos, end, span_x, has_tab);
         }
         pos = end;
     }

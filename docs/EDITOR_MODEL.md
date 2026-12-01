@@ -610,7 +610,10 @@ pieces. Per record the cheapest authoritative tier wins:
    pieces placed from the **stored advances**, zero backend measures —
    a span edge is a unit boundary of the same predicate that produced
    the entry's unit ends, so its x is always stored;
-3. otherwise: per-piece measure, tab stops by the next-stop rule.
+3. otherwise: each span placed where the caret and the selection put
+   its start, the prefix measure from the record's start (a sum of the
+   pieces' own widths would drift by the kerning at each span edge), and
+   its tab segments measured with tab stops by the next-stop rule.
 
 Piece x replays in the record-relative frame both wrap modes share, so
 a span crossing a wrapped row boundary is simply asked again at the
