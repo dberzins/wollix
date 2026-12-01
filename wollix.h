@@ -7425,10 +7425,15 @@ static inline WLX_Rect wlx_calc_layout_slot_rect(const WLX_Context *ctx, const W
     return slot_rect;
 }
 
-static void wlx_draw_layout_background(WLX_Context *ctx, WLX_Rect rect,
-                                        WLX_Color back_color, WLX_Color border_color,
-                                        float border_width, float roundness,
-                                        int rounded_segments);
+// The border colour a container's box draws with (a layout's decor or a
+// slot's): its own, or the theme's when the box has a fill and asks for a
+// border without giving a colour.
+static inline WLX_Color wlx_container_border_color(const WLX_Context *ctx,
+    WLX_Color back_color, WLX_Color border_color, bool has_border)
+{
+    return (!wlx_color_is_zero(back_color) && has_border && wlx_color_is_zero(border_color))
+        ? ctx->theme->border : border_color;
+}
 
 // The rect a slot fetch returns after it reported an overrun: zero-size on
 // the main axis at the layout's far edge, so the child draws nothing
@@ -7456,16 +7461,8 @@ static inline WLX_Pending_Slot_Style wlx_layout_take_pending(WLX_Layout *l) {
     return p;
 }
 
-// Draw a placed slot's decor: the pending style when one carries a fill or
-// a border, else the layout's slot decor.
-static void wlx_layout_draw_slot_decor(WLX_Context *ctx, WLX_Layout *l, WLX_Rect slot_rect) {
-    WLX_Pending_Slot_Style p = wlx_layout_take_pending(l);
-    bool has_override = !wlx_color_is_zero(p.back_color) || p.border_width > 0;
-    WLX_Color bg = has_override ? p.back_color   : l->slot_back_color;
-    WLX_Color bc = has_override ? p.border_color : l->slot_border_color;
-    float     bw = has_override ? p.border_width : l->slot_border_width;
-    wlx_draw_layout_background(ctx, slot_rect, bg, bc, bw, 0, 0);
-}
+// Draws a placed slot's decor (defined with the box drawing helpers).
+static void wlx_layout_draw_slot_decor(WLX_Context *ctx, WLX_Layout *l, WLX_Rect slot_rect);
 
 // A grid row's kind, one byte a row: pixels, a share of the grid's height
 // (PERCENT, and FILL, which in a grid resolves against the grid itself), or
@@ -8967,15 +8964,8 @@ typedef struct {
     WLX_GRADIENT_FIELDS;
 } WLX_Box_Style;
 
-// Standalone shadow/glow bundle used to carry effect fields through the
-// container decor path (where no widget opt is available).
-typedef struct {
-    WLX_SHADOW_FIELDS;
-    WLX_GLOW_FIELDS;
-} WLX_Effect_Style;
-
-// Forward the shadow/glow fields from a source (a widget opt or a
-// WLX_Effect_Style) into a WLX_Box_Style designated initializer.
+// Forward the shadow/glow fields from a source (a widget or container opt)
+// into a WLX_Box_Style designated initializer.
 #define WLX_BOX_STYLE_EFFECTS(src) \
     .shadow_color = (src).shadow_color, .shadow_offset_x = (src).shadow_offset_x, \
     .shadow_offset_y = (src).shadow_offset_y, .shadow_blur = (src).shadow_blur, \
@@ -9168,64 +9158,17 @@ static inline void wlx_draw_box(WLX_Context *ctx, WLX_Rect rect, WLX_Box_Style s
     }
 }
 
-// Container decor draw path with per-side border support. Containers do not
-// tint borders, so the per-side edges flow straight through the shared resolver.
-static void wlx_draw_layout_decor(WLX_Context *ctx, WLX_Rect rect,
-                                   WLX_Color back_color, WLX_Color border_color,
-                                   float border_width, float roundness,
-                                   int rounded_segments, float corner_radius,
-                                   int rounded_corners,
-                                   WLX_Color ct, WLX_Color cr, WLX_Color cb, WLX_Color cl,
-                                   float wt, float wr, float wb, float wl,
-                                   WLX_Effect_Style fx,
-                                   WLX_Color gradient_top, WLX_Color gradient_bottom)
-{
-    bool has_bg = !wlx_color_is_zero(back_color);
-    WLX_Border_Sides sides = wlx_resolve_border_sides(
-        border_color, border_width, ct, cr, cb, cl, wt, wr, wb, wl);
-    bool has_border = sides.top.width > 0 || sides.right.width > 0
-                   || sides.bottom.width > 0 || sides.left.width > 0;
-    // An effect-only or gradient-only container (no bg, no border) must still
-    // reach wlx_draw_box so its shadow/glow/gradient command is recorded.
-    bool has_fx = !wlx_color_is_zero(fx.shadow_color) || !wlx_color_is_zero(fx.glow_color);
-    bool has_gradient = !wlx_color_is_zero(gradient_top);
-    if (!has_bg && !has_border && !has_fx && !has_gradient) return;
-    // When bg is set and a border is requested, fall back to theme->border if no
-    // explicit uniform border_color was provided, then re-resolve so unset sides
-    // inherit it.
-    if (has_bg && has_border && wlx_color_is_zero(border_color)) {
-        border_color = ctx->theme->border;
-        sides = wlx_resolve_border_sides(
-            border_color, border_width, ct, cr, cb, cl, wt, wr, wb, wl);
-    }
-    wlx_draw_box(ctx, rect, (WLX_Box_Style){
-        .fill            = back_color,
-        .border          = border_color,
-        .border_width    = border_width,
-        .roundness       = roundness,
-        .corner_radius   = corner_radius,
-        .rounded_segments = rounded_segments,
-        .rounded_corners = rounded_corners,
-        .sides           = sides,
-        .per_side        = true,
-        WLX_BOX_STYLE_EFFECTS(fx),
-        .gradient_top    = gradient_top,
-        .gradient_bottom = gradient_bottom,
-    });
-}
-
-// Uniform-only convenience wrapper (slot decoration). Per-side edges are left
-// unset so behavior is identical to the original uniform border path.
-static void wlx_draw_layout_background(WLX_Context *ctx, WLX_Rect rect,
-                                        WLX_Color back_color, WLX_Color border_color,
-                                        float border_width, float roundness,
-                                        int rounded_segments)
-{
-    wlx_draw_layout_decor(ctx, rect, back_color, border_color, border_width,
-        roundness, rounded_segments, 0.0f, 0,
-        (WLX_Color){0}, (WLX_Color){0}, (WLX_Color){0}, (WLX_Color){0},
-        -1.0f, -1.0f, -1.0f, -1.0f, (WLX_Effect_Style){0},
-        (WLX_Color){0}, (WLX_Color){0});
+// Draw a placed slot's decor: the pending style when one carries a fill or
+// a border, else the layout's slot decor.
+static void wlx_layout_draw_slot_decor(WLX_Context *ctx, WLX_Layout *l, WLX_Rect slot_rect) {
+    WLX_Pending_Slot_Style p = wlx_layout_take_pending(l);
+    bool has_override = !wlx_color_is_zero(p.back_color) || p.border_width > 0;
+    WLX_Box_Style box = {0};
+    box.fill         = has_override ? p.back_color   : l->slot_back_color;
+    box.border_width = has_override ? p.border_width : l->slot_border_width;
+    box.border       = wlx_container_border_color(ctx, box.fill,
+        has_override ? p.border_color : l->slot_border_color, box.border_width > 0);
+    wlx_draw_box(ctx, slot_rect, box);
 }
 
 // Internal common options extracted from any layout opt type.
@@ -9321,14 +9264,35 @@ static inline WLX_Layout_Frame wlx_layout_frame_begin(
         if (co.interact_out != NULL) *co.interact_out = it;
     }
 
-    wlx_draw_layout_decor(ctx, r, back, bcol,
-                          co.border_width, co.roundness, co.rounded_segments,
-                          co.corner_radius, co.rounded_corners,
-                          bc_t, bc_r, bc_b, bc_l,
-                          co.border_width_top, co.border_width_right,
-                          co.border_width_bottom, co.border_width_left,
-                          (WLX_Effect_Style){ WLX_BOX_STYLE_EFFECTS(co) },
-                          co.gradient_top, co.gradient_bottom);
+    // The container's box: per-side borders resolved against the uniform
+    // one (containers do not tint borders, so the sides go straight through
+    // the resolver), with the theme's border for a fill that asks for one
+    // without a colour.
+    WLX_Border_Sides sides = wlx_resolve_border_sides(bcol, co.border_width,
+        bc_t, bc_r, bc_b, bc_l,
+        co.border_width_top, co.border_width_right, co.border_width_bottom, co.border_width_left);
+    bool has_border = sides.top.width > 0 || sides.right.width > 0
+                   || sides.bottom.width > 0 || sides.left.width > 0;
+    WLX_Color border = wlx_container_border_color(ctx, back, bcol, has_border);
+    if (!wlx_color_eq(border, bcol)) {
+        sides = wlx_resolve_border_sides(border, co.border_width,
+            bc_t, bc_r, bc_b, bc_l,
+            co.border_width_top, co.border_width_right, co.border_width_bottom, co.border_width_left);
+    }
+    wlx_draw_box(ctx, r, (WLX_Box_Style){
+        .fill             = back,
+        .border           = border,
+        .border_width     = co.border_width,
+        .roundness        = co.roundness,
+        .corner_radius    = co.corner_radius,
+        .rounded_segments = co.rounded_segments,
+        .rounded_corners  = co.rounded_corners,
+        .sides            = sides,
+        .per_side         = true,
+        WLX_BOX_STYLE_EFFECTS(co),
+        .gradient_top     = co.gradient_top,
+        .gradient_bottom  = co.gradient_bottom,
+    });
     WLX_Resolved_Padding p = wlx_resolve_padding(
         co.padding, co.padding_top, co.padding_right, co.padding_bottom, co.padding_left);
     r = wlx_rect_inset_sides(r, p.top, p.right, p.bottom, p.left);
@@ -10852,16 +10816,6 @@ static inline WLX_Interaction wlx_get_interaction_for(WLX_Context *ctx, WLX_Rect
 
 WLXDEF WLX_Id wlx_focused_id(WLX_Context *ctx) {
     return ctx->interaction.focus_id;
-}
-
-// Replace the focus-ring rect recorded by the query that just ran, for
-// widgets whose interactive zone is a sub-rect of their visual bounds (the
-// editor's gutter-excluded band): the ring should wrap what the user sees,
-// not the hit zone. Call only when that query proved it holds the ring
-// (focus_id_seen flipped false -> true across it); applies the same
-// container clip as the candidate record.
-static inline void wlx_focus_ring_rect(WLX_Context *ctx, WLX_Rect rect) {
-    wlx_focus_rect_record(ctx, rect);
 }
 
 WLXDEF WLX_Interaction wlx_get_interaction(WLX_Context *ctx, WLX_Rect rect, uint32_t flags, const char *file, int line) {

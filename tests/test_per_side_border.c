@@ -304,6 +304,60 @@ TEST(psb_container_uniform_rounded_no_regression) {
 // Suite
 // ============================================================================
 
+// A filled container that asks for a border without a colour draws the
+// theme's border.
+TEST(psb_container_fill_takes_the_theme_border) {
+    psb_reset();
+    WLX_Context ctx;
+    psb_ctx_init(&ctx, 200, 200);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 1, WLX_VERT, .back_color = PSB_FILL, .border_width = 2);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+
+    ASSERT_EQ_INT(psb_count(PSB_RECT_LINES, ctx.theme->border), 1);
+    wlx_context_destroy(&ctx);
+}
+
+// With one side coloured, the other sides of that border take the theme's
+// colour too: the sides are resolved after the fallback, not before.
+TEST(psb_container_unset_sides_take_the_theme_border) {
+    psb_reset();
+    WLX_Context ctx;
+    psb_ctx_init(&ctx, 200, 200);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 1, WLX_VERT, .back_color = PSB_FILL, .border_width = 1,
+                     .border_color_top = PSB_ACCENT);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+
+    ASSERT_TRUE(psb_has_rect(PSB_ACCENT, 0, 0, 200, 1, 0.5f));                    // top
+    ASSERT_TRUE(psb_has_rect(ctx.theme->border, 0, 0, 1, 200, 0.5f));             // left
+    ASSERT_TRUE(psb_has_rect(ctx.theme->border, 0, 199, 200, 1, 0.5f));           // bottom
+    ASSERT_TRUE(psb_has_rect(ctx.theme->border, 199, 0, 1, 200, 0.5f));           // right
+    wlx_context_destroy(&ctx);
+}
+
+// A slot's decor follows the same rule: a filled slot with a border width
+// and no colour draws the theme's border, and a one-shot slot style's own
+// border replaces the layout's for its slot.
+TEST(psb_slot_decor_border_rules) {
+    psb_reset();
+    WLX_Context ctx;
+    psb_ctx_init(&ctx, 200, 200);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 2, WLX_VERT, .slot_back_color = PSB_FILL, .slot_border_width = 1);
+    wlx_widget(&ctx);
+    wlx_slot_style(&ctx, .back_color = PSB_FILL, .border_color = PSB_ACCENT, .border_width = 2);
+    wlx_widget(&ctx);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+
+    ASSERT_EQ_INT(psb_count(PSB_RECT_LINES, ctx.theme->border), 1);   // the first slot
+    ASSERT_EQ_INT(psb_count(PSB_RECT_LINES, PSB_ACCENT), 1);          // the styled one
+    wlx_context_destroy(&ctx);
+}
+
 SUITE(per_side_border) {
     RUN_TEST(psb_resolve_uniform_stays_all_equal);
     RUN_TEST(psb_resolve_side_color_flips_all_equal);
@@ -317,4 +371,7 @@ SUITE(per_side_border) {
     RUN_TEST(psb_container_left_only_records_one_span);
     RUN_TEST(psb_container_uniform_no_regression);
     RUN_TEST(psb_container_uniform_rounded_no_regression);
+    RUN_TEST(psb_container_fill_takes_the_theme_border);
+    RUN_TEST(psb_container_unset_sides_take_the_theme_border);
+    RUN_TEST(psb_slot_decor_border_rules);
 }

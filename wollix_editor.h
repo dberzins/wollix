@@ -2383,11 +2383,12 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
         WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS | WLX_INTERACT_FOCUS_HOLD_ENTER
             | WLX_INTERACT_FOCUS_HOLD_TAB | WLX_INTERACT_TEXT_CURSOR,
         opt.disabled, file, line);
-    // This query holds the keyboard focus ring: recorded off the gutter-
-    // excluded hit zone above, the ring would cut through the widget at the
-    // gutter edge, so re-record it over the full editor rect.
+    // This query holds the keyboard focus ring (focus_id_seen flipped across
+    // it): recorded off the gutter-excluded hit zone above, the ring would
+    // cut through the widget at the gutter edge, so re-record it over the
+    // full editor rect, with the same container clip.
     if (ctx->interaction.focus_id_seen && !ring_seen_before) {
-        wlx_focus_ring_rect(ctx, wr);
+        wlx_focus_rect_record(ctx, wr);
     }
 
     wlx_text_edit_tick_click_clock(ctx, &state->caret);
