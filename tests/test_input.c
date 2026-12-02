@@ -1452,10 +1452,12 @@ static void tfl_rect(WLX_Rect r, WLX_Color c, void *u) {
 }
 
 // One frame of a labelled field `w` px wide: an inputbox (multiline when
-// asked, with `wrap`) or an editor. Leaves the draws in tfl_ev. The top and
-// bottom content padding are tfl_pad_top / tfl_pad_bottom (unset: 10).
+// asked, with `label_wrap` and the body's `wrap` as given) or an editor.
+// Leaves the draws in tfl_ev. The top and bottom content padding are
+// tfl_pad_top / tfl_pad_bottom (unset: 10).
 static float tfl_pad_top = WLX_UNSET, tfl_pad_bottom = WLX_UNSET;
-static void tfl_frame(int w, bool editor, bool multiline, bool wrap) {
+static bool tfl_body_wrap = false;
+static void tfl_frame(int w, bool editor, bool multiline, bool label_wrap) {
     WLX_Context ctx;
     test_ctx_init(&ctx, w, 120);
     ctx.backend.draw_text = tfl_text;
@@ -1470,7 +1472,7 @@ static void tfl_frame(int w, bool editor, bool multiline, bool wrap) {
         wlx_editor(&ctx, "Label text: ", buf, sizeof buf, &len, .height = 60, .font_size = 10, .border_width = 0);
     } else {
         wlx_inputbox(&ctx, "Label text: ", buf, sizeof buf, .height = 60, .font_size = 10, .border_width = 0,
-                     .multiline = multiline, .wrap = wrap,
+                     .multiline = multiline, .wrap = tfl_body_wrap, .label_wrap = label_wrap,
                      .content_padding_top = tfl_pad_top, .content_padding_bottom = tfl_pad_bottom);
     }
     wlx_layout_end(&ctx);
@@ -1501,17 +1503,22 @@ TEST(text_field_label_stops_at_the_box) {
     }
 }
 
-// A narrowed label wraps into rows when its wrap is on (here a multiline
-// inputbox's .wrap), each row inside the settled width; with the wrap off it
-// draws one clipped row. A label that fits draws one row either way.
+// A narrowed label wraps into rows under .label_wrap, each row inside the
+// settled width, in a single-line field as in a multiline one; with it off
+// the label draws one clipped row, whatever the body's .wrap says. A label
+// that fits draws one row either way.
 TEST(text_field_narrowed_label_wraps_under_wrap) {
-    tfl_frame(90, false, true, true);
-    int box = tfl_box();
-    ASSERT_EQ_INT(2, box);                              // "Label " / "text: "
-    ASSERT_TRUE(tfl_ev[1].y > tfl_ev[0].y);
-    for (int i = 0; i < box; i++) ASSERT_TRUE(tfl_ev[i].end <= tfl_ev[box].x + 0.01f);
+    for (int multiline = 0; multiline < 2; multiline++) {
+        tfl_frame(90, false, multiline, true);
+        int box = tfl_box();
+        ASSERT_EQ_INT(2, box);                          // "Label " / "text: "
+        ASSERT_TRUE(tfl_ev[1].y > tfl_ev[0].y);
+        for (int i = 0; i < box; i++) ASSERT_TRUE(tfl_ev[i].end <= tfl_ev[box].x + 0.01f);
+    }
 
+    tfl_body_wrap = true;                               // the body's wrap is not the label's
     tfl_frame(90, false, true, false);
+    tfl_body_wrap = false;
     ASSERT_EQ_INT(1, tfl_box());
 
     tfl_frame(400, false, true, true);
@@ -1527,6 +1534,27 @@ TEST(text_field_narrowed_label_wraps_under_wrap) {
     tfl_frame(400, false, true, true);
     tfl_pad_top = WLX_UNSET; tfl_pad_bottom = WLX_UNSET;
     ASSERT_EQ_F(y_off, tfl_ev[0].y, 0.0f);
+}
+
+// wlx_textarea presets the body and the label wrap: a narrowed label wraps,
+// and a long line wraps into rows (both presets overridable per call).
+TEST(textarea_presets_wrap_and_label_wrap) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 90, 120);
+    ctx.backend.draw_text = tfl_text;
+    ctx.backend.draw_rect = tfl_rect;
+    static char buf[64];
+    strcpy(buf, "aaa bbb ccc");
+    tfl_n = 0;
+    test_frame_begin(&ctx, -5, -5, false, false);
+    wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+    wlx_textarea(&ctx, "Label text: ", buf, sizeof buf, .height = 60, .font_size = 10, .border_width = 0);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
+    int box = tfl_box();
+    ASSERT_EQ_INT(2, box);                              // the label in two rows
+    ASSERT_TRUE(tfl_n - box - 1 >= 2);                  // the body in two or more rows
 }
 
 SUITE(input) {
@@ -1595,4 +1623,5 @@ SUITE(input) {
     // Text field label: settled before it draws
     RUN_TEST(text_field_label_stops_at_the_box);
     RUN_TEST(text_field_narrowed_label_wraps_under_wrap);
+    RUN_TEST(textarea_presets_wrap_and_label_wrap);
 }

@@ -1477,9 +1477,8 @@ static void section_inputbox(WLX_Context *ctx, Gallery_State *st) {
             .height = ih, .font_size = fs);
         wlx_inputbox(ctx, "Email: ", st->inputs[1], sizeof(st->inputs[1]),
             .height = ih, .font_size = fs);
-        wlx_inputbox(ctx, "Note:  ", st->inputs[2], sizeof(st->inputs[2]),
-            .height = ih*3, .font_size = fs, .content_align = WLX_TOP_LEFT,
-            .multiline = true);
+        wlx_textarea(ctx, "Note:  ", st->inputs[2], sizeof(st->inputs[2]),
+            .height = ih*3, .font_size = fs);
 
         SUB_HEADING(ctx, "Custom Focus Color");
         wlx_inputbox(ctx, "Styled: ", st->inputs[3], sizeof(st->inputs[3]),

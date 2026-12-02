@@ -21,7 +21,7 @@ static bool sc_inputbox(WLX_Context *ctx, char *buf, size_t buf_size) {
     bool focused = false;
     (void)wlx_inputbox_impl(ctx, NULL, buf, buf_size,
         wlx_default_inputbox_opt(.content_padding = 4, .font_size = 10,
-            .border_width = 0, .multiline = true,
+            .border_width = 0, .multiline = true, .wrap = true,   // as a textarea
             .out_focused = &focused),
         __FILE__, __LINE__);
     return focused;

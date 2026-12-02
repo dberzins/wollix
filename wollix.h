@@ -4240,9 +4240,13 @@ typedef struct {
     // State
     WLX_WIDGET_STATE_FIELDS;
 
-    // Typography
+    // Typography. .wrap wraps the body into field-wide rows; it applies to a
+    // multiline field only (a single-line or password field is one row and
+    // ignores it). .label_wrap wraps the leading label. Both default off;
+    // wlx_textarea presets both on.
     WLX_TEXT_TYPOGRAPHY_FIELDS;
     WLX_TEXT_WRAP_FIELDS;
+    bool label_wrap;
 
     // Styles
     WLX_TEXT_COLOR_FIELDS;
@@ -4315,7 +4319,8 @@ typedef struct {
         WLX_WIDGET_STATE_DEFAULTS, \
         /* Typography */ \
         WLX_TEXT_TYPOGRAPHY_DEFAULTS, \
-        .wrap = true, \
+        WLX_TEXT_WRAP_DEFAULTS, \
+        .label_wrap = false, \
         /* Styles */ \
         WLX_TEXT_COLOR_DEFAULTS, \
         WLX_BORDER_DEFAULTS, \
@@ -4341,12 +4346,14 @@ typedef struct {
 WLXDEF bool wlx_inputbox_impl(WLX_Context *ctx, const char *label, char *buffer, size_t buffer_size, WLX_Inputbox_Opt opt, const char *file, int line);
 #define wlx_inputbox(ctx, label, buffer, buffer_size, ...) wlx_inputbox_impl((ctx), (label), (buffer), (buffer_size), wlx_default_inputbox_opt(__VA_ARGS__), __FILE__, __LINE__)
 
-// Multiline sugar over wlx_inputbox: presets .multiline plus a top-left text
-// anchor (the natural reading origin for a tall note field); both presets sit
-// before the caller's options so any of them can still be overridden.
+// Multiline sugar over wlx_inputbox: presets .multiline, body and label
+// wrapping, and a top-left text anchor (the natural reading origin for a tall
+// note field); the presets sit before the caller's options so any of them can
+// still be overridden.
 #define wlx_textarea(ctx, label, buffer, buffer_size, ...) \
     wlx_inputbox_impl((ctx), (label), (buffer), (buffer_size), \
-        wlx_default_inputbox_opt(.multiline = true, .content_align = WLX_TOP_LEFT, __VA_ARGS__), __FILE__, __LINE__)
+        wlx_default_inputbox_opt(.multiline = true, .wrap = true, .label_wrap = true, \
+            .content_align = WLX_TOP_LEFT, __VA_ARGS__), __FILE__, __LINE__)
 
 typedef struct {
     // Placement
@@ -17812,7 +17819,7 @@ WLXDEF bool wlx_inputbox_impl(WLX_Context *ctx, const char *label, char *buffer,
     WLX_Text_Style ts = { .font = opt.font, .font_size = opt.font_size, .color = opt.front_color, .spacing = opt.spacing };
     WLX_Text_Field_Chrome chrome = WLX_TEXT_FIELD_CHROME(opt);
     WLX_Text_Field_Frame field = wlx_text_field_frame(ctx, wr, rp, label, ts,
-        opt.content_align, opt.wrap, inter.hover, inter.focused, inter.disabled, &chrome);
+        opt.content_align, opt.label_wrap, inter.hover, inter.focused, inter.disabled, &chrome);
     WLX_Rect input_rect = field.input_rect;
 
     // Reserve an interior band for an optional leading/trailing icon and draw

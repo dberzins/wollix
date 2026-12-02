@@ -38,6 +38,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   zero-width list; it used to mean the face's width.
   - **Migration:** rename `.menu_width = w` to `.list_width = w`. Where
     `.menu_width = 0` asked for the face's width, delete the designator.
+- **The inputbox's `.wrap` is off by default and wraps only the body; a
+  new `.label_wrap` wraps the label.** `.wrap` defaulted to `true` and
+  reached both the multiline body and the label. A multiline
+  `wlx_inputbox` now keeps each line on one row unless it asks for
+  `.wrap = true`. A label too wide for its field wraps only under
+  `.label_wrap` (default `false`); otherwise it is clipped at the field
+  box. A single-line or password field still ignores `.wrap`.
+  `wlx_textarea` presets `.wrap` and `.label_wrap`, so a textarea looks
+  as before.
+  - **Migration:** a multiline `wlx_inputbox` that relied on wrapping
+    becomes `wlx_textarea`, or adds `.wrap = true` (and `.label_wrap =
+    true` for a long label in a narrow field).
 - **In a wrapped editor, HOME and END stay on the caret's visual row.**
   Under `.wrap`, `wlx_editor`'s HOME and END went to the start and the
   end of the caret's whole document line, several rows away on a wrapped

@@ -3266,8 +3266,9 @@ content height below the glyph row's top edge.
 // previously returned focus — use .out_focused for that)
 
 #define wlx_textarea(ctx, label, buffer, buffer_size, ...options)
-// Sugar: wlx_inputbox with .multiline = true, .content_align = WLX_TOP_LEFT preset
-// before the caller's options (both presets overridable per call)
+// Sugar: wlx_inputbox with .multiline = true, .wrap = true, .label_wrap = true,
+// .content_align = WLX_TOP_LEFT preset before the caller's options (each
+// preset overridable per call)
 ```
 
 UTF-8 text input. Click to focus, type to edit, Enter/Escape/click-away to
@@ -3331,7 +3332,7 @@ no caret, selection edge, delete or truncation ever lands inside one):
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `label` | `const char *` | Label drawn to the left. When the field is too narrow for it and three times `font_size` of input, it is clipped at the field box, or wraps into rows in a multiline field with `wrap` |
+| `label` | `const char *` | Label drawn to the left. When the field is too narrow for it and three times `font_size` of input, it is clipped at the field box, or wraps into rows under `label_wrap` |
 | `buffer` | `char *` | Writable text buffer |
 | `buffer_size` | `size_t` | Total buffer size (must be ≥ 2) |
 
@@ -3339,7 +3340,8 @@ no caret, selection edge, delete or truncation ever lands inside one):
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| *shared fields* | | | placement, sizing, typography (default `wrap = true`), colors |
+| *shared fields* | | | placement, sizing, typography, colors. `wrap` (default `false`) wraps the body of a multiline field into field-wide rows; a single-line or password field ignores it |
+| `label_wrap` | `bool` | `false` | A label too wide for the field wraps into rows over the field's height instead of being clipped at the field box. Applies in any mode; a label that fits is unaffected |
 | `content_padding` | `float` | `WLX_UNSET` (10) | Outer gutter inset applied to all sides. See `WLX_CONTENT_PADDING_FIELDS`. |
 | `content_padding_top` | `float` | `WLX_UNSET` | Top-side override. `< 0` falls back to `content_padding`. |
 | `content_padding_right` | `float` | `WLX_UNSET` | Right-side override. `< 0` falls back to `content_padding`. |
@@ -3372,9 +3374,10 @@ additionally inset by the fixed internal constant `WLX_TEXT_FIELD_INSET`
 (5 units) on the x-axis only; with the default `content_padding = 10` this equals the
 pre-migration value of `content_padding / 2`.
 
-Default `wrap = true`. Long buffers and existing newline bytes can therefore
-produce multiple visual lines, and cursor placement resolves from the same
-fitted line records used for rendering.
+`wrap` is off by default; `wlx_textarea` turns it on. In a multiline field
+with `wrap`, long lines break into field-wide rows, and cursor placement
+resolves from the same fitted line records used for rendering. Without it,
+existing newline bytes still produce one visual line each.
 
 A non-zero `texture` draws an icon inside the field on the leading (`LEFT`,
 default) or trailing (`RIGHT`) interior edge, centered vertically independent of

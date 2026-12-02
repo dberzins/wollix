@@ -68,7 +68,7 @@ Used by `label`, `button`, `checkbox`, `inputbox`, `toggle`, and `radio`.
 | `font` | `WLX_Font` | `WLX_FONT_DEFAULT` | Font handle. `0` = backend default / theme font |
 | `font_size` | `int` | `0` | Font size in units. `0` = use theme default |
 | `content_align` | `WLX_Align` | `WLX_LEFT` | Text alignment within the widget rect |
-| `wrap` | `bool` | varies | Enable fitted multi-line wrapping for long text. Width wrapping breaks at word boundaries: after the last space or tab that fits the row, inside a word only when it is wider than the row, with overflowing whitespace hanging on its row and left out of the row's alignment width. In the multiline inputbox and textarea an overflowing space or tab never hangs: the row cuts at the previous whitespace (the word before it moves down) or the whitespace opens the next row, so the caret stays inside the field. Explicit `\n`, `\r\n`, and `\r` always break lines. The inputbox honours `wrap` in multiline mode only: a single-line field is always one visual row that scrolls horizontally (see [Single-line overflow](#single-line-overflow)) |
+| `wrap` | `bool` | varies | Enable fitted multi-line wrapping for long text. Width wrapping breaks at word boundaries: after the last space or tab that fits the row, inside a word only when it is wider than the row, with overflowing whitespace hanging on its row and left out of the row's alignment width. In the multiline inputbox and textarea an overflowing space or tab never hangs: the row cuts at the previous whitespace (the word before it moves down) or the whitespace opens the next row, so the caret stays inside the field. Explicit `\n`, `\r\n`, and `\r` always break lines. The inputbox's `wrap` is off by default and applies in multiline mode only (`wlx_textarea` turns it on): a single-line field is always one visual row that scrolls horizontally (see [Single-line overflow](#single-line-overflow)) |
 | `spacing` | `int` | `0` | Opt-in extra tracking. `0` = natural backend spacing |
 
 Fitted text is measured and drawn as whole visible lines/runs. Horizontal
@@ -1116,7 +1116,7 @@ bool wlx_inputbox(WLX_Context *ctx, const char *label, char *buffer, size_t buff
 
 | Parameter | Description |
 |-----------|-------------|
-| `label` | Label drawn to the left of the input area. The input keeps at least three times `font_size` in width; a label too wide for the rest is clipped at the field box, or, in a multiline field with `wrap`, wraps into rows over the field's height |
+| `label` | Label drawn to the left of the input area. The input keeps at least three times `font_size` in width; a label too wide for the rest is clipped at the field box, or, with `.label_wrap`, wraps into rows over the field's height |
 | `buffer` | Writable `char` array for the current text content |
 | `buffer_size` | Total size of `buffer` (must be ≥ 2) |
 
@@ -1142,6 +1142,7 @@ In `WLX_Inputbox_Opt`:
 | `content_padding_right` | `float` | `WLX_UNSET` | Right-side override. `< 0` falls back to `content_padding`. |
 | `content_padding_bottom` | `float` | `WLX_UNSET` | Bottom-side override. `< 0` falls back to `content_padding`. |
 | `content_padding_left` | `float` | `WLX_UNSET` | Left-side override. `< 0` falls back to `content_padding`. |
+| `label_wrap` | `bool` | `false` | A label too wide for the field wraps into rows over the field's height instead of being clipped at the field box. Applies in any mode; a label that fits is unaffected. `wlx_textarea` turns it on |
 | `border_color` | `WLX_Color` | `{0}` | Border color in unfocused state. `{0}` = theme `border` |
 | `border_width` | `float` | `WLX_UNSET` | Border width. unset = theme `input.border_width`, then theme `border_width` |
 | `roundness` | `float` | `WLX_UNSET` | Corner roundness. unset = theme default |
@@ -1162,9 +1163,10 @@ In `WLX_Inputbox_Opt`:
 | `image_text_gap` | `float` | `WLX_UNSET` | Gap between the icon band and the text. `< 0` is font-derived (`font_size * 0.5`). |
 
 All shared placement, sizing, typography, and color fields also apply.
-Default `wrap` is `true` for inputbox and applies to multiline fields, where
-long buffers display over multiple visual lines inside the widget and cursor
-placement stays aligned with that wrapped rendering. A single-line field
+`wrap` is off by default for the inputbox and applies to multiline fields,
+where long lines display over multiple visual rows inside the widget and
+cursor placement stays aligned with that wrapped rendering. `wlx_textarea`
+turns it on; a multiline `wlx_inputbox` asks for it with `.wrap = true`. A single-line field
 ignores `wrap`: it is always one visual row, and text wider than the field
 scrolls horizontally (see [Single-line overflow](#single-line-overflow)).
 
@@ -1369,9 +1371,9 @@ horizontally, the model of a browser's single-line `<input>`:
 
 Pre-v0.9 a non-multiline field honoured `.wrap`, showing several rows when
 tall enough and blurring on Enter; a one-row field with overflowing text
-jumped up and lost its caret. Where several rows were meant, set
-`.multiline = true` (or use `wlx_textarea`); where one row was meant, drop
-`.wrap`.
+jumped up and lost its caret. Where several rows were meant, use
+`wlx_textarea` (or set `.multiline = true, .wrap = true`); where one row
+was meant, drop `.wrap`.
 
 ### Multiline mode
 
@@ -1418,15 +1420,17 @@ jumped up and lost its caret. Where several rows were meant, set
     edge scrolls toward the pointer (speed grows with the overshoot), so a
     selection can span more than one viewport.
 
-The `wlx_textarea` macro is sugar for a multiline field with a top-left text
-anchor; both presets can still be overridden per call:
+The `wlx_textarea` macro is sugar for a multiline field that wraps its text
+and its label, with a top-left text anchor; each preset can still be
+overridden per call:
 
 ```c
 static char notes[512] = "";
 wlx_textarea(ctx, "Notes:", notes, sizeof(notes), .height = 120);
 // equivalent to:
 // wlx_inputbox(ctx, "Notes:", notes, sizeof(notes),
-//     .multiline = true, .content_align = WLX_TOP_LEFT, .height = 120);
+//     .multiline = true, .wrap = true, .label_wrap = true,
+//     .content_align = WLX_TOP_LEFT, .height = 120);
 ```
 
 Current limits: the field is **caller-sized** (`.height`) and does not grow

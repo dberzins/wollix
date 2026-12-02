@@ -155,20 +155,25 @@ TEST(hscroll_single_line_ignores_wrap_option) {
     wlx_context_destroy(&ctx);
 }
 
-// The documented default stays: wlx_inputbox_opt_defaults() reports
-// wrap = true, and a multiline field with the default wraps its text.
-TEST(hscroll_default_wrap_stays_true_for_multiline) {
-    ASSERT_TRUE(wlx_inputbox_opt_defaults().wrap);
-
-    WLX_Context ctx;
-    hs_ctx_init(&ctx);
-    char buf[128] = "one two three four five six seven";
-    HS_Opt o = HS_DEFAULT;
-    o.multiline = true;
-    o.align = WLX_TOP_LEFT;
-    hs_frame_mouse(&ctx, buf, sizeof(buf), o, 60, 20, true, true);
-    ASSERT_TRUE(hs_text_draws >= 2);
-    wlx_context_destroy(&ctx);
+// The inputbox wraps only when asked: wlx_inputbox_opt_defaults() reports
+// wrap and label_wrap off, so a multiline field with the defaults keeps its
+// one hard line on one row; asked, it wraps. A textarea presets both on.
+TEST(hscroll_multiline_wraps_only_when_asked) {
+    ASSERT_FALSE(wlx_inputbox_opt_defaults().wrap);
+    ASSERT_FALSE(wlx_inputbox_opt_defaults().label_wrap);
+    for (int asked = 0; asked < 2; asked++) {
+        WLX_Context ctx;
+        hs_ctx_init(&ctx);
+        char buf[128] = "one two three four five six seven";
+        HS_Opt o = HS_DEFAULT;
+        o.multiline = true;
+        o.wrap = asked != 0;
+        o.align = WLX_TOP_LEFT;
+        hs_frame_mouse(&ctx, buf, sizeof(buf), o, 60, 20, true, true);
+        if (asked) ASSERT_TRUE(hs_text_draws >= 2);
+        else ASSERT_EQ_INT(1, hs_text_draws);
+        wlx_context_destroy(&ctx);
+    }
 }
 
 // ============================================================================
@@ -871,7 +876,7 @@ TEST(hscroll_drag_hit_clamps_to_band_edge) {
 
 SUITE(input_hscroll) {
     RUN_TEST(hscroll_single_line_ignores_wrap_option);
-    RUN_TEST(hscroll_default_wrap_stays_true_for_multiline);
+    RUN_TEST(hscroll_multiline_wraps_only_when_asked);
     RUN_TEST(hscroll_fitting_row_keeps_band_alignment);
     RUN_TEST(hscroll_row_y_constant_typing_past_edge);
     RUN_TEST(hscroll_caret_stays_inside_band);

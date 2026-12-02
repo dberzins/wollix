@@ -12,7 +12,7 @@ static bool ml_inputbox(WLX_Context *ctx, char *buf, size_t buf_size,
     bool focused = false;
     (void)wlx_inputbox_impl(ctx, NULL, buf, buf_size,
         wlx_default_inputbox_opt(.content_padding = 4, .font_size = 10,
-            .border_width = 0,
+            .border_width = 0, .wrap = true,   // a wrapped field, as a textarea
             .multiline = multiline, .read_only = read_only,
             .out_focused = &focused),
         __FILE__, __LINE__);
