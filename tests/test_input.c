@@ -1421,6 +1421,114 @@ TEST(inputbox_typing_resets_cursor_blink) {
 // Suite
 // ============================================================================
 
+// ============================================================================
+// Text field label: settled before it draws
+// ============================================================================
+
+// The field frame (inputbox and editor) settles the label's width before it
+// draws the label: in a field too narrow for the label and the minimum input
+// width, the label is drawn into the width left to it, so it stops at the
+// field box instead of running under it. Geometry (mock font: 5 px a byte,
+// font 10, content padding 10): the label "Label text: " is 60 px; a 90 px
+// widget leaves it x 10..50 and puts the box at x 50; a 400 px one fits it.
+
+#define TFL_CAP 16
+static struct { bool text; float x, end, y; size_t len; } tfl_ev[TFL_CAP];
+static int tfl_n;
+static void tfl_text(const char *t, float x, float y, WLX_Text_Style st, void *u) {
+    (void)u;
+    if (tfl_n >= TFL_CAP) return;
+    size_t n = strlen(t);
+    tfl_ev[tfl_n].text = true; tfl_ev[tfl_n].x = x; tfl_ev[tfl_n].y = y; tfl_ev[tfl_n].len = n;
+    tfl_ev[tfl_n].end = x + (float)n * (float)st.font_size * 0.5f;
+    tfl_n++;
+}
+static void tfl_rect(WLX_Rect r, WLX_Color c, void *u) {
+    (void)c; (void)u;
+    if (tfl_n >= TFL_CAP) return;
+    tfl_ev[tfl_n].text = false; tfl_ev[tfl_n].x = r.x; tfl_ev[tfl_n].end = r.x + r.w;
+    tfl_ev[tfl_n].y = r.y; tfl_ev[tfl_n].len = 0;
+    tfl_n++;
+}
+
+// One frame of a labelled field `w` px wide: an inputbox (multiline when
+// asked, with `wrap`) or an editor. Leaves the draws in tfl_ev. The top and
+// bottom content padding are tfl_pad_top / tfl_pad_bottom (unset: 10).
+static float tfl_pad_top = WLX_UNSET, tfl_pad_bottom = WLX_UNSET;
+static void tfl_frame(int w, bool editor, bool multiline, bool wrap) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, w, 120);
+    ctx.backend.draw_text = tfl_text;
+    ctx.backend.draw_rect = tfl_rect;
+    static char buf[32];
+    strcpy(buf, "body");
+    tfl_n = 0;
+    test_frame_begin(&ctx, -5, -5, false, false);
+    wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+    if (editor) {
+        size_t len = strlen(buf);
+        wlx_editor(&ctx, "Label text: ", buf, sizeof buf, &len, .height = 60, .font_size = 10, .border_width = 0);
+    } else {
+        wlx_inputbox(&ctx, "Label text: ", buf, sizeof buf, .height = 60, .font_size = 10, .border_width = 0,
+                     .multiline = multiline, .wrap = wrap,
+                     .content_padding_top = tfl_pad_top, .content_padding_bottom = tfl_pad_bottom);
+    }
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
+}
+
+// The label's draws come before the first rect, the field box.
+static int tfl_box(void) {
+    for (int i = 0; i < tfl_n; i++) if (!tfl_ev[i].text) return i;
+    return -1;
+}
+
+TEST(text_field_label_stops_at_the_box) {
+    for (int editor = 0; editor < 2; editor++) {
+        tfl_frame(90, editor, false, false);
+        int box = tfl_box();
+        ASSERT_EQ_INT(1, box);                          // one label draw, then the box
+        ASSERT_EQ_F(50.0f, tfl_ev[box].x, 0.01f);
+        ASSERT_EQ_F(10.0f, tfl_ev[0].x, 0.01f);
+        ASSERT_TRUE(tfl_ev[0].end <= tfl_ev[box].x + 0.01f);
+
+        tfl_frame(400, editor, false, false);           // a field that fits: the whole label
+        box = tfl_box();
+        ASSERT_EQ_INT(1, box);
+        ASSERT_EQ_INT(12, (int)tfl_ev[0].len);
+        ASSERT_EQ_F(70.0f, tfl_ev[0].end, 0.01f);
+    }
+}
+
+// A narrowed label wraps into rows when its wrap is on (here a multiline
+// inputbox's .wrap), each row inside the settled width; with the wrap off it
+// draws one clipped row. A label that fits draws one row either way.
+TEST(text_field_narrowed_label_wraps_under_wrap) {
+    tfl_frame(90, false, true, true);
+    int box = tfl_box();
+    ASSERT_EQ_INT(2, box);                              // "Label " / "text: "
+    ASSERT_TRUE(tfl_ev[1].y > tfl_ev[0].y);
+    for (int i = 0; i < box; i++) ASSERT_TRUE(tfl_ev[i].end <= tfl_ev[box].x + 0.01f);
+
+    tfl_frame(90, false, true, false);
+    ASSERT_EQ_INT(1, tfl_box());
+
+    tfl_frame(400, false, true, true);
+    ASSERT_EQ_INT(1, tfl_box());
+    ASSERT_EQ_INT(12, (int)tfl_ev[0].len);
+
+    // A label that fits keeps its one-line rect with the wrap on: under
+    // unequal top and bottom padding it sits where the wrap-off label does,
+    // not centred in the content band.
+    tfl_pad_top = 2.0f; tfl_pad_bottom = 18.0f;
+    tfl_frame(400, false, true, false);
+    float y_off = tfl_ev[0].y;
+    tfl_frame(400, false, true, true);
+    tfl_pad_top = WLX_UNSET; tfl_pad_bottom = WLX_UNSET;
+    ASSERT_EQ_F(y_off, tfl_ev[0].y, 0.0f);
+}
+
 SUITE(input) {
     RUN_TEST(input_return_reports_text_changed_not_focus);
     // Focus
@@ -1483,4 +1591,8 @@ SUITE(input) {
 
     // UTF-8 buffer overflow
     RUN_TEST(input_utf8_buffer_full);
+
+    // Text field label: settled before it draws
+    RUN_TEST(text_field_label_stops_at_the_box);
+    RUN_TEST(text_field_narrowed_label_wraps_under_wrap);
 }

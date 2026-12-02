@@ -14508,48 +14508,69 @@ static inline WLX_Rect wlx_text_field_sb_track(WLX_Rect input_rect, float border
 }
 
 // Text-field frame prologue shared by the inputbox and the editor: measure
-// and place the optional leading label (its y follows the vertical
-// component of label_align), guarantee the minimum field width by giving
-// label width back when the label would starve the field, derive the field
-// rect, and draw the box chrome (hover-tint suppressed under focus, focus
-// border-color swap). Interaction stays at the call site - the editor
-// insets its zone by the gutter.
+// the optional leading label, settle its width (a label that would starve
+// the field gives width back, so the field keeps its minimum width), draw
+// the label into the settled width, derive the field rect, and draw the box
+// chrome (hover-tint suppressed under focus, focus border-color swap).
+// Interaction stays at the call site - the editor insets its zone by the
+// gutter.
+//
+// The label is drawn only after its width is settled, so it never runs
+// under the field box. A label that fits keeps a one-line rect whose y
+// follows the vertical component of label_align. A narrowed label is
+// clipped at the field box, or, under label_wrap, wraps into rows over the
+// field's content height, placed by label_align.
 static WLX_Text_Field_Frame wlx_text_field_frame(WLX_Context *ctx, WLX_Rect wr,
     WLX_Resolved_Padding rp, const char *label, WLX_Text_Style ts,
     WLX_Align label_align, bool label_wrap, bool hover, bool focused, bool disabled,
     const WLX_Text_Field_Chrome *chrome)
 {
+    bool has_label = label != NULL && ts.font_size > 0;
+    size_t label_len = 0;
     float label_width = 0;
-    if (label != NULL && ts.font_size > 0) {
-        size_t label_len = strlen(label);
-        float label_h = 0;
+    float label_h = 0;
+    if (has_label) {
+        label_len = strlen(label);
         wlx_measure_text_slice(ctx, label, label_len, ts, &label_width, &label_h);
         label_width += rp.left;
-
-        float label_x = wr.x + rp.left;
-        float label_y;
-        switch (label_align) {
-            case WLX_TOP: case WLX_TOP_LEFT: case WLX_TOP_CENTER: case WLX_TOP_RIGHT:
-                label_y = wr.y + rp.top;
-                break;
-            case WLX_BOTTOM: case WLX_BOTTOM_LEFT: case WLX_BOTTOM_CENTER: case WLX_BOTTOM_RIGHT:
-                label_y = wr.y + wr.h - label_h - rp.bottom;
-                break;
-            default:
-                label_y = wr.y + (wr.h - label_h) / 2;
-                break;
-        }
-        WLX_Rect label_rect = { label_x, label_y, label_width, label_h };
-        wlx_draw_text_fitted_slice(ctx, label_rect, label, label_len, ts,
-            (WLX_Text_Prepare_Opt){ .align = label_align, .wrap = label_wrap });
     }
 
     float min_input_w = (float)(ts.font_size * WLX_TEXT_FIELD_MIN_WIDTH_EM);
     float horz_pad = rp.left + rp.right;
+    bool narrowed = false;
     if (label_width > 0 && (wr.w - label_width - horz_pad) < min_input_w) {
         label_width = wr.w - min_input_w - horz_pad;
         if (label_width < 0) label_width = 0;
+        narrowed = true;
     }
+
+    if (has_label && label_width > 0) {
+        float label_x = wr.x + rp.left;
+        WLX_Rect label_rect;
+        if (narrowed && label_wrap) {
+            float band_h = wr.h - rp.top - rp.bottom;
+            label_rect = (WLX_Rect){ label_x, wr.y + rp.top, label_width, band_h < 0 ? 0 : band_h };
+        } else {
+            float label_y;
+            switch (label_align) {
+                case WLX_TOP: case WLX_TOP_LEFT: case WLX_TOP_CENTER: case WLX_TOP_RIGHT:
+                    label_y = wr.y + rp.top;
+                    break;
+                case WLX_BOTTOM: case WLX_BOTTOM_LEFT: case WLX_BOTTOM_CENTER: case WLX_BOTTOM_RIGHT:
+                    label_y = wr.y + wr.h - label_h - rp.bottom;
+                    break;
+                default:
+                    label_y = wr.y + (wr.h - label_h) / 2;
+                    break;
+            }
+            label_rect = (WLX_Rect){ label_x, label_y, label_width, label_h };
+        }
+        // The fitted draw clips a line wider than its rect, so a narrowed
+        // label that does not wrap stops at the field box.
+        wlx_draw_text_fitted_slice(ctx, label_rect, label, label_len, ts,
+            (WLX_Text_Prepare_Opt){ .align = label_align, .wrap = label_wrap });
+    }
+
     float input_x = wr.x + label_width + rp.left;
     float input_w = wr.w - label_width - horz_pad;
     input_w = input_w < 0 ? 0 : input_w;

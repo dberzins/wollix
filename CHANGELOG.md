@@ -256,6 +256,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A text field's label no longer runs under the field box.** The
+  inputbox and the editor keep at least three times `font_size` for their
+  input. When the field was too narrow for the label and that minimum,
+  the label was drawn at its full width first, and the box was drawn
+  over its tail; with a transparent box, the label's tail and the text
+  overlapped. The label is now drawn into the width left to it: it stops
+  at the box, or, in a multiline inputbox with `wrap`, it wraps into rows
+  over the field's height. A label that fits is drawn as before.
 - **An empty dropdown no longer stays open.** A face click on a dropdown
   with no options opened it with nothing to show. An outside press did
   not close it (only Escape or another face click did), and when options

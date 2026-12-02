@@ -3331,7 +3331,7 @@ no caret, selection edge, delete or truncation ever lands inside one):
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `label` | `const char *` | Label drawn to the left |
+| `label` | `const char *` | Label drawn to the left. When the field is too narrow for it and three times `font_size` of input, it is clipped at the field box, or wraps into rows in a multiline field with `wrap` |
 | `buffer` | `char *` | Writable text buffer |
 | `buffer_size` | `size_t` | Total buffer size (must be ≥ 2) |
 
@@ -3458,7 +3458,7 @@ mode toggles.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `label` | `const char *` | Optional label drawn to the left (`NULL` = none) |
+| `label` | `const char *` | Optional label drawn to the left (`NULL` = none); clipped at the editor box when the field is too narrow for it and three times `font_size` |
 | `buffer` | `char *` | Writable document bytes (caller-owned) |
 | `buffer_cap` | `size_t` | Buffer capacity; bounds every insert (UTF-8 boundary truncation) |
 | `length` | `size_t *` | In/out authoritative document length |

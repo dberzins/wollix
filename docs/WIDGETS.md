@@ -1116,7 +1116,7 @@ bool wlx_inputbox(WLX_Context *ctx, const char *label, char *buffer, size_t buff
 
 | Parameter | Description |
 |-----------|-------------|
-| `label` | Label drawn to the left of the input area |
+| `label` | Label drawn to the left of the input area. The input keeps at least three times `font_size` in width; a label too wide for the rest is clipped at the field box, or, in a multiline field with `wrap`, wraps into rows over the field's height |
 | `buffer` | Writable `char` array for the current text content |
 | `buffer_size` | Total size of `buffer` (must be ≥ 2) |
 
@@ -1552,7 +1552,7 @@ bool wlx_editor(WLX_Context *ctx, const char *label, char *buffer,
 
 | Parameter | Description |
 |-----------|-------------|
-| `label` | Optional label drawn to the left of the editor area (`NULL` = none) |
+| `label` | Optional label drawn to the left of the editor area (`NULL` = none). The editor area keeps at least three times `font_size` in width; a label too wide for the rest is clipped at the editor box |
 | `buffer` | Writable byte buffer holding the document (need not be NUL-terminated) |
 | `buffer_cap` | Total capacity of `buffer`; bounds every insert |
 | `length` | In/out: the authoritative document length in bytes |
