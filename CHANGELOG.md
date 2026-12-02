@@ -31,6 +31,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
       the placement fields.
   - **Migration:** delete the designator; none of these fields had an
     effect. For the split, move the colour to `wlx_split_next`.
+- **The menu button's `menu_width` is `list_width`, and `0` means zero.**
+  It joins the other `list_*` fields that style the button's list, and it
+  follows the unset rule of the menu's own `width`. Unset (omitted, or
+  `WLX_UNSET`) is the face's resolved width, as before. `0` is now a
+  zero-width list; it used to mean the face's width.
+  - **Migration:** rename `.menu_width = w` to `.list_width = w`. Where
+    `.menu_width = 0` asked for the face's width, delete the designator.
 - **In a wrapped editor, HOME and END stay on the caret's visual row.**
   Under `.wrap`, `wlx_editor`'s HOME and END went to the start and the
   end of the caret's whole document line, several rows away on a wrapped

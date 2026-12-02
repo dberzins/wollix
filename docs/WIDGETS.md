@@ -384,7 +384,7 @@ the measurement stays stable):
 | `wlx_label`, `wlx_button` | single-line measured text + resolved left/right content padding + the image band the face draws (`image_size`, else the auto band `font_size * 1.5` when text is present, else `texture_src` / texture width for image-only faces; + `image_text_gap` beside text; `TOP`/`BOTTOM` placements take the wider of image and text) |
 | `wlx_checkbox`, `wlx_toggle`, `wlx_radio` | glyph box + label gap + single-line label measure + padding (checkbox uses `font_size` as the glyph's upper bound) |
 | `wlx_dropdown` | the widest of the label and every option (single-line measures) + resolved left/right content padding, so the face does not resize when the selection changes |
-| `wlx_menu_button_begin` | single-line measured label + resolved left/right content padding (the face; the list takes `menu_width`) |
+| `wlx_menu_button_begin` | single-line measured label + resolved left/right content padding (the face; the list takes `list_width`) |
 | `wlx_image` | source sub-rect width, else texture width |
 | `wlx_separator` | its `thickness` (it renders as a vertical divider) |
 | `wlx_slider`, `wlx_progress`, `wlx_inputbox`, `wlx_textarea`, `wlx_editor`, `wlx_scroll_panel`, `wlx_widget` | none — these fill their slot; explicit `.width` or the slot's `MIN` clamp only |
@@ -2828,7 +2828,7 @@ follows its label. The list adds, in `WLX_Menu_Button_Opt`:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `id` | `const char *` | `NULL` | Scope id (needed for loop-generated menu buttons) |
-| `menu_width` | `float` | `0` | List width. `<= 0` = the face's resolved width |
+| `list_width` | `float` | `WLX_UNSET` | List width. Unset = the face's resolved width; `0` is a zero-width list |
 | `row_height` | `float` | `0` | Item height. `<= 0` = `font_size + 12` |
 | `item_padding` | `float` | `WLX_UNSET` | Item text left/right inset. `< 0` = 8 |
 | `list_back_color` | `WLX_Color` | `{0}` | List panel + item fill. `{0}` = theme background |

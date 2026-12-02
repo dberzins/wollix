@@ -4046,8 +4046,8 @@ WLXDEF void wlx_menu_end(WLX_Context *ctx);
 
 // Options for wlx_menu_button_begin. The face styles like a button (the
 // shared `width` sizing field is the face's); the list_* fields style the
-// menu list anchored below it, `menu_width` its width (<= 0 -> the
-// face's resolved width).
+// menu list anchored below it, `list_width` its width (unset -> the face's
+// resolved width; 0 is a zero-width list).
 typedef struct {
     // Placement
     WLX_LAYOUT_SLOT_FIELDS;
@@ -4075,7 +4075,7 @@ typedef struct {
     WLX_CONTENT_PADDING_FIELDS;
 
     // List
-    float menu_width;             // list width; <= 0 -> face width
+    float list_width;             // < 0 (WLX_UNSET) -> face width
     float row_height;             // <= 0 -> font_size + 12
     float item_padding;           // item text left/right inset; < 0 -> 8
     WLX_Color list_back_color;    // {0} -> theme background
@@ -4107,7 +4107,7 @@ typedef struct {
         /* Content padding */ \
         WLX_CONTENT_PADDING_DEFAULTS, \
         /* List */ \
-        .menu_width = 0, \
+        .list_width = WLX_UNSET, \
         .row_height = 0, \
         .item_padding = WLX_UNSET, \
         .list_back_color = {0}, \
@@ -19263,7 +19263,7 @@ WLXDEF bool wlx_menu_button_begin_impl(WLX_Context *ctx, const char *label,
     // List styling flows through the shared frame push as a resolved
     // point-anchored opt; the anchor is the face's bottom edge.
     WLX_Menu_Opt mo = WLX_POPUP_LIST_OPT(opt,
-        opt.menu_width > 0.0f ? opt.menu_width : wr.w, opt.item_padding, row_front);
+        wlx_is_negative_unset(opt.list_width) ? wr.w : opt.list_width, opt.item_padding, row_front);
 
     if (!wlx_menu_frame_push(ctx, open, state, wr.x, wr.y + wr.h, &mo,
             row_opacity, claim_before, scope_pushed, file, line)) {

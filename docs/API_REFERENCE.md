@@ -4039,7 +4039,7 @@ label in CONTENT columns), plus the list fields:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `menu_width` | `float` | `0` | List width. `<= 0` = the face's resolved width |
+| `list_width` | `float` | `WLX_UNSET` | List width. Unset = the face's resolved width; `0` is a zero-width list |
 | `row_height` | `float` | `0` | `<= 0` = `font_size + 12` |
 | `item_padding` | `float` | `WLX_UNSET` | Item text left/right inset. `< 0` = 8 |
 | `list_back_color` | `WLX_Color` | `{0}` | List panel + item fill. `{0}` = theme background |
