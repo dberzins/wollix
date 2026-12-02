@@ -1092,7 +1092,6 @@ typedef struct {
     WLX_Rect rect;
     size_t count;
     size_t index;
-    bool overflow;
     float accumulated_content_height;
 
     union {
@@ -1928,7 +1927,6 @@ parent layout.
 |-------|------|---------|-------------|
 | `pos` | `int` | `WLX_UNSET` | Target slot in parent (unset = next) |
 | `span` | `size_t` | `1` | Slots to occupy in parent |
-| `overflow` | `bool` | `false` | Allow exceeding slot bounds |
 | `padding` | `float` | `0` | Uniform inset on the slot |
 | `sizes` | `const WLX_Slot_Size *` | `NULL` | Array of `count` slot sizes. `NULL` = equal division |
 | `gap` | `float` | `0` | Spacing between adjacent slots; a negative value (`WLX_UNSET` included) reads as `0` |
@@ -2174,7 +2172,6 @@ Push a fixed-size grid layout.
 |-------|------|---------|-------------|
 | `pos` | `int` | `WLX_UNSET` | Target slot in parent |
 | `span` | `size_t` | `1` | Slots to occupy in parent |
-| `overflow` | `bool` | `false` | Allow exceeding slot bounds |
 | `padding` | `float` | `0` | Uniform inset on the slot |
 | `back_color` | `WLX_Color` | `{0}` | Background fill drawn behind the whole grid |
 | `border_color` | `WLX_Color` | `{0}` | Border color for the whole grid container |
@@ -2213,7 +2210,6 @@ Push a dynamic grid whose row count grows as children are added.
 |-------|------|---------|-------------|
 | `pos` | `int` | `WLX_UNSET` | Target slot in parent |
 | `span` | `size_t` | `1` | Slots to occupy in parent |
-| `overflow` | `bool` | `false` | Allow exceeding slot bounds |
 | `padding` | `float` | `0` | Uniform inset |
 | `back_color` | `WLX_Color` | `{0}` | Background fill drawn behind the whole grid |
 | `border_color` | `WLX_Color` | `{0}` | Border color for the whole grid container |
@@ -3507,8 +3503,8 @@ Horizontal slider. Click/drag the thumb or click the track to jump.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| *placement* | | | `pos`, `span`, `overflow`, `padding` |
-| *sizing* | | | `slot_align`, `width`, `height`, min/max, `opacity` |
+| *placement* | | | `pos`, `span`, `padding` |
+| *sizing* | | | `overflow`, `slot_align`, `width`, `height`, min/max, `opacity` |
 | `font` | `WLX_Font` | `WLX_FONT_DEFAULT` | Font for label/value text |
 | `font_size` | `int` | `0` | Font size |
 | `content_align` | `WLX_Align` | `WLX_LEFT` | Label text alignment |
@@ -3616,8 +3612,8 @@ content height below the glyph row's top edge.
 | *placement* | | | See [Shared Option Field Macros](#shared-option-field-macros) |
 | *sizing* | | | See [Shared Option Field Macros](#shared-option-field-macros) |
 | *typography* | | | `font`, `font_size`, `content_align`, `wrap` (default `false`) |
-| *colors* | | | `front_color`, `back_color` (`back_color` is currently unused by this widget) |
-| *border* | | | `border_color`, `border_width`, `roundness`, `rounded_segments` |
+| `front_color` | `WLX_Color` | `{0}` | Label text. `{0}` = theme `foreground` |
+| *stroke* | | | `border_color`, `border_width`, `roundness`, `rounded_segments`, shadow, glow. An unset `roundness` is `1.0` (a pill), not the theme's; the thumb takes the same roundness; `0` draws a square switch |
 | `track_color` | `WLX_Color` | `{0}` | Inactive track color. `{0}` = theme `toggle.track`, falling back to `slider.track` |
 | `track_active_color` | `WLX_Color` | `{0}` | Active track color. `{0}` = theme `toggle.track_active`, falling back to `accent` |
 | `thumb_color` | `WLX_Color` | `{0}` | Thumb color. `{0}` = theme `toggle.thumb`, falling back to `foreground` |
@@ -3658,7 +3654,7 @@ content height below the glyph row's top edge.
 | *placement* | | | See [Shared Option Field Macros](#shared-option-field-macros) |
 | *sizing* | | | See [Shared Option Field Macros](#shared-option-field-macros) |
 | *typography* | | | `font`, `font_size`, `content_align`, `wrap` (default `false`) |
-| *colors* | | | `front_color`, `back_color` (`back_color` is currently unused by this widget) |
+| `front_color` | `WLX_Color` | `{0}` | Label text. `{0}` = theme `radio.label` |
 | `ring_color` | `WLX_Color` | `{0}` | Ring color. `{0}` = theme `radio.ring`, falling back to `border` |
 | `fill_color` | `WLX_Color` | `{0}` | Selected fill color. `{0}` = theme `radio.fill`, falling back to `accent` |
 | `ring_border_width` | `float` | `WLX_UNSET` | Ring outline thickness. Uses theme radio/border defaults when unset |
@@ -3692,8 +3688,8 @@ unrelated layout.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| *placement* | | | `pos`, `span`, `overflow`, `padding` |
-| *sizing* | | | `slot_align`, `width`, `height`, min/max, `opacity` |
+| *placement* | | | `pos`, `span`, `padding` |
+| *sizing* | | | `overflow`, `slot_align`, `width`, `height`, min/max, `opacity` |
 | `back_color` | `WLX_Color` | `{0}` | Panel background |
 | `transparent_background` | `bool` | `false` | `true` draws no fill so the container shows through (distinct from `back_color = {0}` -> theme background) |
 | `scrollbar_color` | `WLX_Color` | `{0}` | Scrollbar thumb color |
@@ -3793,7 +3789,6 @@ the user creates their own inner layout inside each pane.
 | `content_padding_left` | `float` | `WLX_UNSET` | Left padding override. Negative = inherit `content_padding` |
 | `gap` | `float` | `0` | Space between the two pane slots; a negative value reads as `0` |
 | `first_back_color` | `WLX_Color` | `{0}` | First pane scroll panel background. `{0}` = theme default |
-| `second_back_color` | `WLX_Color` | `{0}` | Second pane scroll panel background. `{0}` = theme default |
 | `id` | `const char *` | `NULL` | Scope ID: scopes all descendant widget and state IDs for the full split body (both panes). `NULL` = no scoping |
 
 **Option struct:** `WLX_Split_Next_Opt` (for `wlx_split_next`)
@@ -3968,7 +3963,7 @@ press. Returns whether the tip is showing. Persistent state:
 | `delay` | `float` | `WLX_UNSET` | Hover seconds before showing. `< 0` = 0.5 |
 | `offset_x` / `offset_y` | `float` | `12` / `18` | Tip origin relative to the pointer |
 | `content_padding` (+ per-side) | `float` | `WLX_UNSET` | Inner text inset; unset = 6 |
-| *typography* | | | `font`, `font_size`, `content_align`, `spacing` |
+| `font` / `font_size` / `spacing` | | `0` | The tip text's font, size and extra tracking. `0` = theme / natural |
 | `front_color` / `back_color` | `WLX_Color` | `{0}` | `{0}` = theme foreground / background |
 | `border_color` / `border_width` | | `{0}` / `WLX_UNSET` | Unset = theme |
 | `roundness` / `rounded_segments` | | `WLX_UNSET` | Unset = theme |
@@ -4077,11 +4072,12 @@ directly — they define the fields available in widget `...options`.
 
 ### `WLX_LAYOUT_SLOT_FIELDS` / `WLX_LAYOUT_SLOT_DEFAULTS`
 
-Injected fields: `pos`, `span`, `overflow`, `padding`.
+Injected fields: `pos`, `span`, `padding`. Widgets, layouts and grids all
+take them.
 
 ### `WLX_WIDGET_SIZING_FIELDS` / `WLX_WIDGET_SIZING_DEFAULTS`
 
-Injected fields: `slot_align`, `width`,
+Injected fields: `overflow`, `slot_align`, `width`,
 `height`, `min_width`, `min_height`,
 `max_width`, `max_height`, `opacity`.
 
@@ -4175,6 +4171,15 @@ single-edge widgets keep their interaction feedback. Per-side fields apply only
 to a widget's rectangular bounding chrome; pill/ring/circular indicators
 (toggle thumb track, radio ring, circular checkbox mark) keep their existing
 non-rectangular draw path and ignore these fields.
+
+### `WLX_STROKE_FIELDS` / `WLX_STROKE_DEFAULTS`
+
+Injected fields: `border_color`, `border_width`, `roundness`,
+`rounded_segments`, and the shadow and glow fields. The toggle and the
+slider take this group instead of `WLX_BORDER_FIELDS`: their shapes are
+fixed (a track and a thumb), so they take no per-side border, corner
+radius, corner mask or gradient. The fields mean what they mean in the
+border group; the toggle resolves an unset `roundness` to `1.0`.
 
 ### `WLX_SHADOW_FIELDS` / `WLX_GLOW_FIELDS`
 

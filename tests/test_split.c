@@ -212,9 +212,8 @@ TEST(split_defaults_resolve) {
     ASSERT_EQ_F(opt.fill_size.value, 1.0f, 0.001f);
     ASSERT_EQ_F(opt.content_padding, (float)WLX_UNSET, 0.001f);
 
-    // back_colors default to zero (theme)
+    // the first pane's colour defaults to zero (theme)
     ASSERT_TRUE(wlx_color_is_zero(opt.first_back_color));
-    ASSERT_TRUE(wlx_color_is_zero(opt.second_back_color));
 }
 
 TEST(split_custom_options) {

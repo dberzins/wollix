@@ -1244,7 +1244,6 @@ typedef struct WLX_Layout {
     // rect. The consumer (widget prologue or nested begin) skips its parent
     // contribution; the next fetch clears it.
     bool slot_clamped;
-    bool overflow;
     float accumulated_content_height;
     float padding;         // original uniform inset padding
     float padding_top;     // resolved top padding (for content-height propagation)
@@ -2134,7 +2133,8 @@ typedef struct {
     int   font_size;            // default font size for all widgets
 
     // --- Geometry ---
-    float padding;              // default inner padding for layout slots
+    float padding;              // content padding for a widget that asks for it
+                                // (.content_padding = WLX_PADDING_USE_THEME)
     float roundness;            // default corner roundness (0 = sharp)
     int   rounded_segments;     // segment count for rounded drawing
     int   min_rounded_segments; // minimum segment floor for fully-round widgets (0 = no minimum)
@@ -2998,7 +2998,6 @@ WLXDEF void wlx_perf_reset(WLX_Context *ctx);
 #define WLX_LAYOUT_SLOT_FIELDS \
     int pos; \
     size_t span; \
-    bool overflow; \
     float padding; \
     float padding_top; \
     float padding_right; \
@@ -3006,7 +3005,7 @@ WLXDEF void wlx_perf_reset(WLX_Context *ctx);
     float padding_left
 
 #define WLX_LAYOUT_SLOT_DEFAULTS \
-    .pos = WLX_UNSET, .span = 1, .overflow = false, .padding = 0, \
+    .pos = WLX_UNSET, .span = 1, .padding = 0, \
     .padding_top = WLX_UNSET, .padding_right = WLX_UNSET, \
     .padding_bottom = WLX_UNSET, .padding_left = WLX_UNSET
 
@@ -3018,7 +3017,7 @@ WLXDEF void wlx_perf_reset(WLX_Context *ctx);
 // (the dropdown and menu-button faces build the WLX_Button_Opt their shared
 // face draws).
 #define WLX_LAYOUT_SLOT_COPY(src) \
-    .pos = (src).pos, .span = (src).span, .overflow = (src).overflow, \
+    .pos = (src).pos, .span = (src).span, \
     .padding = (src).padding, \
     .padding_top = (src).padding_top, .padding_right = (src).padding_right, \
     .padding_bottom = (src).padding_bottom, .padding_left = (src).padding_left
@@ -3450,6 +3449,7 @@ WLXDEF void wlx_grid_begin_auto_tile_impl(WLX_Context *ctx, float tile_w, float 
 // They pair with `padding` (the slot inset) and `content_padding` (the
 // content inset).
 #define WLX_WIDGET_SIZING_FIELDS \
+    bool overflow;    /* the widget may exceed its slot instead of being clamped */ \
     WLX_Align slot_align; \
     float width;      /* WLX_UNSET: use parent width  */ \
     float height;     /* WLX_UNSET: use parent height */ \
@@ -3460,10 +3460,11 @@ WLXDEF void wlx_grid_begin_auto_tile_impl(WLX_Context *ctx, float tile_w, float 
     float opacity       /* <0 = unset (sentinel), 0.0-1.0 = explicit */
 
 #define WLX_WIDGET_SIZING_DEFAULTS \
-    .slot_align = WLX_LEFT, .width = WLX_UNSET, .height = WLX_UNSET, \
+    .overflow = false, .slot_align = WLX_LEFT, .width = WLX_UNSET, .height = WLX_UNSET, \
     .min_width = 0, .min_height = 0, .max_width = 0, .max_height = 0, \
     .opacity = WLX_UNSET
 #define WLX_WIDGET_SIZING_COPY(src) \
+    .overflow = (src).overflow, \
     .slot_align = (src).slot_align, .width = (src).width, .height = (src).height, \
     .min_width = (src).min_width, .min_height = (src).min_height, \
     .max_width = (src).max_width, .max_height = (src).max_height, \
@@ -3549,6 +3550,28 @@ WLXDEF void wlx_grid_begin_auto_tile_impl(WLX_Context *ctx, float tile_w, float 
     WLX_SHADOW_COPY(src), \
     WLX_GLOW_COPY(src), \
     WLX_GRADIENT_COPY(src)
+
+// The stroke group: a border's colour, width and corners plus the soft
+// effects, for a widget whose shape is fixed (a track, a thumb) and so
+// takes no per-side border, corner radius, corner mask or gradient.
+#define WLX_STROKE_FIELDS \
+    WLX_Color border_color; \
+    float     border_width; \
+    float     roundness; \
+    int       rounded_segments; \
+    WLX_SHADOW_FIELDS; \
+    WLX_GLOW_FIELDS
+
+#define WLX_STROKE_DEFAULTS \
+    .border_color = {0}, .border_width = WLX_UNSET, \
+    .roundness = WLX_UNSET, .rounded_segments = WLX_UNSET, \
+    WLX_SHADOW_DEFAULTS, \
+    WLX_GLOW_DEFAULTS
+#define WLX_STROKE_COPY(src) \
+    .border_color = (src).border_color, .border_width = (src).border_width, \
+    .roundness = (src).roundness, .rounded_segments = (src).rounded_segments, \
+    WLX_SHADOW_COPY(src), \
+    WLX_GLOW_COPY(src)
 
 // wlx_widget is a decoration primitive: it draws a rect and exposes hover
 // for tooltip anchoring but does not return a click/focus/active result.
@@ -3882,8 +3905,11 @@ typedef struct {
     // WLX_TOOLTIP_CONTENT_PADDING.
     WLX_CONTENT_PADDING_FIELDS;
 
-    // Typography
-    WLX_TEXT_TYPOGRAPHY_FIELDS;
+    // Typography (the tip text is laid out by the tooltip itself, so it
+    // takes no alignment)
+    WLX_Font font;           // 0 -> theme font
+    int font_size;           // 0 -> theme font size
+    int spacing;             // extra tracking; 0 -> the font's own
 
     // Styles
     WLX_Color front_color;   // {0} -> theme foreground
@@ -3904,7 +3930,7 @@ typedef struct {
         .offset_x = 12, \
         .offset_y = 18, \
         WLX_CONTENT_PADDING_DEFAULTS, \
-        WLX_TEXT_TYPOGRAPHY_DEFAULTS, \
+        .font = WLX_FONT_DEFAULT, .font_size = 0, .spacing = 0, \
         .front_color = {0}, \
         .back_color = {0}, \
         .border_color = {0}, \
@@ -4351,8 +4377,8 @@ typedef struct {
     float min_value;
     float max_value;
 
-    // Border
-    WLX_BORDER_FIELDS;
+    // The track's border and corners
+    WLX_STROKE_FIELDS;
 
     // Content padding: inset around the label / track / value content. Slot
     // contribution and the track-region hit rect are derived from the inset
@@ -4390,7 +4416,7 @@ typedef struct {
         .min_value = 0.0f, \
         .max_value = 1.0f, \
         /* Border */ \
-        WLX_BORDER_DEFAULTS, \
+        WLX_STROKE_DEFAULTS, \
         /* Content padding */ \
         WLX_CONTENT_PADDING_DEFAULTS, \
         __VA_ARGS__ \
@@ -4428,7 +4454,7 @@ typedef struct {
 
     WLX_Color track_color;
     WLX_Color fill_color;
-    float     track_height;       // 0 -> full widget height
+    float     track_height;       // 0 -> the content rect's height; clamped to it
     int       segments;           // 0 -> continuous (current behavior); > 0 -> discrete cells
     float     segment_gap;        // px gap between cells; <= 0 -> theme default
     WLX_BORDER_FIELDS;
@@ -4495,13 +4521,15 @@ typedef struct {
     WLX_WIDGET_STATE_FIELDS;
     WLX_TEXT_TYPOGRAPHY_FIELDS;
     WLX_TEXT_WRAP_FIELDS;
-    WLX_TEXT_COLOR_FIELDS;
+    WLX_Color front_color;   // the label; {0} -> theme foreground
 
     WLX_Color track_color;
     WLX_Color track_active_color;
     WLX_Color thumb_color;
     float     hover_brightness;
-    WLX_BORDER_FIELDS;
+    // The track's border and corners; the thumb takes the same roundness.
+    // An unset roundness is 1.0 (a pill), not the theme's.
+    WLX_STROKE_FIELDS;
 
     // Content padding: inset around the compound content (track + label).
     // Chrome and the click/hover hit rect stay at the full widget rect.
@@ -4520,12 +4548,12 @@ typedef struct {
         WLX_WIDGET_STATE_DEFAULTS, \
         WLX_TEXT_TYPOGRAPHY_DEFAULTS, \
         WLX_TEXT_WRAP_DEFAULTS, \
-        WLX_TEXT_COLOR_DEFAULTS, \
+        .front_color = {0}, \
         .track_color = {0}, \
         .track_active_color = {0}, \
         .thumb_color = {0}, \
         .hover_brightness = WLX_UNSET, \
-        WLX_BORDER_DEFAULTS, \
+        WLX_STROKE_DEFAULTS, \
         /* Content padding */ \
         WLX_CONTENT_PADDING_DEFAULTS, \
         __VA_ARGS__ \
@@ -4540,7 +4568,7 @@ typedef struct {
     WLX_WIDGET_STATE_FIELDS;
     WLX_TEXT_TYPOGRAPHY_FIELDS;
     WLX_TEXT_WRAP_FIELDS;
-    WLX_TEXT_COLOR_FIELDS;
+    WLX_Color front_color;   // the label; {0} -> the theme's radio label colour
 
     WLX_Color ring_color;
     WLX_Color fill_color;
@@ -4564,7 +4592,7 @@ typedef struct {
         WLX_WIDGET_STATE_DEFAULTS, \
         WLX_TEXT_TYPOGRAPHY_DEFAULTS, \
         WLX_TEXT_WRAP_DEFAULTS, \
-        WLX_TEXT_COLOR_DEFAULTS, \
+        .front_color = {0}, \
         .ring_color = {0}, \
         .fill_color = {0}, \
         .ring_border_width = WLX_UNSET, \
@@ -4700,8 +4728,8 @@ typedef struct {
     WLX_Slot_Size fill_size;        // default: WLX_SLOT_FLEX(1) (fills parent slot)
     WLX_CONTENT_PADDING_FIELDS;     // inner padding around panes (default: 4)
     float gap;                      // inter-pane spacing (literal, default 0)
-    WLX_Color first_back_color;     // first pane scroll panel bg (default: theme)
-    WLX_Color second_back_color;    // second pane scroll panel bg (default: theme)
+    WLX_Color first_back_color;     // first pane scroll panel bg (default: theme); the
+                                    // second pane takes wlx_split_next(.back_color)
     // Scope ID: when non-NULL, scopes all descendants for the split body.
     const char *id;
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
@@ -4715,7 +4743,6 @@ typedef struct {
         WLX_CONTENT_PADDING_DEFAULTS, \
         .gap              = 0, \
         .first_back_color = {0}, \
-        .second_back_color = {0}, \
         __VA_ARGS__ \
     }
 
@@ -8990,6 +9017,10 @@ typedef struct {
 #define WLX_BORDER_VISUAL_COLORS(o) \
     &(o)->border_color, &(o)->shadow_color, &(o)->glow_color, \
     &(o)->gradient_top, &(o)->gradient_bottom
+
+// The stroke group's colours, for the same treatment.
+#define WLX_STROKE_VISUAL_COLORS(o) \
+    &(o)->border_color, &(o)->shadow_color, &(o)->glow_color
 
 // Emit one vertical gradient fill: immediate render now, or a deferred command.
 static inline void wlx_draw_box_gradient(WLX_Context *ctx, WLX_Rect rect,
@@ -17850,7 +17881,7 @@ static void wlx_resolve_opt_slider(const WLX_Context *ctx, WLX_Slider_Opt *opt) 
         opt->thumb_hover_brightness = opt->hover_brightness * WLX_SUBTLE_HOVER_FACTOR;
 
     WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
-        &opt->track_color, &opt->thumb_color, &opt->label_color, WLX_BORDER_VISUAL_COLORS(opt));
+        &opt->track_color, &opt->thumb_color, &opt->label_color, WLX_STROKE_VISUAL_COLORS(opt));
 }
 
 WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, WLX_Slider_Opt opt, const char *file, int line) {
@@ -18247,10 +18278,13 @@ static void wlx_resolve_opt_toggle(const WLX_Context *ctx, WLX_Toggle_Opt *opt) 
     if (wlx_color_is_zero(opt->front_color))       opt->front_color      = theme->foreground;
     if (wlx_is_float_unset(opt->hover_brightness))  opt->hover_brightness = theme->hover_brightness;
     wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
+    // A toggle is a pill unless asked otherwise: an unset roundness is 1.0,
+    // not the theme's generic corner roundness.
+    if (wlx_is_negative_unset(opt->roundness)) opt->roundness = 1.0f;
     wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
     WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
         &opt->track_color, &opt->track_active_color, &opt->thumb_color, &opt->front_color,
-        WLX_BORDER_VISUAL_COLORS(opt));
+        WLX_STROKE_VISUAL_COLORS(opt));
 }
 
 WLXDEF bool wlx_toggle_impl(WLX_Context *ctx, const char *label, bool *value, WLX_Toggle_Opt opt, const char *file, int line) {
@@ -18299,7 +18333,7 @@ WLXDEF bool wlx_toggle_impl(WLX_Context *ctx, const char *label, bool *value, WL
     color_track = wlx_color_hover_tint(
         color_track, inter.hover, inter.disabled, opt.hover_brightness);
     WLX_Rect track_fill = track_rect;
-    float track_fill_roundness = 1.0f;
+    float track_fill_roundness = opt.roundness;
     if (opt.border_width > 0) {
         track_fill = wlx_fill_rect_under_border(track_rect, &track_fill_roundness,
                                                 opt.border_width, opt.border_color);
@@ -18307,7 +18341,7 @@ WLXDEF bool wlx_toggle_impl(WLX_Context *ctx, const char *label, bool *value, WL
     wlx_draw_rect_rounded(ctx, track_fill, track_fill_roundness, segs, color_track);
 
     if (opt.border_width > 0) {
-        wlx_draw_rect_rounded_lines(ctx, track_rect, 1.0f,
+        wlx_draw_rect_rounded_lines(ctx, track_rect, opt.roundness,
             segs, opt.border_width, opt.border_color);
     }
 
@@ -18328,12 +18362,12 @@ WLXDEF bool wlx_toggle_impl(WLX_Context *ctx, const char *label, bool *value, WL
     // non-zero effect color.
     if (!wlx_color_is_zero(opt.glow_color) || !wlx_color_is_zero(opt.shadow_color)) {
         wlx_draw_box(ctx, thumb_rect, (WLX_Box_Style){
-            .roundness        = 1.0f,
+            .roundness        = opt.roundness,
             .rounded_segments = segs,
             WLX_BOX_STYLE_EFFECTS(opt),
         });
     }
-    wlx_draw_rect_rounded(ctx, thumb_rect, 1.0f, segs, color_thumb);
+    wlx_draw_rect_rounded(ctx, thumb_rect, opt.roundness, segs, color_thumb);
 
     wlx_glyph_widget_end(ctx, &gw);
     return inter.clicked;

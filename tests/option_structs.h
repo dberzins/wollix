@@ -22,7 +22,7 @@
                                           G(CONTENT_PADDING)) \
     X(dropdown,     WLX_Dropdown_Opt,     G(LAYOUT_SLOT) G(WIDGET_SIZING) G(WIDGET_STATE) \
                                           G(TEXT_TYPOGRAPHY) G(TEXT_COLOR) G(BORDER) G(CONTENT_PADDING)) \
-    X(tooltip,      WLX_Tooltip_Opt,      G(TEXT_TYPOGRAPHY)) \
+    X(tooltip,      WLX_Tooltip_Opt,      ) \
     X(menu,         WLX_Menu_Opt,         G(TEXT_TYPOGRAPHY)) \
     X(menu_item,    WLX_Menu_Item_Opt,    G(WIDGET_STATE)) \
     X(menu_button,  WLX_Menu_Button_Opt,  G(LAYOUT_SLOT) G(WIDGET_SIZING) G(WIDGET_STATE) \
@@ -34,15 +34,15 @@
                                           G(WIDGET_STATE) G(TEXT_TYPOGRAPHY) G(TEXT_WRAP) G(TEXT_COLOR) \
                                           G(BORDER)) \
     X(slider,       WLX_Slider_Opt,       G(LAYOUT_SLOT) G(WIDGET_SIZING) G(WIDGET_STATE) \
-                                          G(TEXT_TYPOGRAPHY) G(BORDER) G(CONTENT_PADDING)) \
+                                          G(TEXT_TYPOGRAPHY) G(STROKE) G(CONTENT_PADDING)) \
     X(separator,    WLX_Separator_Opt,    G(LAYOUT_SLOT) G(WIDGET_SIZING)) \
     X(progress,     WLX_Progress_Opt,     G(LAYOUT_SLOT) G(WIDGET_SIZING) G(BORDER) G(CONTENT_PADDING)) \
     X(image,        WLX_Image_Opt,        G(LAYOUT_SLOT) G(WIDGET_SIZING)) \
     X(toggle,       WLX_Toggle_Opt,       G(LAYOUT_SLOT) G(WIDGET_SIZING) G(WIDGET_STATE) \
-                                          G(TEXT_TYPOGRAPHY) G(TEXT_WRAP) G(TEXT_COLOR) G(BORDER) \
+                                          G(TEXT_TYPOGRAPHY) G(TEXT_WRAP) G(STROKE) \
                                           G(CONTENT_PADDING)) \
     X(radio,        WLX_Radio_Opt,        G(LAYOUT_SLOT) G(WIDGET_SIZING) G(WIDGET_STATE) \
-                                          G(TEXT_TYPOGRAPHY) G(TEXT_WRAP) G(TEXT_COLOR) G(CONTENT_PADDING)) \
+                                          G(TEXT_TYPOGRAPHY) G(TEXT_WRAP) G(CONTENT_PADDING)) \
     X(scroll_panel, WLX_Scroll_Panel_Opt, G(LAYOUT_SLOT) G(WIDGET_SIZING) G(BORDER)) \
     X(list_clipper, WLX_List_Clipper_Opt, ) \
     X(split,        WLX_Split_Opt,        G(CONTENT_PADDING)) \

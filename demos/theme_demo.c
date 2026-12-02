@@ -739,8 +739,7 @@ int main(void) {
                     .first_size = WLX_SLOT_PCT_MINMAX(34, 320, 390),
                     .content_padding = 0,
                     .gap = 8,
-                    .first_back_color = ctx->theme->background,
-                    .second_back_color = ctx->theme->background);
+                    .first_back_color = ctx->theme->background);
 
                     controls_panel(ctx, &app);
 

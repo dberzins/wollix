@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed (Breaking)
 
+- **Option structs declare only fields their widget reads.** Several
+  fields did nothing, and the docs said so case by case. They are
+  deleted, and the toggle's roundness now works.
+  - **The toggle and the slider take the stroke group:** `border_color`,
+    `border_width`, `roundness`, `rounded_segments`, shadow and glow
+    (`WLX_STROKE_FIELDS`), not the whole border group. Their per-side
+    border, `corner_radius`, `rounded_corners` and gradient fields were
+    never drawn.
+  - **The toggle honours `roundness`** for its track and its thumb. Unset
+    is `1.0`, the pill it always drew; `.roundness = 0` draws a square
+    switch.
+  - **Deleted:**
+    - `WLX_Split_Opt.second_back_color`: colour the second pane with
+      `wlx_split_next(.back_color = ...)`;
+    - the toggle's and the radio's `back_color`;
+    - the tooltip's `content_align`;
+    - `.overflow` on `wlx_layout_begin` and the grids, with
+      `WLX_Layout.overflow`. `overflow` stays on every widget; it now
+      belongs to the sizing fields (`WLX_WIDGET_SIZING_FIELDS`), not
+      the placement fields.
+  - **Migration:** delete the designator; none of these fields had an
+    effect. For the split, move the colour to `wlx_split_next`.
 - **In a wrapped editor, HOME and END stay on the caret's visual row.**
   Under `.wrap`, `wlx_editor`'s HOME and END went to the start and the
   end of the caret's whole document line, several rows away on a wrapped

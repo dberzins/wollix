@@ -184,10 +184,46 @@ TEST(checkbox_hover_brightness_tints_the_box) {
     ASSERT_TRUE(a.r != b.r || a.g != b.g || a.b != b.b);
 }
 
+// The toggle's roundness reaches its track and its thumb. Unset, it is a
+// pill as it always was: a track at roundness 1.0 and a round thumb (a
+// circle where the backend draws one). At 0 both are square.
+TEST(toggle_roundness_reaches_track_and_thumb) {
+    for (int square = 0; square < 2; square++) {
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 300, 60);
+        bool on = true;
+        test_frame_begin(&ctx, -100, -100, false, false);
+        wlx_layout_begin(&ctx, 1, WLX_VERT);
+        size_t from = ctx.arena.commands.count;
+        if (square) wlx_toggle(&ctx, "t", &on, .roundness = 0);
+        else        wlx_toggle(&ctx, "t", &on);
+        size_t to = ctx.arena.commands.count;
+        int pills = 0, squares = 0, circles = 0;
+        for (size_t i = from; i < to; i++) {
+            const WLX_Cmd *c = &wlx_pool_commands(&ctx)[i];
+            if (c->type == WLX_CMD_CIRCLE) circles++;
+            if (c->type != WLX_CMD_RECT_ROUNDED) continue;
+            if (c->data.rect_rounded.roundness == 1.0f) pills++;
+            if (c->data.rect_rounded.roundness == 0.0f) squares++;
+        }
+        wlx_layout_end(&ctx);
+        test_frame_end(&ctx);
+        if (square) {
+            ASSERT_EQ_INT(2, squares);       // track and thumb
+            ASSERT_EQ_INT(0, pills + circles);
+        } else {
+            ASSERT_EQ_INT(0, squares);
+            ASSERT_EQ_INT(2, pills + circles);
+        }
+        wlx_context_destroy(&ctx);
+    }
+}
+
 SUITE(glyph_widgets) {
     RUN_TEST(glyph_widgets_wrap_a_long_label_into_the_content_height);
     RUN_TEST(glyph_widgets_place_the_glyph_by_alignment);
     RUN_TEST(glyph_widgets_shrink_the_glyph_in_a_short_slot);
     RUN_TEST(radio_returns_changed);
     RUN_TEST(checkbox_hover_brightness_tints_the_box);
+    RUN_TEST(toggle_roundness_reaches_track_and_thumb);
 }

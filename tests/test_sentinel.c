@@ -879,10 +879,10 @@ static void sgd_fail(const char *name, const char *group) {
 #define SGD_UNSET(v) ((float)(v) == (float)WLX_UNSET)
 
 #define SGD_CHECK_LAYOUT_SLOT(d, n) SGD_EXPECT((d).pos == WLX_UNSET && (d).span == 1 \
-    && !(d).overflow && (d).padding == 0 && SGD_UNSET((d).padding_top) \
+    && (d).padding == 0 && SGD_UNSET((d).padding_top) \
     && SGD_UNSET((d).padding_right) && SGD_UNSET((d).padding_bottom) \
     && SGD_UNSET((d).padding_left), n, "LAYOUT_SLOT")
-#define SGD_CHECK_WIDGET_SIZING(d, n) SGD_EXPECT((d).slot_align == WLX_LEFT \
+#define SGD_CHECK_WIDGET_SIZING(d, n) SGD_EXPECT(!(d).overflow && (d).slot_align == WLX_LEFT \
     && SGD_UNSET((d).width) && SGD_UNSET((d).height) && (d).min_width == 0 \
     && (d).min_height == 0 && (d).max_width == 0 && (d).max_height == 0 \
     && SGD_UNSET((d).opacity), n, "WIDGET_SIZING")
@@ -907,6 +907,12 @@ static void sgd_fail(const char *name, const char *group) {
     && SGD_UNSET((d).border_width) && SGD_UNSET((d).roundness) && (d).corner_radius == 0 \
     && (d).rounded_segments == WLX_UNSET && (d).rounded_corners == 0 \
     && SGD_SIDES_UNSET(d) && SGD_EFFECTS_UNSET(d), n, "BORDER")
+#define SGD_CHECK_STROKE(d, n) SGD_EXPECT(SGD_ZERO((d).border_color) \
+    && SGD_UNSET((d).border_width) && SGD_UNSET((d).roundness) \
+    && (d).rounded_segments == WLX_UNSET && SGD_ZERO((d).shadow_color) \
+    && (d).shadow_offset_x == 0 && (d).shadow_offset_y == 0 && (d).shadow_blur == 0 \
+    && (d).shadow_layers == 0 && SGD_ZERO((d).glow_color) && (d).glow_spread == 0 \
+    && (d).glow_rings == 0, n, "STROKE")
 #define SGD_CHECK_CONTENT_PADDING(d, n) SGD_EXPECT(SGD_UNSET((d).content_padding) \
     && SGD_UNSET((d).content_padding_top) && SGD_UNSET((d).content_padding_right) \
     && SGD_UNSET((d).content_padding_bottom) && SGD_UNSET((d).content_padding_left), \

@@ -374,7 +374,6 @@ arguments, the `WLX_LAYOUT_SLOT_FIELDS` group:
 |-----------|---------|-------------|
 | `pos`     | `WLX_UNSET`    | Target slot index (unset = next sequential) |
 | `span`    | `1`     | Number of consecutive slots to occupy (`0` takes one; a negative value is reported and takes one) |
-| `overflow`| `false` | Allow widget to exceed slot bounds |
 | `padding` | `0`     | Uniform inset applied to the slot rect |
 | `padding_top/right/bottom/left` | `WLX_UNSET` | Per-side slot inset; values `>= 0` override `padding` |
 
@@ -789,7 +788,8 @@ wlx_button(ctx, "Centered", .slot_align = WLX_CENTER, .content_align = WLX_CENTE
 ```
 
 If the widget is larger than its slot, it is clamped to the slot bounds
-(unless `overflow = true`).
+unless the widget sets `overflow = true` (a sizing field: widgets only, a
+layout or grid always stays inside its slot).
 
 ---
 
@@ -826,7 +826,6 @@ Widget option structs share these field groups, depending on widget type:
 |-------|---------|-------------|
 | `pos` | `WLX_UNSET` | Slot index |
 | `span` | `1` | Slot span |
-| `overflow` | `false` | Allow exceeding slot bounds |
 | `padding` | `0` | Slot inset |
 | `padding_top/right/bottom/left` | `WLX_UNSET` | Per-side slot inset; values `>= 0` override `padding` |
 
@@ -834,6 +833,7 @@ Widget option structs share these field groups, depending on widget type:
 
 | Field | Default | Description |
 |-------|---------|-------------|
+| `overflow` | `false` | Allow exceeding slot bounds |
 | `slot_align` | `WLX_LEFT` | Position within slot |
 | `width` | `WLX_UNSET` | Widget width (unset = fill slot; `0` = zero width) |
 | `height` | `WLX_UNSET` | Widget height (unset = fill slot; `0` = zero height) |

@@ -30,13 +30,15 @@ widget treats as 10.
 |-------|------|---------|-------------|
 | `pos` | `int` | `WLX_UNSET` | Target slot index in the parent layout. unset = next sequential slot |
 | `span` | `size_t` | `1` | Number of consecutive slots to occupy |
-| `overflow` | `bool` | `false` | Allow the widget rect to exceed slot bounds using explicit width/height |
 | `padding` | `float` | `0` | Uniform inset applied to the slot before the widget uses it |
+
+Layouts and grids take these placement fields too.
 
 ### Sizing fields (`WLX_WIDGET_SIZING_FIELDS`)
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
+| `overflow` | `bool` | `false` | Allow the widget rect to exceed slot bounds using explicit width/height. Widgets only: a layout or grid always stays inside its slot |
 | `slot_align` | `WLX_Align` | `WLX_LEFT` | Where to place the widget rect inside its slot when it is smaller than the slot |
 | `width` | `float` | `WLX_UNSET` | Widget width in units. unset = fill parent width; `0` is a zero width |
 | `height` | `float` | `WLX_UNSET` | Widget height in units. unset = fill parent height; `0` is a zero height (a text field takes its one-line minimum) |
@@ -2049,11 +2051,14 @@ In `WLX_Toggle_Opt`:
 | `content_padding_bottom` | `float` | `WLX_UNSET` | Bottom-side override. |
 | `content_padding_left` | `float` | `WLX_UNSET` | Left-side override. |
 
-Shared placement, sizing, typography, text-color, and border fields also
-apply. Default `wrap` is `false`; with `.wrap` the label wraps into the full
-content height. The track is font-sized and shrinks to 0.8 of a content rect
-shorter than the font. `front_color` styles the label text; `back_color` is
-currently unused by this widget.
+Shared placement, sizing and typography fields also apply, with
+`front_color` for the label text and the stroke fields (`border_color`,
+`border_width`, `roundness`, `rounded_segments`, shadow and glow) for the
+track. An unset `roundness` is 1.0, a pill, not the theme's; the thumb takes
+the same roundness, and `.roundness = 0` draws a square switch. Default
+`wrap` is `false`; with `.wrap` the label wraps into the full content height.
+The track is font-sized and shrinks to 0.8 of a content rect shorter than
+the font.
 
 `content_padding*` insets the compound content rect (track + label) before
 alignment. The click/hover hit rect stays at the full slot rect.
@@ -2127,11 +2132,10 @@ In `WLX_Radio_Opt`:
 | `content_padding_bottom` | `float` | `WLX_UNSET` | Bottom-side override. |
 | `content_padding_left` | `float` | `WLX_UNSET` | Left-side override. |
 
-Shared placement, sizing, typography, and text-color fields also apply.
-Default `wrap` is `false`; with `.wrap` the label wraps into the full content
-height. The ring is font-sized and shrinks to 0.8 of a content rect shorter
-than the font. `front_color` styles the label text; `back_color`
-is currently unused by this widget.
+Shared placement, sizing and typography fields also apply, with
+`front_color` for the label text. Default `wrap` is `false`; with `.wrap` the
+label wraps into the full content height. The ring is font-sized and shrinks
+to 0.8 of a content rect shorter than the font.
 
 `content_padding*` insets the compound content rect (ring + label) before
 alignment. The click/hover hit rect stays at the full slot rect.
@@ -2367,8 +2371,7 @@ wlx_split_end(ctx);
 | `content_padding_bottom` | `float` | `WLX_UNSET` | Bottom-side override. `< 0` falls back to `content_padding`. |
 | `content_padding_left` | `float` | `WLX_UNSET` | Left-side override. `< 0` falls back to `content_padding`. |
 | `gap` | `float` | `0` | Space between the two panes |
-| `first_back_color` | `WLX_Color` | `{0}` | First pane background. `{0}` = theme default |
-| `second_back_color` | `WLX_Color` | `{0}` | Second pane background. `{0}` = theme default |
+| `first_back_color` | `WLX_Color` | `{0}` | First pane background. `{0}` = theme default. The second pane takes `wlx_split_next(.back_color)` |
 | `id` | `const char *` | `NULL` | Scope ID applied to the full split body |
 
 ### `wlx_split_next` options (`WLX_Split_Next_Opt`)
