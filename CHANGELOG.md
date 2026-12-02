@@ -95,6 +95,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **The slider works from the keyboard.** Every enabled slider is now a
+  Tab stop and draws the focus ring. While it holds the ring, Left/Down
+  and Right/Up move it by one step, PageDown/PageUp by ten, and Home/End
+  to `min_value`/`max_value`. A held key repeats, and a key that moves
+  the value returns `true`, as a drag does. Keys never act on a hovered
+  slider that does not hold the ring, and Enter and Space do nothing on
+  it. The new `.step` sets the keys' step (`0` = a hundredth of the
+  range); dragging stays continuous. Sliders join the Tab order of every
+  form that has them.
 - **`wlx_set_debug_warn_handler` routes a debug build's warnings.** A
   `WLX_DEBUG` build's warnings (a widget hit twice without an id push, a
   clipped widget, an option struct not built from its defaults) go to the

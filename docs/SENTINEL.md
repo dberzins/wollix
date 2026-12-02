@@ -31,7 +31,7 @@ installs `0` / `{0}`; the resolver replaces it.
 |---|---|---|
 | colors (`back_color`, `border_color`, `front_color`, ...) | `{0,0,0,0}` | theme color (`wlx_color_is_zero`); transparent black is not expressible |
 | `font` | `WLX_FONT_DEFAULT` (`0`) | theme font |
-| `font_size`, `track_height`, `thumb_width`, `row_height`, `max_list_height`, `title_font_size`, `title_height`, `capacity` | `0` (checked `<= 0`) | theme value or widget constant |
+| `font_size`, `track_height`, `thumb_width`, `step`, `row_height`, `max_list_height`, `title_font_size`, `title_height`, `capacity` | `0` (checked `<= 0`) | theme value or widget constant |
 | `shadow_blur`, `shadow_layers`, `glow_spread`, `glow_rings` | `0` | theme defaults (a `{0}` shadow/glow color disables the effect) |
 | `corner_radius` | `0` | pixel-radius mode off; `roundness` drives rounding |
 | `rounded_corners` | `0` | all corners |

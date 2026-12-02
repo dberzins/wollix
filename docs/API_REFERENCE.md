@@ -985,7 +985,7 @@ typedef enum {
     WLX_INTERACT_CLICK    = 1 << 1,  // Button-like: press + release while hovering = clicked
     WLX_INTERACT_FOCUS    = 1 << 2,  // Input-like: stays focused until click elsewhere, Escape, or Enter (unless FOCUS_HOLD_ENTER)
     WLX_INTERACT_DRAG     = 1 << 3,  // Slider-like: active while mouse held after click
-    WLX_INTERACT_KEYBOARD = 1 << 4,  // Space/Enter while hot or keyboard-focused triggers clicked
+    WLX_INTERACT_KEYBOARD = 1 << 4,  // Space/Enter while hot or keyboard-focused triggers clicked; with CLICK or DRAG, a Tab stop
     WLX_INTERACT_FOCUS_HOLD_ENTER = 1 << 5,  // Modifies FOCUS: Enter does not blur (multiline input); inert without FOCUS
     WLX_INTERACT_TEXT_CURSOR = 1 << 6,  // Show the I-beam while this rect owns the pointer
     WLX_INTERACT_FOCUS_HOLD_TAB = 1 << 7,  // Modifies FOCUS: while focused, Tab stays with the widget (editor indent)
@@ -1001,7 +1001,8 @@ the I-beam shape for the backend's `set_cursor` (the inputbox and editor set
 it; a custom text-like widget can too).
 
 **Keyboard focus (Tab) stops.** A query is a Tab stop when it is
-`FOCUS`-class, or `CLICK | KEYBOARD`, and not `TAB_SKIP`. `KEYBOARD`
+`FOCUS`-class, `CLICK | KEYBOARD` or `DRAG | KEYBOARD` (the slider), and
+not `TAB_SKIP`. `KEYBOARD`
 activation fires on Space/Enter when the widget is **hovered or holds the
 keyboard focus** — a Tab-focused button clicks without the pointer near it.
 `FOCUS_HOLD_TAB` makes a focused widget keep Tab for itself (the editor
@@ -3495,7 +3496,10 @@ mode toggles.
 // Returns: bool — true when value changes
 ```
 
-Horizontal slider. Click/drag the thumb or click the track to jump.
+Horizontal slider. Click/drag the thumb or click the track to jump. A Tab
+stop: while it holds the focus ring, Left/Down and Right/Up move it by
+`.step`, PageDown/PageUp by ten steps, Home/End to the ends (held keys
+repeat; never on hover).
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -3527,6 +3531,7 @@ Horizontal slider. Click/drag the thumb or click the track to jump.
 | `fill_inactive_brightness` | `float` | `-0.3` | Filled-portion brightness offset |
 | `min_value` | `float` | `0.0` | Minimum slider value |
 | `max_value` | `float` | `1.0` | Maximum slider value |
+| `step` | `float` | `0` | Key step while focused (arrows one, PageUp/PageDown ten). `<= 0` = `(max_value - min_value) / 100`; dragging stays continuous |
 | `content_padding` | `float` | `WLX_UNSET` | Uniform inner inset around the label / track / value region. Drag hit-rect tracks the inset track. unset resolves to `0`; pass `WLX_PADDING_USE_THEME` for the theme default. |
 | `content_padding_top` | `float` | `WLX_UNSET` | Top-side override. `< 0` falls back to `content_padding`. |
 | `content_padding_right` | `float` | `WLX_UNSET` | Right-side override. `< 0` falls back to `content_padding`. |

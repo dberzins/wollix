@@ -412,9 +412,9 @@ Every operable widget can be reached and driven without a pointer.
 
 **Tab / Shift-Tab** move the keyboard focus ring through the widgets in
 declaration order (wrapping at both ends): buttons, checkboxes, toggles,
-radios, dropdowns, menu buttons, inputboxes, textareas, and the editor are
-Tab stops; sliders, separators, labels, progress bars, disabled widgets, and
-widgets whose hit zone is clipped away entirely (scrolled out of a panel or
+radios, dropdowns, menu buttons, sliders, inputboxes, textareas, and the
+editor are Tab stops; separators, labels, progress bars, scrollbars,
+disabled widgets, and widgets whose hit zone is clipped away entirely (scrolled out of a panel or
 cropped by a `.clip` layout) are skipped. When a popup (menu, dropdown list)
 is open, Tab cycles only inside it. While a widget holds the ring, an accent
 outline is drawn around its visible part, kept inside the viewport or `.clip`
@@ -425,6 +425,13 @@ include).
 **Enter / Space** activate the focused button-like widget exactly like a
 click (`wlx_button` returns `true`, a checkbox flips, a dropdown opens).
 Hovering a widget and pressing Enter/Space still works as before.
+
+**Slider.** While a slider holds the ring, Left/Down move it down by
+`.step` and Right/Up up by `.step`, PageDown/PageUp by ten steps, and
+Home/End to `min_value`/`max_value`. A held key repeats, and a key that
+moves the value returns `true`, as a drag does. The keys act only while
+the slider holds the ring, never on hover; Enter and Space do nothing on
+a slider.
 
 **Inputbox / textarea.** Tabbing onto a field focuses it for typing; Tab
 again moves on (the field never swallows Tab - a form should stay
@@ -1782,8 +1789,10 @@ break (after the last word, where the row keeps its space).
 ## `wlx_slider`
 
 Horizontal slider for `float` values. Click and drag the thumb, or click
-anywhere on the track to jump. Returns `true` on frames where the value
-changes.
+anywhere on the track to jump. A slider is a Tab stop: while it holds the
+keyboard focus ring, the arrow keys, PageUp/PageDown and Home/End move it
+(see [Keyboard operation](#keyboard-operation)). Returns `true` on frames
+where the value changes.
 
 ### Signature
 
@@ -1837,6 +1846,7 @@ In `WLX_Slider_Opt`:
 | `fill_inactive_brightness` | `float` | `-0.3` | Brightness offset for the filled portion of the track |
 | `min_value` | `float` | `0.0` | Minimum slider value |
 | `max_value` | `float` | `1.0` | Maximum slider value |
+| `step` | `float` | `0` | The keys' step while the slider holds the focus ring: arrows move one step, PageUp/PageDown ten. `<= 0` = `(max_value - min_value) / 100`. Dragging stays continuous |
 | `content_padding` | `float` | `WLX_UNSET` | Uniform inner inset around the label / track / value region. See [Content padding](#content-padding-wlx_content_padding_fields). Default resolves to `0`. |
 | `content_padding_top` | `float` | `WLX_UNSET` | Top-side override. |
 | `content_padding_right` | `float` | `WLX_UNSET` | Right-side override. |

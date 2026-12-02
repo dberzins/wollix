@@ -2255,7 +2255,7 @@ typedef struct {
     WLX_Rect rect;
     int      layer;
     uint8_t  cursor;    // WLX_Cursor_Shape the widget wants while it owns the pointer
-    bool     focusable; // a Tab stop: FOCUS-class, or CLICK+KEYBOARD, and not TAB_SKIP
+    bool     focusable; // a Tab stop: FOCUS-class, CLICK+KEYBOARD or DRAG+KEYBOARD, and not TAB_SKIP
 } WLX_Interaction_Candidate;
 
 typedef struct {
@@ -2679,7 +2679,7 @@ typedef enum {
     WLX_INTERACT_CLICK       = 1 << 1,  // Click-to-activate (button-like: press, release while hovering = clicked)
     WLX_INTERACT_FOCUS       = 1 << 2,  // Click-to-focus (input-like: stays focused until click elsewhere, Escape, or Enter (unless FOCUS_HOLD_ENTER))
     WLX_INTERACT_DRAG        = 1 << 3,  // Click-to-drag (slider-like: active while mouse held after click)
-    WLX_INTERACT_KEYBOARD    = 1 << 4,  // Keyboard activation (Space/Enter while hot or keyboard-focused triggers clicked)
+    WLX_INTERACT_KEYBOARD    = 1 << 4,  // Keyboard operation: Space/Enter while hot or keyboard-focused triggers clicked; with CLICK or DRAG, a Tab stop
     WLX_INTERACT_FOCUS_HOLD_ENTER = 1 << 5,  // Modifies FOCUS: Enter does not blur (multiline input); inert without FOCUS
     WLX_INTERACT_TEXT_CURSOR = 1 << 6,  // Show the I-beam while this rect owns the pointer (text-editing surfaces)
     WLX_INTERACT_FOCUS_HOLD_TAB = 1 << 7,  // Modifies FOCUS: while focused, Tab stays with the widget (editor indent) instead of traversing
@@ -4383,6 +4383,10 @@ typedef struct {
     float fill_inactive_brightness;
     float min_value;
     float max_value;
+    // The keys' step while the slider holds the focus ring (arrows move one
+    // step, PageUp/PageDown ten). <= 0 -> (max_value - min_value) / 100.
+    // Dragging stays continuous.
+    float step;
 
     // The track's border and corners
     WLX_STROKE_FIELDS;
@@ -4422,6 +4426,7 @@ typedef struct {
         .fill_inactive_brightness = -0.3f, \
         .min_value = 0.0f, \
         .max_value = 1.0f, \
+        .step = 0.0f, \
         /* Border */ \
         WLX_STROKE_DEFAULTS, \
         /* Content padding */ \
@@ -10786,7 +10791,7 @@ static inline WLX_Interaction wlx_get_interaction_for(WLX_Context *ctx, WLX_Rect
         // and is skipped, or keystrokes would reach an invisible widget.
         bool focusable = !(flags & WLX_INTERACT_TAB_SKIP)
             && ((flags & WLX_INTERACT_FOCUS)
-                || ((flags & WLX_INTERACT_CLICK) && (flags & WLX_INTERACT_KEYBOARD)))
+                || ((flags & (WLX_INTERACT_CLICK | WLX_INTERACT_DRAG)) && (flags & WLX_INTERACT_KEYBOARD)))
             && crect.w > 0.0f && crect.h > 0.0f;
         wlx_candidates_push(ctx, id, crect, ctx->current_layer,
             (flags & WLX_INTERACT_TEXT_CURSOR) ? WLX_CURSOR_IBEAM : WLX_CURSOR_ARROW,
@@ -17894,6 +17899,7 @@ static void wlx_resolve_opt_slider(const WLX_Context *ctx, WLX_Slider_Opt *opt) 
     if (wlx_color_is_zero(opt->label_color)) opt->label_color = wlx_theme_slider_label(theme);
     if (opt->track_height <= 0)              opt->track_height = wlx_theme_slider_track_height(theme);
     if (opt->thumb_width  <= 0)              opt->thumb_width  = wlx_theme_slider_thumb_width(theme);
+    if (!(opt->step > 0.0f))                 opt->step = (opt->max_value - opt->min_value) / 100.0f;
 
     // Common helpers (typography, border, roundness)
     wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
@@ -17911,6 +17917,9 @@ static void wlx_resolve_opt_slider(const WLX_Context *ctx, WLX_Slider_Opt *opt) 
     WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
         &opt->track_color, &opt->thumb_color, &opt->label_color, WLX_STROKE_VISUAL_COLORS(opt));
 }
+
+// PageUp / PageDown move a focused slider this many steps.
+static const int WLX_SLIDER_PAGE_STEPS = 10;
 
 WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, WLX_Slider_Opt opt, const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_slider", "wlx_slider_opt_defaults", file, line);
@@ -17999,10 +18008,12 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
     // Interaction via unified handler (drag mode for continuous value updates)
     WLX_Rect hit_rect = { track_x, content_rect.y, track_w, content_rect.h };
 
+    // A Tab stop (DRAG + KEYBOARD): the slider takes the focus ring, and
+    // its keys act while it holds it.
     WLX_Interaction inter = wlx_get_interaction_for(
         ctx,
         hit_rect,
-        WLX_INTERACT_HOVER | WLX_INTERACT_DRAG,
+        WLX_INTERACT_HOVER | WLX_INTERACT_DRAG | WLX_INTERACT_KEYBOARD,
         opt.disabled,
         file, line
     );
@@ -18021,6 +18032,32 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
         // Recalculate thumb position
         t = (*value - opt.min_value) / range;
         thumb_cx = roundf(usable_x + t * usable_w);
+    }
+
+    // Keys move the slider while it holds the focus ring, never on hover,
+    // and only while no other widget owns the keyboard: arrows by one step,
+    // PageUp/PageDown by ten, Home/End to the ends. A held key repeats.
+    // Enter and Space do nothing here.
+    if (!inter.disabled && ctx->interaction.focus_id == inter.id
+            && (ctx->interaction.active_id == 0 || ctx->interaction.active_id == inter.id)) {
+        int steps = 0;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_RIGHT))     steps += 1;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_UP))        steps += 1;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_LEFT))      steps -= 1;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_DOWN))      steps -= 1;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_PAGE_UP))   steps += WLX_SLIDER_PAGE_STEPS;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_PAGE_DOWN)) steps -= WLX_SLIDER_PAGE_STEPS;
+        float v = *value + (float)steps * opt.step;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_HOME)) v = opt.min_value;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_END))  v = opt.max_value;
+        if (v < opt.min_value) v = opt.min_value;
+        if (v > opt.max_value) v = opt.max_value;
+        if (v != *value) {
+            *value = v;
+            changed = true;
+            t = (*value - opt.min_value) / range;
+            thumb_cx = roundf(usable_x + t * usable_w);
+        }
     }
 
     bool is_active = inter.active;

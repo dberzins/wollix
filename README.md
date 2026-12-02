@@ -372,9 +372,9 @@ retained widget tree to hand to UI Automation, NSAccessibility, AT-SPI or
 ARIA, and its output is drawn pixels, so an application with an accessibility
 requirement should not rely on Wollix to meet it today. Keyboard operation is
 what exists: Tab and Shift-Tab move a visible focus ring through buttons,
-checkboxes, toggles, radios, dropdowns, menu buttons, text fields and the
-editor, Enter and Space activate, and text editing is fully keyboard-driven.
-Sliders are not Tab stops. [Keyboard operation](docs/WIDGETS.md#keyboard-operation)
+checkboxes, toggles, radios, dropdowns, menu buttons, sliders, text fields
+and the editor, Enter and Space activate, the arrow keys move a focused
+slider, and text editing is fully keyboard-driven. [Keyboard operation](docs/WIDGETS.md#keyboard-operation)
 has the details, and accessibility needs are tracked as
 [GitHub issues](https://github.com/dberzins/wollix/issues).
 
