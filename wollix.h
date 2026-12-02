@@ -18900,6 +18900,10 @@ WLXDEF bool wlx_dropdown_impl(WLX_Context *ctx, const char *label,
 
     if (inter.clicked) state->open = !state->open;
     if (state->open && wlx_is_key_pressed(ctx, WLX_KEY_ESCAPE)) state->open = false;
+    // A dropdown with no options has no list to show and nothing to close it
+    // from: it stays closed, so a face click does not leave it open for
+    // options that arrive later.
+    if (count == 0) state->open = false;
 
     bool changed = false;
     if (state->open && count > 0) {

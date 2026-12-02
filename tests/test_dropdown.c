@@ -13,6 +13,7 @@
 
 static const char *_dd_options[3] = { "alpha", "beta", "gamma" };
 static int _dd_sel = 0;
+static size_t _dd_count = 3;     // options shown; a test sets 0 for an empty dropdown
 static bool _dd_outside_clicked = false;
 
 static WLX_Rect _dd_last_after_dropdown;
@@ -26,7 +27,7 @@ static bool _dd_frame_ex(WLX_Context *ctx, int mx, int my,
     wlx_layout_begin_s(ctx, WLX_VERT,
         WLX_SIZES(WLX_SLOT_PX(30), WLX_SLOT_PX(150), WLX_SLOT_PX(30)),
         .padding = 0, .gap = 0);
-    bool changed = wlx_dropdown(ctx, "pick", &_dd_sel, _dd_options, 3,
+    bool changed = wlx_dropdown(ctx, "pick", &_dd_sel, _dd_options, _dd_count,
                                 .height = 30, .row_height = 30);
     _dd_last_after_dropdown = wlx_last_rect(ctx);
     _dd_outside_clicked |= wlx_button(ctx, "outside", .height = 30, .pos = 2);
@@ -48,6 +49,7 @@ static bool _dd_click(WLX_Context *ctx, int mx, int my) {
 
 static void _dd_reset(WLX_Context *ctx) {
     _dd_sel = 0;
+    _dd_count = 3;
     _dd_outside_clicked = false;
     test_ctx_init(ctx, 400, 300);
     _dd_frame(ctx, 200, 250, false, false);   // warm the candidate list
@@ -69,6 +71,26 @@ TEST(dropdown_open_choose_changes_and_closes) {
     _dd_click(&ctx, 10, 195);
     ASSERT_TRUE(_dd_outside_clicked);
 
+    wlx_context_destroy(&ctx);
+}
+
+// A dropdown with no options does not stay open: a face click opens
+// nothing, so when the options arrive the list stays closed until the face
+// is clicked. The old row 1 position reaches nothing.
+TEST(dropdown_empty_closes) {
+    WLX_Context ctx;
+    _dd_reset(&ctx);
+    _dd_count = 0;
+    _dd_frame(&ctx, 200, 250, false, false);
+    ASSERT_TRUE(!_dd_click(&ctx, 10, 15));    // face click, no options
+    _dd_count = 3;                            // the options arrive
+    _dd_frame(&ctx, 10, 75, false, false);    // settle
+    ASSERT_TRUE(!_dd_click(&ctx, 10, 75));    // no list: row 1 is not there
+    ASSERT_EQ_INT(0, _dd_sel);
+    ASSERT_TRUE(!_dd_click(&ctx, 10, 15));    // one face click opens it
+    ASSERT_TRUE(_dd_click(&ctx, 10, 75));     // row 1 ("beta")
+    ASSERT_EQ_INT(1, _dd_sel);
+    _dd_count = 3;
     wlx_context_destroy(&ctx);
 }
 
@@ -331,6 +353,7 @@ TEST(dropdown_face_draws_like_a_button) {
 
 SUITE(dropdown) {
     RUN_TEST(dropdown_open_choose_changes_and_closes);
+    RUN_TEST(dropdown_empty_closes);
     RUN_TEST(dropdown_reopens_and_selection_persists);
     RUN_TEST(dropdown_outside_press_closes);
     RUN_TEST(dropdown_escape_closes);

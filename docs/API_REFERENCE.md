@@ -3923,7 +3923,8 @@ Closed-face dropdown. The face styles like a button and shows
 `options[*selected]` (`label` while out of range); clicking toggles an
 overlay list anchored below at face width. Choosing writes `*selected`,
 closes, and returns `true`. Escape or an outside press closes. Lists
-taller than `max_list_height` scroll. Persistent state:
+taller than `max_list_height` scroll. A dropdown with no options never
+opens. Persistent state:
 `WLX_Dropdown_State` (open flag), keyed like the face.
 
 **Option struct:** `WLX_Dropdown_Opt` — shared placement, sizing, state,

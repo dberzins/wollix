@@ -2611,7 +2611,9 @@ clicking it toggles an overlay list anchored below at face width. Choosing
 an option writes `*selected`, closes the list, and returns `true`. The
 list closes on Escape or on a press whose owner lies outside the dropdown
 (the press still reaches its own target). Lists taller than
-`max_list_height` scroll.
+`max_list_height` scroll. A dropdown with no options (`count == 0`) never
+opens: a face click shows nothing, and the list stays closed when options
+arrive later.
 
 Uses persistent state internally (`WLX_Dropdown_State`) for the open flag.
 In a `CONTENT`-sized column the face width follows the widest option, so

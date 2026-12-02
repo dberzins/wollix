@@ -249,6 +249,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **An empty dropdown no longer stays open.** A face click on a dropdown
+  with no options opened it with nothing to show. An outside press did
+  not close it (only Escape or another face click did), and when options
+  arrived later the list appeared without a click. A dropdown with no
+  options now stays closed.
 - **A slider's label follows `content_align`.** The label was always
   drawn vertically centred and left-aligned, whatever `content_align`
   said. In a slider taller than its font, top and bottom alignment now
