@@ -184,15 +184,84 @@ TEST(slider_custom_range_centre_press_and_initial_clamp) {
     ctx.theme = &wlx_theme_dark;
     float v = 50.0f;   // above max_value
 
-    // The first frame clamps an out-of-range value into [min, max]. The
-    // clamp is not reported as a change, so only the value is asserted.
-    (void)_wgt_slider_frame(&ctx, &v, 200, false, false, -10.0f, 10.0f);
+    // The first frame clamps an out-of-range value into [min, max] and
+    // writes it back: the value changed, so the call returns true.
+    ASSERT_TRUE(_wgt_slider_frame(&ctx, &v, 200, false, false, -10.0f, 10.0f));
     ASSERT_EQ_F(v, 10.0f, 1e-4f);
 
     // The track centre maps to the middle of the range.
     ASSERT_TRUE(_wgt_slider_frame(&ctx, &v, 200, true, true, -10.0f, 10.0f));
     ASSERT_EQ_F(v, 0.0f, 1e-3f);
     wlx_context_destroy(&ctx);
+}
+
+static int _wgt_slider_reports;
+static void _wgt_count_report(const WLX_Error *e, void *user) {
+    (void)e; (void)user;
+    _wgt_slider_reports++;
+}
+
+// An application that narrows a slider's range below its value passes an
+// out-of-range value on the next frame. That is state, not an error: the
+// slider clamps it, writes it back and returns true (the value changed),
+// and nothing is reported. A NaN value is clamped to min_value the same way.
+TEST(slider_narrowed_range_clamps_as_a_change) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    wlx_set_error_handler(&ctx, _wgt_count_report, NULL);
+    _wgt_slider_reports = 0;
+    float v = 0.8f;
+    ASSERT_FALSE(_wgt_slider_frame(&ctx, &v, -10, false, false, 0.0f, 1.0f));
+    ASSERT_TRUE(_wgt_slider_frame(&ctx, &v, -10, false, false, 0.0f, 0.5f));
+    ASSERT_EQ_F(0.5f, v, 0.0f);
+    ASSERT_FALSE(_wgt_slider_frame(&ctx, &v, -10, false, false, 0.0f, 0.5f));
+    v = NAN;
+    ASSERT_TRUE(_wgt_slider_frame(&ctx, &v, -10, false, false, 0.0f, 0.5f));
+    ASSERT_EQ_F(0.0f, v, 0.0f);
+    ASSERT_EQ_INT(0, _wgt_slider_reports);
+    wlx_context_destroy(&ctx);
+}
+
+// A reversed range (min_value above max_value) is a caller error: it is
+// reported, and the value takes max_value. A held reversed range reports
+// each frame but no longer changes the value.
+TEST(slider_reversed_range_is_reported) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    wlx_set_error_handler(&ctx, _wgt_count_report, NULL);
+    _wgt_slider_reports = 0;
+    float v = 0.5f;
+    ASSERT_TRUE(_wgt_slider_frame(&ctx, &v, -10, false, false, 1.0f, 0.0f));
+    ASSERT_EQ_F(0.0f, v, 0.0f);
+    ASSERT_EQ_INT(1, _wgt_slider_reports);
+    ASSERT_FALSE(_wgt_slider_frame(&ctx, &v, -10, false, false, 1.0f, 0.0f));
+    ASSERT_EQ_F(0.0f, v, 0.0f);
+    ASSERT_EQ_INT(2, _wgt_slider_reports);
+    wlx_context_destroy(&ctx);
+}
+
+// The slider's label takes content_align: in a slider taller than its
+// font, a top-aligned label draws above a bottom-aligned one.
+TEST(slider_label_takes_content_align) {
+    float y[2] = { 0.0f, 0.0f };
+    for (int bottom = 0; bottom < 2; bottom++) {
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 400, 300);
+        test_stream_install(&ctx);
+        float v = 0.5f;
+        test_frame_begin(&ctx, -10, -10, false, false);
+        test_stream_reset();
+        wlx_layout_begin(&ctx, 1, WLX_VERT);
+        wlx_slider(&ctx, "Lbl", &v, .height = 60, .font_size = 10, .show_value = false,
+                   .content_align = bottom ? WLX_BOTTOM_LEFT : WLX_TOP_LEFT);
+        wlx_layout_end(&ctx);
+        test_frame_end(&ctx);
+        for (int i = 0; i < _test_stream.count; i++) {
+            if (_test_stream.cmds[i].kind == 5) { y[bottom] = _test_stream.cmds[i].rect.y; break; }
+        }
+        wlx_context_destroy(&ctx);
+    }
+    ASSERT_TRUE(y[1] > y[0] + 30.0f);
 }
 
 // ============================================================================
@@ -937,6 +1006,9 @@ SUITE(widgets) {
     RUN_TEST(slider_explicit_zero_roundness_stays_sharp);
     RUN_TEST(slider_enabled_press_drag_release_updates_value);
     RUN_TEST(slider_custom_range_centre_press_and_initial_clamp);
+    RUN_TEST(slider_narrowed_range_clamps_as_a_change);
+    RUN_TEST(slider_reversed_range_is_reported);
+    RUN_TEST(slider_label_takes_content_align);
     RUN_TEST(progress_clamps_value);
     RUN_TEST(progress_zero_draws_no_fill);
     RUN_TEST(progress_full_draws_fill);

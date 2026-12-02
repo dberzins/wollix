@@ -107,6 +107,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **A slider that clamps its value returns `true`.** A value outside
+  `[min_value, max_value]` was clamped and written back, but the call
+  returned `false`, so the caller never learned its value had changed.
+  That happens when an application narrows a slider's range below its
+  current value. The call now returns `true` on that frame, as for any
+  change. A NaN value is clamped to `min_value` the same way; it used to
+  pass through unclamped. A reversed range (`min_value` above
+  `max_value`) is now reported through the error surface; the value
+  takes `max_value`, as before.
+- **A scroll panel's `roundness` works on request.** The panel forced
+  its roundness to 0, so `.roundness` did nothing, though `corner_radius`
+  rounded it. It now rounds the fill and the border. An unset value is
+  still 0, a square panel, not the theme's roundness. The scissor stays
+  rectangular, so scrolled content can draw past a rounded corner.
 - **`WLX_Perf_Arena_Stats.grow_count` counts growths where they happen.**
   It is now the number of times the arena's buffer was reallocated in the
   frame. Before, it was derived from the frame's start and end capacities
@@ -235,6 +249,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A slider's label follows `content_align`.** The label was always
+  drawn vertically centred and left-aligned, whatever `content_align`
+  said. In a slider taller than its font, top and bottom alignment now
+  move the label.
 - **Editor colour spans line up with the caret on a kerning backend when
   the line is measured.** With no stored geometry for a line (a
   `span_color` editor's first frame, or a line outside the retained

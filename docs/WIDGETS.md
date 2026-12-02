@@ -1790,7 +1790,7 @@ bool wlx_slider(WLX_Context *ctx, const char *label, float *value, ...options);
 | Parameter | Description |
 |-----------|-------------|
 | `label` | Text label drawn to the left of the track (can be `NULL`) |
-| `value` | Pointer to a `float` — clamped to `[min_value, max_value]` automatically |
+| `value` | Pointer to a `float`. A value outside `[min_value, max_value]` (NaN included) is clamped and written back, and the call returns `true` on that frame, as for any change. A reversed range (`min_value` above `max_value`) is reported through the error surface, and the value takes `max_value` |
 
 ### Minimal example
 
@@ -1829,7 +1829,7 @@ In `WLX_Slider_Opt`:
 | `roundness` | `float` | `WLX_UNSET` | Corner rounding for track/fill/thumb. unset = theme default |
 | `rounded_segments` | `int` | `WLX_UNSET` | Segment count for rounded drawing. unset = theme default |
 | `hover_brightness` | `float` | `WLX_UNSET` | Brightness shift on track hover. Unset = theme default |
-| `thumb_hover_brightness` | `float` | `WLX_UNSET` | Brightness shift on thumb hover. Unset = theme default |
+| `thumb_hover_brightness` | `float` | `WLX_UNSET` | Brightness shift on thumb hover. Unset = half of `hover_brightness` |
 | `fill_inactive_brightness` | `float` | `-0.3` | Brightness offset for the filled portion of the track |
 | `min_value` | `float` | `0.0` | Minimum slider value |
 | `max_value` | `float` | `1.0` | Maximum slider value |
@@ -2209,8 +2209,8 @@ In `WLX_Scroll_Panel_Opt`:
 | `show_scrollbar` | `bool` | `true` | Whether to draw the scrollbar |
 | `border_color` | `WLX_Color` | `{0}` | Panel border color. `{0}` = theme `border` |
 | `border_width` | `float` | `WLX_UNSET` | Panel border width. unset = theme `border_width` |
-| `roundness` | `float` | `WLX_UNSET` | Ignored: the panel fill is square (its scissor is rectangular). `corner_radius` still rounds it |
-| `rounded_segments` | `int` | `WLX_UNSET` | Ignored, with `roundness` |
+| `roundness` | `float` | `WLX_UNSET` | Corner rounding of the panel's fill and border. Unset = `0`, square (not the theme's roundness). The scissor stays rectangular, so scrolled content can draw past a rounded corner; `corner_radius` behaves the same |
+| `rounded_segments` | `int` | `WLX_UNSET` | Segments for a rounded panel. Unset = theme default |
 
 Shared placement and sizing fields also apply (no typography or text-color fields).
 When `.id` is set, that scope stays active for the full scroll-panel body

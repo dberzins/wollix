@@ -17927,9 +17927,6 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
         float tmp_h = 0;
         wlx_measure_text(ctx, worst_case, ts, &value_text_width, &tmp_h);
         value_text_width += padding;
-
-        // Format actual value for display
-        snprintf(value_str, sizeof(value_str), "%.2f", *value);
     }
 
     // Track area
@@ -17944,9 +17941,18 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
     float usable_w = track_w - opt.thumb_width;
     if (usable_w < 1) usable_w = 1;
 
-    // Clamp value
-    if (*value < opt.min_value) *value = opt.min_value;
+    // A reversed range is a caller error no correct program makes: reported,
+    // and every value takes max_value. A value outside the range is state,
+    // not an error (an application that narrows the range passes one on the
+    // next frame): it is clamped, NaN to min_value, and written back, and
+    // the call returns true, as for any frame that changes *value.
+    (void)WLX_CONTRACT_AT(ctx, opt.min_value <= opt.max_value, WLX_ERR_BAD_ARGUMENT,
+        "wlx_slider: min_value is greater than max_value; the value takes max_value",
+        file, line);
+    float before = *value;
+    if (!(*value >= opt.min_value)) *value = opt.min_value;
     if (*value > opt.max_value) *value = opt.max_value;
+    if (!(*value == before)) changed = true;
 
     float range = opt.max_value - opt.min_value;
     if (range <= 0) range = 1;
@@ -17996,7 +18002,7 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
     if (label != NULL && opt.font_size > 0) {
         WLX_Rect label_rect = { content_rect.x, content_rect.y, label_width, content_rect.h };
         wlx_draw_text_fitted_slice(ctx, label_rect, label, label_len, ts,
-            (WLX_Text_Prepare_Opt){ .align = WLX_LEFT });
+            (WLX_Text_Prepare_Opt){ .align = opt.content_align });
     }
 
     // Draw track
@@ -18052,7 +18058,7 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
         // Recalculate value string in case it changed during drag
         snprintf(value_str, sizeof(value_str), "%.2f", *value);
         float vt_x = track_x + track_w;
-        WLX_Rect value_rect = { vt_x, content_rect.y, value_text_width + padding, content_rect.h };
+        WLX_Rect value_rect = { vt_x, content_rect.y, value_text_width, content_rect.h };
         wlx_draw_text_fitted(ctx, value_rect, value_str, ts, WLX_LEFT, false);
     }
 
@@ -18465,14 +18471,15 @@ static void wlx_resolve_opt_scroll_panel(const WLX_Context *ctx, WLX_Scroll_Pane
     if (!opt->transparent_background && wlx_color_is_zero(opt->back_color))
                                                   opt->back_color                 = theme->background;
     if (wlx_color_is_zero(opt->scrollbar_color))  opt->scrollbar_color            = theme->scrollbar.bar;
-    // The roundness this resolves is forced to 0 below: the panel is square.
+    // Square unless asked: an unset roundness is 0, not the theme's. The
+    // scissor stays rectangular, so scrolled content can draw past a
+    // rounded corner.
+    if (wlx_is_negative_unset(opt->roundness)) opt->roundness = 0.0f;
     wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
     if (wlx_is_float_unset(opt->scrollbar_hover_brightness)) opt->scrollbar_hover_brightness = theme->hover_brightness;
     if (wlx_is_negative_unset(opt->scrollbar_width))       opt->scrollbar_width            = wlx_theme_scrollbar_width(theme);
     WLX_RESOLVE_VISUAL_STATE(ctx, opt, false,
         &opt->back_color, &opt->scrollbar_color, WLX_BORDER_VISUAL_COLORS(opt));
-    opt->roundness        = 0.0f;
-    opt->rounded_segments = 0;
 }
 
 // Helper: set up scissor clipping, draw the scrollbar bar, and push the content layout.

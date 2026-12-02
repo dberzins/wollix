@@ -752,24 +752,31 @@ TEST(wheel_scroll_speed_zero_scrolls_default) {
     ASSERT_EQ_F(sentinel_scroll_y_after_wheel(20.0f), -20.0f, 0.0001f);
 }
 
-// The scroll panel draws a square fill whatever .roundness says: its
-// scissor is rectangular.
-TEST(scroll_panel_roundness_is_square) {
-    WLX_Context ctx;
-    test_ctx_init(&ctx, 400, 300);
-    test_stream_install(&ctx);
-    WLX_Color fill = { 16, 17, 18, 255 };
-    test_frame_begin(&ctx, -5, -5, false, false);
-    test_stream_reset();
-    wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_scroll_panel_begin(&ctx, 50, .roundness = 0.3f, .back_color = fill, .border_width = 0);
-    wlx_scroll_panel_end(&ctx);
-    wlx_layout_end(&ctx);
-    test_frame_end(&ctx);
-    int i = sentinel_fill_index(fill);
-    ASSERT_TRUE(i >= 0);
-    ASSERT_EQ_INT(_test_stream.cmds[i].kind, 1);
-    wlx_context_destroy(&ctx);
+// A scroll panel is square unless asked: an unset roundness is 0, not the
+// theme's (here a theme that rounds 0.4), and `.roundness = 0.3` rounds the
+// fill. The scissor stays rectangular either way.
+TEST(scroll_panel_roundness_rounds_on_request) {
+    for (int asked = 0; asked < 2; asked++) {
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 400, 300);
+        WLX_Theme rounded = wlx_theme_dark;
+        rounded.roundness = 0.4f;          // a theme that rounds its widgets
+        ctx.theme = &rounded;
+        test_stream_install(&ctx);
+        WLX_Color fill = { 16, 17, 18, 255 };
+        test_frame_begin(&ctx, -5, -5, false, false);
+        test_stream_reset();
+        wlx_layout_begin(&ctx, 1, WLX_VERT);
+        if (asked) wlx_scroll_panel_begin(&ctx, 50, .roundness = 0.3f, .back_color = fill, .border_width = 0);
+        else       wlx_scroll_panel_begin(&ctx, 50, .back_color = fill, .border_width = 0);
+        wlx_scroll_panel_end(&ctx);
+        wlx_layout_end(&ctx);
+        test_frame_end(&ctx);
+        int i = sentinel_fill_index(fill);
+        ASSERT_TRUE(i >= 0);
+        ASSERT_EQ_INT(asked ? 3 : 1, _test_stream.cmds[i].kind);   // rounded : square
+        wlx_context_destroy(&ctx);
+    }
 }
 
 // ============================================================================
@@ -980,7 +987,7 @@ SUITE(sentinel) {
     RUN_TEST(text_field_zero_height_takes_min);
     RUN_TEST(rounded_segments_zero_takes_theme);
     RUN_TEST(wheel_scroll_speed_zero_scrolls_default);
-    RUN_TEST(scroll_panel_roundness_is_square);
+    RUN_TEST(scroll_panel_roundness_rounds_on_request);
     RUN_TEST(theme_from_scratch_has_working_defaults);
     RUN_TEST(radio_label_color_from_theme);
     RUN_TEST(sentinel_group_defaults);

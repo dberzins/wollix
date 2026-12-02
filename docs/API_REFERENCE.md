@@ -3497,7 +3497,7 @@ Horizontal slider. Click/drag the thumb or click the track to jump.
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `label` | `const char *` | Label to the left (can be `NULL`) |
-| `value` | `float *` | Pointer to value — clamped to `[min_value, max_value]` |
+| `value` | `float *` | Pointer to value. Outside `[min_value, max_value]` (NaN included) it is clamped and written back, and the call returns `true`; a reversed range is reported and the value takes `max_value` |
 
 **Option struct:** `WLX_Slider_Opt`
 
@@ -3520,7 +3520,7 @@ Horizontal slider. Click/drag the thumb or click the track to jump.
 | `roundness` | `float` | `WLX_UNSET` | Corner rounding. unset = theme default, or pill ends when the theme is sharp |
 | `rounded_segments` | `int` | `WLX_UNSET` | Segments for rounded drawing. unset = theme default |
 | `hover_brightness` | `float` | `WLX_UNSET` | Track hover brightness shift. Uses `theme->hover_brightness` when unset |
-| `thumb_hover_brightness` | `float` | `WLX_UNSET` | Thumb hover brightness shift. Uses `theme->hover_brightness` when unset |
+| `thumb_hover_brightness` | `float` | `WLX_UNSET` | Thumb hover brightness shift. Unset = half of `hover_brightness` |
 | `fill_inactive_brightness` | `float` | `-0.3` | Filled-portion brightness offset |
 | `min_value` | `float` | `0.0` | Minimum slider value |
 | `max_value` | `float` | `1.0` | Maximum slider value |
@@ -3693,7 +3693,7 @@ unrelated layout.
 | `back_color` | `WLX_Color` | `{0}` | Panel background |
 | `transparent_background` | `bool` | `false` | `true` draws no fill so the container shows through (distinct from `back_color = {0}` -> theme background) |
 | `scrollbar_color` | `WLX_Color` | `{0}` | Scrollbar thumb color |
-| *border* | | | `border_color`, `border_width`, `roundness`, `rounded_segments` (the last two ignored: the fill is square) |
+| *border* | | | `border_color`, `border_width`, `roundness`, `rounded_segments`. An unset `roundness` is `0`, a square panel, not the theme's; the scissor stays rectangular, so scrolled content can draw past a rounded corner |
 | `scrollbar_hover_brightness` | `float` | `WLX_UNSET` | Scrollbar hover brightness shift. Uses `theme->hover_brightness` when unset |
 | `scrollbar_width` | `float` | `WLX_UNSET` | Scrollbar width. unset = theme `scrollbar.width` |
 | `wheel_scroll_speed` | `float` | `20.0` | Pixels per wheel tick (`0` reads as 20) |
