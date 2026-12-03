@@ -16105,7 +16105,7 @@ static const uint8_t WLX_TEXT_SELECTION_FALLBACK_ALPHA = 90;
 // The gap between a widget's glyph or image and its label, as a fraction of
 // the font size ("half an em"): the glyph row's label gap, the image-text
 // gap, the slider's label gap.
-static const float WLX_LABEL_GAP_EM = 0.5f;
+static const float WLX_TEXT_GAP_EM = 0.5f;
 // A secondary part's hover tint (a toggle's thumb, a slider's thumb, a text
 // field's fill) as a fraction of the widget's hover brightness.
 static const float WLX_SUBTLE_HOVER_FACTOR = 0.5f;
@@ -16332,7 +16332,7 @@ static inline void wlx_resolve_widget_content(WLX_Color *texture_tint,
     float *image_text_gap, int font_size)
 {
     if (wlx_color_is_zero(*texture_tint)) *texture_tint = WLX_WHITE;
-    if (wlx_is_negative_unset(*image_text_gap)) *image_text_gap = (float)font_size * WLX_LABEL_GAP_EM;
+    if (wlx_is_negative_unset(*image_text_gap)) *image_text_gap = (float)font_size * WLX_TEXT_GAP_EM;
 }
 
 // Resolve drawing rects for an image fitted into a target rect using the
@@ -16921,7 +16921,7 @@ static inline float wlx_intrinsic_glyph_row_width(WLX_Context *ctx,
     bool reserve_empty_label)
 {
     float label_w = wlx_intrinsic_text_width_slice(ctx, label, label_len, ts);
-    float padding = (float)ts.font_size * WLX_LABEL_GAP_EM;
+    float padding = (float)ts.font_size * WLX_TEXT_GAP_EM;
     return wlx_glyph_row_block_w(glyph_w, label_w, padding, reserve_empty_label);
 }
 static const float WLX_CHECKBOX_CHECK_PADDING_RATIO = 0.2f;
@@ -16952,7 +16952,7 @@ static WLX_Glyph_Row wlx_layout_glyph_row(WLX_Context *ctx, WLX_Rect content_rec
     WLX_Text_Style ts, WLX_Align align, bool reserve_empty_label, bool center_glyph)
 {
     WLX_Glyph_Row row = {0};
-    float padding = (float)ts.font_size * WLX_LABEL_GAP_EM;
+    float padding = (float)ts.font_size * WLX_TEXT_GAP_EM;
 
     if (reserve_empty_label || (label != NULL && ts.font_size > 0)) {
         wlx_measure_text_slice(ctx, label, label_len, ts, &row.label_w, &row.label_h);
@@ -17401,7 +17401,7 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
     // Layout: [label] [track with thumb] [value text]
     float label_width = 0;
     float value_text_width = 0;
-    float padding = (float)opt.font_size * WLX_LABEL_GAP_EM;
+    float padding = (float)opt.font_size * WLX_TEXT_GAP_EM;
     WLX_Text_Style ts = { .font = opt.font, .font_size = opt.font_size, .color = opt.label_color, .spacing = opt.spacing };
 
     size_t label_len = (label != NULL) ? strlen(label) : 0;
