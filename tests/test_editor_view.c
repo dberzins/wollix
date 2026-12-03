@@ -176,7 +176,7 @@ TEST(editor_index_matches_build_ground_truth) {
             .ctx = &ctx, .text = buf, .length = len,
             .style = (WLX_Text_Style){ .font_size = 10 },
             .rect = { 0, 0, 10000.0f, 10000.0f },
-            .wrap = false, .line_h = 10.0f,
+            .mode = WLX_TEXT_BUILD_LINE, .line_h = 10.0f,
             .text_unit_cap = 1u << 20,
         };
         WLX_Text_Build_Cursor cursor = {0};

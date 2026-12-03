@@ -7741,17 +7741,26 @@ static inline bool wlx_text_input_area_equal(const WLX_Text_Input_Area *a,
         && a->line.w == b->line.w && a->line.h == b->line.h;
 }
 
+// The kind of field a composition anchor belongs to, as bits of the
+// recorded WLX_Text_Input_Area: a multiline field takes newlines, a
+// password field hides its text from the input method.
+typedef enum {
+    WLX_TEXT_FIELD_SINGLE_LINE = 0,
+    WLX_TEXT_FIELD_MULTILINE   = 1 << 0,
+    WLX_TEXT_FIELD_PASSWORD    = 1 << 1,
+} WLX_Text_Field_Kind;
+
 // Record the focused editable text widget's caret line for this frame's
 // composition anchor. One widget holds focus, so the last record wins.
 static inline void wlx_text_input_area_record(WLX_Context *ctx, WLX_Id id, WLX_Rect line,
-    float cursor, bool multiline, bool password)
+    float cursor, unsigned kind)
 {
     WLX_Text_Input_Area a;
     a.active = true;
     a.line = line;
     a.cursor = cursor;
-    a.multiline = multiline;
-    a.password = password;
+    a.multiline = (kind & WLX_TEXT_FIELD_MULTILINE) != 0;
+    a.password = (kind & WLX_TEXT_FIELD_PASSWORD) != 0;
     ctx->text_entry.area = a;
     ctx->text_entry.owner = id;
 }
@@ -11507,8 +11516,47 @@ typedef struct {
     size_t rows[WLX_WRAP_ROW_MEMO_SLOTS];
 } WLX_Wrap_Row_Memo;
 
+// How a build fits and continues its records, one of five:
+//   LINE         display text unwrapped: a record ends at the width.
+//   WRAP         display text wrapped: a space or tab that overflows the
+//                width hangs on the row it follows, measured past it.
+//   WRAP_STRICT  editable text wrapped (textarea, multiline inputbox): an
+//                overflowing space or tab cuts the row at its latest break
+//                opportunity or opens the next row, so every row measures
+//                within the width and a caret in trailing whitespace stays
+//                inside.
+//   EDITOR_LINE  the editor unwrapped: a width- or budget-truncated record
+//                does not end the build; its invisible tail is skipped to
+//                the next hard line start without measuring, and the unit
+//                budget resets per record (capped at
+//                WLX_EDITOR_MAX_LINE_UNITS instead of text_unit_cap).
+//   EDITOR_WRAP  the editor wrapped, strict: the unit budget is per hard
+//                line, one WLX_EDITOR_MAX_LINE_UNITS budget shared by the
+//                line's rows and refreshed at hard line starts; a line
+//                exhausting it freezes, and its final record skips the
+//                unmeasured tail to the next hard line start.
+// The editor modes batch advances, replay the retained store and skip
+// the display-text probe; the predicates below are the one decode.
+typedef enum {
+    WLX_TEXT_BUILD_LINE,
+    WLX_TEXT_BUILD_WRAP,
+    WLX_TEXT_BUILD_WRAP_STRICT,
+    WLX_TEXT_BUILD_EDITOR_LINE,
+    WLX_TEXT_BUILD_EDITOR_WRAP,
+} WLX_Text_Build_Mode;
+
+static inline bool wlx_text_mode_wraps(WLX_Text_Build_Mode m) {
+    return m == WLX_TEXT_BUILD_WRAP || m == WLX_TEXT_BUILD_WRAP_STRICT || m == WLX_TEXT_BUILD_EDITOR_WRAP;
+}
+static inline bool wlx_text_mode_strict_ws(WLX_Text_Build_Mode m) {
+    return m == WLX_TEXT_BUILD_WRAP_STRICT || m == WLX_TEXT_BUILD_EDITOR_WRAP;
+}
+static inline bool wlx_text_mode_editor(WLX_Text_Build_Mode m) {
+    return m == WLX_TEXT_BUILD_EDITOR_LINE || m == WLX_TEXT_BUILD_EDITOR_WRAP;
+}
+
 // Everything one line build reads: the measurement environment, the
-// fit rect, the mode flags, and the editor-only extensions (retained
+// fit rect, the build mode, and the editor-only extensions (retained
 // store, view geometry, tail-skip hint). Mode axes are
 // sentinel-encoded - 0 / NULL / negative mean disabled - and the field
 // comments below carry the legal combinations.
@@ -11518,25 +11566,9 @@ typedef struct WLX_Text_Build_Inputs {
     size_t length;
     WLX_Text_Style style;
     WLX_Rect rect;
-    bool wrap;
-    // Wrap only: how a space or tab that overflows the width is placed.
-    // false (display text: labels, captions) hangs it on the row it
-    // follows, measured past the width; true (editable text: editor,
-    // textarea, multiline inputbox) cuts the row at its latest break
-    // opportunity or opens the next row with it, so every row measures
-    // within the width and a caret in trailing whitespace stays inside.
-    bool wrap_strict_ws;
+    WLX_Text_Build_Mode mode;
     float line_h;
     size_t text_unit_cap;
-    // Truncated-line continuation. Non-wrap: a width- or budget-truncated
-    // record does not end the build; its invisible tail is skipped to the
-    // next hard line start without measuring, and the unit budget resets
-    // per record (capped at WLX_EDITOR_MAX_LINE_UNITS instead of
-    // text_unit_cap). Wrap: the unit budget is per hard line - one
-    // WLX_EDITOR_MAX_LINE_UNITS budget shared by the line's wrapped rows,
-    // refreshed at hard line starts; a line exhausting it freezes and its
-    // final record skips the unmeasured tail to the next hard line start.
-    bool truncate_continue;
     // Tab expansion: > 0 makes every '\t' advance the measured prefix to
     // the next multiple of this many pixels (next-tab-stop policy);
     // segments between tabs keep backend run metrics. 0 measures tabs as
@@ -11889,7 +11921,7 @@ static inline void wlx_text_wrap_break_reset(WLX_Text_Wrap_Break *b,
     const WLX_Text_Build_Inputs *inputs)
 {
     wlx_zero_struct(*b);
-    b->strict_ws = inputs->wrap_strict_ws;
+    b->strict_ws = wlx_text_mode_strict_ws(inputs->mode);
 }
 
 // The wrapped row's fit decision: the base verdict for the unit ending
@@ -13010,6 +13042,11 @@ static WLX_EXTENSION_USED void wlx_text_geom_ensure_caret(const WLX_Text_Measure
 // means the entry cannot answer).
 // ----------------------------------------------------------------------------
 
+// Whether a caret-x query may move the store's measure origin to answer it
+// (ANCHORED: the caret the view follows) or must not (PASSIVE: the caret
+// draw and other readers); the table below is the whole difference.
+typedef enum { WLX_TEXT_X_PASSIVE, WLX_TEXT_X_ANCHORED } WLX_Text_X_Policy;
+
 // Caret x in line-content space from a no-wrap entry, carrying the
 // anchored/passive consumer split of the windowed origin. Returns
 // false when the entry cannot answer and the caller must fall back to
@@ -13029,9 +13066,10 @@ static WLX_EXTENSION_USED void wlx_text_geom_ensure_caret(const WLX_Text_Measure
 // off-view at zero steady-frame traffic. Anchored consumers may move
 // a settled origin; the caret draw and other passive readers never do.
 static WLX_EXTENSION_USED bool wlx_text_geom_x_at(const WLX_Text_Measure_Args *args,
-    WLX_Text_Geom_Store *s, WLX_Text_Geom_Entry *e, size_t rel, bool anchor,
+    WLX_Text_Geom_Store *s, WLX_Text_Geom_Entry *e, size_t rel, WLX_Text_X_Policy policy,
     float *out_x)
 {
+    bool anchor = policy == WLX_TEXT_X_ANCHORED;
     if (anchor) {
         wlx_text_geom_ensure_caret(args, s, e, rel);
     } else if (rel < (size_t)e->origin_rel) {
@@ -13194,10 +13232,6 @@ static bool wlx_text_geom_ensure_wrap(const WLX_Text_Build_Inputs *inputs,
         bool batch_row = true;
         WLX_Text_Wrap_Break wb;
         wlx_text_wrap_break_reset(&wb, inputs);
-#ifdef WLX_DEBUG
-        // The store is the editor's, and the editor always builds strict.
-        assert(inputs->wrap_strict_ws && "geom store: wrapped entries are built strict");
-#endif
         while (!row_done) {
             if (pos >= length || wlx_text_at_line_break(text, length, pos)) {
                 row_start = length; // line text exhausted; outer loop ends
@@ -13375,13 +13409,13 @@ static bool wlx_text_scan_walk(const WLX_Text_Build_Inputs *inputs,
     // cap. The three regimes keep their locked semantics - whole-text
     // freeze-at-cap, per-record, per-hard-line - only the accounting
     // mechanism is shared.
-    bool line_budget = inputs->truncate_continue && inputs->wrap;
-    bool truncate_continue = inputs->truncate_continue && !inputs->wrap;
+    bool line_budget = inputs->mode == WLX_TEXT_BUILD_EDITOR_WRAP;
+    bool truncate_continue = inputs->mode == WLX_TEXT_BUILD_EDITOR_LINE;
     size_t *budget_counter = line_budget ? &cursor->line_unit_count
         : truncate_continue ? NULL : &cursor->text_unit_count;
     size_t budget_cap = (truncate_continue || line_budget)
         ? (size_t)WLX_EDITOR_MAX_LINE_UNITS : inputs->text_unit_cap;
-    bool batch_rec = inputs->truncate_continue && inputs->ctx != NULL
+    bool batch_rec = wlx_text_mode_editor(inputs->mode) && inputs->ctx != NULL
         && inputs->ctx->backend.measure_text_advances != NULL;
     size_t scan_pos = source_offset;
     size_t sep_end = 0;
@@ -13400,7 +13434,7 @@ static bool wlx_text_scan_walk(const WLX_Text_Build_Inputs *inputs,
         if (n == 0) { batch_rec = false; continue; }
         bool overflow = false;
         for (size_t i = 0; i < n; i++) {
-            WLX_Text_Fit fit = inputs->wrap
+            WLX_Text_Fit fit = wlx_text_mode_wraps(inputs->mode)
                 ? wlx_text_wrap_fit_step(&wb, wlx_text_wrap_ws_at(text, length, scan_pos),
                     ends[i], advs[i], heights[i], inputs->rect.w, scan->units)
                 : wlx_text_fit_step(advs[i], inputs->rect.w, scan->units);
@@ -13425,9 +13459,9 @@ static bool wlx_text_scan_walk(const WLX_Text_Build_Inputs *inputs,
             scan->units++;
             if (fit == WLX_TEXT_FIT_ACCEPT_END) { overflow = true; break; }
         }
-        if (overflow) { scan->overflowed = inputs->wrap; break; }
+        if (overflow) { scan->overflowed = wlx_text_mode_wraps(inputs->mode); break; }
     }
-    if (inputs->wrap) scan->ink_w = scan->cut ? wb.memo_content_adv : wb.content_adv;
+    if (wlx_text_mode_wraps(inputs->mode)) scan->ink_w = scan->cut ? wb.memo_content_adv : wb.content_adv;
     return have_line;
 }
 
@@ -13559,7 +13593,7 @@ static bool wlx_text_scan_probe(const WLX_Text_Build_Inputs *inputs,
     }
 
     WLX_Text_Scan r = *scan;
-    r.overflowed = overflow && inputs->wrap;
+    r.overflowed = overflow && wlx_text_mode_wraps(inputs->mode);
     size_t ink_units = p.ink_units, ink_end = p.ink_end;
     if (!overflow) {
         if (p.fit_units == 0) { *out_have_line = false; return true; }
@@ -13572,7 +13606,7 @@ static bool wlx_text_scan_probe(const WLX_Text_Build_Inputs *inputs,
         r.visible_end = over_end;
         r.units = 1;
         if (!wlx_text_wrap_ws_at(text, length, over_start)) { ink_units = 1; ink_end = over_end; }
-    } else if (inputs->wrap && !inputs->wrap_strict_ws
+    } else if (wlx_text_mode_wraps(inputs->mode) && !wlx_text_mode_strict_ws(inputs->mode)
         && wlx_text_wrap_ws_at(text, length, over_start)) {
         size_t run_end = over_end, run_units = p.fit_units + 1;
         bool rejected = false;
@@ -13587,7 +13621,7 @@ static bool wlx_text_scan_probe(const WLX_Text_Build_Inputs *inputs,
         r.visible_end = run_end;
         r.units = run_units;
         r.overflowed = rejected;
-    } else if (inputs->wrap && p.ws_units > 0) {
+    } else if (wlx_text_mode_wraps(inputs->mode) && p.ws_units > 0) {
         if (!wlx_text_probe_at(&p, p.ws_end, &r.measured_w, &r.measured_h)) return false;
         r.visible_end = p.ws_end;
         r.units = p.ws_units;
@@ -13600,7 +13634,7 @@ static bool wlx_text_scan_probe(const WLX_Text_Build_Inputs *inputs,
         r.measured_h = p.fit_h;
         r.units = p.fit_units;
     }
-    if (inputs->wrap && !wlx_text_probe_ink(&p, ink_units, ink_end, &r.ink_w)) return false;
+    if (wlx_text_mode_wraps(inputs->mode) && !wlx_text_probe_ink(&p, ink_units, ink_end, &r.ink_w)) return false;
     *scan = r;
     *out_have_line = true;
     return true;
@@ -13614,7 +13648,7 @@ static bool wlx_text_scan_measure(const WLX_Text_Build_Inputs *inputs,
 {
     WLX_Text_Measure_Args margs = wlx_text_measure_args(inputs);
     margs.text = inputs->text ? inputs->text : "";
-    if (!inputs->truncate_continue && wlx_text_prefixes_grow(&margs)) {
+    if (!wlx_text_mode_editor(inputs->mode) && wlx_text_prefixes_grow(&margs)) {
         size_t used = cursor->text_unit_count;
         size_t budget = used < inputs->text_unit_cap ? inputs->text_unit_cap - used : 0;
         *scan = (WLX_Text_Scan){
@@ -13735,11 +13769,11 @@ static WLX_Text_Build_Step wlx_text_build_step(const WLX_Text_Build_Inputs *inpu
     const char *text = inputs->text ? inputs->text : "";
     size_t length = inputs->length;
 
-    // Per-hard-line budget mode (wrap + truncate_continue): the wrapped
-    // rows of one hard line share one unit budget, refreshed whenever a
-    // step enters at a hard line start. The first-tab fact resets there in
-    // every mode - the growing-prefix measures below test against it.
-    bool line_budget = inputs->truncate_continue && inputs->wrap;
+    // Per-hard-line budget (EDITOR_WRAP): the wrapped rows of one hard
+    // line share one unit budget, refreshed whenever a step enters at a
+    // hard line start. The first-tab fact resets there in every mode - the
+    // growing-prefix measures below test against it.
+    bool line_budget = inputs->mode == WLX_TEXT_BUILD_EDITOR_WRAP;
     if (wlx_text_hard_line_start_at(text, length, source_offset)) {
         if (line_budget) cursor->line_unit_count = 0;
         cursor->line_first_tab = SIZE_MAX;
@@ -13766,7 +13800,7 @@ static WLX_Text_Build_Step wlx_text_build_step(const WLX_Text_Build_Inputs *inpu
         return step;
     }
 
-    bool truncate_continue = inputs->truncate_continue && !inputs->wrap;
+    bool truncate_continue = inputs->mode == WLX_TEXT_BUILD_EDITOR_LINE;
 
     // Retained geometry replay: the editor's per-line store answers the
     // scan without backend measures when it holds this line at the needed
@@ -13775,8 +13809,8 @@ static WLX_Text_Build_Step wlx_text_build_step(const WLX_Text_Build_Inputs *inpu
     // tail-skip logic after the scan is shared by every producer.
     WLX_Text_Scan scan;
     bool have_line = false;
-    if (inputs->geom != NULL && inputs->truncate_continue && length > 0) {
-        if (!inputs->wrap) {
+    if (inputs->geom != NULL && wlx_text_mode_editor(inputs->mode) && length > 0) {
+        if (!wlx_text_mode_wraps(inputs->mode)) {
             if (inputs->known_line_next > source_offset
                 && inputs->known_line_next <= length) {
 #ifdef WLX_DEBUG
@@ -13832,7 +13866,7 @@ static WLX_Text_Build_Step wlx_text_build_step(const WLX_Text_Build_Inputs *inpu
     // whitespace it keeps, before a cut or hanging in a display build,
     // stays out of advance_w. Every other row keeps advance_w equal to
     // measured_w.
-    if (inputs->wrap && scan.overflowed && !tail.ended_by_newline
+    if (wlx_text_mode_wraps(inputs->mode) && scan.overflowed && !tail.ended_by_newline
         && step.next_offset == visible_end && visible_end < length) {
         step.line.advance_w = scan.ink_w;
 #ifdef WLX_DEBUG
@@ -13840,13 +13874,13 @@ static WLX_Text_Build_Step wlx_text_build_step(const WLX_Text_Build_Inputs *inpu
         assert((!scan.cut || wlx_text_wrap_ws_at(text, length,
                     wlx_text_unit_prev(text, length, visible_end)))
             && "wrap cut: row does not end after whitespace");
-        assert((!inputs->wrap_strict_ws || scan.units == 1
+        assert((!wlx_text_mode_strict_ws(inputs->mode) || scan.units == 1
                 || scan.measured_w <= inputs->rect.w)
             && "strict wrap: whitespace hangs past the width");
 #endif
     }
     step.append_trailing_empty_line = tail.ended_by_newline && step.next_offset == length;
-    step.stop_after_line = !inputs->wrap && !tail.ended_by_newline && step.next_offset < length;
+    step.stop_after_line = !wlx_text_mode_wraps(inputs->mode) && !tail.ended_by_newline && step.next_offset < length;
     step.produced = true;
     return step;
 }
@@ -14221,8 +14255,8 @@ static bool wlx_text_prepare_lines_slice(WLX_Context *ctx, WLX_Rect rect, const 
         .length = length,
         .style = style,
         .rect = rect,
-        .wrap = opt.wrap,
-        .wrap_strict_ws = opt.wrap_strict_ws,
+        .mode = !opt.wrap ? WLX_TEXT_BUILD_LINE
+            : opt.wrap_strict_ws ? WLX_TEXT_BUILD_WRAP_STRICT : WLX_TEXT_BUILD_WRAP,
         .line_h = line_h,
         .text_unit_cap = opt.text_unit_cap > 0
             ? opt.text_unit_cap : (size_t)WLX_TEXT_RUN_MAX_UNITS,
@@ -15265,11 +15299,24 @@ static inline size_t wlx_input_field_len(const char *field, size_t cap) {
     return n;
 }
 
-// The caret target one unit (grapheme cluster) or one word from pos,
-// backward or forward; pos itself at that end of the slice.
+// How a caret step moves, as bits: its direction, its granularity (a unit,
+// one grapheme cluster, unless WORD), and whether it extends the selection
+// (the anchor stays) or collapses it.
+typedef enum {
+    WLX_TEXT_MOTION_BACKWARD = 0,
+    WLX_TEXT_MOTION_FORWARD  = 1 << 0,
+    WLX_TEXT_MOTION_WORD     = 1 << 1,
+    WLX_TEXT_MOTION_EXTEND   = 1 << 2,
+} WLX_Text_Motion;
+
+// The caret target one unit or one word from pos, backward or forward
+// (the motion's FORWARD and WORD bits); pos itself at that end of the
+// slice.
 static inline size_t wlx_text_edit_step(const char *buffer, size_t length, size_t pos,
-    bool forward, bool word)
+    unsigned motion)
 {
+    bool forward = (motion & WLX_TEXT_MOTION_FORWARD) != 0;
+    bool word = (motion & WLX_TEXT_MOTION_WORD) != 0;
     if (forward) {
         if (pos >= length) return pos;
         return word ? wlx_text_word_next(buffer, length, pos)
@@ -15334,28 +15381,33 @@ static bool wlx_text_edit_replace(const WLX_Text_Edit *e, uint8_t cls,
 // else the word or unit (grapheme cluster) on that side of the caret. The
 // unit and word deletes reuse the range delete by parking the anchor; each
 // path keeps its own journal class. Returns true when bytes were removed.
-static bool wlx_text_edit_delete_toward(const WLX_Text_Edit *e, bool forward, bool word_motion) {
+static bool wlx_text_edit_delete_toward(const WLX_Text_Edit *e, unsigned motion) {
     WLX_Text_Edit_State *st = e->st;
     if (wlx_text_edit_replace(e, WLX_TEXT_UNDO_CLS_SELECTION, NULL, 0)) return true;
-    bool word = e->caps.word_delete && word_motion;
-    size_t to = wlx_text_edit_step(e->buffer, *e->length, st->cursor_pos, forward, word);
+    bool forward = (motion & WLX_TEXT_MOTION_FORWARD) != 0;
+    bool word = e->caps.word_delete && (motion & WLX_TEXT_MOTION_WORD) != 0;
+    size_t to = wlx_text_edit_step(e->buffer, *e->length, st->cursor_pos,
+        (forward ? WLX_TEXT_MOTION_FORWARD : 0u) | (word ? WLX_TEXT_MOTION_WORD : 0u));
     if (forward ? to <= st->cursor_pos : to >= st->cursor_pos) return false;
     st->selection_anchor = to;
     return wlx_text_edit_replace(e, word ? WLX_TEXT_UNDO_CLS_WORD_DELETE
         : forward ? WLX_TEXT_UNDO_CLS_DELETE : WLX_TEXT_UNDO_CLS_BACKSPACE, NULL, 0);
 }
 
-// LEFT (forward false) or RIGHT (forward true): collapse a live selection
-// to that edge, else step the caret by a unit (grapheme cluster) or a
-// word; SHIFT keeps the anchor. Returns true when the caret pair moved.
-static bool wlx_text_edit_move(const WLX_Text_Edit *e, bool forward, bool word_motion, bool shift) {
+// LEFT (backward) or RIGHT (FORWARD): collapse a live selection to that
+// edge, else step the caret by a unit (grapheme cluster) or a WORD; EXTEND
+// keeps the anchor. Returns true when the caret pair moved.
+static bool wlx_text_edit_move(const WLX_Text_Edit *e, unsigned motion) {
     WLX_Text_Edit_State *st = e->st;
+    bool forward = (motion & WLX_TEXT_MOTION_FORWARD) != 0;
+    bool shift = (motion & WLX_TEXT_MOTION_EXTEND) != 0;
     if (!shift && wlx_text_edit_has_selection(st)) {
         st->cursor_pos = forward ? wlx_text_edit_selection_max(st) : wlx_text_edit_selection_min(st);
         st->selection_anchor = st->cursor_pos;
         return true;
     }
-    size_t to = wlx_text_edit_step(e->buffer, *e->length, st->cursor_pos, forward, word_motion);
+    size_t to = wlx_text_edit_step(e->buffer, *e->length, st->cursor_pos,
+        motion & (WLX_TEXT_MOTION_FORWARD | WLX_TEXT_MOTION_WORD));
     if (to == st->cursor_pos) return false;
     st->cursor_pos = to;
     if (!shift) st->selection_anchor = to;
@@ -15629,6 +15681,8 @@ static bool wlx_text_edit_handle_keys(WLX_Context *ctx, const WLX_Text_Edit *e)
     // covers Apple platforms, Ctrl the rest; accepting both keeps one path).
     bool shift = wlx_mod_down(ctx, WLX_MOD_SHIFT);
     bool word_motion = wlx_mod_down(ctx, WLX_MOD_CTRL) || wlx_mod_down(ctx, WLX_MOD_ALT);
+    unsigned by = word_motion ? WLX_TEXT_MOTION_WORD : 0u;
+    unsigned extend = shift ? WLX_TEXT_MOTION_EXTEND : 0u;
 
     // The chords run before every other mutation path and before the
     // motion keys, so a shortcut frame cannot also move the caret.
@@ -15662,19 +15716,19 @@ static bool wlx_text_edit_handle_keys(WLX_Context *ctx, const WLX_Text_Edit *e)
         // Backspace and Delete, actuated on press and OS auto-repeat so
         // holding the key keeps deleting.
         if (wlx_is_key_actuated(ctx, WLX_KEY_BACKSPACE)
-            && wlx_text_edit_delete_toward(e, false, word_motion)) {
+            && wlx_text_edit_delete_toward(e, WLX_TEXT_MOTION_BACKWARD | by)) {
             changed = true;
         }
         if (wlx_is_key_actuated(ctx, WLX_KEY_DELETE)
-            && wlx_text_edit_delete_toward(e, true, word_motion)) {
+            && wlx_text_edit_delete_toward(e, WLX_TEXT_MOTION_FORWARD | by)) {
             changed = true;
         }
     }
 
-    if (wlx_is_key_actuated(ctx, WLX_KEY_LEFT) && wlx_text_edit_move(e, false, word_motion, shift)) {
+    if (wlx_is_key_actuated(ctx, WLX_KEY_LEFT) && wlx_text_edit_move(e, WLX_TEXT_MOTION_BACKWARD | by | extend)) {
         moved = true;
     }
-    if (wlx_is_key_actuated(ctx, WLX_KEY_RIGHT) && wlx_text_edit_move(e, true, word_motion, shift)) {
+    if (wlx_is_key_actuated(ctx, WLX_KEY_RIGHT) && wlx_text_edit_move(e, WLX_TEXT_MOTION_FORWARD | by | extend)) {
         moved = true;
     }
 
@@ -17935,7 +17989,7 @@ static void wlx_text_caret_draw(WLX_Context *ctx, WLX_Rect clip,
 // view and an empty buffer all keep the anchor active. A disabled widget
 // never reports focus, so focus alone is the gate.
 static void wlx_text_edit_anchor(WLX_Context *ctx, WLX_Interaction inter, bool read_only,
-    WLX_Rect band, float caret_x, float caret_top, float line_h, bool multiline, bool password)
+    WLX_Rect band, float caret_x, float caret_top, float line_h, unsigned kind)
 {
     if (!inter.focused || read_only) return;
     float max_top = band.y + band.h - line_h;
@@ -17944,7 +17998,7 @@ static void wlx_text_edit_anchor(WLX_Context *ctx, WLX_Interaction inter, bool r
     float width = band.w > 0.0f ? band.w : 0.0f;
     float cursor = wlx_clampf(caret_x - band.x, 0.0f, width);
     wlx_text_input_area_record(ctx, inter.id, (WLX_Rect){ band.x, top, band.w, line_h },
-        cursor, multiline, password);
+        cursor, kind);
 }
 
 // Thumb fill, brightened while hovered or dragged; shared by every
@@ -18830,8 +18884,8 @@ static void wlx_inputbox_draw_content(WLX_Context *ctx, const WLX_Inputbox_Opt *
 
     // The composition anchor: the caret's visual line and the caret's
     // offset in it, for the platform's input method.
-    wlx_text_edit_anchor(ctx, inter, opt->read_only, text_rect,
-        cursor_x, cursor_y, line_h, opt->multiline, opt->password);
+    wlx_text_edit_anchor(ctx, inter, opt->read_only, text_rect, cursor_x, cursor_y, line_h,
+        (opt->multiline ? WLX_TEXT_FIELD_MULTILINE : 0u) | (opt->password ? WLX_TEXT_FIELD_PASSWORD : 0u));
 
     // Draw cursor if focused and inside the text rect on both axes. The
     // top and left checks run on the unclamped caret: a caret line

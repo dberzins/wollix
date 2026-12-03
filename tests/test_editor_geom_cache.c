@@ -171,7 +171,7 @@ static size_t gc_stream_line(const WLX_Text_Build_Inputs *in_base,
         if (!step.produced) break;
         if (n < cap) recs[n++] = step.line;
         else break;
-        if (!in.wrap) break;
+        if (!wlx_text_mode_wraps(in.mode)) break;
         if (step.line.ended_by_newline || step.next_offset <= off
             || step.next_offset >= in.length) break;
         off = step.next_offset;
@@ -190,10 +190,9 @@ static void gc_assert_linear_equivalence(WLX_Context *ctx, const char *doc,
     WLX_Text_Style ts = { .font = 0, .font_size = 10, .color = {255,255,255,255}, .spacing = 0 };
     WLX_Text_Build_Inputs base = {
         .ctx = ctx, .text = doc, .length = len, .style = ts,
-        .rect = { 0, 0, w, 1000 }, .wrap = false,
+        .rect = { 0, 0, w, 1000 }, .mode = WLX_TEXT_BUILD_EDITOR_LINE,
         .line_h = idx->geom.env.line_h,
         .text_unit_cap = WLX_EDITOR_MAX_LINE_UNITS,
-        .truncate_continue = true,
         .tab_advance = idx->geom.env.tab_advance,
     };
     WLX_Text_Build_Inputs with_geom = base;
@@ -539,8 +538,7 @@ TEST(geom_backspace_join_drops_both_lines_and_shifts_rest) {
 
     // Joined line "l02l03": caret x is analytic under the mock model
     // (5 px per ASCII char).
-    float x = wlx_editor_caret_x(&ctx, buf, len, (WLX_Text_Style){ .font_size = 10 },
-        20.0f, &idx->geom, idx->offsets[3], idx->offsets[2], idx->offsets[2] + 4, true);
+    float x = wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &ctx, buf, len, (WLX_Text_Style){ .font_size = 10 }, 20.0f, 0.0f }, &idx->geom, idx->offsets[3], idx->offsets[2], idx->offsets[2] + 4, WLX_TEXT_X_ANCHORED);
     ASSERT_EQ_F(20.0f, x, 0.0001f);
     wlx_context_destroy(&ctx);
 }
@@ -577,8 +575,7 @@ TEST(geom_external_mutation_revision_clears_store) {
 
     // The rebuilt geometry reflects the new content exactly.
     WLX_Editor_Line_Index *idx = gc_index(&ctx);
-    float x = wlx_editor_caret_x(&ctx, buf, len, (WLX_Text_Style){ .font_size = 10 },
-        20.0f, &idx->geom, idx->offsets[1], idx->offsets[0], 3, true);
+    float x = wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &ctx, buf, len, (WLX_Text_Style){ .font_size = 10 }, 20.0f, 0.0f }, &idx->geom, idx->offsets[1], idx->offsets[0], 3, WLX_TEXT_X_ANCHORED);
     ASSERT_EQ_F(15.0f, x, 0.0001f);
     ASSERT_TRUE(gc_frame(&ctx, buf, sizeof(buf), &len, 2, false) <= 2);
     wlx_context_destroy(&ctx);
@@ -612,8 +609,7 @@ TEST(geom_font_change_rebuilds_geometry) {
     gc_assert_store_keys_valid(&ctx, len);
 
     WLX_Editor_Line_Index *idx = gc_index(&ctx);
-    float x = wlx_editor_caret_x(&ctx, buf, len, (WLX_Text_Style){ .font_size = 12 },
-        24.0f, &idx->geom, idx->offsets[1], idx->offsets[0], 3, true);
+    float x = wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &ctx, buf, len, (WLX_Text_Style){ .font_size = 12 }, 24.0f, 0.0f }, &idx->geom, idx->offsets[1], idx->offsets[0], 3, WLX_TEXT_X_ANCHORED);
     ASSERT_EQ_F(18.0f, x, 0.0001f); // 3 chars at 6 px
     ASSERT_TRUE(gc_frame_opt(&ctx, buf, sizeof(buf), &len, 1, false, 12,
         0, 0, false, 0.0f, 0, NULL, NULL) <= 2);
@@ -697,10 +693,10 @@ TEST(geom_caret_roundtrip_warm_matches_analytic) {
         size_t start = idx->offsets[line];
         size_t next = idx->offsets[line + 1];
         for (size_t k = 0; k <= 3; k++) {
-            float x = wlx_editor_caret_x(&ctx, buf, len, ts, 20.0f,
-                &idx->geom, next, start, start + k, true);
+            float x = wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &ctx, buf, len, ts, 20.0f, 0.0f },
+                &idx->geom, next, start, start + k, WLX_TEXT_X_ANCHORED);
             ASSERT_EQ_F((float)k * 5.0f, x, 0.0001f);
-            size_t back = wlx_editor_offset_at_x(&ctx, buf, len, ts, 10.0f, 20.0f,
+            size_t back = wlx_editor_offset_at_x(&(WLX_Text_Measure_Args){ &ctx, buf, len, ts, 20.0f, 0.0f }, 10.0f,
                 idx, &idx->geom, line, 1000.0f, 0.0f, x + 0.1f);
             ASSERT_EQ_INT((long)(start + k), (long)back);
         }
@@ -709,8 +705,8 @@ TEST(geom_caret_roundtrip_warm_matches_analytic) {
     // caret_x fallback for offsets beyond stored coverage would measure,
     // and none apply on 3-unit lines.
     gc_calls = 0;
-    (void)wlx_editor_caret_x(&ctx, buf, len, ts, 20.0f, &idx->geom,
-        idx->offsets[1], idx->offsets[0], idx->offsets[0] + 2, true);
+    (void)wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &ctx, buf, len, ts, 20.0f, 0.0f }, &idx->geom,
+        idx->offsets[1], idx->offsets[0], idx->offsets[0] + 2, WLX_TEXT_X_ANCHORED);
     ASSERT_EQ_INT(0, (long)gc_calls);
     wlx_context_destroy(&ctx);
 }
@@ -821,16 +817,15 @@ TEST(geom_cluster_units_match_measuring_build_both_modes) {
     idx = gc_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     for (float x = -3.0f; x < 260.0f; x += 1.0f) {
-        size_t off = wlx_editor_offset_at_x(&ctx, buf, len, ts, idx->geom.env.line_h,
-            idx->geom.env.tab_advance, idx, &idx->geom, 0, 1000.0f, 0.0f, x);
+        size_t off = wlx_editor_offset_at_x(&(WLX_Text_Measure_Args){ &ctx, buf, len, ts, idx->geom.env.tab_advance, 0.0f }, idx->geom.env.line_h, idx, &idx->geom, 0, 1000.0f, 0.0f, x);
         ASSERT_TRUE(wlx_text_unit_boundary(buf, len, off));
     }
     size_t fam = 3 + 3 + 1 + 8 + 1;
-    ASSERT_EQ_INT((long)fam, (long)wlx_editor_offset_at_x(&ctx, buf, len, ts,
-        idx->geom.env.line_h, idx->geom.env.tab_advance, idx, &idx->geom, 0,
+    ASSERT_EQ_INT((long)fam, (long)wlx_editor_offset_at_x(&(WLX_Text_Measure_Args){ &ctx, buf, len, ts, idx->geom.env.tab_advance, 0.0f },
+        idx->geom.env.line_h, idx, &idx->geom, 0,
         1000.0f, 0.0f, 5.0f * (float)fam + 44.0f));
-    ASSERT_EQ_INT((long)(fam + 18), (long)wlx_editor_offset_at_x(&ctx, buf, len, ts,
-        idx->geom.env.line_h, idx->geom.env.tab_advance, idx, &idx->geom, 0,
+    ASSERT_EQ_INT((long)(fam + 18), (long)wlx_editor_offset_at_x(&(WLX_Text_Measure_Args){ &ctx, buf, len, ts, idx->geom.env.tab_advance, 0.0f },
+        idx->geom.env.line_h, idx, &idx->geom, 0,
         1000.0f, 0.0f, 5.0f * (float)fam + 46.0f));
     gc_assert_store_keys_valid(&ctx, len);
     wlx_context_destroy(&ctx);

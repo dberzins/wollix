@@ -20,10 +20,9 @@ static size_t ep_build_full(WLX_Context *ctx, const char *text, size_t length, f
         .length = length,
         .style = (WLX_Text_Style){ .font_size = 10 },
         .rect = (WLX_Rect){ 0, 0, rect_w, 10000.0f },
-        .wrap = false,
+        .mode = truncate_continue ? WLX_TEXT_BUILD_EDITOR_LINE : WLX_TEXT_BUILD_LINE,
         .line_h = 10.0f,
         .text_unit_cap = EP_UNIT_CAP_,
-        .truncate_continue = truncate_continue,
     };
     WLX_Text_Build_Cursor cursor = { .text_unit_count = 0 };
     return wlx_text_build_lines(&inputs, &cursor, out, cap);
@@ -37,20 +36,19 @@ static size_t ep_build_from(WLX_Context *ctx, const char *text, size_t length, f
         .length = length,
         .style = (WLX_Text_Style){ .font_size = 10 },
         .rect = (WLX_Rect){ 0, 0, rect_w, 10000.0f },
-        .wrap = false,
+        .mode = truncate_continue ? WLX_TEXT_BUILD_EDITOR_LINE : WLX_TEXT_BUILD_LINE,
         .line_h = 10.0f,
         .text_unit_cap = EP_UNIT_CAP_,
-        .truncate_continue = truncate_continue,
     };
     WLX_Text_Build_Cursor cursor = { .text_unit_count = 0 };
     return wlx_text_build_lines_from(&inputs, &cursor, start_offset, out, cap);
 }
 
-// Wrapped build (per-line budget mode when truncate_continue is set) from
-// an arbitrary hard line start, in either whitespace mode (strict_ws: the
-// editable-build rule; off: display builds, whitespace hangs).
+// Wrapped build in the given mode (EDITOR_WRAP: the per-line budget and
+// strict whitespace; WRAP: a display build, whitespace hangs) from an
+// arbitrary hard line start.
 static size_t ep_build_wrap_from_mode(WLX_Context *ctx, const char *text, size_t length,
-    float rect_w, bool truncate_continue, bool strict_ws, size_t start_offset,
+    float rect_w, WLX_Text_Build_Mode mode, size_t start_offset,
     WLX_Text_Line_Record *out, size_t cap) {
     WLX_Text_Build_Inputs inputs = {
         .ctx = ctx,
@@ -58,11 +56,9 @@ static size_t ep_build_wrap_from_mode(WLX_Context *ctx, const char *text, size_t
         .length = length,
         .style = (WLX_Text_Style){ .font_size = 10 },
         .rect = (WLX_Rect){ 0, 0, rect_w, 10000.0f },
-        .wrap = true,
-        .wrap_strict_ws = strict_ws,
+        .mode = mode,
         .line_h = 10.0f,
         .text_unit_cap = EP_UNIT_CAP_,
-        .truncate_continue = truncate_continue,
     };
     WLX_Text_Build_Cursor cursor = { .text_unit_count = 0 };
     return wlx_text_build_lines_from(&inputs, &cursor, start_offset, out, cap);
@@ -70,8 +66,8 @@ static size_t ep_build_wrap_from_mode(WLX_Context *ctx, const char *text, size_t
 
 static size_t ep_build_wrap_from(WLX_Context *ctx, const char *text, size_t length, float rect_w,
     bool truncate_continue, size_t start_offset, WLX_Text_Line_Record *out, size_t cap) {
-    return ep_build_wrap_from_mode(ctx, text, length, rect_w, truncate_continue, false,
-        start_offset, out, cap);
+    return ep_build_wrap_from_mode(ctx, text, length, rect_w,
+        truncate_continue ? WLX_TEXT_BUILD_EDITOR_WRAP : WLX_TEXT_BUILD_WRAP, start_offset, out, cap);
 }
 
 // Records are zero-initialized before population (wlx_zero_struct), so a
@@ -409,7 +405,7 @@ TEST(editor_default_mode_keeps_shared_unit_cap) {
         .length = length,
         .style = (WLX_Text_Style){ .font_size = 10 },
         .rect = (WLX_Rect){ 0, 0, 1000.0f, 10000.0f },
-        .wrap = false,
+        .mode = WLX_TEXT_BUILD_LINE,
         .line_h = 10.0f,
         .text_unit_cap = 8,
     };
@@ -474,20 +470,20 @@ TEST(editor_wrap_build_from_hard_line_start_yields_tail) {
     for (size_t c = 0; c < EP_CORPUS_COUNT_ + 3; c++) {
         const char *text = corpora[c];
         size_t length = strlen(text);
-        bool strict = mode == 1;
+        WLX_Text_Build_Mode build_mode = mode == 1 ? WLX_TEXT_BUILD_EDITOR_WRAP : WLX_TEXT_BUILD_WRAP;
 
         size_t starts[EP_MAX_LINES_];
         size_t start_count = ep_hard_line_starts(text, length, starts, EP_MAX_LINES_);
 
         for (size_t w = 0; w < 3; w++) {
             WLX_Text_Line_Record full[EP_MAX_LINES_];
-            size_t full_count = ep_build_wrap_from_mode(&ctx, text, length, widths[w], true,
-                strict, 0, full, EP_MAX_LINES_);
+            size_t full_count = ep_build_wrap_from_mode(&ctx, text, length, widths[w],
+                build_mode, 0, full, EP_MAX_LINES_);
 
             for (size_t k = 0; k < start_count; k++) {
                 WLX_Text_Line_Record tail[EP_MAX_LINES_];
-                size_t tail_count = ep_build_wrap_from_mode(&ctx, text, length, widths[w], true,
-                    strict, starts[k], tail, EP_MAX_LINES_);
+                size_t tail_count = ep_build_wrap_from_mode(&ctx, text, length, widths[w],
+                    build_mode, starts[k], tail, EP_MAX_LINES_);
 
                 if (full_count == 0) {
                     ASSERT_EQ_INT(0, (long)tail_count);
@@ -618,7 +614,7 @@ TEST(editor_wrap_without_truncate_keeps_shared_cap) {
         .length = length,
         .style = (WLX_Text_Style){ .font_size = 10 },
         .rect = (WLX_Rect){ 0, 0, 1000.0f, 10000.0f },
-        .wrap = true,
+        .mode = WLX_TEXT_BUILD_WRAP,
         .line_h = 10.0f,
         .text_unit_cap = 8,
     };

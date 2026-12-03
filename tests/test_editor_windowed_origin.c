@@ -146,7 +146,7 @@ static WLX_Text_Geom_Entry *wo_entry(WLX_Context *ctx, size_t line_start) {
 static float wo_caret_x(WLX_Context *ctx, char *buf, size_t len, size_t caret) {
     WLX_Editor_Line_Index *idx = wo_index(ctx);
     WLX_Text_Style ts = { .font_size = 10 };
-    return wlx_editor_caret_x(ctx, buf, len, ts, 20.0f, &idx->geom, len, 0, caret, true);
+    return wlx_editor_caret_x(&(WLX_Text_Measure_Args){ ctx, buf, len, ts, 20.0f, 0.0f }, &idx->geom, len, 0, caret, WLX_TEXT_X_ANCHORED);
 }
 
 static size_t wo_offset_at_x(WLX_Context *ctx, char *buf, size_t len,
@@ -154,7 +154,7 @@ static size_t wo_offset_at_x(WLX_Context *ctx, char *buf, size_t len,
 {
     WLX_Editor_Line_Index *idx = wo_index(ctx);
     WLX_Text_Style ts = { .font_size = 10 };
-    return wlx_editor_offset_at_x(ctx, buf, len, ts, 10.0f, 20.0f, idx,
+    return wlx_editor_offset_at_x(&(WLX_Text_Measure_Args){ ctx, buf, len, ts, 20.0f, 0.0f }, 10.0f, idx,
         &idx->geom, 0, scroll_x + (float)WO_BAND_W_, (float)WO_BAND_W_, content_x);
 }
 

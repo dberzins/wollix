@@ -277,7 +277,7 @@ static size_t ap_stream_line(const WLX_Text_Build_Inputs *in_base,
         if (!step.produced) break;
         if (n < cap) recs[n++] = step.line;
         else break;
-        if (!in.wrap) break;
+        if (!wlx_text_mode_wraps(in.mode)) break;
         if (step.line.ended_by_newline || step.next_offset <= off
             || step.next_offset >= in.length) break;
         off = step.next_offset;
@@ -301,11 +301,10 @@ static void ap_assert_streams_equal(AP_Pair *p, const char *doc_a,
         .color = {255, 255, 255, 255}, .spacing = 0 };
     WLX_Text_Build_Inputs base_a = {
         .ctx = &p->fallback, .text = doc_a, .length = len, .style = ts,
-        .rect = { 0, 0, w, 1000 }, .wrap = wrap,
-        .wrap_strict_ws = wrap, // the editor's rule, so the store and this scan agree
+        .rect = { 0, 0, w, 1000 },
+        .mode = wrap ? WLX_TEXT_BUILD_EDITOR_WRAP : WLX_TEXT_BUILD_EDITOR_LINE,
         .line_h = ia->geom.env.line_h,
         .text_unit_cap = WLX_EDITOR_MAX_LINE_UNITS,
-        .truncate_continue = true,
         .tab_advance = ia->geom.env.tab_advance,
     };
     WLX_Text_Build_Inputs base_b = base_a;
@@ -411,23 +410,20 @@ TEST(advances_caret_x_and_hit_tests_match_fallback) {
         // keep resolving - the truth pin therefore applies within the
         // budget window; the two store paths must agree everywhere.
         for (size_t caret = start; caret <= next; caret++) {
-            float xa = wlx_editor_caret_x(&p.fallback, buf_a, len_a, ts,
-                tab_advance, &ia->geom, next, start, caret, true);
-            float xb = wlx_editor_caret_x(&p.advances, buf_b, len_b, ts,
-                tab_advance, &ib->geom, next, start, caret, true);
+            float xa = wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &p.fallback, buf_a, len_a, ts, tab_advance, 0.0f }, &ia->geom, next, start, caret, WLX_TEXT_X_ANCHORED);
+            float xb = wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &p.advances, buf_b, len_b, ts, tab_advance, 0.0f }, &ib->geom, next, start, caret, WLX_TEXT_X_ANCHORED);
             ASSERT_EQ_F(xa, xb, 0.0f);
             if (caret - start <= (size_t)WLX_EDITOR_MAX_LINE_UNITS) {
-                float xt = wlx_editor_caret_x(&p.fallback, buf_a, len_a, ts,
-                    tab_advance, NULL, next, start, caret, true);
+                float xt = wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &p.fallback, buf_a, len_a, ts, tab_advance, 0.0f }, NULL, next, start, caret, WLX_TEXT_X_ANCHORED);
                 ASSERT_EQ_F(xt, xb, 0.0f);
             }
         }
         // Hit tests across the line's width (plus slack on both sides).
         for (float x = -7.0f; x < 6200.0f; x += 37.0f) {
-            size_t oa = wlx_editor_offset_at_x(&p.fallback, buf_a, len_a, ts,
-                line_h, tab_advance, ia, &ia->geom, line, 8000.0f, 0.0f, x);
-            size_t ob = wlx_editor_offset_at_x(&p.advances, buf_b, len_b, ts,
-                line_h, tab_advance, ib, &ib->geom, line, 8000.0f, 0.0f, x);
+            size_t oa = wlx_editor_offset_at_x(&(WLX_Text_Measure_Args){ &p.fallback, buf_a, len_a, ts, tab_advance, 0.0f },
+                line_h, ia, &ia->geom, line, 8000.0f, 0.0f, x);
+            size_t ob = wlx_editor_offset_at_x(&(WLX_Text_Measure_Args){ &p.advances, buf_b, len_b, ts, tab_advance, 0.0f },
+                line_h, ib, &ib->geom, line, 8000.0f, 0.0f, x);
             ASSERT_EQ_INT((long)oa, (long)ob);
         }
     }
@@ -577,17 +573,15 @@ TEST(advances_cluster_units_never_split_at_chunk) {
     float tab_advance = ia->geom.env.tab_advance;
     float line_h = ia->geom.env.line_h;
     for (size_t caret = start; caret <= next; caret += 6) {
-        float xa = wlx_editor_caret_x(&p.fallback, buf_a, len_a, ts,
-            tab_advance, &ia->geom, next, start, caret, true);
-        float xb = wlx_editor_caret_x(&p.advances, buf_b, len_b, ts,
-            tab_advance, &ib->geom, next, start, caret, true);
+        float xa = wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &p.fallback, buf_a, len_a, ts, tab_advance, 0.0f }, &ia->geom, next, start, caret, WLX_TEXT_X_ANCHORED);
+        float xb = wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &p.advances, buf_b, len_b, ts, tab_advance, 0.0f }, &ib->geom, next, start, caret, WLX_TEXT_X_ANCHORED);
         ASSERT_EQ_F(xa, xb, 0.0f);
     }
     for (float x = -7.0f; x < 27500.0f; x += 97.0f) {
-        size_t oa = wlx_editor_offset_at_x(&p.fallback, buf_a, len_a, ts,
-            line_h, tab_advance, ia, &ia->geom, 1, 30000.0f, 0.0f, x);
-        size_t ob = wlx_editor_offset_at_x(&p.advances, buf_b, len_b, ts,
-            line_h, tab_advance, ib, &ib->geom, 1, 30000.0f, 0.0f, x);
+        size_t oa = wlx_editor_offset_at_x(&(WLX_Text_Measure_Args){ &p.fallback, buf_a, len_a, ts, tab_advance, 0.0f },
+            line_h, ia, &ia->geom, 1, 30000.0f, 0.0f, x);
+        size_t ob = wlx_editor_offset_at_x(&(WLX_Text_Measure_Args){ &p.advances, buf_b, len_b, ts, tab_advance, 0.0f },
+            line_h, ib, &ib->geom, 1, 30000.0f, 0.0f, x);
         ASSERT_EQ_INT((long)oa, (long)ob);
         ASSERT_TRUE(wlx_text_unit_boundary(buf_a, len_a, oa));
     }
@@ -696,7 +690,7 @@ static size_t ap_neg_advances(const char *text, size_t len, WLX_Text_Style style
     return unit_count;
 }
 
-static size_t ap_neg_build(WLX_Context *ctx, const char *text, float w, bool strict,
+static size_t ap_neg_build(WLX_Context *ctx, const char *text, float w, WLX_Text_Build_Mode mode,
     WLX_Text_Line_Record *recs, size_t cap)
 {
     WLX_Text_Style ts = { .font = 0, .font_size = 10,
@@ -704,9 +698,8 @@ static size_t ap_neg_build(WLX_Context *ctx, const char *text, float w, bool str
     test_frame_begin(ctx, 0, 0, false, false);
     WLX_Text_Build_Inputs in = {
         .ctx = ctx, .text = text, .length = strlen(text), .style = ts,
-        .rect = { 0, 0, w, 1000 }, .wrap = true, .wrap_strict_ws = strict,
+        .rect = { 0, 0, w, 1000 }, .mode = mode,
         .line_h = 10.0f, .text_unit_cap = (size_t)WLX_TEXT_RUN_MAX_UNITS,
-        .truncate_continue = true,
     };
     WLX_Text_Build_Cursor cur = { .text_unit_count = 0 };
     size_t n = wlx_text_build_lines(&in, &cur, recs, cap);
@@ -723,7 +716,8 @@ TEST(advances_negative_tracking_arms_agree) {
     ap_neg_adv_calls = 0;
 
     // Kernel records from both arms (rows stay inside one advances chunk
-    // and tab-free), at every width and in both whitespace modes.
+    // and tab-free), at every width, unwrapped and wrapped (the editor's
+    // two modes, the ones that batch).
     static const char *texts[] = {
         "aaaa bbbb cccc dddd",
         "mi mi mimi i iii mmmm",
@@ -733,9 +727,10 @@ TEST(advances_negative_tracking_arms_agree) {
     WLX_Text_Line_Record ra[64], rb[64];
     for (size_t t = 0; t < sizeof texts / sizeof texts[0]; t++) {
         for (float w = 8.0f; w <= 60.0f; w += 2.0f) {
-            for (int strict = 0; strict < 2; strict++) {
-                size_t na = ap_neg_build(&p.fallback, texts[t], w, strict == 1, ra, 64);
-                size_t nb = ap_neg_build(&p.advances, texts[t], w, strict == 1, rb, 64);
+            for (int m = 0; m < 2; m++) {
+                WLX_Text_Build_Mode mode = m ? WLX_TEXT_BUILD_EDITOR_WRAP : WLX_TEXT_BUILD_EDITOR_LINE;
+                size_t na = ap_neg_build(&p.fallback, texts[t], w, mode, ra, 64);
+                size_t nb = ap_neg_build(&p.advances, texts[t], w, mode, rb, 64);
                 ASSERT_EQ_INT((long)na, (long)nb);
                 for (size_t r = 0; r < na; r++) {
                     ap_assert_records_equal(&ra[r], &rb[r]);

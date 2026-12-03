@@ -111,7 +111,7 @@ TEST(text_probe_matches_the_unit_walk) {
             .ctx = &ctx, .text = text, .length = len,
             .style = { .font_size = c % 3 == 0 ? 10 : 16, .spacing = c % 4 },
             .rect = { 0, 0, width, 50 },
-            .wrap = tp_rand() % 2 == 0, .wrap_strict_ws = tp_rand() % 2 == 0,
+            .mode = (WLX_Text_Build_Mode)(tp_rand() % 3),   // LINE, WRAP or WRAP_STRICT
             .line_h = 14.0f, .text_unit_cap = cap,
             .tab_advance = c % 5 == 0 ? 32.0f : 0.0f,
         };
@@ -134,7 +134,7 @@ TEST(text_probe_matches_the_unit_walk) {
                         printf("    case %d row %d at %zu (wrap %d strict %d w %g cap %zu): "
                                "probe %d end %zu w %g h %g u %zu ink %g of %d cut %d, "
                                "walk %d end %zu w %g h %g u %zu ink %g of %d cut %d\n",
-                               c, row, off, in.wrap, in.wrap_strict_ws, (double)in.rect.w, in.text_unit_cap,
+                               c, row, off, wlx_text_mode_wraps(in.mode), wlx_text_mode_strict_ws(in.mode), (double)in.rect.w, in.text_unit_cap,
                                have, ps.visible_end, (double)ps.measured_w, (double)ps.measured_h,
                                ps.units, (double)ps.ink_w, ps.overflowed, ps.cut,
                                whave, ws.visible_end, (double)ws.measured_w, (double)ws.measured_h,
@@ -142,7 +142,7 @@ TEST(text_probe_matches_the_unit_walk) {
                     }
                 }
                 if (whave && ws.cut) cuts++;
-                if (whave && in.wrap && !in.wrap_strict_ws && ws.measured_w > in.rect.w && ws.units > 1) hangs++;
+                if (whave && in.mode == WLX_TEXT_BUILD_WRAP && ws.measured_w > in.rect.w && ws.units > 1) hangs++;
                 if (whave && ws.units == 1 && ws.measured_w > in.rect.w) alone++;
                 if (whave && ws.units > (size_t)WLX_TEXT_PROBE_CHUNK) long_rows++;
             }
