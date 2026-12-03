@@ -839,12 +839,18 @@ TEST(undo_chord_plus_key_opens_a_step_of_its_own) {
     ASSERT_TRUE(j != NULL);
 
     // Undo the paste and Backspace in one frame; the chord's modifier is
-    // held for both keys, so the Backspace is a word delete.
+    // held for both keys. Ctrl makes the Backspace a word delete; Command
+    // (macOS) is no word modifier, so there it deletes one character.
+#if defined(__APPLE__)
+    const char *after_delete = "hell";
+#else
+    const char *after_delete = "";
+#endif
     tu_keys2(&ctx, buf, sizeof(buf), WLX_KEY_Z, WLX_KEY_BACKSPACE, tu_undo_mod());
-    ASSERT_EQ_STR(buf, "");
+    ASSERT_EQ_STR(buf, after_delete);
     ASSERT_EQ_INT(0, (long)j->redo.count);      // the new edit dropped the redo history
     tu_key(&ctx, buf, sizeof(buf), WLX_KEY_Z, tu_undo_mod());
-    ASSERT_EQ_STR(buf, "hello");                // the word delete undoes alone
+    ASSERT_EQ_STR(buf, "hello");                // the delete undoes alone
     tu_key(&ctx, buf, sizeof(buf), WLX_KEY_Z, tu_undo_mod());
     ASSERT_EQ_STR(buf, "");                     // then the typed run
     wlx_context_destroy(&ctx);

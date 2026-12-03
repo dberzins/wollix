@@ -106,7 +106,10 @@ static bool sr_rects_equal(const WLX_Rect *a, const WLX_Rect *b, size_t n) {
 // (the redistribution), a gap, both orientations, equal division, and more
 // slots than the stack holds (the heap path).
 TEST(rect_divide_matches_a_layout) {
-    static const WLX_Slot_Size px_pct[] = { WLX_SLOT_PX(60), WLX_SLOT_PCT(25), WLX_SLOT_FLEX(1), WLX_SLOT_FLEX(2) };
+    static const WLX_Slot_Size px_pct[] = {
+        { WLX_SIZE_PIXELS, 60, 0, 0 }, { WLX_SIZE_PERCENT, 25, 0, 0 },
+        { WLX_SIZE_FLEX, 1, 0, 0 }, { WLX_SIZE_FLEX, 2, 0, 0 },
+    };
     static const WLX_Slot_Size minmax[] = {
         { WLX_SIZE_FLEX, 1, 0, 40 }, { WLX_SIZE_FLEX, 1, 150, 0 }, { WLX_SIZE_FLEX, 3, 0, 0 },
     };

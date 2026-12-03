@@ -92,7 +92,8 @@ TEST(text_probe_matches_the_unit_walk) {
     test_ctx_init(&ctx, 800, 600);
     ctx.backend.measure_text = tp_measure;
     static char text[2048];
-    static const float widths[] = { -5.0f, 0.0f, 3.0f, 7.5f, 16.0f, 41.0f, 100.0f, 333.0f, 5000.0f, NAN };
+    // Automatic: MSVC takes NAN in no static initializer.
+    const float widths[] = { -5.0f, 0.0f, 3.0f, 7.5f, 16.0f, 41.0f, 100.0f, 333.0f, 5000.0f, NAN };
     static const size_t caps[] = { 0, 1, 2, 7, 64, 129, 300, 100000 };
     int scans = 0, answered = 0, mismatched = 0, cuts = 0, hangs = 0, alone = 0, long_rows = 0;
     tp_seed = 0x2545F491u;

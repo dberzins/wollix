@@ -15540,7 +15540,7 @@ static WLX_Glyph_Row wlx_layout_glyph_row(WLX_Context *ctx, WLX_Rect content_rec
 typedef struct {
     WLX_Font  font;
     int       font_size;
-    float     spacing;
+    int       spacing;
     WLX_Color front_color;
     WLX_Align align;
     bool      wrap;

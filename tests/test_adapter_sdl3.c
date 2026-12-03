@@ -778,7 +778,6 @@ static bool sa_cache_index_consistent(void) {
     }
     return true;
 }
-#endif
 
 // Live entries of one font variant.
 static int sa_cache_live_for(TTF_Font *variant) {
@@ -789,6 +788,7 @@ static int sa_cache_live_for(TTF_Font *variant) {
     }
     return n;
 }
+#endif
 
 // A lookup reads at most one probe window however full the table is: nearly
 // a capacity of strings goes in, then every one is looked up again, then
