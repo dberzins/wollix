@@ -2651,6 +2651,42 @@ static void wlx_editor_draw_carets_and_bars(const WLX_Editor_Call *f,
 // wlx_editor_impl, which runs the stages above, and the defaults function.
 // ----------------------------------------------------------------------------
 
+// Caret input and caret-follow: the pointer and the keys move the caret,
+// then a caret change drags the view after it.
+static void wlx_editor_caret_stage(const WLX_Editor_Call *f, WLX_Editor_Scroll *scr,
+    const WLX_Editor_Edit *ed)
+{
+    WLX_Editor_State *state = f->state;
+    const WLX_Line_Index *idx = f->idx;
+    WLX_Interaction inter = f->inter;
+    WLX_Editor_Mode mode = f->mode;
+
+    // Caret and selection input. Seeded with the shared key handler's
+    // caret changes so they reach caret-follow even when only the
+    // anchor moved.
+    bool caret_moved = ed->caret_changed;
+    if (wlx_editor_caret_input(f, scr)) {
+        caret_moved = true;
+    }
+
+    // Caret-follow, both axes: a caret change drags the view the minimal
+    // distance that puts the caret back inside the band. It never
+    // mutates the caret or the selection; wheel scrolling may park the
+    // caret outside the window, and the next caret change snaps back.
+    // A gesture that moves the view owns it for the frame: either
+    // thumb held, or a drag-select that is auto-scrolling
+    // (wlx_text_edit_view_held, plus the horizontal thumb here).
+    bool follow = idx != NULL && idx->count > 0 && !state->hbar.active
+        && wlx_text_edit_follow_due(&state->caret, inter.focused, ed->changed, caret_moved);
+    if (follow && mode == WLX_EDITOR_MODE_WRAPPED) {
+        wlx_editor_caret_follow_wrapped(f);
+    } else if (follow && mode == WLX_EDITOR_MODE_LINEAR) {
+        wlx_editor_caret_follow_linear(f, scr);
+    }
+    wlx_text_edit_caret_latch(&state->caret, inter.focused);
+    if (caret_moved || ed->changed) state->caret.cursor_blink_time = 0.0f;
+}
+
 // The window build and the draw: only the visible lines (plus overscan)
 // become line records, then the selection, the composition, the text,
 // the gutter, the carets and the scrollbars draw from them.
@@ -2795,30 +2831,8 @@ static void wlx_editor_run(WLX_Context *ctx, const WLX_Editor_Opt *opt,
 
     wlx_editor_scroll_resolve(&f, &scr);
 
-    // Caret and selection input. Seeded with the shared key handler's
-    // caret changes so they reach caret-follow even when only the
-    // anchor moved.
-    bool caret_moved = ed->caret_changed;
-    if (wlx_editor_caret_input(&f, &scr)) {
-        caret_moved = true;
-    }
+    wlx_editor_caret_stage(&f, &scr, ed);
 
-    // Caret-follow, both axes: a caret change drags the view the minimal
-    // distance that puts the caret back inside the band. It never
-    // mutates the caret or the selection; wheel scrolling may park the
-    // caret outside the window, and the next caret change snaps back.
-    // A gesture that moves the view owns it for the frame: either
-    // thumb held, or a drag-select that is auto-scrolling
-    // (wlx_text_edit_view_held, plus the horizontal thumb here).
-    bool follow = idx != NULL && idx->count > 0 && !state->hbar.active
-        && wlx_text_edit_follow_due(&state->caret, inter.focused, ed->changed, caret_moved);
-    if (follow && mode == WLX_EDITOR_MODE_WRAPPED) {
-        wlx_editor_caret_follow_wrapped(&f);
-    } else if (follow && mode == WLX_EDITOR_MODE_LINEAR) {
-        wlx_editor_caret_follow_linear(&f, &scr);
-    }
-    wlx_text_edit_caret_latch(&state->caret, inter.focused);
-    if (caret_moved || ed->changed) state->caret.cursor_blink_time = 0.0f;
 
     // The document changed this frame: release the sticky width reach
     // so a deleted widest line stops holding the horizontal bar open.
