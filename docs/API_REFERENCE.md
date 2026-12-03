@@ -1113,40 +1113,6 @@ Ages count frames, not seconds. Both macros, and `WLX_STATE_RECYCLE` (`1`;
 rather than served from a recycled block), are `#ifndef`-overridable before
 the include.
 
-### `WLX_Inputbox_State`
-
-```c
-typedef struct {
-    WLX_Text_Edit_State caret; // caret, selection, click and drag gestures,
-                               // composition span (internal; shared with
-                               // the editor's state)
-    float scroll_y;            // multiline: content px hidden above the band
-    float scroll_x;            // single-line: content px hidden left of the band
-    bool  sb_was_visible;      // last frame's scrollbar visibility
-} WLX_Inputbox_State;
-```
-
-Persistent state for `inputbox` widgets (managed internally).
-
-### `WLX_Scroll_Panel_State`
-
-```c
-typedef struct {
-    float   scroll_offset;
-    float   content_height;
-    bool    auto_height;
-    WLX_Rect panel_rect;
-    WLX_Thumb_Drag vbar;    // scrollbar thumb drag gesture
-    bool    hovered;
-    float   wheel_scroll_speed;
-    bool    pushed_scope;   // a scope id was pushed at begin
-    WLX_Id  saved_auto_scroll_panel_id;
-    float   saved_auto_scroll_total_height;
-} WLX_Scroll_Panel_State;
-```
-
-Persistent state for `scroll_panel` widgets (managed internally).
-
 ### `WLX_Thumb_Drag`
 
 ```c

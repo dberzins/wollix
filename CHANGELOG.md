@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed (Breaking)
 
+- **Five widget states are internal.** `WLX_Inputbox_State`,
+  `WLX_Scroll_Panel_State`, `WLX_Dropdown_State`, `WLX_Menu_State` and
+  `WLX_Tooltip_State` are defined only in the implementation now. No
+  public function takes one; each is the record a widget keeps between
+  frames.
+  - **Migration:** code that reached into a widget's state through
+    `wlx_get_state` with these types reads the widget's own outputs
+    instead (its return value, `out_*` options, `wlx_last_rect`), or
+    keeps its own state.
 - **`WLX_SHORT_NAMES` is removed.** The opt-in un-prefixed aliases
   (`layout_begin`, `button`, `slider` and the rest) doubled the names to
   document and test for a few saved characters. Defining the flag now

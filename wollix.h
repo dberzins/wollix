@@ -1688,37 +1688,6 @@ typedef struct {
     uint32_t preedit_revision;
 } WLX_Text_Edit_State;
 
-typedef struct {
-    WLX_Text_Edit_State caret;
-    // Vertical scroll (multiline): pixels of content hidden above the text
-    // band, clamped to [0, content_h - band_h]. Wheel scrolling moves the
-    // view alone; caret-follow drags it back to the caret line.
-    float scroll_y;
-    // Horizontal scroll (single-line): pixels of content hidden left of
-    // the band, clamped to [0, content_w - band_w]; 0 while the field is
-    // not focused. Caret-follow keeps the caret inside the band.
-    float scroll_x;
-    // Scrollbar visibility of the previous frame: seeds the wrap-mode
-    // probe-width prediction for the line build, so a steadily overflowing
-    // field pays one build per frame instead of two.
-    bool sb_was_visible;
-} WLX_Inputbox_State;
-
-typedef struct WLX_Scroll_Panel_State {
-    float scroll_offset;
-    float content_height;
-    bool auto_height;
-    WLX_Rect panel_rect;
-    WLX_Thumb_Drag vbar;      // scrollbar thumb drag gesture
-    bool hovered;            // mouse is over this panel's rect this frame
-    float wheel_scroll_speed;
-    bool pushed_scope;        // true when a scope id was pushed at begin; popped in wlx_scroll_panel_end
-
-    // Saved outer auto-scroll context (for nesting non-auto panels inside auto panels)
-    WLX_Id saved_auto_scroll_panel_id;
-    float  saved_auto_scroll_total_height;
-} WLX_Scroll_Panel_State;
-
 // Generic persistent state map (open-addressing hashmap, power-of-2 sized)
 #define WLX_STATE_MAP_INIT_CAP  64
 #define WLX_STATE_MAP_MAX_LOAD  0.7f
@@ -2180,14 +2149,6 @@ typedef struct {
     size_t count;
     size_t capacity;
 } WLX_Candidate_List;
-
-// Persistent per-id menu state. item_count is last frame's item tally; it
-// sizes the menu chrome, which therefore adapts one frame after the item
-// list changes.
-typedef struct {
-    int  item_count;
-    bool was_open;   // menu body was built last frame (guards the open-press frame)
-} WLX_Menu_State;
 
 // Frame-transient bookkeeping for one open wlx_menu_begin/end pair. Defined
 // with the menu implementation (it embeds WLX_Menu_Opt, which is declared
@@ -3746,11 +3707,6 @@ typedef struct {
 WLXDEF bool wlx_button_impl(WLX_Context *ctx, const char *text, WLX_Button_Opt opt, const char *file, int line);
 #define wlx_button(ctx, text, ...) wlx_button_impl((ctx), (text), wlx_default_button_opt(__VA_ARGS__), __FILE__, __LINE__)
 
-// Persistent per-id dropdown state.
-typedef struct {
-    bool open;   // the option list overlay is showing
-} WLX_Dropdown_State;
-
 // Default cap for the open list's height; taller lists scroll.
 #ifndef WLX_DROPDOWN_MAX_LIST_HEIGHT
 #define WLX_DROPDOWN_MAX_LIST_HEIGHT 240.0f
@@ -3835,13 +3791,6 @@ WLXDEF bool wlx_dropdown_impl(WLX_Context *ctx, const char *label,
 #define wlx_dropdown(ctx, label, selected, options, count, ...) \
     wlx_dropdown_impl((ctx), (label), (selected), (options), (count), \
         wlx_default_dropdown_opt(__VA_ARGS__), __FILE__, __LINE__)
-
-// Persistent per-id tooltip state.
-typedef struct {
-    float    hover_time;   // seconds the pointer has been over the anchor
-    bool     hovering;     // the pointer was over the anchor at the previous call
-    uint32_t last_frame;   // the frame index of the previous call
-} WLX_Tooltip_State;
 
 // Options for wlx_tooltip_for. The tip is a single-line label on the next
 // layer; it draws only and never takes part in input.
@@ -4847,6 +4796,60 @@ static WLX_Layout wlx_create_grid(WLX_Context *ctx, WLX_Rect r, size_t rows, siz
 static WLX_Layout wlx_create_grid_auto(WLX_Context *ctx, WLX_Rect r,
     size_t cols, float row_px, const WLX_Slot_Size *col_sizes, float gap);
 static WLX_Rect wlx_layout_slot_rect(WLX_Context *ctx, WLX_Layout *l, int pos, size_t span);
+
+// Widget state: the persistent records the widgets keep between frames
+// (wlx_get_state). They are internal: no public signature takes one.
+
+typedef struct {
+    WLX_Text_Edit_State caret;
+    // Vertical scroll (multiline): pixels of content hidden above the text
+    // band, clamped to [0, content_h - band_h]. Wheel scrolling moves the
+    // view alone; caret-follow drags it back to the caret line.
+    float scroll_y;
+    // Horizontal scroll (single-line): pixels of content hidden left of
+    // the band, clamped to [0, content_w - band_w]; 0 while the field is
+    // not focused. Caret-follow keeps the caret inside the band.
+    float scroll_x;
+    // Scrollbar visibility of the previous frame: seeds the wrap-mode
+    // probe-width prediction for the line build, so a steadily overflowing
+    // field pays one build per frame instead of two.
+    bool sb_was_visible;
+} WLX_Inputbox_State;
+
+typedef struct WLX_Scroll_Panel_State {
+    float scroll_offset;
+    float content_height;
+    bool auto_height;
+    WLX_Rect panel_rect;
+    WLX_Thumb_Drag vbar;      // scrollbar thumb drag gesture
+    bool hovered;            // mouse is over this panel's rect this frame
+    float wheel_scroll_speed;
+    bool pushed_scope;        // true when a scope id was pushed at begin; popped in wlx_scroll_panel_end
+
+    // Saved outer auto-scroll context (for nesting non-auto panels inside auto panels)
+    WLX_Id saved_auto_scroll_panel_id;
+    float  saved_auto_scroll_total_height;
+} WLX_Scroll_Panel_State;
+
+// Persistent per-id menu state. item_count is last frame's item tally; it
+// sizes the menu chrome, which therefore adapts one frame after the item
+// list changes.
+typedef struct {
+    int  item_count;
+    bool was_open;   // menu body was built last frame (guards the open-press frame)
+} WLX_Menu_State;
+
+// Persistent per-id dropdown state.
+typedef struct {
+    bool open;   // the option list overlay is showing
+} WLX_Dropdown_State;
+
+// Persistent per-id tooltip state.
+typedef struct {
+    float    hover_time;   // seconds the pointer has been over the anchor
+    bool     hovering;     // the pointer was over the anchor at the previous call
+    uint32_t last_frame;   // the frame index of the previous call
+} WLX_Tooltip_State;
 
 // The innermost open layout record, and the one enclosing it; NULL when the
 // stack holds fewer layouts. Records live in the frame's layout pool and stay
