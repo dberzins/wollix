@@ -1661,13 +1661,10 @@ static void wlx_editor_scroll_limits(WLX_Editor_Call *f, WLX_Editor_Scroll *scr)
         *h_content_w = state->scroll_x + band.w;
 }
 
-// Frame scroll resolution: the wheel (Shift redirects to the horizontal
-// axis; wrap scrolls row space through the anchor) and both scrollbar
-// thumb gestures. Every gesture that moves the vertical scroll
-// decomposes it into the anchor right here at its site; a wrapped drag
-// to the track end anchors past the last row instead and lets the
-// window build's structural backfill land the exact bottom anchor.
-static void wlx_editor_scroll_resolve(const WLX_Editor_Call *f, WLX_Editor_Scroll *scr)
+// The wheel on both axes: an overflowing, hovered editor consumes the
+// delta (wrapped: in row space through the anchor), and leaves it to the
+// enclosing panel otherwise.
+static void wlx_editor_scroll_wheel(const WLX_Editor_Call *f, WLX_Editor_Scroll *scr)
 {
     WLX_Context *ctx = f->ctx;
     WLX_Editor_State *state = f->state;
@@ -1677,10 +1674,8 @@ static void wlx_editor_scroll_resolve(const WLX_Editor_Call *f, WLX_Editor_Scrol
     const WLX_Text_Build_Inputs *wrap_inputs = f->wrap_inputs;
     WLX_Editor_Mode mode = f->mode;
     float line_h = f->line_h;
-    float content_h = f->content_h;
     float max_scroll_y = scr->max_scroll_y;
     float max_scroll_x = scr->max_scroll_x;
-    float h_content_w = scr->h_content_w;
     float *scroll_y = &scr->scroll_y;
     size_t *anchor_rows = &scr->anchor_rows;
     // Wheel: a hovered editor with overflow on the wheel's axis owns the
@@ -1726,6 +1721,28 @@ static void wlx_editor_scroll_resolve(const WLX_Editor_Call *f, WLX_Editor_Scrol
         wlx_wheel_consume_x(ctx, &state->scroll_x, max_scroll_x,
             WLX_WHEEL_SCROLL_SPEED);
     }
+}
+
+// Frame scroll resolution: the wheel (Shift redirects to the horizontal
+// axis; wrap scrolls row space through the anchor) and both scrollbar
+// thumb gestures. Every gesture that moves the vertical scroll
+// decomposes it into the anchor right here at its site; a wrapped drag
+// to the track end anchors past the last row instead and lets the
+// window build's structural backfill land the exact bottom anchor.
+static void wlx_editor_scroll_resolve(const WLX_Editor_Call *f, WLX_Editor_Scroll *scr)
+{
+    WLX_Context *ctx = f->ctx;
+    WLX_Editor_State *state = f->state;
+    WLX_Interaction inter = f->inter;
+    const WLX_Line_Index *idx = f->idx;
+    const WLX_Editor_Band *eb = &f->eb;
+    const WLX_Text_Build_Inputs *wrap_inputs = f->wrap_inputs;
+    WLX_Editor_Mode mode = f->mode;
+    float content_h = f->content_h;
+    float max_scroll_y = scr->max_scroll_y;
+    float h_content_w = scr->h_content_w;
+    float *scroll_y = &scr->scroll_y;
+    wlx_editor_scroll_wheel(f, scr);
 
     // Scrollbar thumb drags on raw mouse primitives, resolved before
     // any caret handling so a thumb press never places the caret.
