@@ -338,9 +338,10 @@ typedef enum {
 // exist earlier; the prologue keeps its explicit staged dataflow).
 // Field writers after construction: content_h is finalized by the
 // scroll-limits phase (wrapped: the bottom anchor's pseudo scroll plus
-// the band); state and
-// wrap_inputs are pointees the phases mutate under their own rules -
-// draw phases must treat both as read-only. Everything else is frozen.
+// the band); state is the pointee the phases mutate under their own
+// rules - draw phases must treat it as read-only. wrap_inputs is
+// read-only throughout (the window build walks its own copy). Everything
+// else is frozen.
 typedef struct WLX_Editor_Call {
     WLX_Context *ctx;
     const WLX_Editor_Opt *opt;
@@ -356,7 +357,7 @@ typedef struct WLX_Editor_Call {
     WLX_Rect input_rect;
     WLX_Interaction inter;
     WLX_Editor_Band eb;
-    WLX_Text_Build_Inputs *wrap_inputs; // frame-stack wrap inputs; meaningful when WRAPPED
+    const WLX_Text_Build_Inputs *wrap_inputs; // frame-stack wrap inputs; meaningful when WRAPPED
     WLX_Editor_Mode mode;
     size_t line_count;
     float content_h;
@@ -2099,7 +2100,10 @@ static size_t wlx_editor_window_build_wrapped(const WLX_Editor_Call *f,
     WLX_Context *ctx = f->ctx;
     WLX_Editor_State *state = f->state;
     const WLX_Line_Index *idx = f->idx;
-    WLX_Text_Build_Inputs *wrap_inputs = f->wrap_inputs;
+    // The build sets known_line_next as it walks, on its own copy: the
+    // frame's wrap inputs stay as the frame set them.
+    WLX_Text_Build_Inputs build_inputs = *f->wrap_inputs;
+    WLX_Text_Build_Inputs *wrap_inputs = &build_inputs;
     const char *doc = f->doc;
     size_t doc_len = f->doc_len;
     WLX_Rect band = f->eb.band;
