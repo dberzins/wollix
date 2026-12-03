@@ -614,7 +614,7 @@ static void pc_frame(WLX_Context *ctx, char *doc, size_t cap, size_t *len,
                      char *field, size_t field_cap, bool click, float wheel,
                      const char *typed) {
     pc_measure_calls = pc_measure_bytes = pc_adv_calls = pc_adv_bytes = 0;
-    test_frame_begin_full(ctx, 200, 60, click, click, click, wheel, NULL, NULL, NULL, 0, typed);
+    test_frame_begin_full(ctx, 200, 60, click, click, wheel, NULL, NULL, NULL, 0, typed);
     wlx_layout_begin(ctx, 2, WLX_VERT, .padding = 0, .gap = 0);
     (void)wlx_editor_impl(ctx, NULL, doc, cap, len,
         wlx_default_editor_opt(.content_padding = 4, .font_size = 10, .border_width = 0,

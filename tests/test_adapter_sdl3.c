@@ -38,7 +38,7 @@ static void sa_input(WLX_Context *ctx) {
     if (sa_click >= 0) {
         ctx->input.mouse_x = sa_mouse_x;
         ctx->input.mouse_y = 30;
-        ctx->input.mouse_down = ctx->input.mouse_clicked = ctx->input.mouse_held = sa_click != 0;
+        ctx->input.mouse_down = ctx->input.mouse_clicked = sa_click != 0;
     }
 }
 

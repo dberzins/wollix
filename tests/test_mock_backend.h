@@ -398,14 +398,13 @@ static inline void test_frame_begin(WLX_Context *ctx, int mx, int my,
     _test_staged_input.mouse_y       = my;
     _test_staged_input.mouse_down    = mouse_down;
     _test_staged_input.mouse_clicked = mouse_clicked;
-    _test_staged_input.mouse_held    = mouse_down;
     wlx_begin(ctx, ctx->rect, _test_input_handler);
 }
 
 // Begin a frame with full mouse + keyboard state.
 static inline void test_frame_begin_ex(WLX_Context *ctx, int mx, int my,
                                         bool mouse_down, bool mouse_clicked,
-                                        bool mouse_held, float wheel_delta,
+                                        float wheel_delta,
                                         const bool keys_down[WLX_KEY_COUNT],
                                         const bool keys_pressed[WLX_KEY_COUNT],
                                         const char *text_input) {
@@ -414,7 +413,6 @@ static inline void test_frame_begin_ex(WLX_Context *ctx, int mx, int my,
     _test_staged_input.mouse_y       = my;
     _test_staged_input.mouse_down    = mouse_down;
     _test_staged_input.mouse_clicked = mouse_clicked;
-    _test_staged_input.mouse_held    = mouse_held;
     _test_staged_input.wheel_delta   = wheel_delta;
     if (keys_down) {
         memcpy(_test_staged_input.keys_down, keys_down, sizeof(_test_staged_input.keys_down));
@@ -437,7 +435,7 @@ static inline void test_frame_begin_ex(WLX_Context *ctx, int mx, int my,
 // helpers above (the staged input is zeroed each frame).
 static inline void test_frame_begin_full(WLX_Context *ctx, int mx, int my,
                                          bool mouse_down, bool mouse_clicked,
-                                         bool mouse_held, float wheel_delta,
+                                         float wheel_delta,
                                          const bool keys_down[WLX_KEY_COUNT],
                                          const bool keys_pressed[WLX_KEY_COUNT],
                                          const bool keys_repeated[WLX_KEY_COUNT],
@@ -448,7 +446,6 @@ static inline void test_frame_begin_full(WLX_Context *ctx, int mx, int my,
     _test_staged_input.mouse_y       = my;
     _test_staged_input.mouse_down    = mouse_down;
     _test_staged_input.mouse_clicked = mouse_clicked;
-    _test_staged_input.mouse_held    = mouse_held;
     _test_staged_input.wheel_delta   = wheel_delta;
     _test_staged_input.modifiers     = modifiers;
     if (keys_down) {

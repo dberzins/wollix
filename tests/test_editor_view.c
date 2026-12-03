@@ -41,7 +41,7 @@ static bool ev_editor(WLX_Context *ctx, char *buf, size_t cap, size_t *len, uint
 static bool ev_frame_full(WLX_Context *ctx, char *buf, size_t cap, size_t *len, uint32_t rev,
                           int mx, int my, bool down, bool clicked, float wheel, uint32_t mods,
                           const bool *keys_pressed) {
-    test_frame_begin_full(ctx, mx, my, down, clicked, down, wheel, NULL, keys_pressed, NULL, mods, NULL);
+    test_frame_begin_full(ctx, mx, my, down, clicked, wheel, NULL, keys_pressed, NULL, mods, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     bool focused = ev_editor(ctx, buf, cap, len, rev);
     wlx_layout_end(ctx);
@@ -379,7 +379,7 @@ TEST(editor_inside_scroll_panel_wheel_routing) {
             // The 200-tall editor centers in the panel's 600px content, so it
             // spans y 200..400; y 250 is inside both editor and viewport.
             float wheel = (f == 1) ? -2.0f : 0.0f;
-            test_frame_begin_ex(&ctx, 200, 250, false, false, false, wheel, NULL, NULL, NULL);
+            test_frame_begin_ex(&ctx, 200, 250, false, false, wheel, NULL, NULL, NULL);
             wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
             wlx_scroll_panel_begin_impl(&ctx, 600.0f,
                 wlx_default_scroll_panel_opt(), "ev_panel", 1);
@@ -1163,7 +1163,7 @@ TEST(editor_gutter_press_is_inert) {
 // every keystroke and arrow key.
 static void ev_frame_text(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
                           const char *text) {
-    test_frame_begin_full(ctx, 200, 50, false, false, false, 0.0f, NULL, NULL, NULL, 0, text);
+    test_frame_begin_full(ctx, 200, 50, false, false, 0.0f, NULL, NULL, NULL, 0, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     (void)ev_editor(ctx, buf, cap, len, 0);
     wlx_layout_end(ctx);

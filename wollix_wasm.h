@@ -880,31 +880,31 @@ static inline void wlx_wasm_font_unload(WLX_Font font) {
 // ============================================================================
 //
 // The JS host writes input state directly into wasm memory each frame before
-// calling wlx_wasm_frame(). The build exports the address of
-// wlx_wasm_input_state so JS can cache it on init.
+// calling wlx_wasm_frame(). The application defines wlx_wasm_input_state,
+// and the build exports it (-Wl,--export=wlx_wasm_input_state): the host
+// reads its address from that export once, at init.
 
 extern WLX_Input_State wlx_wasm_input_state;
 
 // The JS host (web/wollix_wasm.js INPUT_OFFSETS) writes input fields at these
 // fixed byte offsets. Lock them here so any change to WLX_Input_State or
 // WLX_KEY_COUNT fails the build until the JS table is updated to match.
-_Static_assert(offsetof(WLX_Input_State, mouse_x)       == 0,   "WASM INPUT_OFFSETS.mouse_x out of sync");
-_Static_assert(offsetof(WLX_Input_State, mouse_y)       == 4,   "WASM INPUT_OFFSETS.mouse_y out of sync");
-_Static_assert(offsetof(WLX_Input_State, mouse_down)    == 8,   "WASM INPUT_OFFSETS.mouse_down out of sync");
-_Static_assert(offsetof(WLX_Input_State, mouse_clicked) == 9,   "WASM INPUT_OFFSETS.mouse_clicked out of sync");
-_Static_assert(offsetof(WLX_Input_State, mouse_held)    == 10,  "WASM INPUT_OFFSETS.mouse_held out of sync");
-_Static_assert(offsetof(WLX_Input_State, wheel_delta)   == 12,  "WASM INPUT_OFFSETS.wheel_delta out of sync");
-_Static_assert(offsetof(WLX_Input_State, keys_down)     == 16,  "WASM INPUT_OFFSETS.keys_down out of sync");
-_Static_assert(offsetof(WLX_Input_State, keys_pressed)  == 80,  "WASM INPUT_OFFSETS.keys_pressed out of sync");
-_Static_assert(offsetof(WLX_Input_State, text_input)    == 144, "WASM INPUT_OFFSETS.text_input out of sync");
-_Static_assert(offsetof(WLX_Input_State, keys_repeated) == 272, "WASM INPUT_OFFSETS.keys_repeated out of sync");
-_Static_assert(offsetof(WLX_Input_State, modifiers)     == 336, "WASM INPUT_OFFSETS.modifiers out of sync");
-_Static_assert(offsetof(WLX_Input_State, wheel_delta_x) == 340, "WASM INPUT_OFFSETS.wheel_delta_x out of sync");
-_Static_assert(offsetof(WLX_Input_State, mouse_right_down) == 344, "WASM INPUT_OFFSETS.mouse_right_down out of sync");
-_Static_assert(offsetof(WLX_Input_State, mouse_right_clicked) == 345, "WASM INPUT_OFFSETS.mouse_right_clicked out of sync");
-_Static_assert(offsetof(WLX_Input_State, mouse_middle_down) == 346, "WASM INPUT_OFFSETS.mouse_middle_down out of sync");
-_Static_assert(offsetof(WLX_Input_State, mouse_middle_clicked) == 347, "WASM INPUT_OFFSETS.mouse_middle_clicked out of sync");
-_Static_assert(offsetof(WLX_Input_State, preedit)       == 348, "WASM INPUT_OFFSETS.preedit out of sync");
+_Static_assert(offsetof(WLX_Input_State, mouse_x)              == 0,   "WASM INPUT_OFFSETS.mouse_x out of sync");
+_Static_assert(offsetof(WLX_Input_State, mouse_y)              == 4,   "WASM INPUT_OFFSETS.mouse_y out of sync");
+_Static_assert(offsetof(WLX_Input_State, mouse_down)           == 8,   "WASM INPUT_OFFSETS.mouse_down out of sync");
+_Static_assert(offsetof(WLX_Input_State, mouse_clicked)        == 9,   "WASM INPUT_OFFSETS.mouse_clicked out of sync");
+_Static_assert(offsetof(WLX_Input_State, mouse_right_down)     == 10,  "WASM INPUT_OFFSETS.mouse_right_down out of sync");
+_Static_assert(offsetof(WLX_Input_State, mouse_right_clicked)  == 11,  "WASM INPUT_OFFSETS.mouse_right_clicked out of sync");
+_Static_assert(offsetof(WLX_Input_State, mouse_middle_down)    == 12,  "WASM INPUT_OFFSETS.mouse_middle_down out of sync");
+_Static_assert(offsetof(WLX_Input_State, mouse_middle_clicked) == 13,  "WASM INPUT_OFFSETS.mouse_middle_clicked out of sync");
+_Static_assert(offsetof(WLX_Input_State, wheel_delta)          == 16,  "WASM INPUT_OFFSETS.wheel_delta out of sync");
+_Static_assert(offsetof(WLX_Input_State, wheel_delta_x)        == 20,  "WASM INPUT_OFFSETS.wheel_delta_x out of sync");
+_Static_assert(offsetof(WLX_Input_State, keys_down)            == 24,  "WASM INPUT_OFFSETS.keys_down out of sync");
+_Static_assert(offsetof(WLX_Input_State, keys_pressed)         == 88,  "WASM INPUT_OFFSETS.keys_pressed out of sync");
+_Static_assert(offsetof(WLX_Input_State, keys_repeated)        == 152, "WASM INPUT_OFFSETS.keys_repeated out of sync");
+_Static_assert(offsetof(WLX_Input_State, modifiers)            == 216, "WASM INPUT_OFFSETS.modifiers out of sync");
+_Static_assert(offsetof(WLX_Input_State, text_input)           == 220, "WASM INPUT_OFFSETS.text_input out of sync");
+_Static_assert(offsetof(WLX_Input_State, preedit)              == 348, "WASM INPUT_OFFSETS.preedit out of sync");
 _Static_assert(offsetof(WLX_Input_State, preedit_cursor) == 476, "WASM INPUT_OFFSETS.preedit_cursor out of sync");
 _Static_assert(offsetof(WLX_Input_State, preedit_sel_len) == 480, "WASM INPUT_OFFSETS.preedit_sel_len out of sync");
 _Static_assert(WLX_INPUT_TEXT_BYTES == 128 && WLX_INPUT_PREEDIT_BYTES == 128, "WASM INPUT_TEXT_BYTES / INPUT_PREEDIT_BYTES out of sync");
@@ -915,10 +915,6 @@ _Static_assert(WLX_KEY_ESCAPE == 1 && WLX_KEY_A == 10 && WLX_KEY_0 == 36
     && WLX_KEY_DELETE == 46 && WLX_KEY_F1 == 51 && WLX_KEY_INSERT == 63 && WLX_KEY_COUNT == 64
     && WLX_MOD_SHIFT == 1 && WLX_MOD_CTRL == 2 && WLX_MOD_ALT == 4 && WLX_MOD_SUPER == 8,
     "WASM WLX_KEY / WLX_MOD tables out of sync");
-
-static inline WLX_Input_State *wlx_wasm_get_input_ptr(void) {
-    return &wlx_wasm_input_state;
-}
 
 // Copies the host's input block into the context. It also polls the host's
 // font count once a font was loaded (a face that arrived bumps the text

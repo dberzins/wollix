@@ -41,7 +41,7 @@ static bool sc_frame_key(WLX_Context *ctx, char *buf, size_t buf_size,
                          WLX_Key_Code key, uint32_t mods) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[key] = true;
-    test_frame_begin_full(ctx, 200, 30, false, false, false, 0.0f,
+    test_frame_begin_full(ctx, 200, 30, false, false, 0.0f,
                           NULL, keys_pressed, NULL, mods, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     bool focused = sc_inputbox(ctx, buf, buf_size);
@@ -52,7 +52,7 @@ static bool sc_frame_key(WLX_Context *ctx, char *buf, size_t buf_size,
 
 static void sc_frame_wheel(WLX_Context *ctx, char *buf, size_t buf_size,
                            int mx, int my, float wheel_delta) {
-    test_frame_begin_ex(ctx, mx, my, false, false, false, wheel_delta,
+    test_frame_begin_ex(ctx, mx, my, false, false, wheel_delta,
                         NULL, NULL, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     sc_inputbox(ctx, buf, buf_size);
@@ -315,7 +315,7 @@ static bool sc_frame_mouse_nobar(WLX_Context *ctx, char *buf, size_t buf_size,
 
 static void sc_frame_wheel_nobar(WLX_Context *ctx, char *buf, size_t buf_size,
                                  int mx, int my, float wheel_delta) {
-    test_frame_begin_ex(ctx, mx, my, false, false, false, wheel_delta,
+    test_frame_begin_ex(ctx, mx, my, false, false, wheel_delta,
                         NULL, NULL, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     sc_inputbox_nobar(ctx, buf, buf_size);
@@ -564,7 +564,7 @@ TEST(scroll_wrap_hysteresis_keeps_scrollbar) {
 
 static void sc_frame_nowrap(WLX_Context *ctx, char *buf, size_t buf_size,
                             float wheel_delta) {
-    test_frame_begin_ex(ctx, 200, 30, false, false, false, wheel_delta,
+    test_frame_begin_ex(ctx, 200, 30, false, false, wheel_delta,
                         NULL, NULL, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     (void)wlx_inputbox_impl(ctx, NULL, buf, buf_size,

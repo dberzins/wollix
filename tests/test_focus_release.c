@@ -95,7 +95,7 @@ TEST(focus_release_escape_blur_unchanged) {
     bool pressed[WLX_KEY_COUNT] = {0};
     down[WLX_KEY_ESCAPE] = true;
     pressed[WLX_KEY_ESCAPE] = true;
-    test_frame_begin_ex(&ctx, 400, 300, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 400, 300, false, false, 0.0f,
                         down, pressed, NULL);
     b = FR_FIELD(&ctx);
     ASSERT_TRUE(!b.focused);

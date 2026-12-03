@@ -241,7 +241,7 @@ static void bc_widgets(WLX_Context *ctx) {
 static void bc_frame(WLX_Context *ctx, bool click, WLX_Key_Code key, uint32_t mods) {
     bool pressed[WLX_KEY_COUNT] = {0};
     if (key != WLX_KEY_NONE) pressed[key] = true;
-    test_frame_begin_full(ctx, BC_FIELD_X, BC_FIELD_Y, click, click, click, 0.0f,
+    test_frame_begin_full(ctx, BC_FIELD_X, BC_FIELD_Y, click, click, 0.0f,
                           NULL, pressed, NULL, mods, NULL);
     bc_widgets(ctx);
     test_frame_end(ctx);

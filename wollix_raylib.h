@@ -306,7 +306,6 @@ static inline void wlx_process_raylib_input(WLX_Context *ctx) {
     ctx->input.mouse_y = (int)mouse_pos.y;
     ctx->input.mouse_down = IsMouseButtonDown(MOUSE_BUTTON_LEFT);
     ctx->input.mouse_clicked = ctx->input.mouse_down && !prev_mouse_down;
-    ctx->input.mouse_held = IsMouseButtonDown(MOUSE_BUTTON_LEFT);
     ctx->input.mouse_right_down = IsMouseButtonDown(MOUSE_BUTTON_RIGHT);
     ctx->input.mouse_right_clicked = ctx->input.mouse_right_down && !prev_right_down;
     ctx->input.mouse_middle_down = IsMouseButtonDown(MOUSE_BUTTON_MIDDLE);

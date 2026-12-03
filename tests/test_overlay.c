@@ -354,7 +354,7 @@ TEST(overlay_nested_draws_over_parent_overlay) {
 // the panel body (wheel applies at panel end, so reads lag one frame).
 static float _ov_base_panel_frame(WLX_Context *ctx, bool with_overlay,
                                   int mx, int my, float wheel) {
-    test_frame_begin_ex(ctx, mx, my, false, false, false, wheel,
+    test_frame_begin_ex(ctx, mx, my, false, false, wheel,
                         NULL, NULL, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT);
     wlx_scroll_panel_begin(ctx, 900);              // scrollable in 300px viewport
@@ -395,7 +395,7 @@ TEST(wheel_over_overlay_leaves_base_panel_still) {
 // One frame: scroll panel living inside an overlay, pointer over its content.
 static float _ov_overlay_panel_frame(WLX_Context *ctx, int mx, int my,
                                      float wheel) {
-    test_frame_begin_ex(ctx, mx, my, false, false, false, wheel,
+    test_frame_begin_ex(ctx, mx, my, false, false, wheel,
                         NULL, NULL, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT);
     wlx_widget(ctx, .height = 40);

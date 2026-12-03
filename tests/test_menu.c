@@ -27,7 +27,7 @@ static void _mn_frame_ex(WLX_Context *ctx, int mx, int my,
                          bool down, bool clicked, bool escape) {
     bool keys[WLX_KEY_COUNT] = {0};
     if (escape) keys[WLX_KEY_ESCAPE] = true;
-    test_frame_begin_ex(ctx, mx, my, down, clicked, down, 0.0f,
+    test_frame_begin_ex(ctx, mx, my, down, clicked, 0.0f,
                         escape ? keys : NULL, escape ? keys : NULL, NULL);
     wlx_layout_begin_s(ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(30)), .padding = 0);
     _mn_base_clicked |= wlx_button(ctx, "base", .height = 30);

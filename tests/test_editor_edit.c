@@ -29,7 +29,7 @@ static bool ed_frame_ex(WLX_Context *ctx, char *buf, size_t cap, size_t *len, ui
                         WLX_Key_Code key, uint32_t mods, const char *text) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key != WLX_KEY_NONE) keys_pressed[key] = true;
-    test_frame_begin_full(ctx, mx, my, down, clicked, down, 0.0f, NULL,
+    test_frame_begin_full(ctx, mx, my, down, clicked, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, mods, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     bool focused = ed_editor(ctx, buf, cap, len, rev, ed_read_only);

@@ -130,7 +130,7 @@ TEST(click_pressed_state) {
     ASSERT_FALSE(s1.clicked);
     test_frame_end(&ctx);
 
-    // Frame 2: still held (mouse_down + mouse_held, no new click)
+    // Frame 2: still held (mouse_down, no new click)
     test_frame_begin(&ctx, 150, 120, true, false);
     WLX_Interaction s2 = interact_widget_A(&ctx, r, WLX_INTERACT_HOVER | WLX_INTERACT_CLICK);
     ASSERT_TRUE(s2.pressed);
@@ -244,7 +244,7 @@ TEST(focus_enter_unfocus) {
     // Frame 2: press Enter -> unfocused
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[WLX_KEY_ENTER] = true;
-    test_frame_begin_ex(&ctx, 150, 120, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 150, 120, false, false, 0.0f,
                          NULL, keys_pressed, NULL);
     WLX_Interaction s = interact_widget_A(&ctx, r, WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS);
     ASSERT_FALSE(s.focused);
@@ -296,7 +296,7 @@ TEST(focus_escape_unfocus) {
     // Frame 2: press Escape -> unfocused
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[WLX_KEY_ESCAPE] = true;
-    test_frame_begin_ex(&ctx, 150, 120, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 150, 120, false, false, 0.0f,
                          NULL, keys_pressed, NULL);
     WLX_Interaction s = interact_widget_A(&ctx, r, WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS);
     ASSERT_FALSE(s.focused);
@@ -320,7 +320,7 @@ TEST(focus_hold_enter_keeps_focus) {
     // Frame 2: press Enter -> stays focused
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[WLX_KEY_ENTER] = true;
-    test_frame_begin_ex(&ctx, 150, 120, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 150, 120, false, false, 0.0f,
                          NULL, keys_pressed, NULL);
     WLX_Interaction s = interact_widget_A(&ctx, r, flags);
     ASSERT_TRUE(s.focused);
@@ -344,7 +344,7 @@ TEST(focus_hold_enter_escape_blurs) {
     // Frame 2: Escape blurs even with HOLD_ENTER
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[WLX_KEY_ESCAPE] = true;
-    test_frame_begin_ex(&ctx, 150, 120, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 150, 120, false, false, 0.0f,
                          NULL, keys_pressed, NULL);
     WLX_Interaction s = interact_widget_A(&ctx, r, flags);
     ASSERT_FALSE(s.focused);
@@ -394,7 +394,7 @@ TEST(enter_blur_no_same_frame_activation) {
     // consumed Enter must not click it.
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[WLX_KEY_ENTER] = true;
-    test_frame_begin_ex(&ctx, 450, 120, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 450, 120, false, false, 0.0f,
                          NULL, keys_pressed, NULL);
     WLX_Interaction sB = interact_widget_B(&ctx, r_btn, WLX_INTERACT_HOVER | WLX_INTERACT_KEYBOARD);
     WLX_Interaction sA = interact_widget_A(&ctx, r_field, WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS);
@@ -410,7 +410,7 @@ TEST(enter_blur_no_same_frame_activation) {
     test_frame_end(&ctx);
 
     // Frame 3: fresh Enter press with nothing focused -> C activates normally
-    test_frame_begin_ex(&ctx, 450, 120, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 450, 120, false, false, 0.0f,
                          NULL, keys_pressed, NULL);
     interact_widget_B(&ctx, r_btn, WLX_INTERACT_HOVER | WLX_INTERACT_KEYBOARD);
     interact_widget_A(&ctx, r_field, WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS);
@@ -436,7 +436,7 @@ TEST(hover_gate_unchanged_while_focused) {
     // Frame 2: hover the button with Space pressed -> not hot, no click
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[WLX_KEY_SPACE] = true;
-    test_frame_begin_ex(&ctx, 450, 120, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 450, 120, false, false, 0.0f,
                          NULL, keys_pressed, NULL);
     WLX_Interaction sA = interact_widget_A(&ctx, r_field, WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS);
     WLX_Interaction sB = interact_widget_B(&ctx, r_btn, WLX_INTERACT_HOVER | WLX_INTERACT_KEYBOARD);
@@ -473,16 +473,16 @@ TEST(drag_while_held) {
     wlx_context_destroy(&ctx);
 }
 
-// A host that fills only mouse_down (mouse_held is its legacy twin) must
-// keep the drag alive across frames.
-TEST(drag_holds_on_mouse_down_without_mouse_held) {
+// A drag holds across frames while the button is down, with the pointer
+// moved off the widget.
+TEST(drag_holds_while_mouse_down_with_pointer_away) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 800, 600);
     WLX_Rect r = wlx_rect(100, 100, 200, 50);
 
     WLX_Input_State in = {0};
     in.mouse_x = 150; in.mouse_y = 120;
-    in.mouse_down = true; in.mouse_held = false;   // acquire frame
+    in.mouse_down = true;                           // acquire frame
 
     test_frame_begin_input(&ctx, &in);
     WLX_Interaction s1 = interact_widget_A(&ctx, r, WLX_INTERACT_HOVER | WLX_INTERACT_DRAG);
@@ -543,7 +543,7 @@ TEST(keyboard_space) {
     // Mouse hovers (so widget becomes hot), then press space
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[WLX_KEY_SPACE] = true;
-    test_frame_begin_ex(&ctx, 150, 120, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 150, 120, false, false, 0.0f,
                          NULL, keys_pressed, NULL);
     WLX_Interaction s = interact_widget_A(&ctx, r,
                                           WLX_INTERACT_HOVER | WLX_INTERACT_KEYBOARD);
@@ -560,7 +560,7 @@ TEST(keyboard_enter) {
 
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[WLX_KEY_ENTER] = true;
-    test_frame_begin_ex(&ctx, 150, 120, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 150, 120, false, false, 0.0f,
                          NULL, keys_pressed, NULL);
     WLX_Interaction s = interact_widget_A(&ctx, r,
                                           WLX_INTERACT_HOVER | WLX_INTERACT_KEYBOARD);
@@ -577,7 +577,7 @@ TEST(keyboard_not_hot) {
     // Mouse is NOT over the widget -> not hot -> keyboard should have no effect
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[WLX_KEY_SPACE] = true;
-    test_frame_begin_ex(&ctx, 0, 0, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 0, 0, false, false, 0.0f,
                          NULL, keys_pressed, NULL);
     WLX_Interaction s = interact_widget_A(&ctx, r,
                                           WLX_INTERACT_HOVER | WLX_INTERACT_KEYBOARD);
@@ -602,14 +602,14 @@ TEST(keyboard_focused_not_hot) {
 
     bool tab[WLX_KEY_COUNT] = {0};
     tab[WLX_KEY_TAB] = true;
-    test_frame_begin_ex(&ctx, 0, 0, false, false, false, 0.0f, NULL, tab, NULL);
+    test_frame_begin_ex(&ctx, 0, 0, false, false, 0.0f, NULL, tab, NULL);
     WLX_Interaction f = interact_widget_A(&ctx, r, WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD);
     test_frame_end(&ctx);
     ASSERT_EQ_ID(f.id, wlx_focused_id(&ctx));
 
     bool space[WLX_KEY_COUNT] = {0};
     space[WLX_KEY_SPACE] = true;
-    test_frame_begin_ex(&ctx, 0, 0, false, false, false, 0.0f, NULL, space, NULL);
+    test_frame_begin_ex(&ctx, 0, 0, false, false, 0.0f, NULL, space, NULL);
     WLX_Interaction s = interact_widget_A(&ctx, r, WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD);
     ASSERT_FALSE(s.hover);
     ASSERT_TRUE(s.clicked);
@@ -951,7 +951,7 @@ SUITE(interaction) {
     // Drag
     RUN_TEST(drag_while_held);
     RUN_TEST(drag_release);
-    RUN_TEST(drag_holds_on_mouse_down_without_mouse_held);
+    RUN_TEST(drag_holds_while_mouse_down_with_pointer_away);
     RUN_TEST(drag_no_activate_outside);
 
     // Keyboard

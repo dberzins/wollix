@@ -54,7 +54,7 @@ static void modes_frame_key(WLX_Context *ctx, char *buf, size_t buf_size,
                             WLX_Key_Code key, uint32_t mods) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[key] = true;
-    test_frame_begin_full(ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_full(ctx, 200, 150, false, false, 0.0f,
                           NULL, keys_pressed, NULL, mods, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     modes_inputbox(ctx, buf, buf_size, password, read_only);
@@ -64,7 +64,7 @@ static void modes_frame_key(WLX_Context *ctx, char *buf, size_t buf_size,
 
 static void modes_frame_type(WLX_Context *ctx, char *buf, size_t buf_size,
                              bool password, bool read_only, const char *text) {
-    test_frame_begin_ex(ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(ctx, 200, 150, false, false, 0.0f,
                         NULL, NULL, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     modes_inputbox(ctx, buf, buf_size, password, read_only);

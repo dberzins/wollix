@@ -304,7 +304,7 @@ TEST(evict_unreachable_trigger_disables_sweep) {
 
 // One editor frame at a synthetic site; two editors are two lines.
 static void sev_editor_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *len, int line) {
-    test_frame_begin_full(ctx, 0, 0, false, false, false, 0.0f, NULL, NULL, NULL, 0, NULL);
+    test_frame_begin_full(ctx, 0, 0, false, false, 0.0f, NULL, NULL, NULL, 0, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     (void)wlx_editor_impl(ctx, NULL, buf, cap, len,
         wlx_default_editor_opt(.content_padding = 4, .font_size = 10,
@@ -317,7 +317,7 @@ static void sev_editor_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *le
 // One inputbox frame: a click at (200, 150) focuses it, text types into it.
 static void sev_box_frame(WLX_Context *ctx, char *buf, size_t size,
                           bool click, const char *text, bool password) {
-    test_frame_begin_full(ctx, 200, 150, click, click, click, 0.0f, NULL, NULL, NULL, 0, text);
+    test_frame_begin_full(ctx, 200, 150, click, click, 0.0f, NULL, NULL, NULL, 0, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     (void)wlx_inputbox_impl(ctx, NULL, buf, size,
         wlx_default_inputbox_opt(.content_padding = 4, .font_size = 10,

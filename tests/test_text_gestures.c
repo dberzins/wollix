@@ -269,7 +269,7 @@ static void tg_shape_widget(WLX_Context *ctx, TG_Field *fl) {
 static void tg_shape_frame(WLX_Context *ctx, TG_Field *fl, TG_Input in) {
     bool keys[WLX_KEY_COUNT] = {0};
     if (in.key != WLX_KEY_NONE) keys[in.key] = true;
-    test_frame_begin_full(ctx, in.mx, in.my, in.down, in.clicked, in.down, 0.0f,
+    test_frame_begin_full(ctx, in.mx, in.my, in.down, in.clicked, 0.0f,
                           NULL, keys, NULL, in.mods, in.text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     tg_shape_widget(ctx, fl);

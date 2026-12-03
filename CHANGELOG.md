@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed (Breaking)
 
+- **Input state v3: `mouse_held` removed, and the struct re-packed.**
+  `WLX_Input_State.mouse_held` was a legacy twin of `mouse_down` that no
+  core path read. The fields are now grouped: mouse (the three buttons
+  together), wheel, keys, committed text, composition. The size is
+  unchanged.
+  - **The web host** writes the new offsets, which the module asserts.
+    Serve `web/wollix_wasm.js` with a module built from this release.
+  - **The host** now reads the input block's address only from the
+    module's exported `wlx_wasm_input_state` global, and no longer offers
+    seven unused `env` math imports (`roundf` and the rest).
+    `wlx_wasm_get_input_ptr` is removed.
+  - **Migration:** stop writing `mouse_held`; a host that writes the
+    struct by byte offset takes the new ones from `wollix_wasm.h`'s
+    asserts.
 - **Backend contract v3: one text pair, taking byte spans.**
   `WLX_BACKEND_CONTRACT_VERSION` is 3. `WLX_Backend.draw_text` and
   `measure_text` now take `(text, len)` byte spans, and are required.

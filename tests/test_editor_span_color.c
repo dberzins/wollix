@@ -268,7 +268,7 @@ static void sc_frame_full(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
 {
     sc_q_reset();
     wo_calls = 0;
-    test_frame_begin_full(ctx, mx, my, down, clicked, down, wheel, NULL, keys_pressed, NULL, 0, text);
+    test_frame_begin_full(ctx, mx, my, down, clicked, wheel, NULL, keys_pressed, NULL, 0, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     WLX_Editor_Opt opt = wlx_default_editor_opt(.content_padding = 4, .font_size = 10,
         .border_width = 0, .wrap = o->wrap, .disabled = o->disabled,

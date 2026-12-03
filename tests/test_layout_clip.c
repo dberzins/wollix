@@ -354,7 +354,7 @@ static float _lc_inner_y = 0.0f, _lc_sibling_y = 0.0f;
 // 0..100; slot 1 (60..300) holds a sibling scroll panel. Both have room to
 // scroll. Records each panel's content rect y right after its begin.
 static void _lc_wheel_frame(WLX_Context *ctx, int mx, int my, float wheel) {
-    test_frame_begin_ex(ctx, mx, my, false, false, false, wheel, NULL, NULL, NULL);
+    test_frame_begin_ex(ctx, mx, my, false, false, wheel, NULL, NULL, NULL);
     wlx_layout_begin_s(ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(60), WLX_SLOT_PX(240)),
                        .padding = 0, .gap = 0);
         wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .clip = true);            // clip 0..60

@@ -65,7 +65,7 @@ static void ap_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
     bool wrap, int mx, int my, bool clicked, float wheel, uint32_t mods,
     const bool *keys_pressed, const char *text)
 {
-    test_frame_begin_full(ctx, mx, my, clicked, clicked, clicked, wheel,
+    test_frame_begin_full(ctx, mx, my, clicked, clicked, wheel,
         NULL, keys_pressed, NULL, mods, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     (void)wlx_editor_impl(ctx, NULL, buf, cap, len,

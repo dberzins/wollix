@@ -96,7 +96,7 @@ static unsigned long long wo_frame_full(WLX_Context *ctx, char *buf, size_t cap,
 {
     wo_calls = 0;
     wo_reset_captures();
-    test_frame_begin_full(ctx, mx, my, clicked, clicked, clicked, wheel,
+    test_frame_begin_full(ctx, mx, my, clicked, clicked, wheel,
         NULL, keys_pressed, NULL, mods, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     (void)wlx_editor_impl(ctx, NULL, buf, cap, len,

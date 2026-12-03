@@ -879,21 +879,25 @@ image+text `wlx_button` and image+text `wlx_label`.
 #define WLX_INPUT_PREEDIT_BYTES 128   // preedit capacity, NUL included (fixed)
 
 typedef struct {
+    // Mouse
     int   mouse_x, mouse_y;
     bool  mouse_down;        // Left button is down this frame
     bool  mouse_clicked;     // True for one frame on left press
-    bool  mouse_held;        // Legacy: equal to mouse_down (the core reads mouse_down)
-    float wheel_delta;       // Vertical wheel detents (positive = up)
-    bool  keys_down[WLX_KEY_COUNT];     // Current held-down states
-    bool  keys_pressed[WLX_KEY_COUNT];  // True for one frame on press
-    char  text_input[WLX_INPUT_TEXT_BYTES]; // Committed text this frame (a stream)
-    bool  keys_repeated[WLX_KEY_COUNT]; // True on each OS auto-repeat tick
-    uint32_t modifiers;                // Active WLX_Key_Mod bits this frame
-    float wheel_delta_x;     // Horizontal wheel detents (same polarity family)
     bool  mouse_right_down;
     bool  mouse_right_clicked;   // True for one frame on right press
     bool  mouse_middle_down;
     bool  mouse_middle_clicked;  // True for one frame on middle press
+    // Wheel
+    float wheel_delta;       // Vertical wheel detents (positive = up)
+    float wheel_delta_x;     // Horizontal wheel detents (same polarity family)
+    // Keys
+    bool  keys_down[WLX_KEY_COUNT];     // Current held-down states
+    bool  keys_pressed[WLX_KEY_COUNT];  // True for one frame on press
+    bool  keys_repeated[WLX_KEY_COUNT]; // True on each OS auto-repeat tick
+    uint32_t modifiers;                // Active WLX_Key_Mod bits this frame
+    // Committed text
+    char  text_input[WLX_INPUT_TEXT_BYTES]; // Committed text this frame (a stream)
+    // Composition
     char    preedit[WLX_INPUT_PREEDIT_BYTES]; // The composition string (state, not a stream)
     int32_t preedit_cursor;      // Caret inside it, in codepoints; -1 unknown
     int32_t preedit_sel_len;     // Selected clause after the caret, in codepoints; -1 unknown
@@ -901,6 +905,9 @@ typedef struct {
 ```
 
 Populated by the backend's input handler each frame. Access via `ctx->input`.
+The fields are grouped mouse, wheel, keys, committed text, composition. The
+web host writes them at fixed byte offsets, which `wollix_wasm.h` asserts,
+so the struct, the asserts and the host's table change together.
 `keys_repeated` fires on the platform's auto-repeat ticks (in addition to the
 one-shot `keys_pressed` on the initial press); widgets that should react to a
 held key use `wlx_is_key_actuated()` (= pressed or repeated).
@@ -955,11 +962,12 @@ overridable: the WASM host asserts the layout at build time). See
 [Composition input](WIDGETS.md#composition-input) for what the widgets
 do with the string.
 
-**Layout is append-only.** New fields are added at the end so earlier byte
-offsets stay put for hosts that write the struct directly (the WASM host);
-`wollix_wasm.h` static-asserts the layout. v0.9 grew `text_input` from 32
-bytes and appended the composition fields; this is the shape that
-freezes after 0.9.
+**Layout.** The fields are grouped mouse, wheel, keys, committed text,
+composition (input state v3). A host that writes the struct directly (the
+WASM host) writes at fixed byte offsets, and `wollix_wasm.h` static-asserts
+them, so a field added to a group moves the offsets after it: the struct,
+the asserts and the host's table change in one commit. v3 removed
+`mouse_held`, the legacy twin of `mouse_down`.
 
 ### `WLX_Input_Handler`
 
@@ -5154,7 +5162,6 @@ a monotonic clock in nanoseconds, which `web/wollix_wasm.js` provides.
 
 ```c
 static inline void wlx_process_wasm_input(WLX_Context *ctx);
-static inline WLX_Input_State *wlx_wasm_get_input_ptr(void);
 ```
 
 The host writes `WLX_Input_State` straight into wasm memory before each
@@ -5162,10 +5169,12 @@ The host writes `WLX_Input_State` straight into wasm memory before each
 on both axes, three buttons with one-frame press edges, key codes incl.
 F-keys, modifiers, UTF-8 committed text and the composition string with
 its cursor and clause); `wlx_process_wasm_input` copies that block into
-`ctx->input`. The header `_Static_assert`s the field offsets the host's
-`INPUT_OFFSETS` table relies on (`keys_down` 16, `text_input` 144,
-`keys_repeated` 272, `modifiers` 336, `wheel_delta_x` 340,
-`mouse_right_down` 344, `preedit` 348, `preedit_cursor` 476,
+`ctx->input`. The application defines `WLX_Input_State wlx_wasm_input_state`
+and the build exports it (`-Wl,--export=wlx_wasm_input_state`); the host
+reads the struct's address from that exported global once, at init. The
+header `_Static_assert`s every field offset the host's `INPUT_OFFSETS` table
+relies on (`mouse_right_down` 10, `wheel_delta` 16, `keys_down` 24,
+`keys_repeated` 152, `modifiers` 216, `text_input` 220, `preedit` 348,
 `preedit_sel_len` 480, size 484) and the two text capacities, so a layout
 change fails the build until the JS table is updated. The host's
 `set_text_input_area` import places and focuses a hidden text proxy at

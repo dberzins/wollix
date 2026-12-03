@@ -735,7 +735,7 @@ static float sentinel_scroll_y_after_wheel(float speed) {
     test_ctx_init(&ctx, 400, 300);
     float y = 0.0f;
     for (int frame = 0; frame < 3; frame++) {
-        if (frame == 1) test_frame_begin_ex(&ctx, 200, 150, false, false, false, -1.0f, NULL, NULL, NULL);
+        if (frame == 1) test_frame_begin_ex(&ctx, 200, 150, false, false, -1.0f, NULL, NULL, NULL);
         else            test_frame_begin(&ctx, 200, 150, false, false);
         wlx_layout_begin(&ctx, 1, WLX_VERT);
         wlx_scroll_panel_begin(&ctx, 600, .wheel_scroll_speed = speed);

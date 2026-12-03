@@ -37,7 +37,7 @@ static void tu_frame_ex(WLX_Context *ctx, char *buf, size_t buf_size,
                         WLX_Key_Code key, uint32_t mods, const char *text) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key != WLX_KEY_NONE) keys_pressed[key] = true;
-    test_frame_begin_full(ctx, mx, my, down, clicked, down, 0.0f, NULL,
+    test_frame_begin_full(ctx, mx, my, down, clicked, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, mods, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     tu_inputbox(ctx, buf, buf_size);
@@ -72,7 +72,7 @@ static void tu_keys2_text(WLX_Context *ctx, char *buf, size_t buf_size,
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key1 != WLX_KEY_NONE) keys_pressed[key1] = true;
     if (key2 != WLX_KEY_NONE) keys_pressed[key2] = true;
-    test_frame_begin_full(ctx, 200, 150, false, false, false, 0.0f, NULL,
+    test_frame_begin_full(ctx, 200, 150, false, false, 0.0f, NULL,
         keys_pressed, NULL, mods, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     tu_inputbox(ctx, buf, buf_size);
@@ -115,7 +115,7 @@ static void tu_key_repeat(WLX_Context *ctx, char *buf, size_t buf_size,
                           WLX_Key_Code key, uint32_t mods) {
     bool keys_repeated[WLX_KEY_COUNT] = {0};
     keys_repeated[key] = true;
-    test_frame_begin_full(ctx, 200, 150, false, false, false, 0.0f, NULL,
+    test_frame_begin_full(ctx, 200, 150, false, false, 0.0f, NULL,
         NULL, keys_repeated, mods, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     tu_inputbox(ctx, buf, buf_size);
@@ -994,7 +994,7 @@ static void tue_frame_ex(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
                          WLX_Key_Code key, uint32_t mods, const char *text) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key != WLX_KEY_NONE) keys_pressed[key] = true;
-    test_frame_begin_full(ctx, mx, my, down, clicked, down, 0.0f, NULL,
+    test_frame_begin_full(ctx, mx, my, down, clicked, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, mods, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     tue_editor(ctx, buf, cap, len);
@@ -1026,7 +1026,7 @@ static void tue_keys2_text(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key1 != WLX_KEY_NONE) keys_pressed[key1] = true;
     if (key2 != WLX_KEY_NONE) keys_pressed[key2] = true;
-    test_frame_begin_full(ctx, 200, 50, false, false, false, 0.0f, NULL,
+    test_frame_begin_full(ctx, 200, 50, false, false, 0.0f, NULL,
         keys_pressed, NULL, mods, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     tue_editor(ctx, buf, cap, len);

@@ -73,7 +73,7 @@ TEST(scroll_wheel_down) {
     // Frame 2: scroll wheel down (negative delta = scroll down in most UIs)
     // The implementation does: scroll_offset -= wheel_delta * speed
     // So negative wheel_delta -> scroll_offset increases (scrolls down)
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false,
+    test_frame_begin_ex(&ctx, 200, 150, false, false,
                          -2.0f, NULL, NULL, NULL);
     open_scroll_panel_A(&ctx, 600);
     close_scroll_panel_A(&ctx);
@@ -104,14 +104,14 @@ TEST(scroll_wheel_up) {
     test_frame_end(&ctx);
 
     // Frame 2: scroll down first
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false,
+    test_frame_begin_ex(&ctx, 200, 150, false, false,
                          -3.0f, NULL, NULL, NULL);
     open_scroll_panel_A(&ctx, 600);
     close_scroll_panel_A(&ctx);
     test_frame_end(&ctx);
 
     // Frame 3: now scroll up (positive wheel_delta)
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false,
+    test_frame_begin_ex(&ctx, 200, 150, false, false,
                          1.0f, NULL, NULL, NULL);
     open_scroll_panel_A(&ctx, 600);
     close_scroll_panel_A(&ctx);
@@ -142,7 +142,7 @@ TEST(scroll_clamp_top) {
     test_frame_end(&ctx);
 
     // Frame 2: try to scroll UP from zero (positive delta)
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false,
+    test_frame_begin_ex(&ctx, 200, 150, false, false,
                          5.0f, NULL, NULL, NULL);
     open_scroll_panel_A(&ctx, 600);
     close_scroll_panel_A(&ctx);
@@ -174,7 +174,7 @@ TEST(scroll_clamp_bottom) {
     test_frame_end(&ctx);
 
     // Frame 2: scroll waaaaay down (delta=-100, speed=20 -> would be 2000px)
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false,
+    test_frame_begin_ex(&ctx, 200, 150, false, false,
                          -100.0f, NULL, NULL, NULL);
     open_scroll_panel_A(&ctx, 600);
     close_scroll_panel_A(&ctx);
@@ -206,7 +206,7 @@ TEST(scroll_no_scroll_when_content_fits) {
     test_frame_end(&ctx);
 
     // Frame 2: try scrolling
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false,
+    test_frame_begin_ex(&ctx, 200, 150, false, false,
                          -5.0f, NULL, NULL, NULL);
     open_scroll_panel_A(&ctx, 200);
     close_scroll_panel_A(&ctx);

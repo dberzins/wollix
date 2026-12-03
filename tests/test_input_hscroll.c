@@ -84,7 +84,7 @@ static bool hs_frame_mouse(WLX_Context *ctx, char *buf, size_t buf_size, HS_Opt 
 static bool hs_frame_type(WLX_Context *ctx, char *buf, size_t buf_size, HS_Opt o,
                           const char *text) {
     hs_reset_capture();
-    test_frame_begin_full(ctx, 200, 30, false, false, false, 0.0f,
+    test_frame_begin_full(ctx, 200, 30, false, false, 0.0f,
                           NULL, NULL, NULL, 0, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     bool focused = hs_inputbox(ctx, buf, buf_size, o);
@@ -98,7 +98,7 @@ static bool hs_frame_key(WLX_Context *ctx, char *buf, size_t buf_size, HS_Opt o,
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[key] = true;
     hs_reset_capture();
-    test_frame_begin_full(ctx, 200, 30, false, false, false, 0.0f,
+    test_frame_begin_full(ctx, 200, 30, false, false, 0.0f,
                           NULL, keys_pressed, NULL, mods, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     bool focused = hs_inputbox(ctx, buf, buf_size, o);

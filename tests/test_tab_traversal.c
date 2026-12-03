@@ -35,7 +35,7 @@ static TT_Result tt_frame(WLX_Context *ctx, int mx, int my, bool down, bool clic
                           WLX_Key_Code key, uint32_t mods, bool b2_disabled) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key != WLX_KEY_NONE) keys_pressed[key] = true;
-    test_frame_begin_full(ctx, mx, my, down, clicked, down, 0.0f, NULL,
+    test_frame_begin_full(ctx, mx, my, down, clicked, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, mods, NULL);
     TT_Result r;
     r.b1 = wlx_get_interaction(ctx, tt_b1_rect,
@@ -134,7 +134,7 @@ TEST(held_tab_repeats_walk_the_ring) {
     bool rep[WLX_KEY_COUNT] = {0};
     rep[WLX_KEY_TAB] = true;
     // An OS auto-repeat tick (no fresh press) still advances.
-    test_frame_begin_full(&ctx, 300, 300, false, false, false, 0.0f, NULL, NULL, rep, 0, NULL);
+    test_frame_begin_full(&ctx, 300, 300, false, false, 0.0f, NULL, NULL, rep, 0, NULL);
     WLX_Interaction b1 = wlx_get_interaction(&ctx, tt_b1_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "tt_b1", 1);
     test_frame_end(&ctx);
@@ -255,7 +255,7 @@ TEST(overlay_open_ring_cycles_top_layer_only) {
     for (int frame = 0; frame < 4; frame++) {
         bool keys_pressed[WLX_KEY_COUNT] = {0};
         if (frame >= 1) keys_pressed[WLX_KEY_TAB] = true;
-        test_frame_begin_ex(&ctx, 300, 300, false, false, false, 0.0f,
+        test_frame_begin_ex(&ctx, 300, 300, false, false, 0.0f,
             NULL, frame >= 1 ? keys_pressed : NULL, NULL);
         wlx_layout_begin(&ctx, 1, WLX_VERT);
         WLX_Interaction base = wlx_get_interaction(&ctx, tt_b1_rect,
@@ -299,7 +299,7 @@ static bool tt_editor_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *len
                             WLX_Interaction *out_button) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key != WLX_KEY_NONE) keys_pressed[key] = true;
-    test_frame_begin_full(ctx, mx, my, down, clicked, down, 0.0f, NULL,
+    test_frame_begin_full(ctx, mx, my, down, clicked, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, 0, NULL);
     WLX_Interaction b = wlx_get_interaction(ctx, tt_b1_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "tt_ed_btn", 1);
@@ -494,7 +494,7 @@ TEST(focus_ring_follows_top_layer_in_retained_mode) {
         bool keys_pressed[WLX_KEY_COUNT] = {0};
         if (frame == 1) keys_pressed[WLX_KEY_TAB] = true;
         _tt_line_count = 0;
-        test_frame_begin_ex(&ctx, 300, 300, false, false, false, 0.0f,
+        test_frame_begin_ex(&ctx, 300, 300, false, false, 0.0f,
             NULL, frame == 1 ? keys_pressed : NULL, NULL);
         wlx_layout_begin_s(&ctx, WLX_VERT,
             WLX_SIZES(WLX_SLOT_PX(40), WLX_SLOT_FLEX(1)), .padding = 0, .gap = 0);
@@ -640,7 +640,7 @@ TEST(focus_ring_wraps_editor_including_gutter) {
     keys[WLX_KEY_TAB] = true;
     for (int tab = 0; tab < 2; tab++) {                 // button, then editor
         _tt_line_count = 0;
-        test_frame_begin_ex(&ctx, 300, 290, false, false, false, 0.0f, NULL, keys, NULL);
+        test_frame_begin_ex(&ctx, 300, 290, false, false, 0.0f, NULL, keys, NULL);
         (void)wlx_get_interaction(&ctx, tt_b1_rect,
             WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "tt_rg_btn", 1);
         wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 40, .gap = 0);
@@ -674,7 +674,7 @@ typedef struct { WLX_Interaction b1, field, b2; } TC_Result;
 static TC_Result tc_frame(WLX_Context *ctx, WLX_Key_Code key, uint32_t mods, WLX_Rect field_rect) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key != WLX_KEY_NONE) keys_pressed[key] = true;
-    test_frame_begin_full(ctx, 300, 290, false, false, false, 0.0f, NULL,
+    test_frame_begin_full(ctx, 300, 290, false, false, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, mods, NULL);
     TC_Result r;
     wlx_layout_begin_s(ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(40), WLX_SLOT_PX(200)),
@@ -764,7 +764,7 @@ static TT_Pair tt_pair_frame(WLX_Context *ctx, int mx, int my, bool clicked,
                              WLX_Key_Code key, uint32_t mods) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key != WLX_KEY_NONE) keys_pressed[key] = true;
-    test_frame_begin_full(ctx, mx, my, clicked, clicked, clicked, 0.0f, NULL,
+    test_frame_begin_full(ctx, mx, my, clicked, clicked, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, mods, NULL);
     TT_Pair r;
     r.f1 = wlx_get_interaction(ctx, tt_f1_rect,
@@ -921,7 +921,7 @@ static bool ts_frame(WLX_Context *ctx, int mx, int my, WLX_Key_Code key, bool re
     if (key != WLX_KEY_NONE) keys[key] = true;
     const bool *pressed = (key != WLX_KEY_NONE && !repeated) ? keys : NULL;
     const bool *held    = (key != WLX_KEY_NONE && repeated) ? keys : NULL;
-    test_frame_begin_full(ctx, mx, my, false, false, false, 0.0f,
+    test_frame_begin_full(ctx, mx, my, false, false, 0.0f,
         key != WLX_KEY_NONE ? keys : NULL, pressed, held, 0, NULL);
     wlx_layout_begin(ctx, 3, WLX_VERT, .padding = 0, .gap = 0);
     ts_button_clicked = wlx_button(ctx, "b");

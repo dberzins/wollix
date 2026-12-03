@@ -9,6 +9,12 @@ protocol. Firefox, when installed, runs the accuracy scenario too: its page
 posts the results back to the server, so no Firefox protocol is needed.
 
 Scenarios:
+  host-tables  no browser: the values the host keeps by hand in
+               web/wollix_wasm.js against the C side. INPUT_OFFSETS, the
+               struct size and the two text capacities against the asserts
+               in wollix_wasm.h (which the compiler holds to the struct),
+               every WLX_Input_State field asserted, and WLX_KEY,
+               WLX_KEY_COUNT and WLX_MOD against the enums in wollix.h
   accuracy     measure_text_advances against whole-prefix measures at every
                unit end of three text sets (text_check.c), per face and size
   page-move    Page Down through a 10 MiB log in a read-only wlx_editor: the
@@ -60,6 +66,7 @@ not run. Python 3, standard library only.
 """
 import base64
 import functools
+import re
 import http.server
 import json
 import os
@@ -692,6 +699,114 @@ def imports_scenario(report, module, published):
             report.line("imports", "-", detail)
 
 
+# --- host-tables: the values the web host mirrors by hand ---------------------
+
+def _host_object(js, name):
+    """The entries of `const NAME = { ... };` in the host as {key: int}. A value
+    is an integer or `1 << n`."""
+    m = re.search(r"const %s = \{(.*?)\};" % name, js, re.S)
+    if m is None:
+        raise SetupError("web/wollix_wasm.js has no %s table" % name)
+    out = {}
+    for k, v in re.findall(r"(\w+):\s*([0-9]+(?:\s*<<\s*[0-9]+)?)", m.group(1)):
+        a = [int(x) for x in v.split("<<")]
+        out[k] = a[0] << a[1] if len(a) == 2 else a[0]
+    return out
+
+
+def _host_const(js, name):
+    m = re.search(r"const %s = ([0-9]+);" % name, js)
+    if m is None:
+        raise SetupError("web/wollix_wasm.js has no %s" % name)
+    return int(m.group(1))
+
+
+def _c_enum(header, type_name, prefix):
+    """The members of `typedef enum { ... } TYPE;` as {name without prefix:
+    value}, numbered as C numbers them (an explicit `= v`, `1 << n`, or the
+    previous value plus one)."""
+    m = re.search(r"typedef enum \{([^}]*)\}\s*%s;" % type_name, header)
+    if m is None:
+        raise SetupError("no %s enum" % type_name)
+    out, nxt = {}, 0
+    for item in re.sub(r"//[^\n]*", "", m.group(1)).split(","):
+        item = item.strip()
+        if not item:
+            continue
+        name, _, value = item.partition("=")
+        if value.strip():
+            a = [int(x) for x in value.split("<<")]
+            nxt = a[0] << a[1] if len(a) == 2 else a[0]
+        out[name.strip()[len(prefix):]] = nxt
+        nxt += 1
+    return out
+
+
+def _c_struct_fields(header, type_name):
+    m = re.search(r"typedef struct \{([^}]*)\}\s*%s;" % type_name, header)
+    if m is None:
+        raise SetupError("no %s struct" % type_name)
+    body = re.sub(r"//[^\n]*", "", m.group(1))
+    fields = []
+    for decl in body.split(";"):
+        decl = re.sub(r"\[[^\]]*\]", "", decl).strip()
+        if decl:
+            fields += [re.findall(r"\w+", part)[-1] for part in decl.split(",")]
+    return fields
+
+
+def _compare(report, what, host, c):
+    """One report line per table: the entries match, or one failure per
+    entry that differs or exists on one side only."""
+    bad = ["%s: host %s, C %s" % (k, host.get(k, "-"), c.get(k, "-"))
+           for k in sorted(set(host) | set(c), key=lambda k: (c.get(k, host.get(k)), k))
+           if host.get(k) != c.get(k)]
+    for b in bad:
+        report.failure("host-tables", "-", "%s %s" % (what, b))
+    if not bad:
+        report.line("host-tables", "-", "%s: %d entries match" % (what, len(c)))
+
+
+def host_tables_scenario(report):
+    """The web host writes WLX_Input_State at byte offsets from its own table
+    and mirrors the key codes and modifier bits by value. The module asserts
+    the offsets (the compiler holds the asserts to the struct); this check
+    holds the host to the asserts and to the enums, field by field, so a
+    re-pack or a renumbering cannot leave the host behind unnoticed."""
+    js = open(os.path.join(ROOT, "web", "wollix_wasm.js")).read()
+    wasm_h = open(os.path.join(ROOT, "wollix_wasm.h")).read()
+    core_h = open(os.path.join(ROOT, "wollix.h")).read()
+
+    asserted = {f: int(v) for f, v in re.findall(
+        r"_Static_assert\(offsetof\(WLX_Input_State, (\w+)\)\s*==\s*([0-9]+)", wasm_h)}
+    size = re.search(r"_Static_assert\(sizeof\(WLX_Input_State\)\s*==\s*([0-9]+)", wasm_h)
+    caps = re.search(r"WLX_INPUT_TEXT_BYTES == ([0-9]+) && WLX_INPUT_PREEDIT_BYTES == ([0-9]+)", wasm_h)
+    if not asserted or size is None or caps is None:
+        raise SetupError("wollix_wasm.h: the WLX_Input_State asserts were not found")
+
+    fields = _c_struct_fields(core_h, "WLX_Input_State")
+    unasserted = [f for f in fields if f not in asserted]
+    for f in unasserted:
+        report.failure("host-tables", "-", "WLX_Input_State.%s has no offset assert in "
+                       "wollix_wasm.h" % f)
+    if not unasserted:
+        report.line("host-tables", "-", "WLX_Input_State: all %d fields asserted" % len(fields))
+
+    _compare(report, "INPUT_OFFSETS", _host_object(js, "INPUT_OFFSETS"), asserted)
+    _compare(report, "sizes",
+             {"INPUT_TEXT_BYTES": _host_const(js, "INPUT_TEXT_BYTES"),
+              "INPUT_PREEDIT_BYTES": _host_const(js, "INPUT_PREEDIT_BYTES"),
+              "WLX_KEY_COUNT": _host_const(js, "WLX_KEY_COUNT")},
+             {"INPUT_TEXT_BYTES": int(caps.group(1)),
+              "INPUT_PREEDIT_BYTES": int(caps.group(2)),
+              "WLX_KEY_COUNT": _c_enum(core_h, "WLX_Key_Code", "WLX_KEY_")["COUNT"]})
+    keys = _c_enum(core_h, "WLX_Key_Code", "WLX_KEY_")
+    keys.pop("COUNT")
+    _compare(report, "WLX_KEY", _host_object(js, "WLX_KEY"), keys)
+    _compare(report, "WLX_MOD", _host_object(js, "WLX_MOD"),
+             _c_enum(core_h, "WLX_Key_Mod", "WLX_MOD_"))
+
+
 def serve_for_a_look(module):
     site = make_site(module)
     srv = serve(site)
@@ -731,6 +846,11 @@ def main():
     if "--serve" in sys.argv:
         return serve_for_a_look(module)
     report = Report(enforce="--report" not in sys.argv)
+    try:
+        host_tables_scenario(report)
+    except SetupError as e:
+        print("web_check: %s" % e)
+        return 2
     chrome_bin = find_binary("WEB_CHECK_CHROME", ("google-chrome", "chromium", "chromium-browser"))
     if chrome_bin is None:
         print("web_check: no Chrome or Chromium found (set WEB_CHECK_CHROME)")

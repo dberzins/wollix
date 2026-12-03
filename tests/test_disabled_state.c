@@ -101,7 +101,7 @@ TEST(disabled_interaction_inputbox_no_focus) {
     // unchanged.
     bool keys_down[WLX_KEY_COUNT] = {0};
     bool keys_pressed[WLX_KEY_COUNT] = {0};
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                         keys_down, keys_pressed, "x");
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     (void)_ds_inputbox_disabled(&ctx, buf, sizeof(buf));
@@ -354,7 +354,7 @@ TEST(disabled_back_compat) {
 // ============================================================================
 
 static bool _ds_scrolled_hover(WLX_Context *ctx, int mx, int my, float wheel) {
-    test_frame_begin_ex(ctx, mx, my, false, false, false, wheel, NULL, NULL, NULL);
+    test_frame_begin_ex(ctx, mx, my, false, false, wheel, NULL, NULL, NULL);
     WLX_Interaction s;
     wlx_layout_begin_s(ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(100), WLX_SLOT_FLEX(1)),
                        .padding = 0, .gap = 0);

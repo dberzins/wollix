@@ -27,7 +27,7 @@ static bool ew_editor(WLX_Context *ctx, char *buf, size_t cap, size_t *len, uint
 static bool ew_frame_full(WLX_Context *ctx, char *buf, size_t cap, size_t *len, uint32_t rev,
                           bool wrap, bool line_numbers,
                           int mx, int my, bool down, bool clicked, float wheel) {
-    test_frame_begin_full(ctx, mx, my, down, clicked, down, wheel, NULL, NULL, NULL, 0, NULL);
+    test_frame_begin_full(ctx, mx, my, down, clicked, wheel, NULL, NULL, NULL, 0, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     bool focused = ew_editor(ctx, buf, cap, len, rev, wrap, line_numbers);
     wlx_layout_end(ctx);
@@ -442,7 +442,7 @@ static bool ew_frame_key(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
                          WLX_Key_Code key, uint32_t mods) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[key] = true;
-    test_frame_begin_full(ctx, 200, 50, false, false, false, 0.0f, NULL, keys_pressed,
+    test_frame_begin_full(ctx, 200, 50, false, false, 0.0f, NULL, keys_pressed,
         NULL, mods, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     bool focused = ew_editor(ctx, buf, cap, len, 0, true, false);
@@ -720,7 +720,7 @@ TEST(editor_wrap_caret_draws_on_its_row) {
 
 static bool ew_frame_text(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
                           const char *text) {
-    test_frame_begin_full(ctx, 200, 50, false, false, false, 0.0f, NULL, NULL, NULL, 0, text);
+    test_frame_begin_full(ctx, 200, 50, false, false, 0.0f, NULL, NULL, NULL, 0, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     bool focused = ew_editor(ctx, buf, cap, len, 0, true, false);
     wlx_layout_end(ctx);

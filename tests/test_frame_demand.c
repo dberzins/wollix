@@ -449,7 +449,7 @@ TEST(frame_delay_input_asks_for_the_following_frame) {
 
     bool keys[WLX_KEY_COUNT] = {0};
     keys[WLX_KEY_A] = true;
-    test_frame_begin_full(&ctx, 300, 250, false, false, false, 0.0f, keys, keys, NULL, 0, NULL);
+    test_frame_begin_full(&ctx, 300, 250, false, false, 0.0f, keys, keys, NULL, 0, NULL);
     _fd_ui(&ctx);
     test_frame_end(&ctx);
     ASSERT_TRUE(ctx.frame_digest == before);         // drawn as before
@@ -484,7 +484,7 @@ TEST(frame_delay_repeated_input_event_asks_each_time) {
     bool keys[WLX_KEY_COUNT] = {0};
     keys[WLX_KEY_A] = true;
     for (int i = 0; i < 2; i++) {
-        test_frame_begin_full(&ctx, 300, 250, false, false, false, 0.0f, keys, keys, NULL, 0, NULL);
+        test_frame_begin_full(&ctx, 300, 250, false, false, 0.0f, keys, keys, NULL, 0, NULL);
         _fd_ui(&ctx);
         test_frame_end(&ctx);
         ASSERT_EQ_F(0.0f, wlx_frame_delay(&ctx), 0.0f);
@@ -580,10 +580,10 @@ TEST(frame_delay_caret_starts_visible_after_a_rest) {
 
             // Focus by a press that ends a rest.
             _fd_dt = rests[r];
-            in.mouse_down = in.mouse_clicked = in.mouse_held = true;
+            in.mouse_down = in.mouse_clicked = true;
             _fd_caret_frame(&ctx, which, buf, sizeof buf, &in);
             _fd_dt = 0.0f;                           // from here the clock stands still
-            in.mouse_down = in.mouse_clicked = in.mouse_held = false;
+            in.mouse_down = in.mouse_clicked = false;
             for (int i = 0; i < 3; i++) _fd_caret_frame(&ctx, which, buf, sizeof buf, &in);
             ASSERT_EQ_F(0.5f, wlx_frame_delay(&ctx), 1e-5f);
 
@@ -899,7 +899,6 @@ TEST(frame_input_digest_covers_every_field) {
     FD_FIELD(in.mouse_y = 7, false);
     FD_FIELD(in.mouse_down = true, false);
     FD_FIELD(in.mouse_clicked = true, true);
-    FD_FIELD(in.mouse_held = true, false);
     FD_FIELD(in.wheel_delta = 0.5f, true);
     FD_FIELD(in.keys_down[WLX_KEY_A] = true, false);
     FD_FIELD(in.keys_pressed[WLX_KEY_A] = true, true);

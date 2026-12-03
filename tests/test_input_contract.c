@@ -253,7 +253,7 @@ TEST(right_press_does_not_blur_focus) {
         if (frame == 1) {
             // Left click inside the field: acquires focus.
             in.mouse_x = 50; in.mouse_y = 20;
-            in.mouse_down = true; in.mouse_clicked = true; in.mouse_held = true;
+            in.mouse_down = true; in.mouse_clicked = true;
         } else if (frame == 3) {
             // Right press over the other widget: must not release focus.
             in.mouse_x = 50; in.mouse_y = 80;
@@ -319,7 +319,7 @@ TEST(fractional_wheel_reaches_scroll_panel) {
 
     for (int f = 0; f < 2; f++) {
         float wheel = (f == 1) ? -0.4f : 0.0f;   // fractional trackpad detent
-        test_frame_begin_ex(&ctx, 200, 150, false, false, false, wheel,
+        test_frame_begin_ex(&ctx, 200, 150, false, false, wheel,
                             NULL, NULL, NULL);
         wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
         wlx_scroll_panel_begin_impl(&ctx, 600.0f,

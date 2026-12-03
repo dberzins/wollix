@@ -148,7 +148,6 @@ static inline void crec_frame_begin(WLX_Context *ctx, int mx, int my,
     _test_staged_input.mouse_y       = my;
     _test_staged_input.mouse_down    = mouse_down;
     _test_staged_input.mouse_clicked = mouse_clicked;
-    _test_staged_input.mouse_held    = mouse_down;
     wlx_begin(ctx, ctx->rect, _test_input_handler);
 }
 

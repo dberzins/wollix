@@ -40,7 +40,7 @@ static unsigned long long gc_frame_opt(WLX_Context *ctx, char *buf, size_t cap,
     const bool *keys_pressed, const char *text)
 {
     gc_calls = 0;
-    test_frame_begin_full(ctx, mx, my, clicked, clicked, clicked, wheel,
+    test_frame_begin_full(ctx, mx, my, clicked, clicked, wheel,
         NULL, keys_pressed, NULL, mods, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     (void)wlx_editor_impl(ctx, NULL, buf, cap, len,

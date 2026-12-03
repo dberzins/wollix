@@ -27,27 +27,27 @@ const TINT_FILTER_PROBE_RGB = 0x7F7F7F;
 // ============================================================================
 
 // Byte offsets into WLX_Input_State. These MUST track the C struct layout in
-// wollix.h: WLX_KEY_COUNT sizes the keys_* arrays, so adding keycodes shifts
-// every field after keys_down. New fields are appended at the end of the
-// struct. wollix_wasm.h static-asserts the same offsets, so a mismatch fails
-// the wasm build rather than the demo.
+// wollix.h, grouped mouse, wheel, keys, committed text, composition:
+// WLX_KEY_COUNT sizes the keys_* arrays, so adding keycodes shifts every
+// field after keys_down. wollix_wasm.h static-asserts the same offsets, so a
+// mismatch fails the wasm build rather than the demo; the struct, the
+// asserts and this table change in one commit.
 const INPUT_OFFSETS = {
     mouse_x:              0,   // int32
     mouse_y:              4,   // int32
     mouse_down:           8,   // bool (uint8)
     mouse_clicked:        9,   // bool (uint8)
-    mouse_held:           10,  // bool (uint8)
-    wheel_delta:          12,  // float32 (vertical detents, positive = up)
-    keys_down:            16,  // bool[64]
-    keys_pressed:         80,  // bool[64]
-    text_input:           144, // char[128] (INPUT_TEXT_BYTES)
-    keys_repeated:        272, // bool[64]
-    modifiers:            336, // uint32 (4-byte aligned)
-    wheel_delta_x:        340, // float32 (horizontal detents)
-    mouse_right_down:     344, // bool (uint8)
-    mouse_right_clicked:  345, // bool (uint8)
-    mouse_middle_down:    346, // bool (uint8)
-    mouse_middle_clicked: 347, // bool (uint8)
+    mouse_right_down:     10,  // bool (uint8)
+    mouse_right_clicked:  11,  // bool (uint8)
+    mouse_middle_down:    12,  // bool (uint8)
+    mouse_middle_clicked: 13,  // bool (uint8)
+    wheel_delta:          16,  // float32 (vertical detents, positive = up)
+    wheel_delta_x:        20,  // float32 (horizontal detents)
+    keys_down:            24,  // bool[64]
+    keys_pressed:         88,  // bool[64]
+    keys_repeated:        152, // bool[64]
+    modifiers:            216, // uint32 (4-byte aligned)
+    text_input:           220, // char[128] (INPUT_TEXT_BYTES)
     preedit:              348, // char[128] (INPUT_PREEDIT_BYTES): the composition string, state not stream
     preedit_cursor:       476, // int32 (codepoints into preedit, -1 unknown)
     preedit_sel_len:      480, // int32 (codepoints, -1 unknown)
@@ -1123,38 +1123,6 @@ function probeCtxFilterSupported() {
             return 0;
         },
 
-        roundf(x) {
-            const floorValue = Math.floor(x);
-            const diff = x - floorValue;
-            if (diff < 0.5) return floorValue;
-            if (diff > 0.5) return floorValue + 1;
-            return x < 0 ? floorValue : floorValue + 1;
-        },
-
-        floorf(x) {
-            return Math.floor(x);
-        },
-
-        ceilf(x) {
-            return Math.ceil(x);
-        },
-
-        fabsf(x) {
-            return Math.abs(x);
-        },
-
-        sqrtf(x) {
-            return Math.sqrt(x);
-        },
-
-        fmodf(x, y) {
-            if (y === 0) return 0;
-            return x - Math.trunc(x / y) * y;
-        },
-
-        truncf(x) {
-            return Math.trunc(x);
-        },
     };
 
     // ========================================================================
@@ -1168,23 +1136,13 @@ function probeCtxFilterSupported() {
     memory = instance.exports.memory;
     const wasmInit  = instance.exports.wlx_wasm_init;
     const wasmFrame = instance.exports.wlx_wasm_frame;
-    const getInputPtr = instance.exports.wlx_wasm_get_input_ptr;
+    // The module exports its WLX_Input_State as a global holding the
+    // struct's address (the build's --export=wlx_wasm_input_state).
     const inputStateExport = instance.exports.wlx_wasm_input_state;
-
-    // Different toolchains can expose the shared input-state symbol in
-    // different shapes. Accept the legacy getter and the direct symbol export.
-    if (typeof getInputPtr === "function") {
-        // Older builds export a helper that returns the input struct address.
-        inputPtr = getInputPtr();
-    } else if (typeof inputStateExport === "number") {
-        // Some runtimes surface the symbol as a raw numeric address.
-        inputPtr = inputStateExport;
-    } else if (inputStateExport instanceof WebAssembly.Global) {
-        // Others expose the symbol as a WebAssembly.Global wrapper.
-        inputPtr = inputStateExport.value;
-    } else {
+    if (!(inputStateExport instanceof WebAssembly.Global)) {
         throw new Error("wollix_wasm.js: missing input state export");
     }
+    inputPtr = inputStateExport.value;
 
     ctxFilterSupported = probeCtxFilterSupported();
 
@@ -1526,7 +1484,6 @@ function probeCtxFilterSupported() {
         u8[base + INPUT_OFFSETS.mouse_down]    = input.mouseDown ? 1 : 0;
         u8[base + INPUT_OFFSETS.mouse_clicked] =
             (input.mouseDown && !input.prevMouseDown) ? 1 : 0;
-        u8[base + INPUT_OFFSETS.mouse_held]    = input.mouseDown ? 1 : 0;
         u8[base + INPUT_OFFSETS.mouse_right_down]     = input.rightDown ? 1 : 0;
         u8[base + INPUT_OFFSETS.mouse_right_clicked]  =
             (input.rightDown && !input.prevRightDown) ? 1 : 0;

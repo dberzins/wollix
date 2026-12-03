@@ -250,7 +250,6 @@ static void ime_compose_key(WLX_Context *ctx, char *buf, size_t cap, size_t *len
     in.mouse_y = my;
     in.mouse_down = clicked;
     in.mouse_clicked = clicked;
-    in.mouse_held = clicked;
     if (key != WLX_KEY_NONE) { in.keys_pressed[key] = true; in.keys_down[key] = true; }
     in.modifiers = mods;
     size_t n = strlen(preedit);
@@ -302,7 +301,7 @@ static void ime_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
 {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key != WLX_KEY_NONE) keys_pressed[key] = true;
-    test_frame_begin_full(ctx, mx, my, clicked, clicked, clicked, 0.0f, NULL,
+    test_frame_begin_full(ctx, mx, my, clicked, clicked, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, mods, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     ime_place_widget(ctx, buf, cap, len);
@@ -331,7 +330,7 @@ static void ime_blur(WLX_Context *ctx, char *buf, size_t cap, size_t *len) {
 // view down); Shift turns it horizontal in the editor.
 static void ime_wheel(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
                       float delta, uint32_t mods) {
-    test_frame_begin_full(ctx, 200, 50, false, false, false, delta, NULL,
+    test_frame_begin_full(ctx, 200, 50, false, false, delta, NULL,
         NULL, NULL, mods, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     ime_place_widget(ctx, buf, cap, len);
@@ -1328,7 +1327,6 @@ static void ime_two_fields_key(WLX_Context *ctx, char *first, char *second, size
     in.mouse_y = my;
     in.mouse_down = clicked;
     in.mouse_clicked = clicked;
-    in.mouse_held = clicked;
     if (key != WLX_KEY_NONE) { in.keys_pressed[key] = true; in.keys_down[key] = true; }
     if (text_input != NULL) {
         size_t n = strlen(text_input);
@@ -1942,7 +1940,6 @@ static void ime_pair_frame(WLX_Context *ctx, Ime_Pair_Field f[2], int my, bool c
     in.mouse_y = my;
     in.mouse_down = clicked;
     in.mouse_clicked = clicked;
-    in.mouse_held = clicked;
     if (key != WLX_KEY_NONE) { in.keys_pressed[key] = true; in.keys_down[key] = true; }
     if (text != NULL) memcpy(in.text_input, text, strlen(text));
     if (preedit != NULL) memcpy(in.preedit, preedit, strlen(preedit));

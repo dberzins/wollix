@@ -23,7 +23,7 @@ static void he_frame_mod(WLX_Context *ctx, HE_Kind k, int mx, int my, bool press
                          WLX_Key_Code key, uint32_t mods) {
     bool keys[WLX_KEY_COUNT] = {0};
     if (key != WLX_KEY_COUNT) keys[key] = true;
-    test_frame_begin_full(ctx, mx, my, press, press, press, 0.0f, NULL, keys, NULL, mods, NULL);
+    test_frame_begin_full(ctx, mx, my, press, press, 0.0f, NULL, keys, NULL, mods, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT);
     if (k == HE_TEXTAREA) (void)wlx_textarea(ctx, NULL, he_buf, sizeof he_buf);
     else                  (void)wlx_editor(ctx, "he", he_buf, sizeof he_buf, &he_len, .wrap = true);

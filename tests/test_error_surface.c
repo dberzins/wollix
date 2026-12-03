@@ -679,7 +679,7 @@ static void es_inputbox_focus_then_backspace(WLX_Context *ctx, char *buf, size_t
             test_frame_begin(ctx, 200, 150, true, true);
         } else {
             keys[WLX_KEY_BACKSPACE] = true;
-            test_frame_begin_ex(ctx, 200, 150, false, false, false, 0.0f, NULL, keys, NULL);
+            test_frame_begin_ex(ctx, 200, 150, false, false, 0.0f, NULL, keys, NULL);
         }
         wlx_layout_begin(ctx, 1, WLX_VERT);
         (void)wlx_inputbox(ctx, "in", buf, size);

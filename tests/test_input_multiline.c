@@ -35,7 +35,7 @@ static bool ml_frame_key(WLX_Context *ctx, char *buf, size_t buf_size,
                          WLX_Key_Code key, uint32_t mods) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[key] = true;
-    test_frame_begin_full(ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_full(ctx, 200, 150, false, false, 0.0f,
                           NULL, keys_pressed, NULL, mods, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     bool focused = ml_inputbox(ctx, buf, buf_size, multiline, read_only);
@@ -53,7 +53,7 @@ static bool ml_frame_key_repeat(WLX_Context *ctx, char *buf, size_t buf_size,
     bool keys_repeated[WLX_KEY_COUNT] = {0};
     keys_down[key] = true;
     keys_repeated[key] = true;
-    test_frame_begin_full(ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_full(ctx, 200, 150, false, false, 0.0f,
                           keys_down, NULL, keys_repeated, 0, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     bool focused = ml_inputbox(ctx, buf, buf_size, multiline, read_only);
@@ -64,7 +64,7 @@ static bool ml_frame_key_repeat(WLX_Context *ctx, char *buf, size_t buf_size,
 
 static void ml_frame_type(WLX_Context *ctx, char *buf, size_t buf_size,
                           bool multiline, bool read_only, const char *text) {
-    test_frame_begin_ex(ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(ctx, 200, 150, false, false, 0.0f,
                         NULL, NULL, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     ml_inputbox(ctx, buf, buf_size, multiline, read_only);
@@ -192,7 +192,7 @@ TEST(password_forces_multiline_off) {
 
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[WLX_KEY_ENTER] = true;
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                         NULL, keys_pressed, NULL);
     wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     focused = ml_pw_inputbox(&ctx, buf, sizeof(buf));
@@ -514,7 +514,7 @@ static void ml_nowrap_frame_key(WLX_Context *ctx, char *buf, size_t buf_size,
                                 WLX_Key_Code key, uint32_t mods) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[key] = true;
-    test_frame_begin_full(ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_full(ctx, 200, 150, false, false, 0.0f,
                           NULL, keys_pressed, NULL, mods, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     ml_nowrap_inputbox(ctx, buf, buf_size);
@@ -524,7 +524,7 @@ static void ml_nowrap_frame_key(WLX_Context *ctx, char *buf, size_t buf_size,
 
 static void ml_nowrap_frame_type(WLX_Context *ctx, char *buf, size_t buf_size,
                                  const char *text) {
-    test_frame_begin_ex(ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(ctx, 200, 150, false, false, 0.0f,
                         NULL, NULL, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     ml_nowrap_inputbox(ctx, buf, buf_size);

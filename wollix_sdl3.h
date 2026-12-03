@@ -470,7 +470,6 @@ static inline void wlx_process_sdl3_input(WLX_Context *ctx) {
     ctx->input.mouse_y = (int)(ry / g_wlx_sdl3.scale);
     ctx->input.mouse_down = (mouse & SDL_BUTTON_LMASK) != 0;
     ctx->input.mouse_clicked = ctx->input.mouse_down && !g_wlx_sdl3.prev_mouse_down;
-    ctx->input.mouse_held = ctx->input.mouse_down;
     g_wlx_sdl3.prev_mouse_down = ctx->input.mouse_down;
     ctx->input.mouse_right_down = (mouse & SDL_BUTTON_RMASK) != 0;
     ctx->input.mouse_right_clicked = ctx->input.mouse_right_down && !g_wlx_sdl3.prev_right_down;

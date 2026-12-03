@@ -1065,40 +1065,44 @@ typedef enum {
 
 // A field added here joins wlx_frame_input_digest, which folds every field
 // by name to decide whether a frame's input differs from the one before.
+//
+// The layout is grouped: mouse, wheel, keys, committed text, composition.
+// The web host writes these fields at fixed byte offsets (web/wollix_wasm.js
+// INPUT_OFFSETS), and wollix_wasm.h asserts the same offsets, so a field
+// added to a group, or WLX_KEY_COUNT growing, moves the offsets after it:
+// the struct, the asserts and the host table change in one commit.
 typedef struct {
+    // Mouse: position in units, the three buttons' states and presses.
     int mouse_x;
     int mouse_y;
     bool mouse_down;
-    bool mouse_clicked; // true for one frame when clicked
-    bool mouse_held;    // legacy: equal to mouse_down; the core reads mouse_down
-    float wheel_delta;  // vertical wheel detents this frame (positive = up; 1.0 = one
-                        // notch, fractional allowed from precision devices - backends
-                        // must not quantize or debounce)
+    bool mouse_clicked;         // true for one frame when clicked
+    bool mouse_right_down;
+    bool mouse_right_clicked;   // true for one frame on right press
+    bool mouse_middle_down;
+    bool mouse_middle_clicked;  // true for one frame on middle press
+
+    // Wheel.
+    float wheel_delta;      // vertical wheel detents this frame (positive = up; 1.0 = one
+                            // notch, fractional allowed from precision devices - backends
+                            // must not quantize or debounce)
+    float wheel_delta_x;    // horizontal wheel detents this frame; polarity mirrors
+                            // wheel_delta (positive scrolls the offset back toward 0)
+                            // so consumers reuse the same value - delta * speed form
+
     // Key edges and states. A backend does not report a key the platform's
     // input method consumed (one that confirms, edits or cancels a
     // composition): it belongs to the composition, not to the widget.
     bool keys_down[WLX_KEY_COUNT];     // current key states (held down)
     bool keys_pressed[WLX_KEY_COUNT];  // true for one frame when key pressed
+    bool keys_repeated[WLX_KEY_COUNT]; // true on each OS auto-repeat tick (in addition to keys_pressed on first press)
+    uint32_t modifiers;                // active WLX_Key_Mod bits this frame
+
     // Committed text this frame: a stream the backend accumulates across
     // the frame's events, NUL terminated, whole UTF-8 sequences only - a
     // codepoint that does not fit is dropped with the rest of the burst,
     // never split at the cap.
     char text_input[WLX_INPUT_TEXT_BYTES];
-
-    // New fields are appended at the end of the struct so the byte offsets of
-    // the fields above stay put for the WASM host. WLX_KEY_COUNT growth still
-    // shifts everything after keys_down; the WASM-side offset asserts and the
-    // JS INPUT_OFFSETS table police the layout in lockstep. text_input grew
-    // from 32 bytes in v0.9, the last release that moves these offsets.
-    bool keys_repeated[WLX_KEY_COUNT]; // true on each OS auto-repeat tick (in addition to keys_pressed on first press)
-    uint32_t modifiers;                // active WLX_Key_Mod bits this frame
-    float wheel_delta_x;    // horizontal wheel detents this frame; polarity mirrors
-                            // wheel_delta (positive scrolls the offset back toward 0)
-                            // so consumers reuse the same value - delta * speed form
-    bool mouse_right_down;
-    bool mouse_right_clicked;   // true for one frame on right press
-    bool mouse_middle_down;
-    bool mouse_middle_clicked;  // true for one frame on middle press
 
     // Composition (input method) state. Unlike text_input, preedit is not a
     // stream: it holds the whole composition string as of the end of the
@@ -7985,7 +7989,6 @@ static uint64_t wlx_frame_input_digest(const WLX_Input_State *in, bool *out_even
         || in->wheel_delta != 0.0f || in->wheel_delta_x != 0.0f
         || in->text_input[0] != '\0';
     uint64_t buttons = (in->mouse_down ? 1u : 0u) | (in->mouse_clicked ? 2u : 0u)
-        | (in->mouse_held ? 4u : 0u)
         | (in->mouse_right_down ? 8u : 0u) | (in->mouse_right_clicked ? 16u : 0u)
         | (in->mouse_middle_down ? 32u : 0u) | (in->mouse_middle_clicked ? 64u : 0u);
     uint64_t h = WLX_FRAME_DIGEST_SEED;
@@ -10662,9 +10665,7 @@ static inline void wlx_interaction_handle_drag(WLX_Context *ctx, WLX_Id id, bool
     }
 
     if (ctx->interaction.active_id == id) {
-        // Hold on mouse_down, the field every host fills; mouse_held is its
-        // legacy twin, and a host that fills only mouse_down must
-        // not lose the drag on the next frame.
+        // The drag holds while the button is down.
         if (ctx->input.mouse_down) {
             result->active = true;
             result->pressed = true;
