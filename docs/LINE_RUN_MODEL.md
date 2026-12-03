@@ -253,15 +253,33 @@ flowchart TD
     tail --> next
 ```
 
-Two measurement strategies fill those cumulative advances:
+Three measurement strategies fill those cumulative advances:
 
-- **Per-unit prefix measurement** — the universal fallback and the only
-  strategy on ordinary fitted text (labels, buttons, inputbox,
-  textarea): after each unit, measure the whole prefix
-  `[line_start, next_unit_end)` through the backend, one
-  `measure_text` call per unit, of growing length. It works on
-  every backend, is never removed, and is parity-tested against the
-  batched path.
+- **Bisected prefix measurement** — ordinary fitted text (labels,
+  buttons, inputbox, textarea). The flow above is answered without
+  visiting every unit. While the tracking is not negative, a prefix
+  never narrows as units join it, so the units that fit are a prefix
+  of the record. The build therefore measures the whole prefix at the
+  end of a stretch of up to 128 units, and takes the stretch whole when
+  it fits: a record that fits costs one `measure_text` call. The
+  stretch that overflows is bisected for its last fitting unit.
+  - The fit rule then decides from there. Under wrap, the latest
+    fitting whitespace is the break, and a whitespace run that hangs
+    is walked without measuring.
+  - A wrapped row costs about log2 of the stretch plus three
+    measures, against one per unit.
+  - The answer is the per-unit walk's, field for field. Negative
+    tracking, a line with a tab, or a measure that fails leave the
+    record to the per-unit walk.
+- **Per-unit prefix measurement** — the universal fallback: after each
+  unit, measure the whole prefix `[line_start, next_unit_end)` through
+  the backend, one `measure_text` call per unit, of growing length. It
+  works on every backend, is never removed, and is parity-tested
+  against the batched path.
+  - It serves the editor on a backend without advances.
+  - It serves fitted text whose tracking is negative or whose line
+    holds a tab.
+  - It serves any record that bisection declines.
 - **Batched advances** — when the backend provides the optional
   `measure_text_advances` callback (Section 14), the editor's build and
   geometry paths send one run plus the unit-end byte offsets the core
@@ -274,15 +292,16 @@ Two measurement strategies fill those cumulative advances:
   spliced by adding the previous chunk's final advance, so shaping
   context does not carry across a chunk seam — the same documented
   approximation class as a tab stop inside a line. Non-editor paths
-  keep the per-unit walk unconditionally, so the callback's presence
-  cannot change any other widget's geometry.
+  never batch, so the callback's presence cannot change any other
+  widget's geometry.
 
-Internally the two strategies are the two arms of one measuring fetch
-entry (`wlx_text_unit_fetch`), so every measuring walk selects between
-them in one place; see
+Internally the per-unit and batched strategies are the two arms of one
+measuring fetch entry (`wlx_text_unit_fetch`), so every measuring walk
+selects between them in one place. Bisection stands in front of that
+walk for non-editor builds. See
 [TEXT_PIPELINE_MAP.md](TEXT_PIPELINE_MAP.md) for the code-level map.
 
-In both strategies the fit decision uses the same run-level metrics the
+In every strategy the fit decision uses the same run-level metrics the
 final draw will use — whole-prefix measures directly, or an advance
 array from the same shaped pass the backend draws with. Kerning and
 pair spacing inside a line are exact; there is no "sum of glyph widths"
@@ -627,9 +646,11 @@ What the model asks of a backend:
   drawn glyphs all come from measuring the same byte ranges the draw call
   receives. A backend whose measurement diverges from its rendering will
   misplace carets and truncate lines wrongly.
-- **Prefix measurement is hot on the fallback path.** Without the
-  advances callback, the build measures growing prefixes of each line,
-  one call per accepted text unit. Backends on that path are expected
+- **Prefix measurement is hot on the fallback path.** On the per-unit
+  path (the editor without the advances callback, or fitted text that
+  bisection declines), the build measures growing prefixes of each
+  line, one call per accepted text unit. Bisected fitted text asks for
+  a few long prefixes instead. Backends on that path are expected
   to make repeated measurement of recently seen runs cheap (the SDL3
   and Raylib adapters keep text caches; see `WLX_SDL3_TEXT_CACHE_CAP`
   and `WLX_RAYLIB_TEXT_CACHE_CAP` in API_REFERENCE.md). With
@@ -650,10 +671,18 @@ Costs a user of the pipeline should know:
 
 - **Draw commands scale with visible lines, not glyphs.** One deferred
   text command per non-empty visible line.
-- **Build cost is measured in backend measure work.** On the per-unit
-  fallback, accepting `n` units on a line issues `n` prefix-measure
-  calls of growing length, so an uncached backend sees O(n^2) measured
-  bytes per line; backend measure caches flatten the effective cost.
+- **Build cost is measured in backend measure work.** Fitted text
+  outside the editor bisects:
+  - a record that fits costs one call;
+  - a cut record or wrapped row costs about log2 of its 128-unit
+    stretch plus three;
+  - a hit test on a record (a click or drag in an inputbox) costs two
+    prefixes for the stretch and two per bisection step.
+
+  On the per-unit fallback, accepting `n` units on a line issues `n`
+  prefix-measure calls of growing length. An uncached backend then sees
+  O(n^2) measured bytes per line; backend measure caches flatten the
+  effective cost.
   With the advances callback, the same line fills in
   `ceil(n / WLX_TEXT_ADVANCES_CHUNK)` calls per tab segment and O(n)
   measured bytes. The budgets (Section 11) bound `n` either way.

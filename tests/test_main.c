@@ -132,6 +132,7 @@ static int test_span_assert_hits = 0;
 
 // Two-pass text layout regression (kerning mock)
 #include "test_text_layout.c"
+#include "test_text_probe.c"
 #include "test_word_wrap.c"
 
 // Text spacing opt-in API: default natural spacing and explicit propagation
@@ -382,6 +383,7 @@ int main(void) {
     RUN_SUITE(wasm_fonts);
     RUN_SUITE(dyn_offsets);
     RUN_SUITE(text_layout);
+    RUN_SUITE(text_probe);
     RUN_SUITE(word_wrap);
     RUN_SUITE(text_spacing);
     RUN_SUITE(widget_wrapper);

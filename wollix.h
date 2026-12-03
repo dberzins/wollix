@@ -12472,11 +12472,25 @@ static bool wlx_text_record_x_at(const WLX_Text_Measure_Args *m,
     return wlx_text_measure_prefix_tabs(m, start, off, out_x, &h);
 }
 
-// The offset of line's visible range nearest x by the midpoint rule over
-// measured unit prefixes: x is compared with origin_x plus the midpoint of
-// each unit's prefix extents (the editor passes 0 and a content-space x).
-// The measuring walk; the stored walk is wlx_text_geom_offset_at_x.
-static size_t wlx_text_record_offset_at_x(const WLX_Text_Measure_Args *m,
+// Prefix widths grow with the unit count unless the tracking is negative
+// (a unit narrower than a negative spacing shrinks its prefix): then the
+// units that fit a width are a prefix of the record, and a midpoint rule
+// over the prefixes is false up to one unit and true from it. The
+// bisecting walks rest on this; under negative tracking they leave the
+// record to the unit-by-unit walks.
+static inline bool wlx_text_prefixes_grow(const WLX_Text_Measure_Args *m) {
+    return m->style.spacing >= 0;
+}
+
+// Units a bisecting walk collects per measured stretch: a record shorter
+// than this is answered from one stretch, and the stretch an answer lies
+// in is bisected. Bounds the stack the walks use.
+#define WLX_TEXT_PROBE_CHUNK 128
+
+// The midpoint walk unit by unit: x is compared with origin_x plus the
+// midpoint of each unit's prefix extents, and the first unit whose
+// midpoint lies past x gives its start.
+static size_t wlx_text_record_offset_walk(const WLX_Text_Measure_Args *m,
     const WLX_Text_Line_Record *line, float origin_x, float x)
 {
     size_t off = line->visible_start;
@@ -12491,6 +12505,61 @@ static size_t wlx_text_record_offset_at_x(const WLX_Text_Measure_Args *m,
         off = next;
     }
     return off;
+}
+
+// The same answer by bisection, for prefixes that grow: stretches of
+// units are skipped while the midpoint of their last unit lies at or
+// before x, and the stretch holding the answer is bisected, two prefix
+// measures per step. False when a measure fails (the unit walk answers).
+static bool wlx_text_record_offset_bisect(const WLX_Text_Measure_Args *m,
+    const WLX_Text_Line_Record *line, float origin_x, float x, size_t *out_off)
+{
+    size_t ends[WLX_TEXT_PROBE_CHUNK];
+    size_t start = line->visible_start;
+    size_t pos = start;
+    float prev_w = 0.0f;   // the prefix at pos
+    while (pos < line->visible_end) {
+        size_t from = pos;
+        size_t n = 0;
+        while (n < WLX_TEXT_PROBE_CHUNK && pos < line->visible_end) {
+            size_t next = wlx_text_unit_next(m->text, m->length, pos);
+            if (next > line->visible_end) next = line->visible_end;
+            ends[n++] = next;
+            pos = next;
+        }
+        float last_w = 0.0f, before_last = prev_w;
+        if (!wlx_text_record_x_at(m, NULL, start, ends[n - 1], &last_w)) return false;
+        if (n > 1 && !wlx_text_record_x_at(m, NULL, start, ends[n - 2], &before_last)) return false;
+        if (!(x < origin_x + (before_last + last_w) * 0.5f)) {
+            prev_w = last_w;
+            continue;
+        }
+        // The first unit of the stretch whose midpoint lies past x.
+        size_t lo = 0, hi = n - 1;
+        while (lo < hi) {
+            size_t mid = lo + (hi - lo) / 2;
+            float a = prev_w, b = 0.0f;
+            if (mid > 0 && !wlx_text_record_x_at(m, NULL, start, ends[mid - 1], &a)) return false;
+            if (!wlx_text_record_x_at(m, NULL, start, ends[mid], &b)) return false;
+            if (x < origin_x + (a + b) * 0.5f) hi = mid; else lo = mid + 1;
+        }
+        *out_off = lo == 0 ? from : ends[lo - 1];
+        return true;
+    }
+    *out_off = pos;
+    return true;
+}
+
+// The offset of line's visible range nearest x by the midpoint rule over
+// measured unit prefixes (the editor passes origin_x 0 and a content-space
+// x): bisected when the prefixes grow, else walked unit by unit. The
+// measuring walk; the stored walk is wlx_text_geom_offset_at_x.
+static size_t wlx_text_record_offset_at_x(const WLX_Text_Measure_Args *m,
+    const WLX_Text_Line_Record *line, float origin_x, float x)
+{
+    size_t off = line->visible_start;
+    if (wlx_text_prefixes_grow(m) && wlx_text_record_offset_bisect(m, line, origin_x, x, &off)) return off;
+    return wlx_text_record_offset_walk(m, line, origin_x, x);
 }
 
 // The entry authoritative for a record spanning [start, end) of the
@@ -13434,7 +13503,7 @@ static bool wlx_text_geom_wrap_step(const WLX_Text_Build_Inputs *inputs,
     return true;
 }
 
-// The measuring scan: one fetch-and-fit loop over the unit fetch, the
+// The measuring walk: one fetch-and-fit loop over the unit fetch, the
 // producer of last resort. Batching is gated on editor-mode scans
 // (truncate_continue), never on backend capability alone, so non-editor
 // builds stay per-unit and byte-identical whatever the backend provides.
@@ -13442,7 +13511,7 @@ static bool wlx_text_geom_wrap_step(const WLX_Text_Build_Inputs *inputs,
 // record (sticky), still measuring whole prefixes from source_offset; a
 // fit overflow ends the record outright, never switches modes. Returns
 // whether a unit was accepted.
-static bool wlx_text_scan_measure(const WLX_Text_Build_Inputs *inputs,
+static bool wlx_text_scan_walk(const WLX_Text_Build_Inputs *inputs,
     WLX_Text_Build_Cursor *cursor, size_t source_offset, WLX_Text_Scan *scan)
 {
     const char *text = inputs->text ? inputs->text : "";
@@ -13519,6 +13588,204 @@ static bool wlx_text_scan_measure(const WLX_Text_Build_Inputs *inputs,
     }
     if (inputs->wrap) scan->ink_w = scan->cut ? wb.memo_content_adv : wb.content_adv;
     return have_line;
+}
+
+// One display-text probe: prefix measures from the record's first byte,
+// the latest prefix known to fit, the latest measure taken, and the
+// whitespace marks of the fitting units the wrapped-row rule reads.
+typedef struct {
+    const WLX_Text_Measure_Args *m;
+    size_t start;              // the record's first byte, the measure origin
+    size_t fit_units;          // units known to fit
+    size_t fit_end;            // end of the last fitting unit (start = none)
+    float  fit_w, fit_h;       // its prefix measure
+    size_t last_end;           // the latest prefix measured (start = none)
+    float  last_w, last_h;
+    size_t ws_units, ws_end;   // the latest fitting whitespace unit: the break memo (0 = none)
+    size_t memo_ink_units, memo_ink_end; // the latest non-whitespace unit before it
+    size_t ink_units, ink_end; // the latest fitting non-whitespace unit
+} WLX_Text_Probe;
+
+// The prefix [start, end), reusing the fitting prefix or the latest one.
+static bool wlx_text_probe_at(WLX_Text_Probe *p, size_t end, float *w, float *h) {
+    if (end > p->start && end == p->fit_end) { *w = p->fit_w; *h = p->fit_h; return true; }
+    if (end > p->start && end == p->last_end) { *w = p->last_w; *h = p->last_h; return true; }
+    if (!wlx_text_measure_prefix_tabs_known(p->m, p->start, end, false, w, h)) return false;
+    p->last_end = end; p->last_w = *w; p->last_h = *h;
+    return true;
+}
+
+// The ink extent through `units` units ending at end: 0 for none.
+static bool wlx_text_probe_ink(WLX_Text_Probe *p, size_t units, size_t end, float *ink) {
+    *ink = 0.0f;
+    if (units == 0) return true;
+    float h = 0.0f;
+    return wlx_text_probe_at(p, end, ink, &h);
+}
+
+// Take the first count units of a stretch starting at from as fitting,
+// marking whitespace as the walk's break state would: a whitespace unit
+// becomes the memo (with the ink extent before it), any other unit
+// extends the ink.
+static void wlx_text_probe_take(WLX_Text_Probe *p, size_t from, const size_t *ends, size_t count) {
+    for (size_t j = 0; j < count; j++) {
+        size_t unit_start = j == 0 ? from : ends[j - 1];
+        size_t units = p->fit_units + j + 1;
+        if (wlx_text_wrap_ws_at(p->m->text, p->m->length, unit_start)) {
+            p->ws_units = units;
+            p->ws_end = ends[j];
+            p->memo_ink_units = p->ink_units;
+            p->memo_ink_end = p->ink_end;
+        } else {
+            p->ink_units = units;
+            p->ink_end = ends[j];
+        }
+    }
+    p->fit_units += count;
+}
+
+// The display-text probe: the measuring walk's record for builds outside
+// the editor, from a few prefix measures instead of one per unit. While
+// the prefixes grow (wlx_text_prefixes_grow), the units that fit are a
+// prefix of the record: a stretch whose last prefix fits is taken whole
+// (a record that fits costs one measure), and the stretch that overflows
+// is bisected for the last unit that fits. The fit rule then decides:
+//   - every unit fits: the record is the whole stretch;
+//   - the first unit does not: it ends the record alone;
+//   - no wrap: the record ends at the last unit that fits;
+//   - wrap, and the first unit past the width is whitespace that hangs:
+//     the whitespace run joins the row, walked without measuring;
+//   - wrap otherwise: the row cuts at its latest fitting whitespace, or
+//     ends at the last unit that fits when there is none.
+// The ink extent is the prefix at the latest non-whitespace unit of the
+// row (before the memo, for a cut). The walk's tab bookkeeping is not
+// reproduced, so a tab declines the probe, as does a failed measure;
+// wlx_text_scan_walk then takes the record. Answers field for field what
+// the walk would, which tests/test_text_probe.c holds it to.
+static bool wlx_text_scan_probe(const WLX_Text_Build_Inputs *inputs,
+    const WLX_Text_Measure_Args *m, size_t source_offset, size_t budget,
+    WLX_Text_Scan *scan, bool *out_have_line)
+{
+    const char *text = m->text;
+    size_t length = m->length;
+    float fit_w = inputs->rect.w;
+    WLX_Text_Probe p = {
+        .m = m, .start = source_offset, .fit_end = source_offset,
+        .last_end = source_offset, .fit_h = inputs->line_h,
+    };
+    size_t ends[WLX_TEXT_PROBE_CHUNK];
+    size_t pos = source_offset;
+    size_t sep_end = 0;
+    size_t over_start = source_offset, over_end = source_offset;   // the first unit past the width
+    bool overflow = false;
+    for (;;) {
+        size_t from = pos;
+        size_t n = 0;
+        while (n < WLX_TEXT_PROBE_CHUNK && p.fit_units + n < budget && pos < length
+            && !wlx_text_newline_at(text, length, pos, &sep_end)) {
+            if (text[pos] == '\t') return false;
+            pos = wlx_text_unit_next(text, length, pos);
+            ends[n++] = pos;
+        }
+        if (n == 0) break;
+        float w = 0.0f, h = 0.0f;
+        if (!wlx_text_probe_at(&p, ends[n - 1], &w, &h)) return false;
+        if (w <= fit_w) {
+            wlx_text_probe_take(&p, from, ends, n);
+            p.fit_end = ends[n - 1];
+            p.fit_w = w;
+            p.fit_h = h;
+            continue;
+        }
+        size_t lo = 0, hi = n - 1;   // units of the stretch that fit
+        while (lo < hi) {
+            size_t mid = lo + (hi - lo + 1) / 2;
+            if (!wlx_text_probe_at(&p, ends[mid - 1], &w, &h)) return false;
+            if (w <= fit_w) {
+                lo = mid;
+                p.fit_end = ends[mid - 1];
+                p.fit_w = w;
+                p.fit_h = h;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        wlx_text_probe_take(&p, from, ends, lo);
+        over_start = lo == 0 ? from : ends[lo - 1];
+        over_end = ends[lo];
+        overflow = true;
+        break;
+    }
+
+    WLX_Text_Scan r = *scan;
+    r.overflowed = overflow && inputs->wrap;
+    size_t ink_units = p.ink_units, ink_end = p.ink_end;
+    if (!overflow) {
+        if (p.fit_units == 0) { *out_have_line = false; return true; }
+        r.visible_end = p.fit_end;
+        r.measured_w = p.fit_w;
+        r.measured_h = p.fit_h;
+        r.units = p.fit_units;
+    } else if (p.fit_units == 0) {
+        if (!wlx_text_probe_at(&p, over_end, &r.measured_w, &r.measured_h)) return false;
+        r.visible_end = over_end;
+        r.units = 1;
+        if (!wlx_text_wrap_ws_at(text, length, over_start)) { ink_units = 1; ink_end = over_end; }
+    } else if (inputs->wrap && !inputs->wrap_strict_ws
+        && wlx_text_wrap_ws_at(text, length, over_start)) {
+        size_t run_end = over_end, run_units = p.fit_units + 1;
+        bool rejected = false;
+        while (run_end < length && run_units < budget
+            && !wlx_text_newline_at(text, length, run_end, &sep_end)) {
+            if (!wlx_text_wrap_ws_at(text, length, run_end)) { rejected = true; break; }
+            if (text[run_end] == '\t') return false;
+            run_end = wlx_text_unit_next(text, length, run_end);
+            run_units++;
+        }
+        if (!wlx_text_probe_at(&p, run_end, &r.measured_w, &r.measured_h)) return false;
+        r.visible_end = run_end;
+        r.units = run_units;
+        r.overflowed = rejected;
+    } else if (inputs->wrap && p.ws_units > 0) {
+        if (!wlx_text_probe_at(&p, p.ws_end, &r.measured_w, &r.measured_h)) return false;
+        r.visible_end = p.ws_end;
+        r.units = p.ws_units;
+        r.cut = true;
+        ink_units = p.memo_ink_units;
+        ink_end = p.memo_ink_end;
+    } else {
+        r.visible_end = p.fit_end;
+        r.measured_w = p.fit_w;
+        r.measured_h = p.fit_h;
+        r.units = p.fit_units;
+    }
+    if (inputs->wrap && !wlx_text_probe_ink(&p, ink_units, ink_end, &r.ink_w)) return false;
+    *scan = r;
+    *out_have_line = true;
+    return true;
+}
+
+// The measuring scan: the display-text probe for builds outside the
+// editor whose prefixes grow, the unit walk for the editor's builds and
+// every record the probe declines. Returns whether a unit was accepted.
+static bool wlx_text_scan_measure(const WLX_Text_Build_Inputs *inputs,
+    WLX_Text_Build_Cursor *cursor, size_t source_offset, WLX_Text_Scan *scan)
+{
+    WLX_Text_Measure_Args margs = wlx_text_measure_args(inputs);
+    margs.text = inputs->text ? inputs->text : "";
+    if (!inputs->truncate_continue && wlx_text_prefixes_grow(&margs)) {
+        size_t used = cursor->text_unit_count;
+        size_t budget = used < inputs->text_unit_cap ? inputs->text_unit_cap - used : 0;
+        *scan = (WLX_Text_Scan){
+            .visible_start = source_offset,
+            .visible_end   = source_offset,
+            .measured_h    = inputs->line_h,
+        };
+        bool have_line = false;
+        if (wlx_text_scan_probe(inputs, &margs, source_offset, budget, scan, &have_line))
+            return have_line;
+    }
+    return wlx_text_scan_walk(inputs, cursor, source_offset, scan);
 }
 
 // An empty record at source_offset: the caret-addressable record after a

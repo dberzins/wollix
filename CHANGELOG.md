@@ -280,6 +280,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Display text measures by bisection.** Labels, buttons and the
+  other widgets outside the editor fit their text from a few prefix
+  measures instead of one per character.
+  - A label that fits costs one measure call a frame: a 40-character
+    label goes from 41 calls to 2, with the line height.
+  - A cut line or wrapped row is bisected. A 400-character label
+    wrapped at 300 px goes from 423 calls to 110, and an unfocused
+    200-character inputbox from 204 to 6.
+  - A click or drag in a text field bisects its hit test the same way:
+    16 measures a drag frame instead of 79.
+  - The results are the per-character walk's exactly. Negative
+    tracking and lines with a tab keep the walk.
 - **The web host honours text spacing.** `WLX_Text_Style.spacing` was
   ignored on the web in both draw and measure, so tracked text was set
   differently there than on Raylib and SDL3: the dashboard's labels
