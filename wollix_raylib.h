@@ -6,6 +6,12 @@
 #ifndef WOLLIX_RAYLIB_H_
 #define WOLLIX_RAYLIB_H_
 
+// ============================================================================
+// Include checks
+//
+// What must precede this header, and its C-only rule.
+// ============================================================================
+
 #if defined(__INTELLISENSE__) && !defined(WOLLIX_H_)
 #include "wollix.h"
 #endif
@@ -22,72 +28,12 @@
 #error "wollix_raylib.h is not includable from C++: include it in the C file that defines WOLLIX_IMPLEMENTATION"
 #endif
 
-// Capacity of the Raylib backend measurement cache (default 2048).
-// Originally suggested 256 from the analysis estimate of 100-300
-// unique (font, size, spacing, text) tuples per frame; Validation
-// captured ~1700 unique tuples on the warmed Theme Lab Dark workload at
-// 1920x1080, mirroring the working-set finding that drove SDL3's default
-// cap up (now 4096). The Raylib default has therefore been raised to
-// 2048 to keep steady-state hit rate comfortably above the >95% target
-// without thrashing. Setting this to 0 disables the cache entirely; lookup
-// short-circuits to a forced miss with no counter increments and no table
-// is allocated. Mirrors the SDL3 WLX_SDL3_TEXT_CACHE_CAP=0 disable contract.
-#ifndef WLX_RAYLIB_TEXT_CACHE_CAP
-#define WLX_RAYLIB_TEXT_CACHE_CAP 2048
-#endif
-
-// Slots a lookup reads, from the key's home (its text hash mixed with its
-// style), before it misses. 8 slots is the locked default. A miss whose
-// window holds no free slot evicts the entry used longest ago, so the
-// strings a frame repeats survive a table filled by everything measured
-// before them.
-#ifndef WLX_RAYLIB_TEXT_CACHE_PROBE_LIMIT
-#define WLX_RAYLIB_TEXT_CACHE_PROBE_LIMIT 8
-#endif
-
-#if WLX_RAYLIB_TEXT_CACHE_CAP > 0
-// The table is the core's cache index (WLX_Cache_Index) over these slots,
-// with each slot's measured size at the same position. The slot count is
-// the smallest power of two above CAP * 5/3, so a table holding CAP entries
-// stays under 0.6 load: 4096 slots at the default.
-#define WLX_RAYLIB_TEXT_CACHE_SLOTS WLX_CACHE_SLOTS_FOR(WLX_RAYLIB_TEXT_CACHE_CAP)
-
-static WLX_Cache_Slot g_wlx_raylib_text_slots[WLX_RAYLIB_TEXT_CACHE_SLOTS];
-static WLX_Cache_Size g_wlx_raylib_text_sizes[WLX_RAYLIB_TEXT_CACHE_SLOTS];
-// Frames are counted where the core asks for the frame time
-// (wlx_raylib_get_frame_time).
-static WLX_Cache_Index g_wlx_raylib_text_cache =
-    WLX_CACHE_INDEX_INIT(g_wlx_raylib_text_slots, WLX_RAYLIB_TEXT_CACHE_PROBE_LIMIT);
-#endif
-
-// Codepoints below this get a per-font table from codepoint to glyph index,
-// so a glyph costs one array read where Raylib's GetGlyphIndex walks
-// font.glyphs. The default 512 covers ASCII, Latin-1 and Latin Extended-A.
-// A codepoint at or above it takes Raylib's search, and so does every
-// codepoint when this or WLX_RAYLIB_GLYPH_TABLE_FONTS is 0.
-#ifndef WLX_RAYLIB_GLYPH_TABLE_CODEPOINTS
-#define WLX_RAYLIB_GLYPH_TABLE_CODEPOINTS 512
-#endif
-
-// Fonts that hold a glyph table at one time (default 8). One font more takes
-// the slot that was handed out longest ago. 0 compiles the tables out.
-#ifndef WLX_RAYLIB_GLYPH_TABLE_FONTS
-#define WLX_RAYLIB_GLYPH_TABLE_FONTS 8
-#endif
-
-#if WLX_RAYLIB_GLYPH_TABLE_FONTS > 0 && WLX_RAYLIB_GLYPH_TABLE_CODEPOINTS > 0
-#define WLX_RAYLIB__GLYPH_TABLES 1
-typedef struct {
-    const GlyphInfo *glyphs;    // the font's glyph array; NULL marks a free slot
-    int32_t index[WLX_RAYLIB_GLYPH_TABLE_CODEPOINTS];   // -1: not looked up yet
-} WLX_Raylib_Glyph_Table;
-
-static WLX_Raylib_Glyph_Table
-    g_wlx_raylib_glyph_tables[WLX_RAYLIB_GLYPH_TABLE_FONTS] = {0};
-static size_t g_wlx_raylib_glyph_table_next = 0;
-#else
-#define WLX_RAYLIB__GLYPH_TABLES 0
-#endif
+// ============================================================================
+// Perf counters
+//
+// The adapter's WLX_PERF counters and its scope macros, empty without the
+// flag.
+// ============================================================================
 
 // Cache key: the core's wlx_cache_key (font handle, size, spacing, byte
 // length and wlx_hash_fnv1a64 of the text), without the bytes themselves; a
@@ -178,199 +124,12 @@ static inline void wlx_perf_raylib_present_end(void) {
     WLX_PERF_SCOPE_END(&g_wlx_perf_raylib_state.clock, \
                        &g_wlx_perf_raylib_state.current.field)
 
-// Raylib key for one WLX key code (0 = unmapped). WLX -> platform like the
-// SDL3 table, so the two maps read side by side; the switch has no default,
-// so -Wswitch reports any WLX_Key_Code added without a mapping here.
-static inline int wlx_raylib_key_for(WLX_Key_Code key) {
-    switch (key) {
-        case WLX_KEY_NONE: return 0;
-        case WLX_KEY_ESCAPE: return KEY_ESCAPE;
-        case WLX_KEY_ENTER: return KEY_ENTER;
-        case WLX_KEY_BACKSPACE: return KEY_BACKSPACE;
-        case WLX_KEY_TAB: return KEY_TAB;
-        case WLX_KEY_SPACE: return KEY_SPACE;
-        case WLX_KEY_LEFT: return KEY_LEFT;
-        case WLX_KEY_RIGHT: return KEY_RIGHT;
-        case WLX_KEY_UP: return KEY_UP;
-        case WLX_KEY_DOWN: return KEY_DOWN;
-        case WLX_KEY_A: return KEY_A;
-        case WLX_KEY_B: return KEY_B;
-        case WLX_KEY_C: return KEY_C;
-        case WLX_KEY_D: return KEY_D;
-        case WLX_KEY_E: return KEY_E;
-        case WLX_KEY_F: return KEY_F;
-        case WLX_KEY_G: return KEY_G;
-        case WLX_KEY_H: return KEY_H;
-        case WLX_KEY_I: return KEY_I;
-        case WLX_KEY_J: return KEY_J;
-        case WLX_KEY_K: return KEY_K;
-        case WLX_KEY_L: return KEY_L;
-        case WLX_KEY_M: return KEY_M;
-        case WLX_KEY_N: return KEY_N;
-        case WLX_KEY_O: return KEY_O;
-        case WLX_KEY_P: return KEY_P;
-        case WLX_KEY_Q: return KEY_Q;
-        case WLX_KEY_R: return KEY_R;
-        case WLX_KEY_S: return KEY_S;
-        case WLX_KEY_T: return KEY_T;
-        case WLX_KEY_U: return KEY_U;
-        case WLX_KEY_V: return KEY_V;
-        case WLX_KEY_W: return KEY_W;
-        case WLX_KEY_X: return KEY_X;
-        case WLX_KEY_Y: return KEY_Y;
-        case WLX_KEY_Z: return KEY_Z;
-        case WLX_KEY_0: return KEY_ZERO;
-        case WLX_KEY_1: return KEY_ONE;
-        case WLX_KEY_2: return KEY_TWO;
-        case WLX_KEY_3: return KEY_THREE;
-        case WLX_KEY_4: return KEY_FOUR;
-        case WLX_KEY_5: return KEY_FIVE;
-        case WLX_KEY_6: return KEY_SIX;
-        case WLX_KEY_7: return KEY_SEVEN;
-        case WLX_KEY_8: return KEY_EIGHT;
-        case WLX_KEY_9: return KEY_NINE;
-        case WLX_KEY_DELETE: return KEY_DELETE;
-        case WLX_KEY_HOME: return KEY_HOME;
-        case WLX_KEY_END: return KEY_END;
-        case WLX_KEY_PAGE_UP: return KEY_PAGE_UP;
-        case WLX_KEY_PAGE_DOWN: return KEY_PAGE_DOWN;
-        case WLX_KEY_F1: return KEY_F1;
-        case WLX_KEY_F2: return KEY_F2;
-        case WLX_KEY_F3: return KEY_F3;
-        case WLX_KEY_F4: return KEY_F4;
-        case WLX_KEY_F5: return KEY_F5;
-        case WLX_KEY_F6: return KEY_F6;
-        case WLX_KEY_F7: return KEY_F7;
-        case WLX_KEY_F8: return KEY_F8;
-        case WLX_KEY_F9: return KEY_F9;
-        case WLX_KEY_F10: return KEY_F10;
-        case WLX_KEY_F11: return KEY_F11;
-        case WLX_KEY_F12: return KEY_F12;
-        case WLX_KEY_INSERT: return KEY_INSERT;
-        case WLX_KEY_COUNT: return 0;
-    }
-    return 0;
-}
-
-// Raylib's character queue holds this many codepoints between two polls.
-#define WLX_RAYLIB_PENDING_CHARS 16
-
-// What the adapter carries from wlx_raylib_wait_frame to the next frame.
-// One instance; zeroed, it describes a loop that has not called the helper.
-typedef struct {
-    double frame_clock;  // GetTime() when the frame's input was read
-    float  frame_time;   // seconds since the frame before, when frame_timed
-    bool   frame_timed;  // this frame's time is frame_time, not GetFrameTime()
-    bool   clock_set;    // frame_clock holds a reading
-    bool   wait_used;    // the helper has run at least once
-    int    chars[WLX_RAYLIB_PENDING_CHARS];  // taken from Raylib's queue while looking for input
-    int    char_count;
-    bool   seen;         // focused and scale hold a reading
-    bool   focused;
-    float  scale;
-} WLX_Raylib_Frame_State;
-
-static WLX_Raylib_Frame_State g_wlx_raylib_frame = {0};
-
-// Append one codepoint of typed text to the frame's text input. False when
-// it does not fit, which ends the frame's burst.
-static inline bool wlx_raylib_text_input_push(WLX_Context *ctx, size_t *text_len, int codepoint) {
-    if (codepoint < 32) return true;
-    char encoded[4];
-    size_t enc_len = wlx_utf8_encode((uint32_t)codepoint, encoded);
-    size_t len = wlx_utf8_append_whole(ctx->input.text_input,
-        sizeof(ctx->input.text_input), *text_len, encoded, enc_len);
-    if (len == *text_len) return false;
-    *text_len = len;
-    return true;
-}
-
-static inline void wlx_raylib_text_cache_clear(void);
-
-static inline void wlx_process_raylib_input(WLX_Context *ctx) {
-    static bool prev_mouse_down = false;
-    static bool prev_right_down = false;
-    static bool prev_middle_down = false;
-
-#if WLX_RAYLIB_TEXT_CACHE_CAP > 0
-    // The measurements were taken in a text environment the context has
-    // since left (a style transform, a content-scale change): drop them,
-    // as the web adapter does.
-    if (wlx_cache_env_changed(&g_wlx_raylib_text_cache, ctx->text_env_generation)) {
-        wlx_raylib_text_cache_clear();
-    }
-#endif
-
-    Vector2 mouse_pos = GetMousePosition();
-    ctx->input.mouse_x = (int)mouse_pos.x;
-    ctx->input.mouse_y = (int)mouse_pos.y;
-    ctx->input.mouse_down = IsMouseButtonDown(MOUSE_BUTTON_LEFT);
-    ctx->input.mouse_clicked = ctx->input.mouse_down && !prev_mouse_down;
-    ctx->input.mouse_right_down = IsMouseButtonDown(MOUSE_BUTTON_RIGHT);
-    ctx->input.mouse_right_clicked = ctx->input.mouse_right_down && !prev_right_down;
-    ctx->input.mouse_middle_down = IsMouseButtonDown(MOUSE_BUTTON_MIDDLE);
-    ctx->input.mouse_middle_clicked = ctx->input.mouse_middle_down && !prev_middle_down;
-
-    // Raw float detents on both axes: the input contract forbids adapter-side
-    // quantizing or debouncing, so precision trackpads keep their fractions.
-    Vector2 wheel = GetMouseWheelMoveV();
-    ctx->input.wheel_delta = wheel.y;
-    ctx->input.wheel_delta_x = wheel.x;
-
-    prev_mouse_down = ctx->input.mouse_down;
-    prev_right_down = ctx->input.mouse_right_down;
-    prev_middle_down = ctx->input.mouse_middle_down;
-
-    wlx_zero_struct(ctx->input.keys_pressed);
-    wlx_zero_struct(ctx->input.keys_repeated);
-    for (int key = 1; key < WLX_KEY_COUNT; key++) {
-        int raylib_key = wlx_raylib_key_for((WLX_Key_Code)key);
-        if (raylib_key == 0) continue;
-        bool is_down = IsKeyDown(raylib_key);
-        bool was_down = ctx->input.keys_down[key];
-        ctx->input.keys_down[key] = is_down;
-        if (is_down && !was_down) {
-            ctx->input.keys_pressed[key] = true;
-        }
-        if (IsKeyPressedRepeat(raylib_key)) {
-            ctx->input.keys_repeated[key] = true;
-        }
-    }
-
-    ctx->input.modifiers = 0;
-    if (IsKeyDown(KEY_LEFT_SHIFT)   || IsKeyDown(KEY_RIGHT_SHIFT))   ctx->input.modifiers |= WLX_MOD_SHIFT;
-    if (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)) ctx->input.modifiers |= WLX_MOD_CTRL;
-    if (IsKeyDown(KEY_LEFT_ALT)     || IsKeyDown(KEY_RIGHT_ALT))     ctx->input.modifiers |= WLX_MOD_ALT;
-    if (IsKeyDown(KEY_LEFT_SUPER)   || IsKeyDown(KEY_RIGHT_SUPER))   ctx->input.modifiers |= WLX_MOD_SUPER;
-
-    // Characters wlx_raylib_wait_frame took while it looked for input come
-    // first; they were typed before anything still in Raylib's queue. The
-    // first codepoint that does not fit ends the frame's burst; Raylib drops
-    // what is left in its queue when it polls the next frame.
-    WLX_Raylib_Frame_State *st = &g_wlx_raylib_frame;
-    wlx_zero_struct(ctx->input.text_input);
-    size_t text_len = 0;
-    bool fits = true;
-    for (int i = 0; i < st->char_count && fits; i++) {
-        fits = wlx_raylib_text_input_push(ctx, &text_len, st->chars[i]);
-    }
-    st->char_count = 0;
-    for (int key = fits ? GetCharPressed() : 0; key > 0; key = GetCharPressed()) {
-        if (!wlx_raylib_text_input_push(ctx, &text_len, key)) break;
-    }
-
-    // Once wlx_raylib_wait_frame has run, the frame time is read off the
-    // clock here, once a frame, for good. GetFrameTime cannot serve: a wait
-    // made after EndDrawing reaches it a frame late, and a wait under
-    // Raylib's event waiting reaches it or not depending on the Raylib
-    // version. The switch stays on in an iteration that skips the helper:
-    // GetFrameTime would then report the previous wait a second time.
-    double now = GetTime();
-    st->frame_timed = st->wait_used && st->clock_set;
-    if (st->frame_timed) st->frame_time = (float)(now - st->frame_clock);
-    st->frame_clock = now;
-    st->clock_set = true;
-}
+// ============================================================================
+// Shapes
+//
+// Textures, rects, rounded rects and their outlines (ring corners on the
+// fill's centres), gradients, circles, rings, lines and the scissor pair.
+// ============================================================================
 
 static inline void wlx_raylib_draw_texture(WLX_Texture texture, WLX_Rect src, WLX_Rect dst, WLX_Color tint, void *user) {
     WLX_UNUSED(user);
@@ -534,6 +293,104 @@ static inline void wlx_raylib_draw_line(float x1, float y1, float x2, float y2, 
     WLX_RAYLIB_SCOPE_END(geometry_ns);
 }
 
+static inline void wlx_raylib_begin_scissor(WLX_Rect rect, void *user) {
+    WLX_UNUSED(user);
+    WLX_RAYLIB_SCOPE_BEGIN();
+    WLX_RAYLIB_PERF_INC(begin_scissor_calls);
+    WLX_RAYLIB_PERF_INC(clip_change_calls);
+    // Raylib's scissor takes whole screen units, so a boundary on the device
+    // grid between units (33.5 at 2x) cannot be expressed exactly; rounding
+    // each edge on its own keeps the error to one device pixel and stops it
+    // compounding through the width.
+    int x0, y0, x1, y1;
+    wlx_rect_round_edges(rect, &x0, &y0, &x1, &y1);
+    BeginScissorMode(x0, y0, x1 - x0, y1 - y0);
+    WLX_RAYLIB_SCOPE_END(scissor_ns);
+}
+
+static inline void wlx_raylib_end_scissor(void *user) {
+    WLX_UNUSED(user);
+    WLX_RAYLIB_SCOPE_BEGIN();
+    WLX_RAYLIB_PERF_INC(end_scissor_calls);
+    WLX_RAYLIB_PERF_INC(clip_change_calls);
+    EndScissorMode();
+    WLX_RAYLIB_SCOPE_END(scissor_ns);
+}
+
+// ============================================================================
+// Text cache and glyph table
+//
+// The measured-text cache on the core cache index with its knobs, and the
+// per-font glyph table that maps codepoints to Raylib glyph indices.
+// ============================================================================
+
+// Capacity of the Raylib backend measurement cache (default 2048).
+// Originally suggested 256 from the analysis estimate of 100-300
+// unique (font, size, spacing, text) tuples per frame; Validation
+// captured ~1700 unique tuples on the warmed Theme Lab Dark workload at
+// 1920x1080, mirroring the working-set finding that drove SDL3's default
+// cap up (now 4096). The Raylib default has therefore been raised to
+// 2048 to keep steady-state hit rate comfortably above the >95% target
+// without thrashing. Setting this to 0 disables the cache entirely; lookup
+// short-circuits to a forced miss with no counter increments and no table
+// is allocated. Mirrors the SDL3 WLX_SDL3_TEXT_CACHE_CAP=0 disable contract.
+#ifndef WLX_RAYLIB_TEXT_CACHE_CAP
+#define WLX_RAYLIB_TEXT_CACHE_CAP 2048
+#endif
+
+// Slots a lookup reads, from the key's home (its text hash mixed with its
+// style), before it misses. 8 slots is the locked default. A miss whose
+// window holds no free slot evicts the entry used longest ago, so the
+// strings a frame repeats survive a table filled by everything measured
+// before them.
+#ifndef WLX_RAYLIB_TEXT_CACHE_PROBE_LIMIT
+#define WLX_RAYLIB_TEXT_CACHE_PROBE_LIMIT 8
+#endif
+
+#if WLX_RAYLIB_TEXT_CACHE_CAP > 0
+// The table is the core's cache index (WLX_Cache_Index) over these slots,
+// with each slot's measured size at the same position. The slot count is
+// the smallest power of two above CAP * 5/3, so a table holding CAP entries
+// stays under 0.6 load: 4096 slots at the default.
+#define WLX_RAYLIB_TEXT_CACHE_SLOTS WLX_CACHE_SLOTS_FOR(WLX_RAYLIB_TEXT_CACHE_CAP)
+
+static WLX_Cache_Slot g_wlx_raylib_text_slots[WLX_RAYLIB_TEXT_CACHE_SLOTS];
+static WLX_Cache_Size g_wlx_raylib_text_sizes[WLX_RAYLIB_TEXT_CACHE_SLOTS];
+// Frames are counted where the core asks for the frame time
+// (wlx_raylib_get_frame_time).
+static WLX_Cache_Index g_wlx_raylib_text_cache =
+    WLX_CACHE_INDEX_INIT(g_wlx_raylib_text_slots, WLX_RAYLIB_TEXT_CACHE_PROBE_LIMIT);
+#endif
+
+// Codepoints below this get a per-font table from codepoint to glyph index,
+// so a glyph costs one array read where Raylib's GetGlyphIndex walks
+// font.glyphs. The default 512 covers ASCII, Latin-1 and Latin Extended-A.
+// A codepoint at or above it takes Raylib's search, and so does every
+// codepoint when this or WLX_RAYLIB_GLYPH_TABLE_FONTS is 0.
+#ifndef WLX_RAYLIB_GLYPH_TABLE_CODEPOINTS
+#define WLX_RAYLIB_GLYPH_TABLE_CODEPOINTS 512
+#endif
+
+// Fonts that hold a glyph table at one time (default 8). One font more takes
+// the slot that was handed out longest ago. 0 compiles the tables out.
+#ifndef WLX_RAYLIB_GLYPH_TABLE_FONTS
+#define WLX_RAYLIB_GLYPH_TABLE_FONTS 8
+#endif
+
+#if WLX_RAYLIB_GLYPH_TABLE_FONTS > 0 && WLX_RAYLIB_GLYPH_TABLE_CODEPOINTS > 0
+#define WLX_RAYLIB__GLYPH_TABLES 1
+typedef struct {
+    const GlyphInfo *glyphs;    // the font's glyph array; NULL marks a free slot
+    int32_t index[WLX_RAYLIB_GLYPH_TABLE_CODEPOINTS];   // -1: not looked up yet
+} WLX_Raylib_Glyph_Table;
+
+static WLX_Raylib_Glyph_Table
+    g_wlx_raylib_glyph_tables[WLX_RAYLIB_GLYPH_TABLE_FONTS] = {0};
+static size_t g_wlx_raylib_glyph_table_next = 0;
+#else
+#define WLX_RAYLIB__GLYPH_TABLES 0
+#endif
+
 // Effective spacing for a text style. Raylib's default bitmap font stores no
 // per-glyph advance (advanceX == 0), so DrawTextEx packs its glyph rects edge
 // to edge when spacing is 0. The font is designed for a 1px inter-glyph gap
@@ -695,6 +552,35 @@ static inline void wlx_raylib_text_cache_store(const WLX_Cache_Key *key, size_t 
 #endif
 }
 
+// Flush backend-owned Raylib measurement-cache state: O(1), the core index's
+// generation bump (wlx_cache_clear). Auto-called from wlx_context_init_raylib
+// and when the context's text environment changes. Callers must invoke this
+// before UnloadFont() on any Raylib Font passed to the backend. The cache
+// counters start over.
+// The glyph tables are released too. They do not depend on it: every entry
+// is checked against its font when it is read.
+static inline void wlx_raylib_text_cache_clear(void) {
+#if WLX_RAYLIB__GLYPH_TABLES
+    for (size_t i = 0; i < WLX_RAYLIB_GLYPH_TABLE_FONTS; i++) {
+        g_wlx_raylib_glyph_tables[i].glyphs = NULL;
+    }
+    g_wlx_raylib_glyph_table_next = 0;
+#endif
+#if WLX_RAYLIB_TEXT_CACHE_CAP > 0
+    wlx_cache_clear(&g_wlx_raylib_text_cache);
+#endif
+#ifdef WLX_PERF
+    WLX_CACHE_PERF_RESET(g_wlx_perf_raylib_state);
+#endif
+}
+
+// ============================================================================
+// Text
+//
+// The backend's text pair and advances: drawing a span glyph by glyph,
+// measuring it through the cache.
+// ============================================================================
+
 // The draw_text callback. Raylib's codepoint decoder walks a C string, so
 // the span is copied through WLX_CStr_Tmp first: probing text[len] for an
 // existing terminator would read past the span. Draws are uncached.
@@ -820,51 +706,211 @@ static inline size_t wlx_raylib_measure_text_advances(const char *text, size_t l
     return filled;
 }
 
-// Flush backend-owned Raylib measurement-cache state: O(1), the core index's
-// generation bump (wlx_cache_clear). Auto-called from wlx_context_init_raylib
-// and when the context's text environment changes. Callers must invoke this
-// before UnloadFont() on any Raylib Font passed to the backend. The cache
-// counters start over.
-// The glyph tables are released too. They do not depend on it: every entry
-// is checked against its font when it is read.
-static inline void wlx_raylib_text_cache_clear(void) {
-#if WLX_RAYLIB__GLYPH_TABLES
-    for (size_t i = 0; i < WLX_RAYLIB_GLYPH_TABLE_FONTS; i++) {
-        g_wlx_raylib_glyph_tables[i].glyphs = NULL;
+// ============================================================================
+// Input
+//
+// Key mapping, the frame's input state, and committed text pushed into the
+// input stream.
+// ============================================================================
+
+// Raylib key for one WLX key code (0 = unmapped). WLX -> platform like the
+// SDL3 table, so the two maps read side by side; the switch has no default,
+// so -Wswitch reports any WLX_Key_Code added without a mapping here.
+static inline int wlx_raylib_key_for(WLX_Key_Code key) {
+    switch (key) {
+        case WLX_KEY_NONE: return 0;
+        case WLX_KEY_ESCAPE: return KEY_ESCAPE;
+        case WLX_KEY_ENTER: return KEY_ENTER;
+        case WLX_KEY_BACKSPACE: return KEY_BACKSPACE;
+        case WLX_KEY_TAB: return KEY_TAB;
+        case WLX_KEY_SPACE: return KEY_SPACE;
+        case WLX_KEY_LEFT: return KEY_LEFT;
+        case WLX_KEY_RIGHT: return KEY_RIGHT;
+        case WLX_KEY_UP: return KEY_UP;
+        case WLX_KEY_DOWN: return KEY_DOWN;
+        case WLX_KEY_A: return KEY_A;
+        case WLX_KEY_B: return KEY_B;
+        case WLX_KEY_C: return KEY_C;
+        case WLX_KEY_D: return KEY_D;
+        case WLX_KEY_E: return KEY_E;
+        case WLX_KEY_F: return KEY_F;
+        case WLX_KEY_G: return KEY_G;
+        case WLX_KEY_H: return KEY_H;
+        case WLX_KEY_I: return KEY_I;
+        case WLX_KEY_J: return KEY_J;
+        case WLX_KEY_K: return KEY_K;
+        case WLX_KEY_L: return KEY_L;
+        case WLX_KEY_M: return KEY_M;
+        case WLX_KEY_N: return KEY_N;
+        case WLX_KEY_O: return KEY_O;
+        case WLX_KEY_P: return KEY_P;
+        case WLX_KEY_Q: return KEY_Q;
+        case WLX_KEY_R: return KEY_R;
+        case WLX_KEY_S: return KEY_S;
+        case WLX_KEY_T: return KEY_T;
+        case WLX_KEY_U: return KEY_U;
+        case WLX_KEY_V: return KEY_V;
+        case WLX_KEY_W: return KEY_W;
+        case WLX_KEY_X: return KEY_X;
+        case WLX_KEY_Y: return KEY_Y;
+        case WLX_KEY_Z: return KEY_Z;
+        case WLX_KEY_0: return KEY_ZERO;
+        case WLX_KEY_1: return KEY_ONE;
+        case WLX_KEY_2: return KEY_TWO;
+        case WLX_KEY_3: return KEY_THREE;
+        case WLX_KEY_4: return KEY_FOUR;
+        case WLX_KEY_5: return KEY_FIVE;
+        case WLX_KEY_6: return KEY_SIX;
+        case WLX_KEY_7: return KEY_SEVEN;
+        case WLX_KEY_8: return KEY_EIGHT;
+        case WLX_KEY_9: return KEY_NINE;
+        case WLX_KEY_DELETE: return KEY_DELETE;
+        case WLX_KEY_HOME: return KEY_HOME;
+        case WLX_KEY_END: return KEY_END;
+        case WLX_KEY_PAGE_UP: return KEY_PAGE_UP;
+        case WLX_KEY_PAGE_DOWN: return KEY_PAGE_DOWN;
+        case WLX_KEY_F1: return KEY_F1;
+        case WLX_KEY_F2: return KEY_F2;
+        case WLX_KEY_F3: return KEY_F3;
+        case WLX_KEY_F4: return KEY_F4;
+        case WLX_KEY_F5: return KEY_F5;
+        case WLX_KEY_F6: return KEY_F6;
+        case WLX_KEY_F7: return KEY_F7;
+        case WLX_KEY_F8: return KEY_F8;
+        case WLX_KEY_F9: return KEY_F9;
+        case WLX_KEY_F10: return KEY_F10;
+        case WLX_KEY_F11: return KEY_F11;
+        case WLX_KEY_F12: return KEY_F12;
+        case WLX_KEY_INSERT: return KEY_INSERT;
+        case WLX_KEY_COUNT: return 0;
     }
-    g_wlx_raylib_glyph_table_next = 0;
-#endif
+    return 0;
+}
+
+// Raylib's character queue holds this many codepoints between two polls.
+#define WLX_RAYLIB_PENDING_CHARS 16
+
+// What the adapter carries from wlx_raylib_wait_frame to the next frame.
+// One instance; zeroed, it describes a loop that has not called the helper.
+typedef struct {
+    double frame_clock;  // GetTime() when the frame's input was read
+    float  frame_time;   // seconds since the frame before, when frame_timed
+    bool   frame_timed;  // this frame's time is frame_time, not GetFrameTime()
+    bool   clock_set;    // frame_clock holds a reading
+    bool   wait_used;    // the helper has run at least once
+    int    chars[WLX_RAYLIB_PENDING_CHARS];  // taken from Raylib's queue while looking for input
+    int    char_count;
+    bool   seen;         // focused and scale hold a reading
+    bool   focused;
+    float  scale;
+} WLX_Raylib_Frame_State;
+
+static WLX_Raylib_Frame_State g_wlx_raylib_frame = {0};
+
+// Append one codepoint of typed text to the frame's text input. False when
+// it does not fit, which ends the frame's burst.
+static inline bool wlx_raylib_text_input_push(WLX_Context *ctx, size_t *text_len, int codepoint) {
+    if (codepoint < 32) return true;
+    char encoded[4];
+    size_t enc_len = wlx_utf8_encode((uint32_t)codepoint, encoded);
+    size_t len = wlx_utf8_append_whole(ctx->input.text_input,
+        sizeof(ctx->input.text_input), *text_len, encoded, enc_len);
+    if (len == *text_len) return false;
+    *text_len = len;
+    return true;
+}
+
+static inline void wlx_process_raylib_input(WLX_Context *ctx) {
+    static bool prev_mouse_down = false;
+    static bool prev_right_down = false;
+    static bool prev_middle_down = false;
+
 #if WLX_RAYLIB_TEXT_CACHE_CAP > 0
-    wlx_cache_clear(&g_wlx_raylib_text_cache);
+    // The measurements were taken in a text environment the context has
+    // since left (a style transform, a content-scale change): drop them,
+    // as the web adapter does.
+    if (wlx_cache_env_changed(&g_wlx_raylib_text_cache, ctx->text_env_generation)) {
+        wlx_raylib_text_cache_clear();
+    }
 #endif
-#ifdef WLX_PERF
-    WLX_CACHE_PERF_RESET(g_wlx_perf_raylib_state);
-#endif
+
+    Vector2 mouse_pos = GetMousePosition();
+    ctx->input.mouse_x = (int)mouse_pos.x;
+    ctx->input.mouse_y = (int)mouse_pos.y;
+    ctx->input.mouse_down = IsMouseButtonDown(MOUSE_BUTTON_LEFT);
+    ctx->input.mouse_clicked = ctx->input.mouse_down && !prev_mouse_down;
+    ctx->input.mouse_right_down = IsMouseButtonDown(MOUSE_BUTTON_RIGHT);
+    ctx->input.mouse_right_clicked = ctx->input.mouse_right_down && !prev_right_down;
+    ctx->input.mouse_middle_down = IsMouseButtonDown(MOUSE_BUTTON_MIDDLE);
+    ctx->input.mouse_middle_clicked = ctx->input.mouse_middle_down && !prev_middle_down;
+
+    // Raw float detents on both axes: the input contract forbids adapter-side
+    // quantizing or debouncing, so precision trackpads keep their fractions.
+    Vector2 wheel = GetMouseWheelMoveV();
+    ctx->input.wheel_delta = wheel.y;
+    ctx->input.wheel_delta_x = wheel.x;
+
+    prev_mouse_down = ctx->input.mouse_down;
+    prev_right_down = ctx->input.mouse_right_down;
+    prev_middle_down = ctx->input.mouse_middle_down;
+
+    wlx_zero_struct(ctx->input.keys_pressed);
+    wlx_zero_struct(ctx->input.keys_repeated);
+    for (int key = 1; key < WLX_KEY_COUNT; key++) {
+        int raylib_key = wlx_raylib_key_for((WLX_Key_Code)key);
+        if (raylib_key == 0) continue;
+        bool is_down = IsKeyDown(raylib_key);
+        bool was_down = ctx->input.keys_down[key];
+        ctx->input.keys_down[key] = is_down;
+        if (is_down && !was_down) {
+            ctx->input.keys_pressed[key] = true;
+        }
+        if (IsKeyPressedRepeat(raylib_key)) {
+            ctx->input.keys_repeated[key] = true;
+        }
+    }
+
+    ctx->input.modifiers = 0;
+    if (IsKeyDown(KEY_LEFT_SHIFT)   || IsKeyDown(KEY_RIGHT_SHIFT))   ctx->input.modifiers |= WLX_MOD_SHIFT;
+    if (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)) ctx->input.modifiers |= WLX_MOD_CTRL;
+    if (IsKeyDown(KEY_LEFT_ALT)     || IsKeyDown(KEY_RIGHT_ALT))     ctx->input.modifiers |= WLX_MOD_ALT;
+    if (IsKeyDown(KEY_LEFT_SUPER)   || IsKeyDown(KEY_RIGHT_SUPER))   ctx->input.modifiers |= WLX_MOD_SUPER;
+
+    // Characters wlx_raylib_wait_frame took while it looked for input come
+    // first; they were typed before anything still in Raylib's queue. The
+    // first codepoint that does not fit ends the frame's burst; Raylib drops
+    // what is left in its queue when it polls the next frame.
+    WLX_Raylib_Frame_State *st = &g_wlx_raylib_frame;
+    wlx_zero_struct(ctx->input.text_input);
+    size_t text_len = 0;
+    bool fits = true;
+    for (int i = 0; i < st->char_count && fits; i++) {
+        fits = wlx_raylib_text_input_push(ctx, &text_len, st->chars[i]);
+    }
+    st->char_count = 0;
+    for (int key = fits ? GetCharPressed() : 0; key > 0; key = GetCharPressed()) {
+        if (!wlx_raylib_text_input_push(ctx, &text_len, key)) break;
+    }
+
+    // Once wlx_raylib_wait_frame has run, the frame time is read off the
+    // clock here, once a frame, for good. GetFrameTime cannot serve: a wait
+    // made after EndDrawing reaches it a frame late, and a wait under
+    // Raylib's event waiting reaches it or not depending on the Raylib
+    // version. The switch stays on in an iteration that skips the helper:
+    // GetFrameTime would then report the previous wait a second time.
+    double now = GetTime();
+    st->frame_timed = st->wait_used && st->clock_set;
+    if (st->frame_timed) st->frame_time = (float)(now - st->frame_clock);
+    st->frame_clock = now;
+    st->clock_set = true;
 }
 
-static inline void wlx_raylib_begin_scissor(WLX_Rect rect, void *user) {
-    WLX_UNUSED(user);
-    WLX_RAYLIB_SCOPE_BEGIN();
-    WLX_RAYLIB_PERF_INC(begin_scissor_calls);
-    WLX_RAYLIB_PERF_INC(clip_change_calls);
-    // Raylib's scissor takes whole screen units, so a boundary on the device
-    // grid between units (33.5 at 2x) cannot be expressed exactly; rounding
-    // each edge on its own keeps the error to one device pixel and stops it
-    // compounding through the width.
-    int x0, y0, x1, y1;
-    wlx_rect_round_edges(rect, &x0, &y0, &x1, &y1);
-    BeginScissorMode(x0, y0, x1 - x0, y1 - y0);
-    WLX_RAYLIB_SCOPE_END(scissor_ns);
-}
-
-static inline void wlx_raylib_end_scissor(void *user) {
-    WLX_UNUSED(user);
-    WLX_RAYLIB_SCOPE_BEGIN();
-    WLX_RAYLIB_PERF_INC(end_scissor_calls);
-    WLX_RAYLIB_PERF_INC(clip_change_calls);
-    EndScissorMode();
-    WLX_RAYLIB_SCOPE_END(scissor_ns);
-}
+// ============================================================================
+// Frame, clipboard and cursor
+//
+// Frame time, content scale and the root rect, the frame wait, the clipboard,
+// and the cursor shape.
+// ============================================================================
 
 // Real time since the previous frame. From the first wlx_raylib_wait_frame
 // call on it is the adapter's own reading, the wait included, whether or not
@@ -1057,6 +1103,13 @@ static inline void wlx_raylib_set_cursor(WLX_Cursor_Shape shape, void *user) {
     WLX_UNUSED(user);
     SetMouseCursor(shape == WLX_CURSOR_IBEAM ? MOUSE_CURSOR_IBEAM : MOUSE_CURSOR_DEFAULT);
 }
+
+// ============================================================================
+// Backend table and context
+//
+// The WLX_Backend table this adapter fills, the font handle, and
+// wlx_context_init_raylib.
+// ============================================================================
 
 static inline WLX_Backend wlx_backend_raylib(void) {
     return (WLX_Backend){

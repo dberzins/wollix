@@ -6,6 +6,13 @@
 #ifndef WOLLIX_SDL3_H_
 #define WOLLIX_SDL3_H_
 
+// ============================================================================
+// Includes and checks
+//
+// The SDL headers this adapter needs, what must precede it, and its C-only
+// rule.
+// ============================================================================
+
 #if defined(__INTELLISENSE__) && !defined(WOLLIX_H_)
 #include "wollix.h"
 #endif
@@ -24,6 +31,13 @@
 #ifdef __cplusplus
 #error "wollix_sdl3.h is not includable from C++: include it in the C file that defines WOLLIX_IMPLEMENTATION"
 #endif
+
+// ============================================================================
+// State
+//
+// The adapter's one state record: renderer, window, scale, input and cursor
+// state.
+// ============================================================================
 
 // What the adapter keeps for the window and renderer it is bound to. One
 // struct with one default: wlx_backend_sdl3 re-binds by assigning the
@@ -84,12 +98,12 @@ static const WLX_SDL3_State wlx_sdl3_state_default = WLX_SDL3_STATE_DEFAULT;
 static WLX_SDL3_State g_wlx_sdl3 = WLX_SDL3_STATE_DEFAULT;
 #undef WLX_SDL3_STATE_DEFAULT
 
-// SDL_ttf can show a lower-row smear on tiny text when draw origins land on
-// fractional pixels. Snap to integer coordinates to stabilize rasterization,
-// and use floor so tight scissors do not clip descenders by shifting text down.
-static inline float wlx_sdl3_snap_text_coord(float value) {
-    return floorf(value);
-}
+// ============================================================================
+// Perf counters
+//
+// The adapter's WLX_PERF counters and its scope macros, empty without the
+// flag.
+// ============================================================================
 
 #ifdef WLX_PERF
 typedef struct {
@@ -218,6 +232,20 @@ static inline void wlx_perf_sdl3_present_end(void) {
     WLX_PERF_SCOPE_END(&g_wlx_perf_sdl3_state.clock, \
                        &g_wlx_perf_sdl3_state.current.field)
 
+// ============================================================================
+// Units and conversions
+//
+// Colours, rects and pixel snapping at the display scale, and textures from
+// SDL.
+// ============================================================================
+
+// SDL_ttf can show a lower-row smear on tiny text when draw origins land on
+// fractional pixels. Snap to integer coordinates to stabilize rasterization,
+// and use floor so tight scissors do not clip descenders by shifting text down.
+static inline float wlx_sdl3_snap_text_coord(float value) {
+    return floorf(value);
+}
+
 static inline SDL_Color wlx_sdl3_to_color(WLX_Color c) {
     return (SDL_Color){ c.r, c.g, c.b, c.a };
 }
@@ -259,271 +287,12 @@ static inline WLX_Texture wlx_texture_from_sdl3(SDL_Texture *texture, int width,
     return out;
 }
 
-static inline SDL_Scancode wlx_sdl3_to_scancode(WLX_Key_Code key) {
-    switch (key) {
-        case WLX_KEY_NONE: return SDL_SCANCODE_UNKNOWN;
-        case WLX_KEY_ESCAPE: return SDL_SCANCODE_ESCAPE;
-        case WLX_KEY_ENTER: return SDL_SCANCODE_RETURN;
-        case WLX_KEY_BACKSPACE: return SDL_SCANCODE_BACKSPACE;
-        case WLX_KEY_TAB: return SDL_SCANCODE_TAB;
-        case WLX_KEY_SPACE: return SDL_SCANCODE_SPACE;
-        case WLX_KEY_LEFT: return SDL_SCANCODE_LEFT;
-        case WLX_KEY_RIGHT: return SDL_SCANCODE_RIGHT;
-        case WLX_KEY_UP: return SDL_SCANCODE_UP;
-        case WLX_KEY_DOWN: return SDL_SCANCODE_DOWN;
-        case WLX_KEY_A: return SDL_SCANCODE_A;
-        case WLX_KEY_B: return SDL_SCANCODE_B;
-        case WLX_KEY_C: return SDL_SCANCODE_C;
-        case WLX_KEY_D: return SDL_SCANCODE_D;
-        case WLX_KEY_E: return SDL_SCANCODE_E;
-        case WLX_KEY_F: return SDL_SCANCODE_F;
-        case WLX_KEY_G: return SDL_SCANCODE_G;
-        case WLX_KEY_H: return SDL_SCANCODE_H;
-        case WLX_KEY_I: return SDL_SCANCODE_I;
-        case WLX_KEY_J: return SDL_SCANCODE_J;
-        case WLX_KEY_K: return SDL_SCANCODE_K;
-        case WLX_KEY_L: return SDL_SCANCODE_L;
-        case WLX_KEY_M: return SDL_SCANCODE_M;
-        case WLX_KEY_N: return SDL_SCANCODE_N;
-        case WLX_KEY_O: return SDL_SCANCODE_O;
-        case WLX_KEY_P: return SDL_SCANCODE_P;
-        case WLX_KEY_Q: return SDL_SCANCODE_Q;
-        case WLX_KEY_R: return SDL_SCANCODE_R;
-        case WLX_KEY_S: return SDL_SCANCODE_S;
-        case WLX_KEY_T: return SDL_SCANCODE_T;
-        case WLX_KEY_U: return SDL_SCANCODE_U;
-        case WLX_KEY_V: return SDL_SCANCODE_V;
-        case WLX_KEY_W: return SDL_SCANCODE_W;
-        case WLX_KEY_X: return SDL_SCANCODE_X;
-        case WLX_KEY_Y: return SDL_SCANCODE_Y;
-        case WLX_KEY_Z: return SDL_SCANCODE_Z;
-        case WLX_KEY_0: return SDL_SCANCODE_0;
-        case WLX_KEY_1: return SDL_SCANCODE_1;
-        case WLX_KEY_2: return SDL_SCANCODE_2;
-        case WLX_KEY_3: return SDL_SCANCODE_3;
-        case WLX_KEY_4: return SDL_SCANCODE_4;
-        case WLX_KEY_5: return SDL_SCANCODE_5;
-        case WLX_KEY_6: return SDL_SCANCODE_6;
-        case WLX_KEY_7: return SDL_SCANCODE_7;
-        case WLX_KEY_8: return SDL_SCANCODE_8;
-        case WLX_KEY_9: return SDL_SCANCODE_9;
-        case WLX_KEY_DELETE: return SDL_SCANCODE_DELETE;
-        case WLX_KEY_HOME: return SDL_SCANCODE_HOME;
-        case WLX_KEY_END: return SDL_SCANCODE_END;
-        case WLX_KEY_PAGE_UP: return SDL_SCANCODE_PAGEUP;
-        case WLX_KEY_PAGE_DOWN: return SDL_SCANCODE_PAGEDOWN;
-        case WLX_KEY_F1: return SDL_SCANCODE_F1;
-        case WLX_KEY_F2: return SDL_SCANCODE_F2;
-        case WLX_KEY_F3: return SDL_SCANCODE_F3;
-        case WLX_KEY_F4: return SDL_SCANCODE_F4;
-        case WLX_KEY_F5: return SDL_SCANCODE_F5;
-        case WLX_KEY_F6: return SDL_SCANCODE_F6;
-        case WLX_KEY_F7: return SDL_SCANCODE_F7;
-        case WLX_KEY_F8: return SDL_SCANCODE_F8;
-        case WLX_KEY_F9: return SDL_SCANCODE_F9;
-        case WLX_KEY_F10: return SDL_SCANCODE_F10;
-        case WLX_KEY_F11: return SDL_SCANCODE_F11;
-        case WLX_KEY_F12: return SDL_SCANCODE_F12;
-        case WLX_KEY_INSERT: return SDL_SCANCODE_INSERT;
-        case WLX_KEY_COUNT: return SDL_SCANCODE_UNKNOWN;
-    }
-    return SDL_SCANCODE_UNKNOWN;
-}
-// The composition is over: the next frame's input carries no string, so the
-// focused widget drops its tentative span.
-static void wlx_sdl3_clear_preedit(void) {
-    g_wlx_sdl3.preedit[0] = '\0';
-    g_wlx_sdl3.preedit_cursor = -1;
-    g_wlx_sdl3.preedit_sel = -1;
-}
-
-// Hand SDL the stored anchor again after the window moved. SDL's X11
-// driver forwards the caret position only when its window coordinates
-// change, and the input method turned them into a screen position when it
-// received them, so its candidate window would stay where the window was
-// until the caret next moves. The one-pixel detour makes SDL forward the
-// unchanged position. Other video drivers anchor relative to the window.
-static void wlx_sdl3_resend_text_input_area(void) {
-    if (!g_wlx_sdl3.text_active || g_wlx_sdl3.renderer == NULL) return;
-    const char *driver = SDL_GetCurrentVideoDriver();
-    if (driver == NULL || strcmp(driver, "x11") != 0) return;
-    SDL_Window *window = SDL_GetRenderWindow(g_wlx_sdl3.renderer);
-    if (window == NULL) return;
-    SDL_Rect nudged = g_wlx_sdl3.area_rect;
-    nudged.h += 1;
-    SDL_SetTextInputArea(window, &nudged, g_wlx_sdl3.area_cursor);
-    SDL_SetTextInputArea(window, &g_wlx_sdl3.area_rect, g_wlx_sdl3.area_cursor);
-}
-
-static bool wlx_sdl3_event_watch(void *userdata, SDL_Event *event) {
-    WLX_UNUSED(userdata);
-
-    if (event == NULL) return true;
-
-    switch (event->type) {
-        case SDL_EVENT_MOUSE_WHEEL: {
-            // Raw float detents on both axes: the input contract forbids
-            // adapter-side quantizing, so precision trackpads keep their
-            // fractions. Flipped ("natural") scrolling reports inverted
-            // values; undo it so positive stays up.
-            float wy = event->wheel.y;
-            float wx = event->wheel.x;
-            if (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) {
-                wy = -wy;
-                wx = -wx;
-            }
-            g_wlx_sdl3.wheel_delta   += wy;
-            g_wlx_sdl3.wheel_delta_x += wx;
-            break;
-        }
-        case SDL_EVENT_TEXT_INPUT: {
-            // Committed text accumulates across the frame's events, until
-            // the first codepoint that does not fit: that ends the frame's
-            // burst, so a later short event cannot land after a gap.
-            if (g_wlx_sdl3.text_overflowed || event->text.text == NULL) break;
-            size_t src_len = strlen(event->text.text);
-            size_t len = wlx_utf8_append_whole(g_wlx_sdl3.text_input,
-                sizeof(g_wlx_sdl3.text_input), g_wlx_sdl3.text_len, event->text.text, src_len);
-            g_wlx_sdl3.text_overflowed = len - g_wlx_sdl3.text_len < src_len;
-            g_wlx_sdl3.text_len = len;
-            break;
-        }
-        case SDL_EVENT_TEXT_EDITING: {
-            // The composition string is state: each event carries the whole
-            // current string, an empty one ends the composition. Ignored
-            // while text input is off (a stale event after a stop).
-            if (!g_wlx_sdl3.text_active) break;
-            const char *edit = event->edit.text != NULL ? event->edit.text : "";
-            (void)wlx_utf8_append_whole(g_wlx_sdl3.preedit, sizeof(g_wlx_sdl3.preedit), 0,
-                edit, strlen(edit));
-            g_wlx_sdl3.preedit_cursor = (int32_t)event->edit.start;
-            g_wlx_sdl3.preedit_sel = (int32_t)event->edit.length;
-            break;
-        }
-        case SDL_EVENT_WINDOW_FOCUS_LOST: {
-            // The input method ends or abandons its composition when the
-            // window loses focus, and an unfocused window is sent no editing
-            // event to say so. Without this the string would stay in the
-            // widget while the next key press is no longer the method's.
-            wlx_sdl3_clear_preedit();
-            break;
-        }
-        case SDL_EVENT_WINDOW_MOVED: {
-            // Acted on in the pump, once per frame however many arrive.
-            g_wlx_sdl3.area_moved = true;
-            break;
-        }
-        case SDL_EVENT_QUIT:
-        case SDL_EVENT_WINDOW_CLOSE_REQUESTED: {
-            // The loop stops for these without its picture changing, so the
-            // frame it draws on the way out schedules nothing; the wait
-            // after it must not block (wlx_sdl3_wait_frame).
-            SDL_SetAtomicInt(&g_wlx_sdl3.close_pending, 1);
-            break;
-        }
-        case SDL_EVENT_KEY_DOWN: {
-            // Record OS auto-repeat ticks; the initial press is reported through
-            // the polled keyboard state in the pump instead.
-            if (event->key.repeat) {
-                for (int k = 0; k < WLX_KEY_COUNT; k++) {
-                    if (wlx_sdl3_to_scancode((WLX_Key_Code)k) == event->key.scancode) {
-                        g_wlx_sdl3.key_repeated[k] = true;
-                        break;
-                    }
-                }
-            }
-            break;
-        }
-        default:
-            break;
-    }
-
-    return true;
-}
-
-static inline void wlx_process_sdl3_input(WLX_Context *ctx) {
-    if (!g_wlx_sdl3.scale_fresh) wlx_sdl3_refresh_scale();
-    g_wlx_sdl3.scale_fresh = false;
-
-    SDL_PumpEvents();
-
-    if (g_wlx_sdl3.area_moved) {
-        g_wlx_sdl3.area_moved = false;
-        wlx_sdl3_resend_text_input_area();
-    }
-
-    // Touch arrives through the same mouse state: SDL3 synthesizes mouse
-    // events for single-finger touch by default (SDL_TOUCH_MOUSEID), so no
-    // finger-event handling is needed here.
-    float mx = 0.0f;
-    float my = 0.0f;
-    SDL_MouseButtonFlags mouse = SDL_GetMouseState(&mx, &my);
-    // Window coordinates -> render pixels (the window's pixel density) ->
-    // units. The adapter assumes the renderer's own scale and logical
-    // presentation are left at their defaults: its geometry and root rect
-    // are in raw output pixels.
-    float rx = mx, ry = my;
-    if (g_wlx_sdl3.renderer != NULL) {
-        SDL_RenderCoordinatesFromWindow(g_wlx_sdl3.renderer, mx, my, &rx, &ry);
-    }
-    ctx->input.mouse_x = (int)(rx / g_wlx_sdl3.scale);
-    ctx->input.mouse_y = (int)(ry / g_wlx_sdl3.scale);
-    ctx->input.mouse_down = (mouse & SDL_BUTTON_LMASK) != 0;
-    ctx->input.mouse_clicked = ctx->input.mouse_down && !g_wlx_sdl3.prev_mouse_down;
-    g_wlx_sdl3.prev_mouse_down = ctx->input.mouse_down;
-    ctx->input.mouse_right_down = (mouse & SDL_BUTTON_RMASK) != 0;
-    ctx->input.mouse_right_clicked = ctx->input.mouse_right_down && !g_wlx_sdl3.prev_right_down;
-    g_wlx_sdl3.prev_right_down = ctx->input.mouse_right_down;
-    ctx->input.mouse_middle_down = (mouse & SDL_BUTTON_MMASK) != 0;
-    ctx->input.mouse_middle_clicked = ctx->input.mouse_middle_down && !g_wlx_sdl3.prev_middle_down;
-    g_wlx_sdl3.prev_middle_down = ctx->input.mouse_middle_down;
-
-    const bool *state = SDL_GetKeyboardState(NULL);
-    for (int k = 0; k < WLX_KEY_COUNT; k++) {
-        bool was_down = ctx->input.keys_down[k];
-        bool is_down = false;
-
-        SDL_Scancode scancode = wlx_sdl3_to_scancode((WLX_Key_Code)k);
-        if (scancode != SDL_SCANCODE_UNKNOWN) {
-            is_down = state[scancode];
-        }
-
-        ctx->input.keys_down[k] = is_down;
-        ctx->input.keys_pressed[k] = is_down && !was_down;
-        ctx->input.keys_repeated[k] = g_wlx_sdl3.key_repeated[k];
-    }
-    wlx_zero_struct(g_wlx_sdl3.key_repeated);
-
-    SDL_Keymod mod = SDL_GetModState();
-    ctx->input.modifiers = 0;
-    if (mod & SDL_KMOD_SHIFT) ctx->input.modifiers |= WLX_MOD_SHIFT;
-    if (mod & SDL_KMOD_CTRL)  ctx->input.modifiers |= WLX_MOD_CTRL;
-    if (mod & SDL_KMOD_ALT)   ctx->input.modifiers |= WLX_MOD_ALT;
-    if (mod & SDL_KMOD_GUI)   ctx->input.modifiers |= WLX_MOD_SUPER;
-
-    ctx->input.wheel_delta = g_wlx_sdl3.wheel_delta;
-    g_wlx_sdl3.wheel_delta = 0.0f;
-    ctx->input.wheel_delta_x = g_wlx_sdl3.wheel_delta_x;
-    g_wlx_sdl3.wheel_delta_x = 0.0f;
-
-    wlx_zero_struct(ctx->input.text_input);
-    if (g_wlx_sdl3.text_len > 0) {
-        size_t copy_len = g_wlx_sdl3.text_len;
-        if (copy_len > sizeof(ctx->input.text_input) - 1) {
-            copy_len = sizeof(ctx->input.text_input) - 1;
-        }
-        memcpy(ctx->input.text_input, g_wlx_sdl3.text_input, copy_len);
-    }
-    wlx_zero_struct(g_wlx_sdl3.text_input);
-    g_wlx_sdl3.text_len = 0;
-    g_wlx_sdl3.text_overflowed = false;
-
-    // The composition string persists between frames until the input
-    // method replaces or ends it; it is state, not a per-frame stream.
-    memcpy(ctx->input.preedit, g_wlx_sdl3.preedit, sizeof(ctx->input.preedit));
-    ctx->input.preedit_cursor = g_wlx_sdl3.preedit_cursor;
-    ctx->input.preedit_sel_len = g_wlx_sdl3.preedit_sel;
-}
+// ============================================================================
+// Shapes
+//
+// Textures, rects, rounded rects and outlines from triangle geometry,
+// circles, rings, lines and the scissor pair.
+// ============================================================================
 
 static inline void wlx_sdl3_draw_texture(WLX_Texture texture, WLX_Rect src, WLX_Rect dst, WLX_Color tint, void *user) {
     WLX_UNUSED(user);
@@ -904,58 +673,51 @@ static inline void wlx_sdl3_draw_line(float x1, float y1, float x2, float y2, fl
     WLX_SDL3_SCOPE_END(geometry_ns);
 }
 
+static inline void wlx_sdl3_begin_scissor(WLX_Rect rect, void *user) {
+    WLX_UNUSED(user);
+    rect = wlx_sdl3_px_rect(rect);
+    assert(g_wlx_sdl3.renderer != NULL && "SDL3 renderer is not set");
+
+    WLX_SDL3_SCOPE_BEGIN();
+    WLX_SDL3_PERF_INC(begin_scissor_calls);
+    WLX_SDL3_PERF_INC(clip_change_calls);
+
+    int x0, y0, x1, y1;
+    wlx_rect_round_edges(rect, &x0, &y0, &x1, &y1);
+    SDL_Rect r = { .x = x0, .y = y0, .w = x1 - x0, .h = y1 - y0 };
+    WLX_SDL3_PERF_INC(set_clip_rect_calls);
+    SDL_SetRenderClipRect(g_wlx_sdl3.renderer, &r);
+    WLX_SDL3_SCOPE_END(scissor_ns);
+}
+
+static inline void wlx_sdl3_end_scissor(void *user) {
+    WLX_UNUSED(user);
+    assert(g_wlx_sdl3.renderer != NULL && "SDL3 renderer is not set");
+
+    WLX_SDL3_SCOPE_BEGIN();
+    WLX_SDL3_PERF_INC(end_scissor_calls);
+    WLX_SDL3_PERF_INC(clip_change_calls);
+    WLX_SDL3_PERF_INC(set_clip_rect_calls);
+    SDL_SetRenderClipRect(g_wlx_sdl3.renderer, NULL);
+    WLX_SDL3_SCOPE_END(scissor_ns);
+}
+
+// ============================================================================
+// Text
+//
+// The SDL_ttf tiers (the text engine; from 3.3, font variants and the
+// retained text cache), then the backend's text pair and advances, with the
+// SDL debug-text fallback when SDL_ttf is absent.
+// ============================================================================
+
 #ifdef SDL_TTF_VERSION
-// Forward declarations for the retained TTF_Text cache eviction
-// helpers. Definitions live below alongside the cache state, but the
-// renderer text-engine renderer-change branch and the font-variant resolver's
-// LRU/generation eviction paths both must request retained-text destruction
-// before destroying the engine or closing a variant `TTF_Font *`. Forward
-// declaration keeps those callers above the cache state in this file.
-static inline void wlx_sdl3_destroy_text_cache(void);
-static inline void wlx_sdl3_evict_text_cache_for_variant(TTF_Font *variant);
 
-// Backend-owned renderer text engine. Bound to g_wlx_sdl3.renderer;
-// invalidated when the renderer pointer changes or via the public flush.
-static TTF_TextEngine *g_wlx_sdl3_text_engine = NULL;
-static SDL_Renderer *g_wlx_sdl3_text_engine_renderer = NULL;
-static bool g_wlx_sdl3_text_engine_failed = false;
-
-static inline void wlx_sdl3_destroy_text_engine(void) {
-    if (g_wlx_sdl3_text_engine != NULL) {
-        TTF_DestroyRendererTextEngine(g_wlx_sdl3_text_engine);
-        g_wlx_sdl3_text_engine = NULL;
-    }
-    g_wlx_sdl3_text_engine_renderer = NULL;
-    g_wlx_sdl3_text_engine_failed = false;
-}
-
-static inline TTF_TextEngine *wlx_sdl3_get_text_engine(void) {
-    if (g_wlx_sdl3.renderer == NULL) return NULL;
-
-    if (g_wlx_sdl3_text_engine_renderer != g_wlx_sdl3.renderer) {
-        // Retained TTF_Text objects are renderer-bound through the old
-        // engine; destroy them before the engine they depend on goes away.
-        wlx_sdl3_destroy_text_cache();
-        if (g_wlx_sdl3_text_engine != NULL) {
-            TTF_DestroyRendererTextEngine(g_wlx_sdl3_text_engine);
-            g_wlx_sdl3_text_engine = NULL;
-        }
-        g_wlx_sdl3_text_engine_renderer = g_wlx_sdl3.renderer;
-        g_wlx_sdl3_text_engine_failed = false;
-    }
-
-    if (g_wlx_sdl3_text_engine != NULL) return g_wlx_sdl3_text_engine;
-    if (g_wlx_sdl3_text_engine_failed) return NULL;
-
-    WLX_SDL3_PERF_INC(text_engine_create_attempts);
-    g_wlx_sdl3_text_engine = TTF_CreateRendererTextEngine(g_wlx_sdl3.renderer);
-    if (g_wlx_sdl3_text_engine == NULL) {
-        g_wlx_sdl3_text_engine_failed = true;
-    } else {
-        WLX_SDL3_PERF_INC(text_engine_create_successes);
-    }
-    return g_wlx_sdl3_text_engine;
-}
+// ----------------------------------------------------------------------------
+// SDL_ttf: font variant knobs and state
+//
+// Whether this SDL_ttf has font variants (3.3 and later): the variant cap,
+// the flag, and the variant table.
+// ----------------------------------------------------------------------------
 
 // Backend-owned effective font variants.
 // One entry per (base_font, font_size, spacing, scale) tuple. The variant is a
@@ -997,6 +759,13 @@ typedef struct {
 static WLX_SDL3_Font_Variant g_wlx_sdl3_font_variants[WLX_SDL3_FONT_VARIANT_CAP] = {0};
 static uint64_t g_wlx_sdl3_font_variant_cursor = 0;
 #endif
+
+// ----------------------------------------------------------------------------
+// SDL_ttf 3.3+: the retained text cache
+//
+// TTF_Text objects kept across frames on the core cache index, with their
+// knobs, lookup, destroy, per-variant eviction and store.
+// ----------------------------------------------------------------------------
 
 // Backend-owned retained TTF_Text cache.
 // One entry per (font_variant, text bytes) pair. Color is not part of the key;
@@ -1070,114 +839,6 @@ static WLX_Cache_Index g_wlx_sdl3_text_index =
     WLX_CACHE_INDEX_INIT(g_wlx_sdl3_text_slots, WLX_SDL3_TEXT_CACHE_PROBE_LIMIT);
 
 #endif
-
-// Resolve a stable TTF_Font* for (base_font, font_size, spacing, scale) -
-// the size and spacing in units, scaled to device pixels by the content
-// scale - without mutating the shared base font on the hot path. Returns NULL when the
-// caller must fall back to wlx_sdl3_set_font_size on the shared base font
-// (TTF_CopyFont failure, TTF_SetFontSize/TTF_SetFontCharSpacing failure,
-// or invalid inputs).
-//
-// On hit, refreshes the LRU stamp and returns the published variant if its
-// snapshotted base_generation still matches TTF_GetFontGeneration(base_font);
-// otherwise the entry is evicted and treated as miss. On miss, evicts the
-// LRU entry if the table is full, calls TTF_CopyFont, applies the size and
-// spacing once, and publishes the entry.
-static inline TTF_Font *wlx_sdl3_get_font_variant(TTF_Font *base_font, int font_size, int spacing, float scale) {
-
-    if (base_font == NULL || font_size <= 0) {
-        WLX_SDL3_PERF_INC(font_variant_fallback_resolutions);
-        return NULL;
-    }
-
-    WLX_SDL3_PERF_INC(font_variant_lookups);
-
-#if WLX_SDL3_HAS_FONT_VARIANTS
-    Uint32 base_gen = TTF_GetFontGeneration(base_font);
-
-    int      free_slot = -1;
-    int      lru_slot = 0;
-    uint64_t lru_stamp = g_wlx_sdl3_font_variants[0].last_use;
-
-    for (int i = 0; i < WLX_SDL3_FONT_VARIANT_CAP; ++i) {
-        WLX_SDL3_Font_Variant *e = &g_wlx_sdl3_font_variants[i];
-
-        if (e->base_font == base_font
-                && e->font_size == font_size
-                && e->spacing == spacing
-                && e->scale == scale) {
-            if (e->base_generation != base_gen) {
-                // Stale variant; evict and treat as miss. Retained TTF_Text
-                // entries reference this variant pointer and must be
-                // destroyed before TTF_CloseFont releases the variant.
-                WLX_SDL3_PERF_INC(font_variant_generation_invalidations);
-                if (e->variant != NULL) {
-                    wlx_sdl3_evict_text_cache_for_variant(e->variant);
-                    TTF_CloseFont(e->variant);
-                }
-                wlx_zero_struct(*e);
-                if (free_slot < 0) free_slot = i;
-                continue;
-            }
-            WLX_SDL3_PERF_INC(font_variant_hits);
-            e->last_use = ++g_wlx_sdl3_font_variant_cursor;
-            return e->variant;
-        }
-
-        if (e->base_font == NULL) {
-            if (free_slot < 0) free_slot = i;
-        } else if (e->last_use < lru_stamp) {
-            lru_stamp = e->last_use;
-            lru_slot = i;
-        }
-    }
-
-    WLX_SDL3_PERF_INC(font_variant_misses);
-
-    int slot = (free_slot >= 0) ? free_slot : lru_slot;
-    WLX_SDL3_Font_Variant *e = &g_wlx_sdl3_font_variants[slot];
-    if (e->variant != NULL) {
-        // LRU eviction: evict any retained TTF_Text dependents before
-        // releasing the variant they reference.
-        WLX_SDL3_PERF_INC(font_variant_evictions);
-        wlx_sdl3_evict_text_cache_for_variant(e->variant);
-        TTF_CloseFont(e->variant);
-        wlx_zero_struct(*e);
-    }
-
-    TTF_Font *variant = TTF_CopyFont(base_font);
-    if (variant == NULL) {
-        WLX_SDL3_PERF_INC(font_variant_fallback_resolutions);
-        return NULL;
-    }
-    if (!TTF_SetFontSize(variant, (float)font_size * scale)) {
-        TTF_CloseFont(variant);
-        WLX_SDL3_PERF_INC(font_variant_fallback_resolutions);
-        return NULL;
-    }
-    WLX_SDL3_PERF_INC(ttf_set_font_char_spacing_calls);
-    if (!TTF_SetFontCharSpacing(variant, (int)floorf((float)spacing * scale + 0.5f))) {
-        TTF_CloseFont(variant);
-        WLX_SDL3_PERF_INC(font_variant_fallback_resolutions);
-        return NULL;
-    }
-
-    WLX_SDL3_PERF_INC(font_variant_creates);
-    e->base_font       = base_font;
-    e->variant         = variant;
-    e->font_size       = font_size;
-    e->spacing         = spacing;
-    e->scale           = scale;
-    e->base_generation = base_gen;
-    e->last_use        = ++g_wlx_sdl3_font_variant_cursor;
-    return variant;
-#else
-    WLX_UNUSED(spacing);
-    WLX_UNUSED(scale);
-    WLX_SDL3_PERF_INC(font_variant_fallback_resolutions);
-    return NULL;
-#endif
-}
 
 #if WLX_SDL3_HAS_TEXT_CACHE
 // Bytes accessor: inline buffer when text fits, heap allocation otherwise.
@@ -1339,6 +1000,177 @@ static inline WLX_SDL3_Text_Cache_Entry *wlx_sdl3_get_text_cache_entry(
     return e;
 }
 #endif
+
+// ----------------------------------------------------------------------------
+// SDL_ttf: the text engine
+//
+// The renderer text engine, bound to the renderer and rebuilt when it
+// changes.
+// ----------------------------------------------------------------------------
+
+// Backend-owned renderer text engine. Bound to g_wlx_sdl3.renderer;
+// invalidated when the renderer pointer changes or via the public flush.
+static TTF_TextEngine *g_wlx_sdl3_text_engine = NULL;
+static SDL_Renderer *g_wlx_sdl3_text_engine_renderer = NULL;
+static bool g_wlx_sdl3_text_engine_failed = false;
+
+static inline void wlx_sdl3_destroy_text_engine(void) {
+    if (g_wlx_sdl3_text_engine != NULL) {
+        TTF_DestroyRendererTextEngine(g_wlx_sdl3_text_engine);
+        g_wlx_sdl3_text_engine = NULL;
+    }
+    g_wlx_sdl3_text_engine_renderer = NULL;
+    g_wlx_sdl3_text_engine_failed = false;
+}
+
+static inline TTF_TextEngine *wlx_sdl3_get_text_engine(void) {
+    if (g_wlx_sdl3.renderer == NULL) return NULL;
+
+    if (g_wlx_sdl3_text_engine_renderer != g_wlx_sdl3.renderer) {
+        // Retained TTF_Text objects are renderer-bound through the old
+        // engine; destroy them before the engine they depend on goes away.
+        wlx_sdl3_destroy_text_cache();
+        if (g_wlx_sdl3_text_engine != NULL) {
+            TTF_DestroyRendererTextEngine(g_wlx_sdl3_text_engine);
+            g_wlx_sdl3_text_engine = NULL;
+        }
+        g_wlx_sdl3_text_engine_renderer = g_wlx_sdl3.renderer;
+        g_wlx_sdl3_text_engine_failed = false;
+    }
+
+    if (g_wlx_sdl3_text_engine != NULL) return g_wlx_sdl3_text_engine;
+    if (g_wlx_sdl3_text_engine_failed) return NULL;
+
+    WLX_SDL3_PERF_INC(text_engine_create_attempts);
+    g_wlx_sdl3_text_engine = TTF_CreateRendererTextEngine(g_wlx_sdl3.renderer);
+    if (g_wlx_sdl3_text_engine == NULL) {
+        g_wlx_sdl3_text_engine_failed = true;
+    } else {
+        WLX_SDL3_PERF_INC(text_engine_create_successes);
+    }
+    return g_wlx_sdl3_text_engine;
+}
+
+// ----------------------------------------------------------------------------
+// SDL_ttf: resolving a font variant
+//
+// The TTF_Font for a style's size and spacing: a variant from the table, or
+// the base font resized.
+// ----------------------------------------------------------------------------
+
+// Resolve a stable TTF_Font* for (base_font, font_size, spacing, scale) -
+// the size and spacing in units, scaled to device pixels by the content
+// scale - without mutating the shared base font on the hot path. Returns NULL when the
+// caller must fall back to wlx_sdl3_set_font_size on the shared base font
+// (TTF_CopyFont failure, TTF_SetFontSize/TTF_SetFontCharSpacing failure,
+// or invalid inputs).
+//
+// On hit, refreshes the LRU stamp and returns the published variant if its
+// snapshotted base_generation still matches TTF_GetFontGeneration(base_font);
+// otherwise the entry is evicted and treated as miss. On miss, evicts the
+// LRU entry if the table is full, calls TTF_CopyFont, applies the size and
+// spacing once, and publishes the entry.
+static inline TTF_Font *wlx_sdl3_get_font_variant(TTF_Font *base_font, int font_size, int spacing, float scale) {
+
+    if (base_font == NULL || font_size <= 0) {
+        WLX_SDL3_PERF_INC(font_variant_fallback_resolutions);
+        return NULL;
+    }
+
+    WLX_SDL3_PERF_INC(font_variant_lookups);
+
+#if WLX_SDL3_HAS_FONT_VARIANTS
+    Uint32 base_gen = TTF_GetFontGeneration(base_font);
+
+    int      free_slot = -1;
+    int      lru_slot = 0;
+    uint64_t lru_stamp = g_wlx_sdl3_font_variants[0].last_use;
+
+    for (int i = 0; i < WLX_SDL3_FONT_VARIANT_CAP; ++i) {
+        WLX_SDL3_Font_Variant *e = &g_wlx_sdl3_font_variants[i];
+
+        if (e->base_font == base_font
+                && e->font_size == font_size
+                && e->spacing == spacing
+                && e->scale == scale) {
+            if (e->base_generation != base_gen) {
+                // Stale variant; evict and treat as miss. Retained TTF_Text
+                // entries reference this variant pointer and must be
+                // destroyed before TTF_CloseFont releases the variant.
+                WLX_SDL3_PERF_INC(font_variant_generation_invalidations);
+                if (e->variant != NULL) {
+                    wlx_sdl3_evict_text_cache_for_variant(e->variant);
+                    TTF_CloseFont(e->variant);
+                }
+                wlx_zero_struct(*e);
+                if (free_slot < 0) free_slot = i;
+                continue;
+            }
+            WLX_SDL3_PERF_INC(font_variant_hits);
+            e->last_use = ++g_wlx_sdl3_font_variant_cursor;
+            return e->variant;
+        }
+
+        if (e->base_font == NULL) {
+            if (free_slot < 0) free_slot = i;
+        } else if (e->last_use < lru_stamp) {
+            lru_stamp = e->last_use;
+            lru_slot = i;
+        }
+    }
+
+    WLX_SDL3_PERF_INC(font_variant_misses);
+
+    int slot = (free_slot >= 0) ? free_slot : lru_slot;
+    WLX_SDL3_Font_Variant *e = &g_wlx_sdl3_font_variants[slot];
+    if (e->variant != NULL) {
+        // LRU eviction: evict any retained TTF_Text dependents before
+        // releasing the variant they reference.
+        WLX_SDL3_PERF_INC(font_variant_evictions);
+        wlx_sdl3_evict_text_cache_for_variant(e->variant);
+        TTF_CloseFont(e->variant);
+        wlx_zero_struct(*e);
+    }
+
+    TTF_Font *variant = TTF_CopyFont(base_font);
+    if (variant == NULL) {
+        WLX_SDL3_PERF_INC(font_variant_fallback_resolutions);
+        return NULL;
+    }
+    if (!TTF_SetFontSize(variant, (float)font_size * scale)) {
+        TTF_CloseFont(variant);
+        WLX_SDL3_PERF_INC(font_variant_fallback_resolutions);
+        return NULL;
+    }
+    WLX_SDL3_PERF_INC(ttf_set_font_char_spacing_calls);
+    if (!TTF_SetFontCharSpacing(variant, (int)floorf((float)spacing * scale + 0.5f))) {
+        TTF_CloseFont(variant);
+        WLX_SDL3_PERF_INC(font_variant_fallback_resolutions);
+        return NULL;
+    }
+
+    WLX_SDL3_PERF_INC(font_variant_creates);
+    e->base_font       = base_font;
+    e->variant         = variant;
+    e->font_size       = font_size;
+    e->spacing         = spacing;
+    e->scale           = scale;
+    e->base_generation = base_gen;
+    e->last_use        = ++g_wlx_sdl3_font_variant_cursor;
+    return variant;
+#else
+    WLX_UNUSED(spacing);
+    WLX_UNUSED(scale);
+    WLX_SDL3_PERF_INC(font_variant_fallback_resolutions);
+    return NULL;
+#endif
+}
+
+// ----------------------------------------------------------------------------
+// SDL_ttf: drawing and measuring
+//
+// Setting the font size, and drawing and measuring a span through SDL_ttf.
+// ----------------------------------------------------------------------------
 
 static inline void wlx_sdl3_set_font_size(TTF_Font *font, int font_size) {
     if (font == NULL || font_size <= 0) return;
@@ -1723,34 +1555,371 @@ static inline size_t wlx_sdl3_measure_text_advances(const char *text, size_t len
     return unit_count;
 }
 
-static inline void wlx_sdl3_begin_scissor(WLX_Rect rect, void *user) {
-    WLX_UNUSED(user);
-    rect = wlx_sdl3_px_rect(rect);
-    assert(g_wlx_sdl3.renderer != NULL && "SDL3 renderer is not set");
+#ifdef SDL_TTF_VERSION
+static inline WLX_Font wlx_font_from_sdl3(TTF_Font *font) {
+    return (WLX_Font)(uintptr_t)font;
+}
+#endif
 
-    WLX_SDL3_SCOPE_BEGIN();
-    WLX_SDL3_PERF_INC(begin_scissor_calls);
-    WLX_SDL3_PERF_INC(clip_change_calls);
+// ============================================================================
+// Input
+//
+// The event watch and the frame's input: keys, mouse, wheel, committed text
+// and the composition, and the text input area and IME hints pushed to SDL.
+// ============================================================================
 
-    int x0, y0, x1, y1;
-    wlx_rect_round_edges(rect, &x0, &y0, &x1, &y1);
-    SDL_Rect r = { .x = x0, .y = y0, .w = x1 - x0, .h = y1 - y0 };
-    WLX_SDL3_PERF_INC(set_clip_rect_calls);
-    SDL_SetRenderClipRect(g_wlx_sdl3.renderer, &r);
-    WLX_SDL3_SCOPE_END(scissor_ns);
+static inline SDL_Scancode wlx_sdl3_to_scancode(WLX_Key_Code key) {
+    switch (key) {
+        case WLX_KEY_NONE: return SDL_SCANCODE_UNKNOWN;
+        case WLX_KEY_ESCAPE: return SDL_SCANCODE_ESCAPE;
+        case WLX_KEY_ENTER: return SDL_SCANCODE_RETURN;
+        case WLX_KEY_BACKSPACE: return SDL_SCANCODE_BACKSPACE;
+        case WLX_KEY_TAB: return SDL_SCANCODE_TAB;
+        case WLX_KEY_SPACE: return SDL_SCANCODE_SPACE;
+        case WLX_KEY_LEFT: return SDL_SCANCODE_LEFT;
+        case WLX_KEY_RIGHT: return SDL_SCANCODE_RIGHT;
+        case WLX_KEY_UP: return SDL_SCANCODE_UP;
+        case WLX_KEY_DOWN: return SDL_SCANCODE_DOWN;
+        case WLX_KEY_A: return SDL_SCANCODE_A;
+        case WLX_KEY_B: return SDL_SCANCODE_B;
+        case WLX_KEY_C: return SDL_SCANCODE_C;
+        case WLX_KEY_D: return SDL_SCANCODE_D;
+        case WLX_KEY_E: return SDL_SCANCODE_E;
+        case WLX_KEY_F: return SDL_SCANCODE_F;
+        case WLX_KEY_G: return SDL_SCANCODE_G;
+        case WLX_KEY_H: return SDL_SCANCODE_H;
+        case WLX_KEY_I: return SDL_SCANCODE_I;
+        case WLX_KEY_J: return SDL_SCANCODE_J;
+        case WLX_KEY_K: return SDL_SCANCODE_K;
+        case WLX_KEY_L: return SDL_SCANCODE_L;
+        case WLX_KEY_M: return SDL_SCANCODE_M;
+        case WLX_KEY_N: return SDL_SCANCODE_N;
+        case WLX_KEY_O: return SDL_SCANCODE_O;
+        case WLX_KEY_P: return SDL_SCANCODE_P;
+        case WLX_KEY_Q: return SDL_SCANCODE_Q;
+        case WLX_KEY_R: return SDL_SCANCODE_R;
+        case WLX_KEY_S: return SDL_SCANCODE_S;
+        case WLX_KEY_T: return SDL_SCANCODE_T;
+        case WLX_KEY_U: return SDL_SCANCODE_U;
+        case WLX_KEY_V: return SDL_SCANCODE_V;
+        case WLX_KEY_W: return SDL_SCANCODE_W;
+        case WLX_KEY_X: return SDL_SCANCODE_X;
+        case WLX_KEY_Y: return SDL_SCANCODE_Y;
+        case WLX_KEY_Z: return SDL_SCANCODE_Z;
+        case WLX_KEY_0: return SDL_SCANCODE_0;
+        case WLX_KEY_1: return SDL_SCANCODE_1;
+        case WLX_KEY_2: return SDL_SCANCODE_2;
+        case WLX_KEY_3: return SDL_SCANCODE_3;
+        case WLX_KEY_4: return SDL_SCANCODE_4;
+        case WLX_KEY_5: return SDL_SCANCODE_5;
+        case WLX_KEY_6: return SDL_SCANCODE_6;
+        case WLX_KEY_7: return SDL_SCANCODE_7;
+        case WLX_KEY_8: return SDL_SCANCODE_8;
+        case WLX_KEY_9: return SDL_SCANCODE_9;
+        case WLX_KEY_DELETE: return SDL_SCANCODE_DELETE;
+        case WLX_KEY_HOME: return SDL_SCANCODE_HOME;
+        case WLX_KEY_END: return SDL_SCANCODE_END;
+        case WLX_KEY_PAGE_UP: return SDL_SCANCODE_PAGEUP;
+        case WLX_KEY_PAGE_DOWN: return SDL_SCANCODE_PAGEDOWN;
+        case WLX_KEY_F1: return SDL_SCANCODE_F1;
+        case WLX_KEY_F2: return SDL_SCANCODE_F2;
+        case WLX_KEY_F3: return SDL_SCANCODE_F3;
+        case WLX_KEY_F4: return SDL_SCANCODE_F4;
+        case WLX_KEY_F5: return SDL_SCANCODE_F5;
+        case WLX_KEY_F6: return SDL_SCANCODE_F6;
+        case WLX_KEY_F7: return SDL_SCANCODE_F7;
+        case WLX_KEY_F8: return SDL_SCANCODE_F8;
+        case WLX_KEY_F9: return SDL_SCANCODE_F9;
+        case WLX_KEY_F10: return SDL_SCANCODE_F10;
+        case WLX_KEY_F11: return SDL_SCANCODE_F11;
+        case WLX_KEY_F12: return SDL_SCANCODE_F12;
+        case WLX_KEY_INSERT: return SDL_SCANCODE_INSERT;
+        case WLX_KEY_COUNT: return SDL_SCANCODE_UNKNOWN;
+    }
+    return SDL_SCANCODE_UNKNOWN;
+}
+// The composition is over: the next frame's input carries no string, so the
+// focused widget drops its tentative span.
+static void wlx_sdl3_clear_preedit(void) {
+    g_wlx_sdl3.preedit[0] = '\0';
+    g_wlx_sdl3.preedit_cursor = -1;
+    g_wlx_sdl3.preedit_sel = -1;
 }
 
-static inline void wlx_sdl3_end_scissor(void *user) {
-    WLX_UNUSED(user);
-    assert(g_wlx_sdl3.renderer != NULL && "SDL3 renderer is not set");
-
-    WLX_SDL3_SCOPE_BEGIN();
-    WLX_SDL3_PERF_INC(end_scissor_calls);
-    WLX_SDL3_PERF_INC(clip_change_calls);
-    WLX_SDL3_PERF_INC(set_clip_rect_calls);
-    SDL_SetRenderClipRect(g_wlx_sdl3.renderer, NULL);
-    WLX_SDL3_SCOPE_END(scissor_ns);
+// Hand SDL the stored anchor again after the window moved. SDL's X11
+// driver forwards the caret position only when its window coordinates
+// change, and the input method turned them into a screen position when it
+// received them, so its candidate window would stay where the window was
+// until the caret next moves. The one-pixel detour makes SDL forward the
+// unchanged position. Other video drivers anchor relative to the window.
+static void wlx_sdl3_resend_text_input_area(void) {
+    if (!g_wlx_sdl3.text_active || g_wlx_sdl3.renderer == NULL) return;
+    const char *driver = SDL_GetCurrentVideoDriver();
+    if (driver == NULL || strcmp(driver, "x11") != 0) return;
+    SDL_Window *window = SDL_GetRenderWindow(g_wlx_sdl3.renderer);
+    if (window == NULL) return;
+    SDL_Rect nudged = g_wlx_sdl3.area_rect;
+    nudged.h += 1;
+    SDL_SetTextInputArea(window, &nudged, g_wlx_sdl3.area_cursor);
+    SDL_SetTextInputArea(window, &g_wlx_sdl3.area_rect, g_wlx_sdl3.area_cursor);
 }
+
+static bool wlx_sdl3_event_watch(void *userdata, SDL_Event *event) {
+    WLX_UNUSED(userdata);
+
+    if (event == NULL) return true;
+
+    switch (event->type) {
+        case SDL_EVENT_MOUSE_WHEEL: {
+            // Raw float detents on both axes: the input contract forbids
+            // adapter-side quantizing, so precision trackpads keep their
+            // fractions. Flipped ("natural") scrolling reports inverted
+            // values; undo it so positive stays up.
+            float wy = event->wheel.y;
+            float wx = event->wheel.x;
+            if (event->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) {
+                wy = -wy;
+                wx = -wx;
+            }
+            g_wlx_sdl3.wheel_delta   += wy;
+            g_wlx_sdl3.wheel_delta_x += wx;
+            break;
+        }
+        case SDL_EVENT_TEXT_INPUT: {
+            // Committed text accumulates across the frame's events, until
+            // the first codepoint that does not fit: that ends the frame's
+            // burst, so a later short event cannot land after a gap.
+            if (g_wlx_sdl3.text_overflowed || event->text.text == NULL) break;
+            size_t src_len = strlen(event->text.text);
+            size_t len = wlx_utf8_append_whole(g_wlx_sdl3.text_input,
+                sizeof(g_wlx_sdl3.text_input), g_wlx_sdl3.text_len, event->text.text, src_len);
+            g_wlx_sdl3.text_overflowed = len - g_wlx_sdl3.text_len < src_len;
+            g_wlx_sdl3.text_len = len;
+            break;
+        }
+        case SDL_EVENT_TEXT_EDITING: {
+            // The composition string is state: each event carries the whole
+            // current string, an empty one ends the composition. Ignored
+            // while text input is off (a stale event after a stop).
+            if (!g_wlx_sdl3.text_active) break;
+            const char *edit = event->edit.text != NULL ? event->edit.text : "";
+            (void)wlx_utf8_append_whole(g_wlx_sdl3.preedit, sizeof(g_wlx_sdl3.preedit), 0,
+                edit, strlen(edit));
+            g_wlx_sdl3.preedit_cursor = (int32_t)event->edit.start;
+            g_wlx_sdl3.preedit_sel = (int32_t)event->edit.length;
+            break;
+        }
+        case SDL_EVENT_WINDOW_FOCUS_LOST: {
+            // The input method ends or abandons its composition when the
+            // window loses focus, and an unfocused window is sent no editing
+            // event to say so. Without this the string would stay in the
+            // widget while the next key press is no longer the method's.
+            wlx_sdl3_clear_preedit();
+            break;
+        }
+        case SDL_EVENT_WINDOW_MOVED: {
+            // Acted on in the pump, once per frame however many arrive.
+            g_wlx_sdl3.area_moved = true;
+            break;
+        }
+        case SDL_EVENT_QUIT:
+        case SDL_EVENT_WINDOW_CLOSE_REQUESTED: {
+            // The loop stops for these without its picture changing, so the
+            // frame it draws on the way out schedules nothing; the wait
+            // after it must not block (wlx_sdl3_wait_frame).
+            SDL_SetAtomicInt(&g_wlx_sdl3.close_pending, 1);
+            break;
+        }
+        case SDL_EVENT_KEY_DOWN: {
+            // Record OS auto-repeat ticks; the initial press is reported through
+            // the polled keyboard state in the pump instead.
+            if (event->key.repeat) {
+                for (int k = 0; k < WLX_KEY_COUNT; k++) {
+                    if (wlx_sdl3_to_scancode((WLX_Key_Code)k) == event->key.scancode) {
+                        g_wlx_sdl3.key_repeated[k] = true;
+                        break;
+                    }
+                }
+            }
+            break;
+        }
+        default:
+            break;
+    }
+
+    return true;
+}
+
+static inline void wlx_process_sdl3_input(WLX_Context *ctx) {
+    if (!g_wlx_sdl3.scale_fresh) wlx_sdl3_refresh_scale();
+    g_wlx_sdl3.scale_fresh = false;
+
+    SDL_PumpEvents();
+
+    if (g_wlx_sdl3.area_moved) {
+        g_wlx_sdl3.area_moved = false;
+        wlx_sdl3_resend_text_input_area();
+    }
+
+    // Touch arrives through the same mouse state: SDL3 synthesizes mouse
+    // events for single-finger touch by default (SDL_TOUCH_MOUSEID), so no
+    // finger-event handling is needed here.
+    float mx = 0.0f;
+    float my = 0.0f;
+    SDL_MouseButtonFlags mouse = SDL_GetMouseState(&mx, &my);
+    // Window coordinates -> render pixels (the window's pixel density) ->
+    // units. The adapter assumes the renderer's own scale and logical
+    // presentation are left at their defaults: its geometry and root rect
+    // are in raw output pixels.
+    float rx = mx, ry = my;
+    if (g_wlx_sdl3.renderer != NULL) {
+        SDL_RenderCoordinatesFromWindow(g_wlx_sdl3.renderer, mx, my, &rx, &ry);
+    }
+    ctx->input.mouse_x = (int)(rx / g_wlx_sdl3.scale);
+    ctx->input.mouse_y = (int)(ry / g_wlx_sdl3.scale);
+    ctx->input.mouse_down = (mouse & SDL_BUTTON_LMASK) != 0;
+    ctx->input.mouse_clicked = ctx->input.mouse_down && !g_wlx_sdl3.prev_mouse_down;
+    g_wlx_sdl3.prev_mouse_down = ctx->input.mouse_down;
+    ctx->input.mouse_right_down = (mouse & SDL_BUTTON_RMASK) != 0;
+    ctx->input.mouse_right_clicked = ctx->input.mouse_right_down && !g_wlx_sdl3.prev_right_down;
+    g_wlx_sdl3.prev_right_down = ctx->input.mouse_right_down;
+    ctx->input.mouse_middle_down = (mouse & SDL_BUTTON_MMASK) != 0;
+    ctx->input.mouse_middle_clicked = ctx->input.mouse_middle_down && !g_wlx_sdl3.prev_middle_down;
+    g_wlx_sdl3.prev_middle_down = ctx->input.mouse_middle_down;
+
+    const bool *state = SDL_GetKeyboardState(NULL);
+    for (int k = 0; k < WLX_KEY_COUNT; k++) {
+        bool was_down = ctx->input.keys_down[k];
+        bool is_down = false;
+
+        SDL_Scancode scancode = wlx_sdl3_to_scancode((WLX_Key_Code)k);
+        if (scancode != SDL_SCANCODE_UNKNOWN) {
+            is_down = state[scancode];
+        }
+
+        ctx->input.keys_down[k] = is_down;
+        ctx->input.keys_pressed[k] = is_down && !was_down;
+        ctx->input.keys_repeated[k] = g_wlx_sdl3.key_repeated[k];
+    }
+    wlx_zero_struct(g_wlx_sdl3.key_repeated);
+
+    SDL_Keymod mod = SDL_GetModState();
+    ctx->input.modifiers = 0;
+    if (mod & SDL_KMOD_SHIFT) ctx->input.modifiers |= WLX_MOD_SHIFT;
+    if (mod & SDL_KMOD_CTRL)  ctx->input.modifiers |= WLX_MOD_CTRL;
+    if (mod & SDL_KMOD_ALT)   ctx->input.modifiers |= WLX_MOD_ALT;
+    if (mod & SDL_KMOD_GUI)   ctx->input.modifiers |= WLX_MOD_SUPER;
+
+    ctx->input.wheel_delta = g_wlx_sdl3.wheel_delta;
+    g_wlx_sdl3.wheel_delta = 0.0f;
+    ctx->input.wheel_delta_x = g_wlx_sdl3.wheel_delta_x;
+    g_wlx_sdl3.wheel_delta_x = 0.0f;
+
+    wlx_zero_struct(ctx->input.text_input);
+    if (g_wlx_sdl3.text_len > 0) {
+        size_t copy_len = g_wlx_sdl3.text_len;
+        if (copy_len > sizeof(ctx->input.text_input) - 1) {
+            copy_len = sizeof(ctx->input.text_input) - 1;
+        }
+        memcpy(ctx->input.text_input, g_wlx_sdl3.text_input, copy_len);
+    }
+    wlx_zero_struct(g_wlx_sdl3.text_input);
+    g_wlx_sdl3.text_len = 0;
+    g_wlx_sdl3.text_overflowed = false;
+
+    // The composition string persists between frames until the input
+    // method replaces or ends it; it is state, not a per-frame stream.
+    memcpy(ctx->input.preedit, g_wlx_sdl3.preedit, sizeof(ctx->input.preedit));
+    ctx->input.preedit_cursor = g_wlx_sdl3.preedit_cursor;
+    ctx->input.preedit_sel_len = g_wlx_sdl3.preedit_sel;
+}
+
+// The core's composition anchor: start text input (engaging the platform's
+// input method and, on mobile, its keyboard) while an editable text widget
+// has focus, stop it otherwise, and anchor the candidate window at the
+// caret line. Units convert to render coordinates (WLX_SDL3_PX) and then
+// to window coordinates, the reverse of the pump's mouse path. A change of
+// field kind (multiline, password) while active restarts text input, since
+// SDL takes those as start-time properties.
+static inline void wlx_sdl3_set_text_input_area(const WLX_Text_Input_Area *area, void *user) {
+    WLX_UNUSED(user);
+    SDL_Window *window = (g_wlx_sdl3.renderer != NULL)
+        ? SDL_GetRenderWindow(g_wlx_sdl3.renderer) : NULL;
+    if (window == NULL || area == NULL) return;
+    if (!area->active) {
+        if (g_wlx_sdl3.text_active) {
+            SDL_StopTextInput(window);
+            g_wlx_sdl3.text_active = false;
+        }
+        // Whatever the input method still held is gone with the session.
+        wlx_sdl3_clear_preedit();
+        return;
+    }
+    if (!g_wlx_sdl3.text_active || g_wlx_sdl3.text_multiline != area->multiline
+            || g_wlx_sdl3.text_password != area->password) {
+        if (g_wlx_sdl3.text_active) SDL_StopTextInput(window);
+        SDL_PropertiesID props = SDL_CreateProperties();
+        if (props != 0) {
+            SDL_SetNumberProperty(props, SDL_PROP_TEXTINPUT_TYPE_NUMBER,
+                area->password ? SDL_TEXTINPUT_TYPE_TEXT_PASSWORD_HIDDEN : SDL_TEXTINPUT_TYPE_TEXT);
+            SDL_SetBooleanProperty(props, SDL_PROP_TEXTINPUT_MULTILINE_BOOLEAN, area->multiline);
+            SDL_StartTextInputWithProperties(window, props);
+            SDL_DestroyProperties(props);
+        } else {
+            SDL_StartTextInput(window);
+        }
+        g_wlx_sdl3.text_active = true;
+        g_wlx_sdl3.text_multiline = area->multiline;
+        g_wlx_sdl3.text_password = area->password;
+    }
+    float x0, y0, x1, y1, cx, cy;
+    SDL_RenderCoordinatesToWindow(g_wlx_sdl3.renderer,
+        WLX_SDL3_PX(area->line.x), WLX_SDL3_PX(area->line.y), &x0, &y0);
+    SDL_RenderCoordinatesToWindow(g_wlx_sdl3.renderer,
+        WLX_SDL3_PX(area->line.x + area->line.w), WLX_SDL3_PX(area->line.y + area->line.h), &x1, &y1);
+    SDL_RenderCoordinatesToWindow(g_wlx_sdl3.renderer,
+        WLX_SDL3_PX(area->line.x + area->cursor), WLX_SDL3_PX(area->line.y), &cx, &cy);
+    SDL_Rect rect = { (int)x0, (int)y0, (int)(x1 - x0), (int)(y1 - y0) };
+    if (rect.w < 1) rect.w = 1;
+    if (rect.h < 1) rect.h = 1;
+    g_wlx_sdl3.area_rect = rect;
+    g_wlx_sdl3.area_cursor = (int)(cx - x0);
+    SDL_SetTextInputArea(window, &g_wlx_sdl3.area_rect, g_wlx_sdl3.area_cursor);
+}
+
+// Call before SDL_Init: Wollix draws the composition string inline in its
+// text widgets, so the platform must not draw its own composition window
+// (SDL_HINT_IME_IMPLEMENTED_UI is read at initialisation). Candidate lists
+// stay the platform's.
+//
+// On X11 platforms the process also takes the environment's character type
+// (LC_CTYPE alone) when it still has the "C" default; a host that already
+// chose a locale keeps it. Inline composition makes Xlib walk every
+// composition string with mblen() and no error check: under "C" a string
+// with an ASCII character before a non-ASCII one never ends that walk and
+// the application hangs inside the event pump. SDL selects the environment
+// locale only while it opens the input method and then restores the old
+// one, so the process has to hold it itself. Where no other character type
+// is available the hint is left unset and the platform draws the
+// composition.
+static inline void wlx_sdl3_ime_hints(void) {
+#if defined(SDL_PLATFORM_UNIX) && !defined(SDL_PLATFORM_APPLE) \
+    && !defined(SDL_PLATFORM_ANDROID) && !defined(SDL_PLATFORM_EMSCRIPTEN)
+    const char *ctype = setlocale(LC_CTYPE, NULL);
+    if (ctype == NULL || strcmp(ctype, "C") == 0 || strcmp(ctype, "POSIX") == 0) {
+        ctype = setlocale(LC_CTYPE, "");
+        if (ctype == NULL || strcmp(ctype, "C") == 0 || strcmp(ctype, "POSIX") == 0) return;
+    }
+#endif
+    SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "composition");
+}
+
+// ============================================================================
+// Frame, clipboard and cursor
+//
+// Content scale, the root rect, the frame wait and frame time, the clipboard,
+// and the cursor shape.
+// ============================================================================
 
 static inline float wlx_sdl3_get_content_scale(void *user) {
     WLX_UNUSED(user);
@@ -1841,7 +2010,6 @@ static inline float wlx_sdl3_get_frame_time(void *user) {
 #define WLX_SDL3_CLIPBOARD_MAX (16u * 1024u * 1024u)
 #endif
 
-
 static inline const char *wlx_sdl3_clipboard_get(void *user) {
     WLX_UNUSED(user);
     // SDL_GetClipboardText returns a heap string the caller must free. Copy
@@ -1887,85 +2055,11 @@ static inline void wlx_sdl3_set_cursor(WLX_Cursor_Shape shape, void *user) {
     SDL_SetCursor(*slot);
 }
 
-// The core's composition anchor: start text input (engaging the platform's
-// input method and, on mobile, its keyboard) while an editable text widget
-// has focus, stop it otherwise, and anchor the candidate window at the
-// caret line. Units convert to render coordinates (WLX_SDL3_PX) and then
-// to window coordinates, the reverse of the pump's mouse path. A change of
-// field kind (multiline, password) while active restarts text input, since
-// SDL takes those as start-time properties.
-static inline void wlx_sdl3_set_text_input_area(const WLX_Text_Input_Area *area, void *user) {
-    WLX_UNUSED(user);
-    SDL_Window *window = (g_wlx_sdl3.renderer != NULL)
-        ? SDL_GetRenderWindow(g_wlx_sdl3.renderer) : NULL;
-    if (window == NULL || area == NULL) return;
-    if (!area->active) {
-        if (g_wlx_sdl3.text_active) {
-            SDL_StopTextInput(window);
-            g_wlx_sdl3.text_active = false;
-        }
-        // Whatever the input method still held is gone with the session.
-        wlx_sdl3_clear_preedit();
-        return;
-    }
-    if (!g_wlx_sdl3.text_active || g_wlx_sdl3.text_multiline != area->multiline
-            || g_wlx_sdl3.text_password != area->password) {
-        if (g_wlx_sdl3.text_active) SDL_StopTextInput(window);
-        SDL_PropertiesID props = SDL_CreateProperties();
-        if (props != 0) {
-            SDL_SetNumberProperty(props, SDL_PROP_TEXTINPUT_TYPE_NUMBER,
-                area->password ? SDL_TEXTINPUT_TYPE_TEXT_PASSWORD_HIDDEN : SDL_TEXTINPUT_TYPE_TEXT);
-            SDL_SetBooleanProperty(props, SDL_PROP_TEXTINPUT_MULTILINE_BOOLEAN, area->multiline);
-            SDL_StartTextInputWithProperties(window, props);
-            SDL_DestroyProperties(props);
-        } else {
-            SDL_StartTextInput(window);
-        }
-        g_wlx_sdl3.text_active = true;
-        g_wlx_sdl3.text_multiline = area->multiline;
-        g_wlx_sdl3.text_password = area->password;
-    }
-    float x0, y0, x1, y1, cx, cy;
-    SDL_RenderCoordinatesToWindow(g_wlx_sdl3.renderer,
-        WLX_SDL3_PX(area->line.x), WLX_SDL3_PX(area->line.y), &x0, &y0);
-    SDL_RenderCoordinatesToWindow(g_wlx_sdl3.renderer,
-        WLX_SDL3_PX(area->line.x + area->line.w), WLX_SDL3_PX(area->line.y + area->line.h), &x1, &y1);
-    SDL_RenderCoordinatesToWindow(g_wlx_sdl3.renderer,
-        WLX_SDL3_PX(area->line.x + area->cursor), WLX_SDL3_PX(area->line.y), &cx, &cy);
-    SDL_Rect rect = { (int)x0, (int)y0, (int)(x1 - x0), (int)(y1 - y0) };
-    if (rect.w < 1) rect.w = 1;
-    if (rect.h < 1) rect.h = 1;
-    g_wlx_sdl3.area_rect = rect;
-    g_wlx_sdl3.area_cursor = (int)(cx - x0);
-    SDL_SetTextInputArea(window, &g_wlx_sdl3.area_rect, g_wlx_sdl3.area_cursor);
-}
-
-// Call before SDL_Init: Wollix draws the composition string inline in its
-// text widgets, so the platform must not draw its own composition window
-// (SDL_HINT_IME_IMPLEMENTED_UI is read at initialisation). Candidate lists
-// stay the platform's.
+// ============================================================================
+// Backend table and context
 //
-// On X11 platforms the process also takes the environment's character type
-// (LC_CTYPE alone) when it still has the "C" default; a host that already
-// chose a locale keeps it. Inline composition makes Xlib walk every
-// composition string with mblen() and no error check: under "C" a string
-// with an ASCII character before a non-ASCII one never ends that walk and
-// the application hangs inside the event pump. SDL selects the environment
-// locale only while it opens the input method and then restores the old
-// one, so the process has to hold it itself. Where no other character type
-// is available the hint is left unset and the platform draws the
-// composition.
-static inline void wlx_sdl3_ime_hints(void) {
-#if defined(SDL_PLATFORM_UNIX) && !defined(SDL_PLATFORM_APPLE) \
-    && !defined(SDL_PLATFORM_ANDROID) && !defined(SDL_PLATFORM_EMSCRIPTEN)
-    const char *ctype = setlocale(LC_CTYPE, NULL);
-    if (ctype == NULL || strcmp(ctype, "C") == 0 || strcmp(ctype, "POSIX") == 0) {
-        ctype = setlocale(LC_CTYPE, "");
-        if (ctype == NULL || strcmp(ctype, "C") == 0 || strcmp(ctype, "POSIX") == 0) return;
-    }
-#endif
-    SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "composition");
-}
+// The WLX_Backend table this adapter fills and wlx_context_init_sdl3.
+// ============================================================================
 
 static inline WLX_Backend wlx_backend_sdl3(SDL_Renderer *renderer) {
     g_wlx_sdl3 = wlx_sdl3_state_default;
@@ -2003,12 +2097,6 @@ static inline WLX_Backend wlx_backend_sdl3(SDL_Renderer *renderer) {
 #endif
     return backend;
 }
-
-#ifdef SDL_TTF_VERSION
-static inline WLX_Font wlx_font_from_sdl3(TTF_Font *font) {
-    return (WLX_Font)(uintptr_t)font;
-}
-#endif
 
 static inline void wlx_context_init_sdl3(WLX_Context *ctx, SDL_Window *window, SDL_Renderer *renderer) {
     assert(window != NULL);

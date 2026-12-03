@@ -6,18 +6,6 @@
 #ifndef WOLLIX_WASM_H_
 #define WOLLIX_WASM_H_
 
-#if defined(__INTELLISENSE__) && !defined(WOLLIX_H_)
-#include "wollix.h"
-#endif
-
-#ifndef WOLLIX_H_
-#error "Include wollix.h before wollix_wasm.h"
-#endif
-
-#ifdef __cplusplus
-#error "wollix_wasm.h is not includable from C++: include it in the C file that defines WOLLIX_IMPLEMENTATION"
-#endif
-
 // ============================================================================
 // wollix_wasm.h - Bare-wasm32 backend adapter for wollix
 //
@@ -35,7 +23,27 @@
 // ============================================================================
 
 // ============================================================================
-// Color packing
+// Includes and checks
+//
+// What must precede this header, and its C-only rule.
+// ============================================================================
+
+#if defined(__INTELLISENSE__) && !defined(WOLLIX_H_)
+#include "wollix.h"
+#endif
+
+#ifndef WOLLIX_H_
+#error "Include wollix.h before wollix_wasm.h"
+#endif
+
+#ifdef __cplusplus
+#error "wollix_wasm.h is not includable from C++: include it in the C file that defines WOLLIX_IMPLEMENTATION"
+#endif
+
+// ============================================================================
+// Colour packing
+//
+// A WLX_Color packed into the one integer the host imports take.
 // ============================================================================
 
 static inline uint32_t wlx_wasm_pack_color(WLX_Color c) {
@@ -44,8 +52,12 @@ static inline uint32_t wlx_wasm_pack_color(WLX_Color c) {
 }
 
 // ============================================================================
-// WASM page-pool allocator
+// Block pool allocator
 //
+// A size-class pool over the host's linear memory, with its allocator hooks
+// for the frame arenas.
+// ============================================================================
+
 // Recycles fixed-size blocks bucketed by power-of-two size class. The bare
 // WASM libc shim implements free() as a no-op, so every realloc() leaks the
 // old buffer. Routing the WLX_Arena_Pool general group through this pool
@@ -62,7 +74,6 @@ static inline uint32_t wlx_wasm_pack_color(WLX_Color c) {
 // target (where free() is a no-op) each replaced one stays allocated. The
 // general-group buffers (commands, scratch, layouts, stacks) reach that
 // size only in frames with tens of thousands of draw commands.
-// ============================================================================
 
 // Both orders are overridable before including this header.
 #ifndef WLX_WASM_POOL_MIN_ORDER
@@ -72,25 +83,6 @@ static inline uint32_t wlx_wasm_pack_color(WLX_Color c) {
 #define WLX_WASM_POOL_MAX_ORDER  20
 #endif
 #define WLX_WASM_POOL_CLASSES    (WLX_WASM_POOL_MAX_ORDER - WLX_WASM_POOL_MIN_ORDER + 1)
-
-#ifdef WLX_PERF
-typedef struct {
-    WLX_PERF_BACKEND_COMMON_FIELDS;
-    uint64_t text_cache_lookups;
-    uint64_t text_cache_hits;
-    uint64_t text_cache_misses;
-    uint64_t text_cache_evictions;
-    uint64_t text_cache_collision_rejections;
-} WLX_Perf_Wasm_Frame;
-
-typedef struct {
-    WLX_Perf_Wasm_Frame current;
-    WLX_Perf_Wasm_Frame last;
-    WLX_Perf_Backend_Clock clock;
-} WLX_Perf_Wasm_State;
-
-static WLX_Perf_Wasm_State g_wlx_perf_wasm_state = {0};
-#endif
 
 typedef struct WLX_Wasm_Block {
     struct WLX_Wasm_Block *next;
@@ -225,7 +217,9 @@ static inline WLX_Allocator wlx_wasm_allocator(WLX_Wasm_Pool *pool) {
 }
 
 // ============================================================================
-// Wasm import declarations (provided by JS "wlx" module)
+// Host imports
+//
+// The functions the JS host provides, one import per backend need.
 // ============================================================================
 
 #ifdef __wasm__
@@ -371,6 +365,31 @@ extern uint64_t wlx_wasm_import_perf_now_ns(void);
 
 #undef WLX_WASM_IMPORT
 
+// ============================================================================
+// Perf counters
+//
+// The adapter's WLX_PERF frame and its scope macros, empty without the flag.
+// ============================================================================
+
+#ifdef WLX_PERF
+typedef struct {
+    WLX_PERF_BACKEND_COMMON_FIELDS;
+    uint64_t text_cache_lookups;
+    uint64_t text_cache_hits;
+    uint64_t text_cache_misses;
+    uint64_t text_cache_evictions;
+    uint64_t text_cache_collision_rejections;
+} WLX_Perf_Wasm_Frame;
+
+typedef struct {
+    WLX_Perf_Wasm_Frame current;
+    WLX_Perf_Wasm_Frame last;
+    WLX_Perf_Backend_Clock clock;
+} WLX_Perf_Wasm_State;
+
+static WLX_Perf_Wasm_State g_wlx_perf_wasm_state = {0};
+#endif
+
 #ifdef WLX_PERF
 static inline bool wlx_perf_wasm_timer_available(void) {
 #ifdef WLX_WASM_PERF_TIMESTAMP
@@ -450,8 +469,12 @@ static inline void wlx_perf_wasm_present_end(void) {
                        &g_wlx_perf_wasm_state.current.field)
 
 // ============================================================================
-// Measurement cache
+// Text cache
+//
+// The measured-text cache on the core cache index, cleared when the host's
+// fonts change.
 // ============================================================================
+
 //
 // Whole-string measures (the measure_text callback) are answered from
 // a table when the same bytes were measured before in the same font, size
@@ -540,7 +563,10 @@ static inline void wlx_wasm_text_cache_store(const WLX_Cache_Key *key, size_t sl
 }
 
 // ============================================================================
-// Backend callback wrappers
+// Shapes and text
+//
+// Rects, rounded rects, circles, rings and lines, the text pair and advances,
+// textures, and the scissor pair, each one host call.
 // ============================================================================
 
 static inline void wlx_wasm_draw_rect(WLX_Rect r, WLX_Color c, void *user) {
@@ -718,6 +744,13 @@ static inline void wlx_wasm_end_scissor(void *user) {
     WLX_WASM_SCOPE_END(scissor_ns);
 }
 
+// ============================================================================
+// Frame, clipboard, cursor and the input area
+//
+// Frame time and content scale, the clipboard, the cursor shape, and the
+// composition anchor.
+// ============================================================================
+
 // The core calls it exactly once per frame, whatever input handler the
 // application passes, which makes it this adapter's frame hook: it counts
 // the frame for the measurement cache's eviction order.
@@ -804,38 +837,11 @@ static inline void wlx_wasm_set_text_input_area(const WLX_Text_Input_Area *area,
 }
 
 // ============================================================================
-// Backend factory
-// ============================================================================
-
-static inline WLX_Backend wlx_backend_wasm(void) {
-    return (WLX_Backend){
-        .contract_version  = WLX_BACKEND_CONTRACT_VERSION,
-        .user              = NULL,
-        .draw_rect         = wlx_wasm_draw_rect,
-        .draw_rect_lines   = wlx_wasm_draw_rect_lines,
-        .draw_rect_rounded       = wlx_wasm_draw_rect_rounded,
-        .draw_rect_rounded_lines = wlx_wasm_draw_rect_rounded_lines,
-        .draw_circle             = wlx_wasm_draw_circle,
-        .draw_ring               = wlx_wasm_draw_ring,
-        .draw_line               = wlx_wasm_draw_line,
-        .draw_text         = wlx_wasm_draw_text_slice,
-        .measure_text      = wlx_wasm_measure_text_slice,
-        .draw_texture      = wlx_wasm_draw_texture,
-        .begin_scissor     = wlx_wasm_begin_scissor,
-        .end_scissor       = wlx_wasm_end_scissor,
-        .get_frame_time    = wlx_wasm_get_frame_time,
-        .measure_text_advances = wlx_wasm_measure_text_advances,
-        .clipboard_get     = wlx_wasm_clipboard_get,
-        .clipboard_set     = wlx_wasm_clipboard_set,
-        .set_cursor        = wlx_wasm_set_cursor,
-        .get_content_scale = wlx_wasm_get_content_scale,
-        .set_text_input_area = wlx_wasm_set_text_input_area,
-    };
-}
-
-// ============================================================================
 // Fonts
+//
+// Registering font files with the host and polling for their arrival.
 // ============================================================================
+
 //
 // wlx_wasm_font_load registers a font file with the host and returns its
 // handle at once, for the theme's font or an option's .font. The host
@@ -884,8 +890,12 @@ static inline void wlx_wasm_font_unload(WLX_Font font) {
 }
 
 // ============================================================================
-// Input shared memory
+// Input and the host's frame
+//
+// The input state the host writes (its layout pinned by static asserts), the
+// frame's input, and frame scheduling.
 // ============================================================================
+
 //
 // The JS host writes input state directly into wasm memory each frame before
 // calling wlx_wasm_frame(). The application defines wlx_wasm_input_state,
@@ -969,8 +979,36 @@ static inline void wlx_wasm_schedule_frame(WLX_Context *ctx) {
 }
 
 // ============================================================================
-// Context init
+// Backend table and context
+//
+// The WLX_Backend table this adapter fills and wlx_context_init_wasm.
 // ============================================================================
+
+static inline WLX_Backend wlx_backend_wasm(void) {
+    return (WLX_Backend){
+        .contract_version  = WLX_BACKEND_CONTRACT_VERSION,
+        .user              = NULL,
+        .draw_rect         = wlx_wasm_draw_rect,
+        .draw_rect_lines   = wlx_wasm_draw_rect_lines,
+        .draw_rect_rounded       = wlx_wasm_draw_rect_rounded,
+        .draw_rect_rounded_lines = wlx_wasm_draw_rect_rounded_lines,
+        .draw_circle             = wlx_wasm_draw_circle,
+        .draw_ring               = wlx_wasm_draw_ring,
+        .draw_line               = wlx_wasm_draw_line,
+        .draw_text         = wlx_wasm_draw_text_slice,
+        .measure_text      = wlx_wasm_measure_text_slice,
+        .draw_texture      = wlx_wasm_draw_texture,
+        .begin_scissor     = wlx_wasm_begin_scissor,
+        .end_scissor       = wlx_wasm_end_scissor,
+        .get_frame_time    = wlx_wasm_get_frame_time,
+        .measure_text_advances = wlx_wasm_measure_text_advances,
+        .clipboard_get     = wlx_wasm_clipboard_get,
+        .clipboard_set     = wlx_wasm_clipboard_set,
+        .set_cursor        = wlx_wasm_set_cursor,
+        .get_content_scale = wlx_wasm_get_content_scale,
+        .set_text_input_area = wlx_wasm_set_text_input_area,
+    };
+}
 
 static inline void wlx_context_init_wasm(WLX_Context *ctx) {
     ctx->backend = wlx_backend_wasm();
