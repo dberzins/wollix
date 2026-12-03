@@ -19544,6 +19544,21 @@ static void wlx_resolve_opt_dropdown(const WLX_Context *ctx, WLX_Dropdown_Opt *o
         &opt->front_color, &opt->back_color, WLX_BORDER_VISUAL_COLORS(opt));
 }
 
+// The widest option (or the label) decides the dropdown's intrinsic face
+// width, so the face does not resize when the selection changes.
+static float wlx_dropdown_intrinsic_w(WLX_Context *ctx, const WLX_Dropdown_Opt *opt,
+    const char *label, const char **options, size_t count)
+{
+    WLX_Text_Style mts = { .font = opt->font, .font_size = opt->font_size,
+                           .spacing = opt->spacing };
+    float w = wlx_intrinsic_text_width(ctx, label, mts);
+    for (size_t i = 0; i < count; i++) {
+        float ow = wlx_intrinsic_text_width(ctx, options[i], mts);
+        if (ow > w) w = ow;
+    }
+    return w + WLX_INTRINSIC_PAD_LR(ctx, *opt);
+}
+
 WLXDEF bool wlx_dropdown_impl(WLX_Context *ctx, const char *label,
     int *selected, const char **options, size_t count,
     WLX_Dropdown_Opt opt, const char *file, int line)
@@ -19578,16 +19593,7 @@ WLXDEF bool wlx_dropdown_impl(WLX_Context *ctx, const char *label,
 
     WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
     if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
-        // The widest option (or the label) decides the intrinsic face
-        // width, so the face does not resize when the selection changes.
-        WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
-                               .spacing = opt.spacing };
-        float w = wlx_intrinsic_text_width(ctx, label, mts);
-        for (size_t i = 0; i < count; i++) {
-            float ow = wlx_intrinsic_text_width(ctx, options[i], mts);
-            if (ow > w) w = ow;
-        }
-        wly.intrinsic_w = w + WLX_INTRINSIC_PAD_LR(ctx, opt);
+        wly.intrinsic_w = wlx_dropdown_intrinsic_w(ctx, &opt, label, options, count);
     }
 
     // The face is a button drawn from the resolved dropdown options
