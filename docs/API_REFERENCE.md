@@ -1169,11 +1169,13 @@ typedef struct {
 } WLX_Sub_Arena;
 ```
 
-Reusable growable buffer abstraction for the in-progress memory-management
-migration. Adds the type and helper operations without yet replacing
-the existing `WLX_Context` frame buffers.
+The growable buffer behind each of the context's frame arenas (see
+`WLX_Arena_Pool` below). It is internal and may change in any release:
+the type sits in the header's internal section because `WLX_Context`
+embeds it, and its helpers are defined in the implementation, where only
+the library and its companion headers call them.
 
-Helper operations:
+Internal helper operations:
 - `wlx_sub_arena_init`
 - `wlx_sub_arena_reserve`
 - `wlx_sub_arena_alloc`
