@@ -9405,6 +9405,32 @@ static void wlx_layout_shift_content_slots(WLX_Context *ctx, WLX_Layout *l) {
     }
 }
 
+// Reports this layout's height to its parent, through the one
+// contribution path a widget and a scroll panel take:
+// its height (content, gaps and padding) goes to the parent's CONTENT
+// bucket for the first slot its own fetch served, to a grid parent's row
+// unless the cell spans rows, and to the parent's content height, where
+// a fixed or CONTENT slot of a VERT parent counts whole. A nested layout
+// offers no width (elastic layouts cannot report a natural width), so a
+// HORZ parent's bucket and a grid column take nothing.
+// Overlay roots float outside the slot tree and contribute nothing.
+// A layout whose own slot fetch reported an overrun (parent->slot_clamped,
+// still set: nothing fetches from the parent while its child is open)
+// occupies no slot and contributes nothing.
+static void wlx_layout_report_to_parent(WLX_Context *ctx, const WLX_Layout *l) {
+    if (l->owner != WLX_OWNER_OVERLAY && ctx->arena.layouts.count > 1
+        && !wlx_layout_parent(ctx)->slot_clamped) {
+        WLX_Layout *parent = wlx_layout_parent(ctx);
+        wlx_contribute_to_parent_layout(ctx, parent, (WLX_Parent_Contribution){
+            .h_contrib  = l->accumulated_content_height + l->padding_top + l->padding_bottom,
+            .slot_index = parent->fetch_first,
+            .grid_row   = parent->grid.last_placed_row,
+            .grid_col   = WLX_SLOT_SKIP,
+            .counts_content_slot = true,
+        });
+    }
+}
+
 // The end-of-container family. Each public end checks that the innermost
 // container is the kind it closes; on a mismatch it reports
 // WLX_ERR_UNBALANCED_END once and repairs the frame through these
@@ -9442,29 +9468,7 @@ static void wlx_layout_close(WLX_Context *ctx) {
         l->accumulated_content_height += l->gap * (float)(l->placed - 1);
     }
 
-    // --- Report this layout's height to its parent ---
-    // Through the one contribution path a widget and a scroll panel take:
-    // its height (content, gaps and padding) goes to the parent's CONTENT
-    // bucket for the first slot its own fetch served, to a grid parent's row
-    // unless the cell spans rows, and to the parent's content height, where
-    // a fixed or CONTENT slot of a VERT parent counts whole. A nested layout
-    // offers no width (elastic layouts cannot report a natural width), so a
-    // HORZ parent's bucket and a grid column take nothing.
-    // Overlay roots float outside the slot tree and contribute nothing.
-    // A layout whose own slot fetch reported an overrun (parent->slot_clamped,
-    // still set: nothing fetches from the parent while its child is open)
-    // occupies no slot and contributes nothing.
-    if (l->owner != WLX_OWNER_OVERLAY && ctx->arena.layouts.count > 1
-        && !wlx_layout_parent(ctx)->slot_clamped) {
-        WLX_Layout *parent = wlx_layout_parent(ctx);
-        wlx_contribute_to_parent_layout(ctx, parent, (WLX_Parent_Contribution){
-            .h_contrib  = l->accumulated_content_height + l->padding_top + l->padding_bottom,
-            .slot_index = parent->fetch_first,
-            .grid_row   = parent->grid.last_placed_row,
-            .grid_col   = WLX_SLOT_SKIP,
-            .counts_content_slot = true,
-        });
-    }
+    wlx_layout_report_to_parent(ctx, l);
 
     wlx_layout_shift_content_slots(ctx, l);
 
