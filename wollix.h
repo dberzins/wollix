@@ -6986,6 +6986,26 @@ static inline void wlx_offsets_equal(float *offsets, size_t count, float total,
     }
 }
 
+#ifndef WLX_SLOT_SINGLE_PASS_CLAMP
+static inline void *wlx_offsets_scratch_block(WLX_Context *ctx, size_t count, bool *heap_scratch)
+{
+    // One combined working block: floats first (stricter alignment),
+    // bools after. Frame arena when a context is available (frame reset
+    // reclaims it); heap fallback only for standalone callers without a
+    // context.
+    size_t bytes = count * (sizeof(float) + sizeof(bool));
+    void *block;
+    if (ctx != NULL) {
+        block = wlx_scratch_alloc_bytes(ctx, bytes, _Alignof(float));
+    } else {
+        block = wlx_alloc(bytes);
+        WLX_HARD_ASSERT(block != NULL, "Unable to allocate more RAM");
+        *heap_scratch = true;
+    }
+    return block;
+}
+#endif
+
 // Core offset math - fills offsets[0..count] given a total extent and
 // optional per-slot sizes.  Used by both 1D layouts (single axis) and
 // grid layouts (row axis + column axis).
@@ -7042,19 +7062,7 @@ static inline void wlx_compute_offsets_ctx(WLX_Context *ctx,
     float *raw = raw_buf;
     bool heap_scratch = false;
     if (has_constraints && count > WLX_OFFSET_STACK_LIMIT) {
-        // One combined working block: floats first (stricter alignment),
-        // bools after. Frame arena when a context is available (frame reset
-        // reclaims it); heap fallback only for standalone callers without a
-        // context.
-        size_t bytes = count * (sizeof(float) + sizeof(bool));
-        void *block;
-        if (ctx != NULL) {
-            block = wlx_scratch_alloc_bytes(ctx, bytes, _Alignof(float));
-        } else {
-            block = wlx_alloc(bytes);
-            WLX_HARD_ASSERT(block != NULL, "Unable to allocate more RAM");
-            heap_scratch = true;
-        }
+        void *block = wlx_offsets_scratch_block(ctx, count, &heap_scratch);
         raw = (float *)block;
         frozen = (bool *)((uint8_t *)block + count * sizeof(float));
     }
