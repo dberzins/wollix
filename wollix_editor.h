@@ -2353,6 +2353,40 @@ static float wlx_text_span_measure_to(const WLX_Text_Span_Draw_Args *a,
     return x;
 }
 
+// The span that starts at pos: its colour from the span callback (zero
+// without one) and its end, clamped into the record's visible range and
+// snapped up to a unit boundary; an end that cannot advance past pos
+// returns pos.
+static size_t wlx_text_span_at(const WLX_Text_Span_Draw_Args *a, size_t pos, size_t ve,
+    WLX_Color *color)
+{
+    const char *text = a->text;
+    size_t len = a->len;
+    size_t end = ve;
+    if (a->span_color != NULL) {
+        WLX_Text_Span_Query q = {
+            .text = text, .length = len, .line = a->line_index,
+            .line_start = a->line_start, .line_next = a->line_next,
+            .offset = pos, .limit = ve,
+        };
+        size_t raw_end = ve;
+        *color = a->span_color(&q, &raw_end, a->span_user);
+        WLX_TEXT_SPAN_ASSERT(raw_end > pos && raw_end <= len
+            && "span_color: the span end must advance past the offset and stay inside the document");
+        end = raw_end;
+        if (end > len) end = len;
+        if (end > ve) end = ve;
+        end = wlx_text_unit_ceil(text, len, end);
+        if (end > ve) end = ve;
+        if (end <= pos) {
+            end = wlx_text_unit_next(text, len, pos);
+            if (end > ve) end = ve;
+            if (end <= pos) return pos;
+        }
+    }
+    return end;
+}
+
 static void wlx_text_draw_record_spans(const WLX_Text_Span_Draw_Args *a)
 {
     WLX_Context *ctx = a->ctx;
@@ -2395,28 +2429,8 @@ static void wlx_text_draw_record_spans(const WLX_Text_Span_Draw_Args *a)
     size_t pos = vs;
     while (pos < ve) {
         WLX_Color color = {0};
-        size_t end = ve;
-        if (a->span_color != NULL) {
-            WLX_Text_Span_Query q = {
-                .text = text, .length = len, .line = a->line_index,
-                .line_start = a->line_start, .line_next = a->line_next,
-                .offset = pos, .limit = ve,
-            };
-            size_t raw_end = ve;
-            color = a->span_color(&q, &raw_end, a->span_user);
-            WLX_TEXT_SPAN_ASSERT(raw_end > pos && raw_end <= len
-                && "span_color: the span end must advance past the offset and stay inside the document");
-            end = raw_end;
-            if (end > len) end = len;
-            if (end > ve) end = ve;
-            end = wlx_text_unit_ceil(text, len, end);
-            if (end > ve) end = ve;
-            if (end <= pos) {
-                end = wlx_text_unit_next(text, len, pos);
-                if (end > ve) end = ve;
-                if (end <= pos) break;
-            }
-        }
+        size_t end = wlx_text_span_at(a, pos, ve, &color);
+        if (end <= pos) break;
 
         WLX_Text_Style pts = a->ts;
         pts.color = wlx_text_span_piece_color(a, color);
