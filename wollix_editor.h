@@ -1095,6 +1095,22 @@ static void wlx_editor_anchor_set_scroll_y(const WLX_Editor_Call *f, float scrol
     }
 }
 
+// Bottom-aligns the band on (line, row): the anchor `need` rows up from it
+// through the backward fill, and the y_frac that hides the part of the top
+// row the band cannot hold (0 when the fill reached the document start
+// first). Returns the rows the fill reached.
+static size_t wlx_editor_bottom_align(const WLX_Editor_Call *f, size_t line, size_t row,
+    size_t need, size_t *a_line, size_t *a_row, float *y_frac)
+{
+    float band_h = f->eb.band.h;
+    float line_h = f->line_h;
+    size_t got = wlx_editor_wrap_fill_backward(f->wrap_inputs, f->idx, line, row, need,
+        a_line, a_row);
+    *y_frac = got >= need ? ((float)need * line_h - band_h) / line_h : 0.0f;
+    if (*y_frac < 0.0f) *y_frac = 0.0f;
+    return got;
+}
+
 // The wrapped bottom anchor: the (line, row, y_frac) that bottom-aligns
 // the document's last row against the band's bottom edge - where a
 // wheel, drag, or caret-follow lands at the document end, and the end of
@@ -1117,10 +1133,9 @@ static void wlx_editor_wrap_bottom_anchor(const WLX_Editor_Call *f,
         size_t last_line = f->line_count - 1;
         size_t last_rows = wlx_editor_wrap_line_rows(f->wrap_inputs, idx, last_line);
         size_t a_line = 0, a_row = 0;
-        size_t got = wlx_editor_wrap_fill_backward(f->wrap_inputs, idx, last_line,
-            last_rows - 1, need, &a_line, &a_row);
-        float y_frac = got >= need ? ((float)need * line_h - band_h) / line_h : 0.0f;
-        if (y_frac < 0.0f) y_frac = 0.0f;
+        float y_frac = 0.0f;
+        (void)wlx_editor_bottom_align(f, last_line, last_rows - 1, need,
+            &a_line, &a_row, &y_frac);
         state->bottom_valid = true;
         state->bottom_need = need;
         state->bottom_lines_from_end = last_line - a_line;
@@ -2022,13 +2037,13 @@ static void wlx_editor_caret_follow_wrapped(const WLX_Editor_Call *f)
         if (far || caret_bottom > band_h + WLX_EDITOR_ROW_EPSILON) {
             size_t need = (size_t)ceilf(band_h / line_h);
             size_t a_line = 0, a_row = 0;
-            size_t got = wlx_editor_wrap_fill_backward(wrap_inputs, idx,
-                caret_line, caret_row, need, &a_line, &a_row);
+            float y_frac = 0.0f;
+            size_t got = wlx_editor_bottom_align(f, caret_line, caret_row, need,
+                &a_line, &a_row, &y_frac);
             if (got >= need && need > 0) {
                 state->first_line = a_line;
                 state->first_row = a_row;
-                state->y_frac = ((float)need * line_h - band_h) / line_h;
-                if (state->y_frac < 0.0f) state->y_frac = 0.0f;
+                state->y_frac = y_frac;
             } else {
                 state->first_line = 0;
                 state->first_row = 0;
