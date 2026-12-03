@@ -324,7 +324,32 @@
  *   Context queries
  *
  * The implementation follows under WOLLIX_IMPLEMENTATION, expanded in one
- * translation unit.
+ * translation unit. Its core sections run callee before caller:
+ *
+ *   Utility
+ *   Identity and hashing
+ *   Layout record views
+ *   Contract errors
+ *   Frame arenas
+ *   Persistent state
+ *   Geometry
+ *   Clip queries
+ *   Command recording
+ *   Backend wrappers
+ *   Scissor scopes
+ *   Box drawing
+ *   Slot solver
+ *   Layout fetch and child report
+ *   Input and clipboard
+ *   Interaction and focus
+ *   Content padding
+ *   Layout containers
+ *   Widget prologue
+ *   Frame lifecycle
+ *   Adapter toolkit
+ *
+ * Then the text pipeline, the widgets, and the WLX_PERF, WLX_DEBUG and
+ * WLX_FRAME_CHECK implementations.
  */
 
 #ifndef WOLLIX_H_
@@ -5723,23 +5748,6 @@ static void wlx_state_frame_sweep(WLX_Context *ctx) {
 // times (e.g. widgets generated in a loop). Interaction IDs use the same
 // derivation, so the same rule applies to them.
 static WLX_State wlx_get_state_for_id(WLX_Context *ctx, WLX_Id id, size_t state_size,
-                                      const char *file, int line);
-
-WLXDEF WLX_State wlx_get_state_impl(WLX_Context *ctx, size_t state_size, const char *file, int line) {
-    return wlx_get_state_for_id(ctx, wlx_widget_id(ctx, file, line), state_size, file, line);
-}
-
-// A second persistent block for the same call site: the site's id mixed
-// with a salt, so it never meets the block wlx_get_state_impl hands out
-// there. It ages and is reclaimed like any other state.
-static WLX_State wlx_get_state_salted(WLX_Context *ctx, size_t state_size, WLX_Id salt,
-                                      const char *file, int line) {
-    WLX_Id id = wlx_id_mix(wlx_widget_id(ctx, file, line) ^ salt);
-    if (id == 0) id = 1;  // 0 is "no widget"
-    return wlx_get_state_for_id(ctx, id, state_size, file, line);
-}
-
-static WLX_State wlx_get_state_for_id(WLX_Context *ctx, WLX_Id id, size_t state_size,
                                       const char *file, int line) {
 #ifdef WLX_DEBUG
     size_t count_before = ctx->states.count;
@@ -5762,6 +5770,21 @@ static WLX_State wlx_get_state_for_id(WLX_Context *ctx, WLX_Id id, size_t state_
 #endif
     slot->last_seen = ctx->frame_index;
     return (WLX_State){ .id = id, .data = slot->data };
+}
+
+
+WLXDEF WLX_State wlx_get_state_impl(WLX_Context *ctx, size_t state_size, const char *file, int line) {
+    return wlx_get_state_for_id(ctx, wlx_widget_id(ctx, file, line), state_size, file, line);
+}
+
+// A second persistent block for the same call site: the site's id mixed
+// with a salt, so it never meets the block wlx_get_state_impl hands out
+// there. It ages and is reclaimed like any other state.
+static WLX_State wlx_get_state_salted(WLX_Context *ctx, size_t state_size, WLX_Id salt,
+                                      const char *file, int line) {
+    WLX_Id id = wlx_id_mix(wlx_widget_id(ctx, file, line) ^ salt);
+    if (id == 0) id = 1;  // 0 is "no widget"
+    return wlx_get_state_for_id(ctx, id, state_size, file, line);
 }
 
 // ============================================================================
@@ -7156,748 +7179,292 @@ WLXDEF void wlx_rect_divide(WLX_Rect r, WLX_Orient orient, size_t count,
 
 
 // ============================================================================
-// Content padding resolution
+// Layout fetch and child report
 //
-// The macros that resolve an option struct's content padding against its
-// widget default and the theme.
+// Taking the next slot of an open layout (linear, grid, auto or dynamic) and
+// the class it reports as, and a child's report of its size to the layout
+// that holds it.
 // ============================================================================
 
-#define WLX_RESOLVE_CONTENT_PADDING(ctx, opt) \
-    wlx_resolve_content_padding((ctx)->theme, \
-        (opt).content_padding, (opt).content_padding_top, (opt).content_padding_right, \
-        (opt).content_padding_bottom, (opt).content_padding_left)
-
-// Same, for a widget whose unset uniform means its own default inset.
-#define WLX_RESOLVE_CONTENT_PADDING_EX(ctx, opt, widget_default) \
-    wlx_resolve_content_padding_ex((ctx)->theme, (widget_default), \
-        (opt).content_padding, (opt).content_padding_top, (opt).content_padding_right, \
-        (opt).content_padding_bottom, (opt).content_padding_left)
-
-// Resolved left+right content padding of a widget opt, for adding around an
-// intrinsic content width (the same field spread as WLX_RESOLVE_CONTENT_PADDING).
-#define WLX_INTRINSIC_PAD_LR(ctx, opt) \
-    wlx_intrinsic_pad_lr((ctx), (opt).content_padding, \
-        (opt).content_padding_top, (opt).content_padding_right, \
-        (opt).content_padding_bottom, (opt).content_padding_left)
-
-
-// The layout constructors and the slot getter the begin / end functions build
-// on. They are internal: an application opens layouts with the begin macros
-// and takes a slot's rect with wlx_slot_rect.
-static WLX_Layout wlx_create_layout(WLX_Context *ctx, WLX_Rect r, size_t count, WLX_Orient orient, float gap);
-static WLX_Layout wlx_create_layout_auto(WLX_Context *ctx, WLX_Rect r, WLX_Orient orient, float slot_px);
-static WLX_Layout wlx_create_grid(WLX_Context *ctx, WLX_Rect r, size_t rows, size_t cols,
-    const WLX_Slot_Size *row_sizes, const WLX_Slot_Size *col_sizes, float gap);
-static WLX_Layout wlx_create_grid_auto(WLX_Context *ctx, WLX_Rect r,
-    size_t cols, float row_px, const WLX_Slot_Size *col_sizes, float gap);
-static WLX_Rect wlx_layout_slot_rect(WLX_Context *ctx, WLX_Layout *l, int pos, size_t span);
-
-// Internal interaction resolver with an explicit disabled gate. Forward-declared
-// here so interaction-aware container begins can resolve before its definition.
-static inline WLX_Interaction wlx_get_interaction_for(WLX_Context *ctx, WLX_Rect rect, uint32_t flags, bool disabled, const char *file, int line);
-
-
-
-// ============================================================================
-// Theme preset definitions
-// ============================================================================
-
-// Shared default for disabled-state alpha multiplier across built-in presets.
-// Custom themes that omit `disabled_opacity` get the back-compat fall-back
-// (no multiply); the built-in presets opt into this dim treatment.
-#define WLX_DEFAULT_DISABLED_OPACITY 0.55f
-
-const WLX_Theme wlx_theme_dark = {
-    .background       = { 27,  27,  27, 255},
-    .foreground       = {200, 200, 200, 255},
-    .surface          = { 40,  40,  40, 255},
-    .border           = { 60,  60,  60, 255},
-    .border_width     = 0,
-    .accent           = { 90, 140, 210, 255},
-    .font              = WLX_FONT_DEFAULT,
-    .font_size        = 16,
-    .padding          = 0,
-    .roundness        = 0,
-    .rounded_segments = 0,
-    .min_rounded_segments = 16,
-    .hover_brightness = 0.08f,
-    .disabled_brightness = -0.35f,
-    .opacity          = WLX_UNSET,
-    .disabled_opacity = WLX_DEFAULT_DISABLED_OPACITY,
-    .input = {
-        .border_focus = { 90, 140, 210, 255},
-        .cursor       = {200, 200, 200, 255},
-        .selection    = { 90, 140, 210,  90},
-        .border_width = 0.5f,
-    },
-    .slider = {
-        .track        = { 50,  50,  50, 255},
-        .thumb        = {170, 170, 170, 255},
-        .label        = {200, 200, 200, 255},
-        .track_height = 6.0f,
-        .thumb_width  = 14.0f,
-    },
-    .checkbox = {
-        .check  = {170, 170, 170, 255},
-        .border = { 60,  60,  60, 255},
-        .border_width = 0.5f,
-    },
-    .toggle = {
-        .track        = {0},
-        .track_active = { 90, 140, 210, 255},
-        .thumb        = {0},
-    },
-    .radio = {
-        .ring         = {0},
-        .fill         = {0},
-        .label        = {0},
-        .border_width = 1.5f,
-    },
-    .progress = {
-        .track        = { 50,  50,  50, 255},
-        .fill         = { 90, 140, 210, 255},
-        .track_height = 6.0f,
-    },
-    .scrollbar = {
-        .bar   = { 50,  50,  50, 255},
-        .width = 10.0f,
-    },
-};
-
-const WLX_Theme wlx_theme_light = {
-    .background       = {245, 246, 250, 255},
-    .foreground       = { 30,  35,  50, 255},
-    .surface          = {255, 255, 255, 255},
-    .border           = {185, 190, 210, 255},
-    .border_width     = 0,
-    .accent           = { 55,  80, 190, 255},
-    .font              = WLX_FONT_DEFAULT,
-    .font_size        = 16,
-    .padding          = 0,
-    .roundness        = 0,
-    .rounded_segments = 0,
-    .min_rounded_segments = 16,
-    .hover_brightness = -0.08f,
-    .disabled_brightness = 0.30f,
-    .opacity          = WLX_UNSET,
-    .disabled_opacity = WLX_DEFAULT_DISABLED_OPACITY,
-    .input = {
-        .border_focus = { 55,  80, 190, 255},
-        .cursor       = { 30,  35,  50, 255},
-        .selection    = { 55,  80, 190,  60},
-        .border_width = 0.5f,
-    },
-    .slider = {
-        .track        = {210, 215, 225, 255},
-        .thumb        = { 55,  80, 190, 255},
-        .label        = { 30,  35,  50, 255},
-        .track_height = 6.0f,
-        .thumb_width  = 14.0f,
-    },
-    .checkbox = {
-        .check  = { 55,  80, 190, 255},
-        .border = {185, 190, 210, 255},
-        .border_width = 0.5f,
-    },
-    .toggle = {
-        .track        = {0},
-        .track_active = { 55,  80, 190, 255},
-        .thumb        = {0},
-    },
-    .radio = {
-        .ring         = {0},
-        .fill         = {0},
-        .label        = {0},
-        .border_width = 1.5f,
-    },
-    .progress = {
-        .track        = {210, 215, 225, 255},
-        .fill         = { 55,  80, 190, 255},
-        .track_height = 6.0f,
-    },
-    .scrollbar = {
-        .bar   = {200, 205, 220, 255},
-        .width = 10.0f,
-    },
-};
-
-const WLX_Theme wlx_theme_glass = {
-    .background       = {  6,   8,  20, 255},
-    .foreground       = {210, 215, 235, 255},
-    .surface          = { 14,  18,  35, 220},
-    .border           = { 50,  60, 100, 180},
-    .border_width     = 0,
-    .accent           = { 90, 110, 200, 255},
-    .font             = WLX_FONT_DEFAULT,
-    .font_size        = 16,
-    .padding          = 0,
-    .roundness        = 0,
-    .rounded_segments = 0,
-    // .roundness        = 0.35f,
-    // .rounded_segments = 6,
-    .min_rounded_segments = 16,
-    .hover_brightness = 0.05f,
-    .disabled_brightness = -0.25f,
-    .opacity          = WLX_UNSET,
-    .disabled_opacity = WLX_DEFAULT_DISABLED_OPACITY,
-    .input = {
-        .border_focus = { 90, 110, 200, 255},
-        .cursor       = {210, 215, 235, 255},
-        .selection    = { 90, 110, 200, 100},
-        .border_width = 1.2f,
-    },
-    .slider = {
-        .track        = { 20,  28,  60, 200},
-        .thumb        = {210, 215, 235, 255},
-        .label        = {190, 195, 215, 255},
-        .track_height = 6.0f,
-        .thumb_width  = 14.0f,
-    },
-    .checkbox = {
-        .check  = {210, 215, 235, 255},
-        .border = { 50,  60, 100, 180},
-        .border_width = 1.2f,
-    },
-    .toggle = {
-        .track        = {0},
-        .track_active = { 90, 110, 200, 255},
-        .thumb        = {0},
-    },
-    .radio = {
-        .ring         = {0},
-        .fill         = {0},
-        .label        = {0},
-        .border_width = 1.5f,
-    },
-    .progress = {
-        .track        = { 20,  28,  60, 200},
-        .fill         = { 90, 110, 200, 255},
-        .track_height = 6.0f,
-    },
-    .scrollbar = {
-        .bar   = { 30,  38,  65, 200},
-        .width = 10.0f,
-    },
-};
-
-// The theme's per-widget overrides that fall back to a global or a fixed
-// size: a zero colour or a size <= 0 takes the fallback the field's comment
-// names. Read through these at every use rather than resolved once, since
-// the theme pointer may change within a frame.
-static const float WLX_THEME_SLIDER_TRACK_HEIGHT = 6.0f;
-static const float WLX_THEME_SLIDER_THUMB_WIDTH  = 14.0f;
-// Scrollbar strip width when the theme leaves its knob unset.
-static const float WLX_SCROLLBAR_FALLBACK_WIDTH  = 10.0f;
-// Toggle track width as a multiple of its height, and the thumb's inset as
-// a fraction of the track height, when the theme leaves them unset.
-static const float WLX_TOGGLE_TRACK_RATIO_FALLBACK = 2.0f;
-static const float WLX_TOGGLE_THUMB_INSET_FALLBACK = 0.15f;
-// The selected radio's fill inset, as a fraction of the ring size, when the
-// theme leaves it unset.
-static const float WLX_RADIO_SELECTED_INSET_FALLBACK = 0.25f;
-// Gap between progress segments, in px, when the theme leaves it unset.
-static const float WLX_PROGRESS_SEGMENT_GAP_FALLBACK = 2.0f;
-// Alpha of the accent a text selection falls back to on a custom theme that
-// predates the selection colour, so the highlight is never invisible.
-static const uint8_t WLX_TEXT_SELECTION_FALLBACK_ALPHA = 90;
-
-// The gap between a widget's glyph or image and its label, as a fraction of
-// the font size ("half an em"): the glyph row's label gap, the image-text
-// gap, the slider's label gap.
-static const float WLX_LABEL_GAP_EM = 0.5f;
-// A secondary part's hover tint (a toggle's thumb, a slider's thumb, a text
-// field's fill) as a fraction of the widget's hover brightness.
-static const float WLX_SUBTLE_HOVER_FACTOR = 0.5f;
-
-static inline WLX_Color wlx_theme_input_border_focus(const WLX_Theme *t) {
-    return wlx_color_or(t->input.border_focus, t->accent);
-}
-static inline WLX_Color wlx_theme_input_cursor(const WLX_Theme *t) {
-    return wlx_color_or(t->input.cursor, t->foreground);
-}
-// Midway between the surface the track sits on and the border colour.
-static inline WLX_Color wlx_theme_slider_track(const WLX_Theme *t) {
-    return wlx_color_is_zero(t->slider.track)
-        ? wlx_color_lerp(t->surface, t->border, 0.5f) : t->slider.track;
-}
-static inline WLX_Color wlx_theme_slider_thumb(const WLX_Theme *t) {
-    return wlx_color_or(t->slider.thumb, t->foreground);
-}
-static inline WLX_Color wlx_theme_slider_label(const WLX_Theme *t) {
-    return wlx_color_or(t->slider.label, t->foreground);
-}
-static inline float wlx_theme_slider_track_height(const WLX_Theme *t) {
-    return t->slider.track_height > 0.0f ? t->slider.track_height : WLX_THEME_SLIDER_TRACK_HEIGHT;
-}
-static inline float wlx_theme_slider_thumb_width(const WLX_Theme *t) {
-    return t->slider.thumb_width > 0.0f ? t->slider.thumb_width : WLX_THEME_SLIDER_THUMB_WIDTH;
-}
-static inline WLX_Color wlx_theme_checkbox_check(const WLX_Theme *t) {
-    return wlx_color_or(t->checkbox.check, t->foreground);
-}
-static inline WLX_Color wlx_theme_radio_label(const WLX_Theme *t) {
-    return wlx_color_or(t->radio.label, t->foreground);
-}
-static inline float wlx_theme_scrollbar_width(const WLX_Theme *t) {
-    return t->scrollbar.width > 0.0f ? t->scrollbar.width : WLX_SCROLLBAR_FALLBACK_WIDTH;
-}
-static inline WLX_Color wlx_theme_toggle_track(const WLX_Theme *t) {
-    return wlx_color_or(t->toggle.track, wlx_theme_slider_track(t));
-}
-static inline WLX_Color wlx_theme_toggle_track_active(const WLX_Theme *t) {
-    return wlx_color_or(t->toggle.track_active, t->accent);
-}
-static inline WLX_Color wlx_theme_toggle_thumb(const WLX_Theme *t) {
-    return wlx_color_or(t->toggle.thumb, t->foreground);
-}
-static inline float wlx_theme_toggle_track_ratio(const WLX_Theme *t) {
-    return t->toggle.track_to_height_ratio > 0.0f ? t->toggle.track_to_height_ratio
-                                                  : WLX_TOGGLE_TRACK_RATIO_FALLBACK;
-}
-static inline float wlx_theme_toggle_thumb_inset(const WLX_Theme *t) {
-    return t->toggle.thumb_inset_ratio > 0.0f ? t->toggle.thumb_inset_ratio
-                                              : WLX_TOGGLE_THUMB_INSET_FALLBACK;
-}
-static inline WLX_Color wlx_theme_radio_ring(const WLX_Theme *t) {
-    return wlx_color_or(t->radio.ring, t->border);
-}
-static inline WLX_Color wlx_theme_radio_fill(const WLX_Theme *t) {
-    return wlx_color_or(t->radio.fill, t->accent);
-}
-static inline float wlx_theme_radio_selected_inset(const WLX_Theme *t) {
-    return t->radio.selected_inset_ratio > 0.0f ? t->radio.selected_inset_ratio
-                                                : WLX_RADIO_SELECTED_INSET_FALLBACK;
-}
-static inline WLX_Color wlx_theme_progress_track(const WLX_Theme *t) {
-    return wlx_color_or(t->progress.track, wlx_theme_slider_track(t));
-}
-static inline WLX_Color wlx_theme_progress_fill(const WLX_Theme *t) {
-    return wlx_color_or(t->progress.fill, t->accent);
-}
-static inline float wlx_theme_progress_track_height(const WLX_Theme *t) {
-    return t->progress.track_height > 0 ? t->progress.track_height
-                                        : wlx_theme_slider_track_height(t);
-}
-static inline float wlx_theme_progress_segment_gap(const WLX_Theme *t) {
-    return t->progress.segment_gap > 0 ? t->progress.segment_gap
-                                       : WLX_PROGRESS_SEGMENT_GAP_FALLBACK;
-}
-// A custom theme that predates the selection colour falls back to a
-// translucent accent.
-static inline WLX_Color wlx_theme_input_selection(const WLX_Theme *t) {
-    if (!wlx_color_is_zero(t->input.selection)) return t->input.selection;
-    WLX_Color c = t->accent;
-    c.a = WLX_TEXT_SELECTION_FALLBACK_ALPHA;
-    return c;
-}
-
-// ============================================================================
-// Implementation: backend wrappers
-// ============================================================================
-
-// Temporary NUL-terminated copy of a byte span, for an adapter whose
-// platform draws or measures NUL-terminated text (the text callbacks receive
-// spans that are not NUL-terminated at len). The span is never peeked past `len` (a slice
-// at the end of an allocation must not read text[len]); the copy is always
-// made. Stack buffer for short spans, heap fallback for long ones.
-// wlx_cstr_tmp_begin returns NULL when the heap fallback fails;
-// wlx_cstr_tmp_end releases the heap copy.
-typedef struct {
-    char  stack_buf[WLX_TEXT_RANGE_STACK_CAP];
-    char *ptr;
-    bool  heap;
-} WLX_CStr_Tmp;
-
-static inline const char *wlx_cstr_tmp_begin(WLX_CStr_Tmp *t,
-        const char *text, size_t len) {
-    t->ptr = t->stack_buf;
-    t->heap = false;
-    if (len + 1 > sizeof(t->stack_buf)) {
-        t->ptr = (char *)wlx_alloc(len + 1);
-        if (t->ptr == NULL) return NULL;
-        t->heap = true;
-    }
-    if (len > 0) memcpy(t->ptr, text, len);
-    t->ptr[len] = '\0';
-    return t->ptr;
-}
-
-static inline void wlx_cstr_tmp_end(WLX_CStr_Tmp *t) {
-    if (t->heap) wlx_free(t->ptr);
-}
-
-// The argument rule of an adapter's measure callback, one for every
-// adapter: NULL outputs measure nothing (returns false), NULL text measures
-// as the empty string.
-static inline bool wlx_measure_args(const char **text, size_t *len,
-        const float *out_w, const float *out_h) {
-    if (out_w == NULL || out_h == NULL) return false;
-    if (*text == NULL) { *text = ""; *len = 0; }
-    return true;
-}
-
-// ---------------------------------------------------------------------------
-// The adapters' cache index
-// ---------------------------------------------------------------------------
-// One index for the backend adapters' text caches. Each adapter owns its
-// storage: a power-of-two array of slots, and its payload (a measured
-// size, a retained text object) in an array parallel to it, at the same
-// position. A lookup reads a window of probe_limit slots from the key's
-// home and never scans the table. A miss takes the first empty
-// slot in the window, else the slot used longest ago. Slots carry the frame
-// of their last hit or fill, so the strings a frame repeats survive a table
-// that everything measured before them filled. The adapter counts frames
-// (wlx_cache_next_frame, exactly once per frame) and clears in O(1)
-// (wlx_cache_clear: a slot of another generation is empty).
-
-// The smallest power of two at or above x, for x up to 65536.
-#define WLX_CACHE_POW2_GE(x) \
-    ((x) <= 1u     ? 1u     : (x) <= 2u     ? 2u     : (x) <= 4u     ? 4u     : \
-     (x) <= 8u     ? 8u     : (x) <= 16u    ? 16u    : (x) <= 32u    ? 32u    : \
-     (x) <= 64u    ? 64u    : (x) <= 128u   ? 128u   : (x) <= 256u   ? 256u   : \
-     (x) <= 512u   ? 512u   : (x) <= 1024u  ? 1024u  : (x) <= 2048u  ? 2048u  : \
-     (x) <= 4096u  ? 4096u  : (x) <= 8192u  ? 8192u  : (x) <= 16384u ? 16384u : \
-     (x) <= 32768u ? 32768u : 65536u)
-
-// The slot count for a capacity of `cap` entries: the smallest power of two
-// above cap * 5/3, so `cap` entries keep the table under 0.6 load (4096
-// slots for 2048).
-#define WLX_CACHE_SLOTS_FOR(cap) WLX_CACHE_POW2_GE((unsigned)((cap) * 5 / 3 + 1))
-
-// A cached string's key: the bytes' hash and length, and the text style
-// they were measured or shaped in.
-typedef struct {
-    uint64_t  hash;       // wlx_hash_fnv1a64 of the bytes
-    uintptr_t font;       // the style's font handle, or the adapter's resolved font
-    int32_t   size;
-    int32_t   spacing;
-    uint32_t  len;        // byte length
-} WLX_Cache_Key;
-
-// The one spelling of the key for every adapter: size and spacing as the
-// integers WLX_Text_Style carries.
-static inline WLX_Cache_Key wlx_cache_key(uintptr_t font, int size, int spacing,
-        size_t len, uint64_t hash) {
-    WLX_Cache_Key k;
-    k.hash = hash;
-    k.font = font;
-    k.size = (int32_t)size;
-    k.spacing = (int32_t)spacing;
-    k.len = (uint32_t)len;
-    return k;
-}
-
-typedef struct {
-    WLX_Cache_Key key;
-    uint32_t generation;   // the index's generation when filled; any other value is empty
-    uint32_t used;         // the frame of its last hit or fill
-} WLX_Cache_Slot;
-
-typedef struct {
-    WLX_Cache_Slot *slots;
-    uint32_t slot_count;   // a power of two
-    uint32_t probe_limit;  // slots a lookup reads (at most slot_count)
-    uint32_t generation;   // live generation, never 0: zeroed slots are empty
-    uint32_t frame;        // frames counted; ages are differences, so a wrap is harmless
-    uint32_t env;          // the text environment the entries were measured under
-} WLX_Cache_Index;
-
-// The payload of a measurement cache: the size measured for the key.
-typedef struct {
-    float w;
-    float h;
-} WLX_Cache_Size;
-
-// A static index over a static slot array: generation 1, frame 0.
-#define WLX_CACHE_INDEX_INIT(slot_array, limit) \
-    { (slot_array), (uint32_t)(sizeof(slot_array) / sizeof((slot_array)[0])), \
-      (uint32_t)(limit), 1u, 0u, 0u }
-
-// The slot a key's probe window starts at: the text hash, offset by a mix of
-// the key's style (font, size and spacing). The core measures one string in
-// many styles in every frame (a space, in each style that asks for its line
-// height), and equal hashes must not share a window: a window holds
-// probe_limit entries, so one string in more styles than that would evict
-// its own entries every frame. The style enters as an offset rather than
-// through the mix of the hash itself, so the strings of one style keep the
-// placement their hash gives them: FNV-1a's low bits spread similar strings
-// (numbered labels, a line's prefixes) more evenly than a random placement,
-// which fills windows sooner at the same load.
-static inline uint32_t wlx_cache_home(const WLX_Cache_Index *ix, const WLX_Cache_Key *k) {
-    uint64_t style = ((uint64_t)(uint32_t)k->size << 32) | (uint64_t)(uint32_t)k->spacing;
-    uint64_t off = ((uint64_t)k->font * 0x9E3779B97F4A7C15ull) ^ (style * 0xBF58476D1CE4E5B9ull);
-    off ^= off >> 31;
-    off *= 0x94D049BB133111EBull;
-    off ^= off >> 29;
-    return (uint32_t)(k->hash + off) & (ix->slot_count - 1u);
-}
-
-// What a lookup found, for the adapter's fill and its perf counters.
-typedef struct {
-    size_t   slot;        // the hit, or on a miss the slot the fill takes
-    bool     hit;
-    bool     evicts;      // a miss whose slot holds a live entry
-    uint32_t collisions;  // live slots in the window with the key's font, size, spacing
-                          // and length but another hash: a count that keeps growing
-                          // points at the hash
-    uint32_t steps;       // slots read
-} WLX_Cache_Find;
-
-// Look the key up in the window from its home (wlx_cache_home). A hit
-// stamps its slot with the current frame. A miss names the slot to fill: the
-// first empty one in the window, else the one used longest ago (the window's
-// first slot on a tie), so never one this frame used while an older one is
-// there.
-static inline WLX_Cache_Find wlx_cache_find(WLX_Cache_Index *ix, const WLX_Cache_Key *k) {
-    WLX_Cache_Find f = {0};
-    uint32_t mask = ix->slot_count - 1u;
-    uint32_t start = wlx_cache_home(ix, k);
-    uint32_t limit = ix->probe_limit < ix->slot_count ? ix->probe_limit : ix->slot_count;
-    bool target_empty = false;
-    uint32_t target_age = 0;
-    f.slot = start;
-    for (uint32_t step = 0; step < limit; ++step) {
-        uint32_t slot = (start + step) & mask;
-        WLX_Cache_Slot *s = &ix->slots[slot];
-        f.steps++;
-        if (s->generation == ix->generation) {
-            bool same_shape = s->key.font == k->font && s->key.size == k->size
-                && s->key.spacing == k->spacing && s->key.len == k->len;
-            if (same_shape && s->key.hash == k->hash) {
-                s->used = ix->frame;
-                f.slot = slot;
-                f.hit = true;
-                return f;
-            }
-            if (same_shape) f.collisions++;
-            uint32_t age = ix->frame - s->used;
-            if (!target_empty && age > target_age) {
-                f.slot = slot;
-                target_age = age;
-            }
-        } else if (!target_empty) {
-            f.slot = slot;
-            target_empty = true;
-        }
-    }
-    f.evicts = !target_empty;
-    return f;
-}
-
-// Take `slot` (a miss's) for the key, used this frame. The adapter writes
-// its payload at the same position.
-static inline void wlx_cache_fill(WLX_Cache_Index *ix, size_t slot, const WLX_Cache_Key *k) {
-    WLX_Cache_Slot *s = &ix->slots[slot];
-    s->key = *k;
-    s->generation = ix->generation;
-    s->used = ix->frame;
-}
-
-// Empty one slot, whose payload the adapter has released.
-static inline void wlx_cache_drop(WLX_Cache_Index *ix, size_t slot) {
-    ix->slots[slot].generation = 0;
-}
-
-// Empty every slot: one increment. 0 marks a slot never filled, so after
-// four billion clears the generation wraps and every slot is reset once.
-static inline void wlx_cache_clear(WLX_Cache_Index *ix) {
-    if (++ix->generation == 0) {
-        for (uint32_t i = 0; i < ix->slot_count; ++i) ix->slots[i].generation = 0;
-        ix->generation = 1;
-    }
-}
-
-// Count a frame, for the eviction order. The adapter calls it exactly once
-// per frame.
-static inline void wlx_cache_next_frame(WLX_Cache_Index *ix) {
-    ix->frame++;
-}
-
-// Whether the context's text environment moved since the entries were
-// measured (a font that arrived, a style transform, a content-scale
-// change); it records the new one. The adapter then runs its own clear,
-// which empties the index and resets the adapter's own state with it.
-static inline bool wlx_cache_env_changed(WLX_Cache_Index *ix, uint32_t env) {
-    if (env == ix->env) return false;
-    ix->env = env;
-    return true;
-}
-
-// Count one lookup in an adapter's perf counters, through its increment
-// macro (a no-op without WLX_PERF).
-#define WLX_CACHE_PERF_COUNT(INC, f) do { \
-    INC(text_cache_lookups); \
-    for (uint32_t wlx_c_ = 0; wlx_c_ < (f).collisions; ++wlx_c_) \
-        INC(text_cache_collision_rejections); \
-    if ((f).hit) { \
-        INC(text_cache_hits); \
-    } else { \
-        INC(text_cache_misses); \
-        if ((f).evicts) INC(text_cache_evictions); \
-    } \
-} while (0)
-
-#ifdef WLX_PERF
-// The cache counters every adapter's perf frame carries, zeroed in the
-// frame being captured and the last one: a clear starts them over.
-#define WLX_CACHE_PERF_RESET(state) do { \
-    (state).current.text_cache_lookups = 0; \
-    (state).current.text_cache_hits = 0; \
-    (state).current.text_cache_misses = 0; \
-    (state).current.text_cache_evictions = 0; \
-    (state).current.text_cache_collision_rejections = 0; \
-    (state).last.text_cache_lookups = 0; \
-    (state).last.text_cache_hits = 0; \
-    (state).last.text_cache_misses = 0; \
-    (state).last.text_cache_evictions = 0; \
-    (state).last.text_cache_collision_rejections = 0; \
-} while (0)
-#endif
-
-typedef struct {
-    float top, right, bottom, left;
-} WLX_Resolved_Padding;
-
-// Internal slot-padding resolver. Resolves uniform + per-side WLX_LAYOUT_SLOT
-// padding fields; per-side `>= 0` wins over the uniform, otherwise the
-// uniform is returned as-is (including negative sentinels). Public widget
-// padding goes through wlx_resolve_content_padding instead.
-static inline WLX_Resolved_Padding wlx_resolve_padding(
-    float uniform, float pt, float pr, float pb, float pl) {
-    return (WLX_Resolved_Padding){
-        .top    = (pt >= 0.0f) ? pt : uniform,
-        .right  = (pr >= 0.0f) ? pr : uniform,
-        .bottom = (pb >= 0.0f) ? pb : uniform,
-        .left   = (pl >= 0.0f) ? pl : uniform,
-    };
-}
-
-// Resolve content padding. Per-side values >= 0 win; otherwise the side
-// falls back to the uniform. An unset uniform resolves to `widget_default`
-// (0 for leaf widgets, the widget's documented inset for compound ones)
-// unless it is WLX_PADDING_USE_THEME, in which case the side resolves to
-// the theme's `padding` knob (0 in the bundled presets).
-static inline WLX_Resolved_Padding wlx_resolve_content_padding_ex(
-    const WLX_Theme *theme, float widget_default,
-    float uniform, float pt, float pr, float pb, float pl) {
-    bool theme_opt_in = (uniform == WLX_PADDING_USE_THEME);
-    float fallback = theme_opt_in ? theme->padding : widget_default;
-    float u = (uniform >= 0.0f) ? uniform : fallback;
-    return (WLX_Resolved_Padding){
-        .top    = (pt >= 0.0f) ? pt : u,
-        .right  = (pr >= 0.0f) ? pr : u,
-        .bottom = (pb >= 0.0f) ? pb : u,
-        .left   = (pl >= 0.0f) ? pl : u,
-    };
-}
-
-// Leaf-widget form (label, button, ...): an unset uniform is 0.
-static inline WLX_Resolved_Padding wlx_resolve_content_padding(
-    const WLX_Theme *theme,
-    float uniform, float pt, float pr, float pb, float pl) {
-    return wlx_resolve_content_padding_ex(theme, 0.0f, uniform, pt, pr, pb, pl);
-}
-
-// Clamp resolved padding so that left+right <= max_w and top+bottom <= max_h.
-// Scales the opposing pair proportionally rather than clipping one side, so
-// the inset stays balanced. Never produces negative values. Mirrors the
-// inputbox content_padding clamp.
-static inline void wlx_clamp_resolved_padding(WLX_Resolved_Padding *rp, float max_w, float max_h) {
-    if (rp->left < 0.0f) rp->left = 0.0f;
-    if (rp->right < 0.0f) rp->right = 0.0f;
-    if (rp->top < 0.0f) rp->top = 0.0f;
-    if (rp->bottom < 0.0f) rp->bottom = 0.0f;
-
-    if (max_w < 0.0f) max_w = 0.0f;
-    if (max_h < 0.0f) max_h = 0.0f;
-
-    float hsum = rp->left + rp->right;
-    if (hsum > max_w && hsum > 0.0f) {
-        float s = max_w / hsum;
-        rp->left  *= s;
-        rp->right *= s;
-    }
-    float vsum = rp->top + rp->bottom;
-    if (vsum > max_h && vsum > 0.0f) {
-        float s = max_h / vsum;
-        rp->top    *= s;
-        rp->bottom *= s;
-    }
-}
-
-// Resolve content padding, clamp it to widget_rect, and return the inset
-// content rect. Collapses the three-line "resolve, clamp, inset" pattern
-// repeated by every content-padded leaf widget. Inputbox does not use this
-// helper because its min-input-width calculation needs the resolved padding
-// before the inset step.
-static inline WLX_Rect wlx_resolve_content_rect_full(
-    const WLX_Theme *theme, WLX_Rect widget_rect,
-    float content_padding,
-    float content_padding_top, float content_padding_right,
-    float content_padding_bottom, float content_padding_left)
+static inline WLX_Rect wlx_calc_grid_slot_rect(const WLX_Context *ctx, const WLX_Layout *l,
+    size_t row, size_t col, size_t row_span, size_t col_span)
 {
-    WLX_Resolved_Padding rp = wlx_resolve_content_padding(theme,
-        content_padding, content_padding_top, content_padding_right,
-        content_padding_bottom, content_padding_left);
-    wlx_clamp_resolved_padding(&rp, widget_rect.w, widget_rect.h);
-    return wlx_rect_inset_sides(widget_rect, rp.top, rp.right, rp.bottom, rp.left);
+    assert(l != NULL);
+    assert(l->kind == WLX_LAYOUT_GRID);
+    assert(row + row_span <= l->grid.rows);
+    assert(col + col_span <= l->grid.cols);
+
+    const float *row_off = wlx_grid_row_offsets(ctx, l);
+    const float *col_off = wlx_grid_col_offsets(ctx, l);
+    float raw_w = col_off[col + col_span] - col_off[col];
+    float raw_h = row_off[row + row_span] - row_off[row];
+    float col_gap = (col + col_span < l->grid.cols) ? l->gap : 0.0f;
+    float row_gap = (row + row_span < l->grid.rows) ? l->gap : 0.0f;
+
+    return (WLX_Rect){
+        .x = l->rect.x + col_off[col],
+        .y = l->rect.y + row_off[row],
+        .w = raw_w - col_gap,
+        .h = raw_h - row_gap,
+    };
 }
 
-// Convenience macro for widgets that embed WLX_CONTENT_PADDING_FIELDS.
-#define WLX_RESOLVE_CONTENT_RECT(ctx, opt, widget_rect) \
-    wlx_resolve_content_rect_full((ctx)->theme, (widget_rect), \
-        (opt).content_padding, \
-        (opt).content_padding_top, (opt).content_padding_right, \
-        (opt).content_padding_bottom, (opt).content_padding_left)
+static inline WLX_Rect wlx_calc_layout_slot_rect(const WLX_Context *ctx, const WLX_Layout *l, size_t cell_index, size_t span) {
+    assert(l != NULL);
+    assert(l->count > 0);
+    assert(cell_index < l->count);
+    assert((cell_index + span) <= l->count);
 
-static inline WLX_Rect wlx_get_widget_cell_rect(WLX_Context *ctx, int pos, size_t span,
-    float padding, float padding_top, float padding_right, float padding_bottom, float padding_left,
-    const char *file, int line) {
-    assert(ctx != NULL);
-    WLX_Rect rect;
-    // A widget with no layout open takes the root rect, as a root container
-    // does, so the screen still shows it.
-    if (!WLX_CONTRACT_AT(ctx, ctx->arena.layouts.count > 0, WLX_ERR_NO_LAYOUT,
-            "widget placed with no layout open", file, line)) {
-        rect = ctx->rect;
+    WLX_Rect slot_rect = {0};
+    const float *offsets = wlx_layout_offsets(ctx, l);
+    float raw = offsets[cell_index + span] - offsets[cell_index];
+    float trailing_gap = (cell_index + span < l->count) ? l->gap : 0.0f;
+
+    switch (l->linear.orient) {
+        case WLX_HORZ: {
+            slot_rect.x = l->rect.x + offsets[cell_index];
+            slot_rect.y = l->rect.y;
+            slot_rect.w = raw - trailing_gap;
+            slot_rect.h = l->rect.h;
+            break;
+        }
+        case WLX_VERT: {
+            slot_rect.x = l->rect.x;
+            slot_rect.y = l->rect.y + offsets[cell_index];
+            slot_rect.w = l->rect.w;
+            slot_rect.h = raw - trailing_gap;
+            break;
+        }
+        default:
+            WLX_UNREACHABLE("Undefined orientation");
+    }
+
+    return slot_rect;
+}
+
+// The rect a slot fetch returns after it reported an overrun: zero-size on
+// the main axis at the layout's far edge, so the child draws nothing
+// measurable and no real child is overdrawn. The fetch leaves index and
+// cursor where they were and marks the layout so the child's parent
+// contribution is skipped.
+static inline WLX_Rect wlx_layout_overrun_rect(const WLX_Layout *l) {
+    float extent = wlx_layout_main_extent(l);
+    if (l->linear.orient == WLX_HORZ) {
+        return (WLX_Rect){ l->rect.x + extent, l->rect.y, 0.0f, l->rect.h };
+    }
+    return (WLX_Rect){ l->rect.x, l->rect.y + extent, l->rect.w, 0.0f };
+}
+
+static inline WLX_Rect wlx_grid_overrun_rect(const WLX_Context *ctx, const WLX_Layout *l) {
+    const float *row_off = wlx_grid_row_offsets(ctx, l);
+    return (WLX_Rect){ l->rect.x, l->rect.y + row_off[l->grid.rows], l->rect.w, 0.0f };
+}
+
+// A grid row's kind, one byte a row: pixels, a share of the grid's height
+// (PERCENT, and FILL, which in a grid resolves against the grid itself), or
+// flexible (FLEX and AUTO take what the other rows leave); 0 for CONTENT.
+enum { WLX_GRID_ROW_PX = 1, WLX_GRID_ROW_SHARE = 2, WLX_GRID_ROW_FLEXIBLE = 3 };
+
+// The class of one slot of a linear layout with slot sizes: pixels and FILL
+// (which resolves against the visible rect) are fixed, CONTENT is the
+// child's measure, and PERCENT, FLEX and AUTO are shares of the layout.
+static inline WLX_Slot_Class wlx_slot_class_of_kind(WLX_Size_Kind kind) {
+    switch (kind) {
+        case WLX_SIZE_PIXELS:
+        case WLX_SIZE_FILL:    return WLX_SLOT_CLASS_FIXED;
+        case WLX_SIZE_CONTENT: return WLX_SLOT_CLASS_CONTENT;
+        default:               return WLX_SLOT_CLASS_FOLLOWS;
+    }
+}
+
+// The class of one-row cell `row` of grid l.
+static WLX_Slot_Class wlx_grid_row_class(const WLX_Context *ctx, const WLX_Layout *l, size_t row) {
+    if (l->grid.dynamic) return WLX_SLOT_CLASS_FIXED;
+    if (wlx_grid_row_is_content(ctx, l, row)) return WLX_SLOT_CLASS_CONTENT;
+    if (l->grid.rows_equal) return WLX_SLOT_CLASS_FOLLOWS;
+    if (l->has_grid_row_kinds && row < l->grid.rows) {
+        uint8_t k = wlx_pool_scratch(ctx)[l->grid_row_kinds_off + row];
+        if (k == WLX_GRID_ROW_SHARE || k == WLX_GRID_ROW_FLEXIBLE) return WLX_SLOT_CLASS_FOLLOWS;
+        if (k == 0) return WLX_SLOT_CLASS_CONTENT;
+    }
+    // A grid that recorded no row kinds has only pixel and CONTENT rows.
+    return WLX_SLOT_CLASS_FIXED;
+}
+
+// Record a successful fetch: its first slot, its span, its class, and one
+// more child placed.
+static inline void wlx_layout_note_fetch(WLX_Layout *l, size_t first, size_t span,
+                                         WLX_Slot_Class cls) {
+    l->fetch_first = first;
+    l->fetch_span  = span;
+    l->fetch_class = cls;
+    l->placed     += 1;
+}
+
+// The grid arm of the slot fetch: the explicit placement of wlx_grid_cell
+// or the cursor's cell (a span counts columns), rows grown on demand in an
+// auto grid, the cell's decor drawn and the cursor advanced row-major.
+static WLX_Rect wlx_grid_slot_rect(WLX_Context *ctx, WLX_Layout *l, size_t span) {
+    size_t row, col, rspan, cspan;
+
+    if (l->grid.cell_set) {
+        // Explicit placement via grid_cell()
+        row   = l->grid.next_row;
+        col   = l->grid.next_col;
+        rspan = l->grid.next_row_span;
+        cspan = l->grid.next_col_span;
+        l->grid.cell_set = false;
     } else {
-        ctx->site_file = file;
-        ctx->site_line = line;
-        rect = wlx_layout_slot_rect(ctx, wlx_layout_top(ctx), pos, span);
-        ctx->site_file = NULL;
-        ctx->site_line = 0;
+        // Auto-advance: row-major, left-to-right, top-to-bottom
+        row   = l->grid.cursor_row;
+        col   = l->grid.cursor_col;
+        rspan = 1;
+        cspan = span;  // 1D span -> col_span for grid auto-advance
     }
-    WLX_Resolved_Padding p = wlx_resolve_padding(padding, padding_top, padding_right, padding_bottom, padding_left);
-    return wlx_rect_inset_sides(rect, p.top, p.right, p.bottom, p.left);
+
+    // Dynamic grid: grow rows on demand when cursor/explicit placement
+    // reaches beyond the current row count. A span that does not fit
+    // the columns is an overrun and grows nothing.
+    bool cols_ok = col + cspan <= l->grid.cols;
+    if (cols_ok && l->grid.dynamic && (row + rspan) > l->grid.rows) {
+        size_t rows_needed = (row + rspan) - l->grid.rows;
+        size_t new_total = l->grid.rows + rows_needed;
+
+        wlx_sub_arena_extend_to(&ctx->arena.dyn_offsets,
+            l->grid.row_offsets_base + new_total + 1);
+
+        // row_off[r] is where row r starts, as in a fixed grid: a row after
+        // the first moves the boundary in front of it past the gap, so the
+        // trailing-gap rule of wlx_calc_grid_slot_rect holds for every row.
+        // Each boundary snaps to the device grid as it is written, as in
+        // the auto linear growth.
+        float *row_off = wlx_grid_row_offsets(ctx, l);
+        float scale = wlx_content_scale_of(ctx);
+        for (size_t r = l->grid.rows; r < new_total; r++) {
+            float effective = (l->grid.next_row_size > 0.0f)
+                ? l->grid.next_row_size : l->grid.row_size;
+            if (r > 0) row_off[r] = wlx_snap_unit(row_off[r] + l->gap, scale);
+            row_off[r + 1] = wlx_snap_unit(row_off[r] + effective, scale);
+            l->grid.next_row_size = 0.0f;
+        }
+        l->grid.rows = new_total;
+        l->count = l->grid.rows * l->grid.cols;
+    }
+
+    if (!WLX_CONTRACT(ctx, cols_ok && row + rspan <= l->grid.rows,
+            WLX_ERR_GRID_BOUNDS, "grid overrun: the cell or span lies outside the grid")) {
+        (void)wlx_layout_take_pending(l);
+        l->slot_clamped = true;
+        return wlx_grid_overrun_rect(ctx, l);
+    }
+
+    WLX_Rect slot_rect = wlx_calc_grid_slot_rect(ctx, l, row, col, rspan, cspan);
+    wlx_layout_draw_slot_decor(ctx, l, slot_rect);
+
+    l->grid.last_placed_row      = row;
+    l->grid.last_placed_col      = col;
+    l->grid.last_placed_row_span = rspan;
+    l->grid.last_placed_col_span = cspan;
+    wlx_layout_note_fetch(l, row * l->grid.cols + col, cspan,
+        (rspan > 1) ? WLX_SLOT_CLASS_SPAN : wlx_grid_row_class(ctx, l, row));
+
+    // Advance cursor past this cell (row-major order)
+    l->grid.cursor_col = col + cspan;
+    if (l->grid.cursor_col >= l->grid.cols) {
+        l->grid.cursor_col = 0;
+        l->grid.cursor_row += 1;
+    }
+
+    // Keep l->index in sync for compatibility (e.g. scroll height)
+    l->index = l->grid.cursor_row * l->grid.cols + l->grid.cursor_col;
+
+    return slot_rect;
 }
 
-static inline WLX_Rect wlx_resolve_widget_rect(WLX_Rect cell_rect, float width, float height,
-    float min_w, float min_h, float max_w, float max_h,
-    WLX_Align align, bool overflow) {
-    // Rule U: WLX_UNSET (negative) is the slot's size, 0 is a zero size.
-    float w = !wlx_is_negative_unset(width)  ? width  : cell_rect.w;
-    float h = !wlx_is_negative_unset(height) ? height : cell_rect.h;
+// Append span slots to an auto linear layout: the next size (from
+// wlx_layout_auto_slot, else the fixed slot size; a missing size is
+// reported and takes 1 px), snapped offsets past the last slot. As in a
+// fixed layout, offsets[i] is where slot i starts: a slot after the first
+// moves the boundary in front of it past the gap, so the trailing-gap rule
+// of wlx_calc_layout_slot_rect holds. A position is reported and dropped
+// (the slot is taken in sequence); returns the position to use. *cls gets
+// the class of the size the slots took: a pending auto slot's kind
+// (pixels, CONTENT and FILL resolve to a fixed size; PERCENT, FLEX and AUTO
+// to a share of the layout), else the layout's fixed slot size.
+static int wlx_layout_grow_dynamic(WLX_Context *ctx, WLX_Layout *l, int pos, size_t span,
+                                   WLX_Slot_Class *cls) {
+    if (!WLX_CONTRACT(ctx, pos < 0, WLX_ERR_BAD_ARGUMENT,
+            "positional slot access on a dynamic layout: the slot is taken in sequence"))
+        pos = -1;
 
-    // Clamp to widget-level min/max constraints (0 = unconstrained)
-    if (min_w > 0 && w < min_w) w = min_w;
-    if (max_w > 0 && w > max_w) w = max_w;
-    if (min_h > 0 && h < min_h) h = min_h;
-    if (max_h > 0 && h > max_h) h = max_h;
-
-    if (overflow) {
-        return (WLX_Rect){
-            .x = cell_rect.x,
-            .y = cell_rect.y,
-            .w = w,
-            .h = h,
-        };
+    *cls = WLX_SLOT_CLASS_FIXED;
+    if (l->linear.next_slot_size > 0.0f) {
+        WLX_Size_Kind k = l->linear.next_slot_kind;
+        if (k == WLX_SIZE_PERCENT || k == WLX_SIZE_FLEX || k == WLX_SIZE_AUTO)
+            *cls = WLX_SLOT_CLASS_FOLLOWS;
     }
+    float effective = (l->linear.next_slot_size > 0.0f) ? l->linear.next_slot_size : l->linear.slot_size;
+    effective = wlx_contract_positive_px(ctx, effective,
+        "auto layout in variable-size mode: no wlx_layout_auto_slot_px before this child; using 1 px",
+        NULL, 0);
+    l->linear.next_slot_size = 0.0f;
 
-    WLX_Rect r = wlx_get_align_rect(cell_rect, w, h, align);
-    // wlx_get_align_rect won't grow beyond parent - enforce min constraints
-    if (min_w > 0 && r.w < w) r.w = w;
-    if (min_h > 0 && r.h < h) r.h = h;
-    return r;
+    wlx_sub_arena_extend_to(&ctx->arena.dyn_offsets,
+        l->linear.slot_size_offsets_base + l->count + span + 1);
+    float *offsets = wlx_layout_offsets(ctx, l);
+    float scale = wlx_content_scale_of(ctx);
+    for (size_t s = 0; s < span; s++) {
+        size_t i = l->count + s;
+        if (i > 0) offsets[i] = wlx_snap_unit(offsets[i] + l->gap, scale);
+        offsets[i + 1] = wlx_snap_unit(offsets[i] + effective, scale);
+    }
+    l->count += span;
+    return pos;
+}
+
+static WLX_Rect wlx_layout_slot_rect(WLX_Context *ctx, WLX_Layout *l, int pos, size_t span) {
+    assert(l != NULL);
+    l->slot_clamped = false;
+
+    // A span is a slot count. 0 takes one slot (a zeroed option struct;
+    // wlx_grid_cell reads it the same way), and a span past
+    // WLX_MAX_SLOT_COUNT - a negative int converted - is reported and takes
+    // one slot, before any sum below can wrap.
+    if (span == 0) span = 1;
+    else if (!WLX_CONTRACT(ctx, span <= WLX_MAX_SLOT_COUNT, WLX_ERR_BAD_ARGUMENT,
+            "slot span exceeds WLX_MAX_SLOT_COUNT (a negative int?); using 1"))
+        span = 1;
+
+    if (l->kind == WLX_LAYOUT_GRID) return wlx_grid_slot_rect(ctx, l, span);
+    WLX_Slot_Class dyn_class = WLX_SLOT_CLASS_NONE;
+    if (l->linear.dynamic) pos = wlx_layout_grow_dynamic(ctx, l, pos, span, &dyn_class);
+
+    size_t cell_index = (pos < 0) ? l->index : (size_t)pos;
+    if (!l->linear.dynamic
+        && !WLX_CONTRACT(ctx, cell_index + span <= l->count, WLX_ERR_SLOT_OVERRUN,
+               (pos < 0) ? "slot overrun: more children than slots in this layout"
+                         : "slot position past the layout's slot count")) {
+        (void)wlx_layout_take_pending(l);
+        l->slot_clamped = true;
+        return wlx_layout_overrun_rect(l);
+    }
+    WLX_Rect slot_rect = wlx_calc_layout_slot_rect(ctx, l, cell_index, span);
+    wlx_layout_draw_slot_decor(ctx, l, slot_rect);
+
+    l->index = cell_index + span;
+    WLX_Slot_Class cls;
+    if (span > 1) {
+        cls = WLX_SLOT_CLASS_SPAN;
+    } else if (l->linear.dynamic) {
+        cls = dyn_class;
+    } else {
+        const WLX_Slot_Size *sizes = wlx_layout_content_sizes(ctx, l);
+        cls = (sizes != NULL) ? wlx_slot_class_of_kind(sizes[cell_index].kind)
+                              : WLX_SLOT_CLASS_FOLLOWS;
+    }
+    wlx_layout_note_fetch(l, cell_index, span, cls);
+
+    return slot_rect;
 }
 
 // Widget prologue helper - consolidates the cell->scroll->resolve
@@ -8038,6 +7605,2155 @@ static inline void wlx_contribute_to_parent_layout(
         if (c.w_contrib > ccw[c.grid_col])
             ccw[c.grid_col] = c.w_contrib;
     }
+}
+
+// ============================================================================
+// Input and clipboard
+//
+// Key, modifier and mouse queries over the frame's input, the clipboard
+// calls, and the composition anchor a focused text field pushes to the
+// backend.
+// ============================================================================
+
+WLXDEF bool wlx_is_key_down(WLX_Context *ctx, WLX_Key_Code key) {
+    return key >= 0 && key < WLX_KEY_COUNT && ctx->input.keys_down[key];
+}
+
+WLXDEF bool wlx_is_key_pressed(WLX_Context *ctx, WLX_Key_Code key) {
+    return key >= 0 && key < WLX_KEY_COUNT && ctx->input.keys_pressed[key];
+}
+
+WLXDEF bool wlx_is_key_actuated(WLX_Context *ctx, WLX_Key_Code key) {
+    return key >= 0 && key < WLX_KEY_COUNT &&
+           (ctx->input.keys_pressed[key] || ctx->input.keys_repeated[key]);
+}
+
+WLXDEF bool wlx_mod_down(WLX_Context *ctx, uint32_t mask) {
+    return (ctx->input.modifiers & mask) == mask;
+}
+
+WLXDEF bool wlx_mod_command_down(WLX_Context *ctx) {
+#if defined(__APPLE__)
+    return wlx_mod_down(ctx, WLX_MOD_SUPER);
+#else
+    // Ctrl with Alt also down is AltGr on Windows (browsers, SDL3 and GLFW
+    // all report it so), which types the layout's character: not a chord.
+    return wlx_mod_down(ctx, WLX_MOD_CTRL) && !wlx_mod_down(ctx, WLX_MOD_ALT);
+#endif
+}
+
+WLXDEF bool wlx_is_mouse_down(WLX_Context *ctx, WLX_Mouse_Button button) {
+    switch (button) {
+        case WLX_MOUSE_LEFT:   return ctx->input.mouse_down;
+        case WLX_MOUSE_RIGHT:  return ctx->input.mouse_right_down;
+        case WLX_MOUSE_MIDDLE: return ctx->input.mouse_middle_down;
+    }
+    return false;
+}
+
+WLXDEF bool wlx_is_mouse_pressed(WLX_Context *ctx, WLX_Mouse_Button button) {
+    switch (button) {
+        case WLX_MOUSE_LEFT:   return ctx->input.mouse_clicked;
+        case WLX_MOUSE_RIGHT:  return ctx->input.mouse_right_clicked;
+        case WLX_MOUSE_MIDDLE: return ctx->input.mouse_middle_clicked;
+    }
+    return false;
+}
+
+WLXDEF void wlx_clipboard_set_text(WLX_Context *ctx, const char *text, size_t len) {
+    if (ctx->backend.clipboard_set == NULL || text == NULL) return;
+    ctx->backend.clipboard_set(text, len, ctx->backend.user);
+}
+
+WLXDEF size_t wlx_clipboard_get_copy(WLX_Context *ctx, char *out, size_t out_size) {
+    if (out == NULL || out_size == 0) return 0;
+    out[0] = '\0';
+    if (ctx->backend.clipboard_get == NULL) return 0;
+    const char *src = ctx->backend.clipboard_get(ctx->backend.user);
+    if (src == NULL) return 0;
+
+    size_t src_len = strlen(src);
+    size_t copy = src_len < out_size - 1 ? src_len : out_size - 1;
+    // Never split a UTF-8 codepoint at the truncation boundary: back up over
+    // any trailing continuation bytes (0b10xxxxxx) of an incomplete sequence.
+    copy = wlx_utf8_floor(src, copy);
+    memcpy(out, src, copy);
+    out[copy] = '\0';
+    return copy;
+}
+
+// A backend clipboard transport's C string: the span copied into a
+// grow-and-reuse buffer (wlx_buf_reserve), NUL terminated, capped at
+// max - 1 bytes and cut at a UTF-8 boundary there. NULL when the buffer
+// cannot grow; text may be NULL when len is 0.
+static inline const char *wlx_clipboard_cstr(char **buf, size_t *cap,
+                                             const char *text, size_t len, size_t max) {
+    if (len > max - 1) len = wlx_utf8_floor(text, max - 1);
+    if (!wlx_buf_reserve(buf, cap, len + 1)) return NULL;
+    if (len > 0) memcpy(*buf, text, len);
+    (*buf)[len] = '\0';
+    return *buf;
+}
+
+WLXDEF WLX_Text_Input_Area wlx_text_input_area(const WLX_Context *ctx) {
+    return ctx->text_entry.applied;
+}
+
+WLXDEF bool wlx_text_composing(const WLX_Context *ctx) {
+    return ctx->text_entry.composing_id != 0;
+}
+
+static inline bool wlx_text_input_area_equal(const WLX_Text_Input_Area *a,
+    const WLX_Text_Input_Area *b)
+{
+    return a->active == b->active && a->multiline == b->multiline
+        && a->password == b->password && a->cursor == b->cursor
+        && a->line.x == b->line.x && a->line.y == b->line.y
+        && a->line.w == b->line.w && a->line.h == b->line.h;
+}
+
+// Record the focused editable text widget's caret line for this frame's
+// composition anchor. One widget holds focus, so the last record wins.
+static inline void wlx_text_input_area_record(WLX_Context *ctx, WLX_Id id, WLX_Rect line,
+    float cursor, bool multiline, bool password)
+{
+    WLX_Text_Input_Area a;
+    a.active = true;
+    a.line = line;
+    a.cursor = cursor;
+    a.multiline = multiline;
+    a.password = password;
+    ctx->text_entry.area = a;
+    ctx->text_entry.owner = id;
+}
+
+// The composition anchor and its owner are rebuilt by this frame's
+// widgets; last frame's composition owner rolls into composing_prev_id.
+static void wlx_text_entry_frame_begin(WLX_Context *ctx) {
+    memset(&ctx->text_entry.area, 0, sizeof(ctx->text_entry.area));
+    ctx->text_entry.owner = 0;
+    ctx->text_entry.composing_prev_id = ctx->text_entry.composing_id;
+    ctx->text_entry.composing_id = 0;
+}
+
+// Composition anchor: pushed to the backend only when it changed since
+// the last push (an inactive frame after an active one pushes once).
+// Focus moving straight from one text widget to another is a loss
+// first: the backend gets one inactive frame, which ends the leaving
+// widget's composition on the platform, and the new owner's anchor
+// follows on the next frame.
+static void wlx_text_entry_frame_flush(WLX_Context *ctx) {
+    if (ctx->text_entry.area.active && ctx->text_entry.applied.active
+            && ctx->text_entry.owner != ctx->text_entry.applied_owner) {
+        memset(&ctx->text_entry.area, 0, sizeof(ctx->text_entry.area));
+    }
+    if (!wlx_text_input_area_equal(&ctx->text_entry.area, &ctx->text_entry.applied)) {
+        ctx->text_entry.applied = ctx->text_entry.area;
+        ctx->text_entry.applied_owner = ctx->text_entry.area.active ? ctx->text_entry.owner : 0;
+        if (ctx->backend.set_text_input_area != NULL) {
+            ctx->backend.set_text_input_area(&ctx->text_entry.applied, ctx->backend.user);
+        }
+    }
+}
+
+// ============================================================================
+// Interaction and focus
+//
+// Focus traversal and the frame's arbitration of the previous frame's
+// candidates, then wlx_get_interaction: hover, click, focus, drag and
+// keyboard handling for one rect.
+// ============================================================================
+
+// The Tab ring's next stop. Focusable candidates on the highest layer that
+// has any form the ring, in declaration (array) order; start_id is the
+// current keyboard focus (or the mouse-focused field), 0 for none. Forward
+// returns the first ring member after start (wrapping to the first member),
+// backward the latest member before it (wrapping to the last); a start that
+// is not on the ring lands on the first / last member; a ring of one returns
+// that member. 0 when no candidate is focusable.
+static WLX_Id wlx_focus_next_stop(const WLX_Candidate_List *prev,
+                                  WLX_Id start_id, bool backward)
+{
+    int top = -1;
+    for (size_t i = 0; i < prev->count; i++) {
+        if (prev->items[i].focusable && prev->items[i].layer > top) top = prev->items[i].layer;
+    }
+    if (top < 0) return 0;
+
+    bool   have_start = false, have_first = false;
+    bool   have_after = false, have_before = false;
+    size_t first = 0, last = 0, after = 0, before = 0;
+    for (size_t i = 0; i < prev->count; i++) {
+        const WLX_Interaction_Candidate *c = &prev->items[i];
+        if (!c->focusable || c->layer != top) continue;
+        if (!have_first) { first = i; have_first = true; }
+        last = i;
+        if (start_id != 0 && c->id == start_id) { have_start = true; continue; }
+        if (!have_start) { before = i; have_before = true; }    // latest member before start
+        else if (!have_after) { after = i; have_after = true; } // first member after start
+    }
+    size_t target;
+    if (!have_start)   target = backward ? last : first;
+    else if (backward) target = have_before ? before : last;
+    else               target = have_after ? after : first;
+    return prev->items[target].id;
+}
+
+// Release the typing-focus holder (inputbox / editor) at frame begin: it
+// reports just_unfocused when queried this frame (focus_released_id), and
+// its successor may take active_id the same frame. Clears the holder's Tab
+// claim too - the next holder recomputes it when queried.
+static inline void wlx_interaction_release_focus_holder(WLX_Context *ctx) {
+    ctx->interaction.focus_released_id = ctx->interaction.active_id;
+    ctx->interaction.active_id = 0;
+    ctx->interaction.active_is_focus = false;
+    ctx->interaction.active_consumes_tab = false;
+}
+
+// Blur the queried focus widget now: drop active_id and report the edge.
+static inline void wlx_interaction_blur(WLX_Context *ctx, WLX_Interaction *result) {
+    ctx->interaction.active_id = 0;
+    result->focused = false;
+    result->just_unfocused = true;
+}
+
+// Frame-begin ownership arbitration from the previous frame's candidate
+// list: the topmost candidate under the pointer (highest layer, then latest
+// query) owns hover and the cursor shape, a fresh left or right press
+// latches its owner at the press point until release, a press or a
+// bare Escape drops the keyboard focus ring, and Tab walks the ring. A
+// frame with no previous candidates (first frame of a context) has nothing
+// to arbitrate with and falls back to query-time capture.
+static void wlx_frame_arbitrate(WLX_Context *ctx)
+{
+    ctx->cand_frame ^= 1;
+    ctx->cands[ctx->cand_frame & 1].count = 0;
+    WLX_Candidate_List *prev = &ctx->cands[(ctx->cand_frame ^ 1) & 1];
+    ctx->interaction.arbitrate = prev->count > 0;
+
+    WLX_Id owner = 0;
+    int best_layer = -1;
+    uint8_t owner_cursor = WLX_CURSOR_ARROW;
+    uint8_t active_cursor = WLX_CURSOR_ARROW;
+    for (size_t i = 0; i < prev->count; i++) {
+        if (ctx->interaction.active_id != 0
+                && prev->items[i].id == ctx->interaction.active_id) {
+            active_cursor = prev->items[i].cursor;
+        }
+        if (!wlx_rect_contains(prev->items[i].rect,
+                (float)ctx->input.mouse_x, (float)ctx->input.mouse_y)) continue;
+        if (prev->items[i].layer >= best_layer) {
+            best_layer = prev->items[i].layer;
+            owner = prev->items[i].id;
+            owner_cursor = prev->items[i].cursor;
+        }
+    }
+
+    ctx->interaction.pointer_layer = (best_layer >= 0) ? best_layer : 0;
+
+    // Cursor shape follows the pointer's topmost candidate; while a
+    // press is latched the active widget's shape wins, so a text
+    // selection drag keeps the I-beam after leaving the rect. Pushed to
+    // the backend only on change.
+    {
+        uint8_t shape = owner_cursor;
+        if (ctx->interaction.active_id != 0 && ctx->input.mouse_down) {
+            shape = active_cursor;
+        }
+        if (shape != ctx->cursor_applied) {
+            ctx->cursor_applied = shape;
+            if (ctx->backend.set_cursor != NULL) {
+                ctx->backend.set_cursor((WLX_Cursor_Shape)shape, ctx->backend.user);
+            }
+        }
+    }
+
+    // While a widget is active (pressed or focused), only it may be
+    // hot - the pre-arbitration rule, preserved.
+    WLX_Id hover_owner = owner;
+    if (ctx->interaction.active_id != 0
+            && hover_owner != ctx->interaction.active_id) {
+        hover_owner = 0;
+    }
+    if (ctx->interaction.arbitrate) {
+        ctx->interaction.hot_id = hover_owner;
+    }
+
+    ctx->interaction.focus_released_id = 0;
+    ctx->interaction.press_claimed = false;
+    if (ctx->input.mouse_clicked) {
+        ctx->interaction.press_owner = owner;
+        // A fresh press owned by anyone but the focused widget releases
+        // focus before any widget is queried, so the same press can
+        // activate its real target regardless of declaration order.
+        // Drag/click holders are never released here.
+        if (ctx->interaction.arbitrate
+                && ctx->interaction.active_id != 0
+                && ctx->interaction.active_is_focus
+                && owner != ctx->interaction.active_id) {
+            wlx_interaction_release_focus_holder(ctx);
+        }
+    } else if (!ctx->input.mouse_down) {
+        ctx->interaction.press_owner = 0;
+    }
+
+    // Right-press ownership mirrors the left latch through the same
+    // topmost candidate walk. A right press never releases focus,
+    // never touches the left press owner, and never moves hot_id.
+    if (ctx->input.mouse_right_clicked) {
+        ctx->interaction.right_press_owner = owner;
+    } else if (!ctx->input.mouse_right_down) {
+        ctx->interaction.right_press_owner = 0;
+    }
+
+    // Keyboard focus traversal. The ring is keyboard-modal: a pointer
+    // press drops it, and Escape drops it when no widget is active (a
+    // focused field's own Escape blur runs in its handler). Tab walks
+    // the previous frame's focusable candidates on the highest layer
+    // that has any, in declaration order (Shift reverses, both ends
+    // wrap), unless the active widget holds Tab for itself (editor), a
+    // composition was held last frame (the frame is the input method's;
+    // wlx_begin has rolled that owner into text_entry.composing_prev_id),
+    // or the frame has a fresh press.
+    if (ctx->input.mouse_clicked) {
+        ctx->interaction.focus_id = 0;
+    }
+    if (wlx_is_key_pressed(ctx, WLX_KEY_ESCAPE) && ctx->interaction.active_id == 0) {
+        ctx->interaction.focus_id = 0;
+    }
+    // The input method's Tab is no widget's either: a text field that
+    // takes focus by this frame's press must not insert it.
+    if (ctx->text_entry.composing_prev_id != 0 && wlx_is_key_actuated(ctx, WLX_KEY_TAB)) {
+        ctx->interaction.tab_consumed = true;
+    }
+    bool tab_walks = ctx->interaction.arbitrate
+            && wlx_is_key_actuated(ctx, WLX_KEY_TAB)
+            && !(ctx->interaction.active_id != 0 && ctx->interaction.active_consumes_tab);
+    // A fresh press wins the frame: the press owner alone decides focus
+    // (walked as well, the Tab's target would acquire and blur in its own
+    // query, so whichever was queried last decided), and the ring stays
+    // dropped. The Tab goes with the walk it would have made: a field the
+    // press focuses must not insert it, while an editor the press landed
+    // on with focus kept still holds it.
+    if (tab_walks && ctx->input.mouse_clicked) {
+        ctx->interaction.tab_consumed = true;
+    }
+    if (tab_walks
+            && ctx->text_entry.composing_prev_id == 0
+            && !ctx->input.mouse_clicked) {
+        // Start from the keyboard-focused widget, else from a mouse-focused
+        // field, so Tab continues from where the user is.
+        WLX_Id start_id = ctx->interaction.focus_id != 0
+            ? ctx->interaction.focus_id : ctx->interaction.active_id;
+        WLX_Id next_id = wlx_focus_next_stop(prev, start_id, wlx_mod_down(ctx, WLX_MOD_SHIFT));
+        if (next_id != 0) {
+            ctx->interaction.focus_id = next_id;
+            ctx->interaction.focus_gained_id = next_id;
+            ctx->interaction.tab_consumed = true;
+            // A typing-focus holder that lost the ring releases now, so it
+            // reports just_unfocused and the target can take active_id the
+            // same frame.
+            if (ctx->interaction.active_id != 0
+                    && ctx->interaction.active_is_focus
+                    && ctx->interaction.active_id != next_id) {
+                wlx_interaction_release_focus_holder(ctx);
+            }
+        }
+    }
+}
+
+static inline WLX_Id wlx_interaction_make_id(WLX_Context *ctx, const char *file, int line) {
+    WLX_Id id = wlx_widget_id(ctx, file, line);
+    WLX_DBG(interaction_id, ctx, id, file, line);
+    return id;
+}
+
+// A widget rect clipped to the current layer's container clips - scroll
+// panel viewports, .clip layouts, and the overlay root's own rect on a popup
+// layer: the zone the pointer must be inside for the widget to claim it, and
+// the candidate rect recorded for arbitration. Widgets scrolled or clipped
+// out of view thus cannot claim the pointer, and popup content is never
+// gated by the base panels it floats over.
+static inline WLX_Rect wlx_interaction_clip_rect(WLX_Context *ctx, WLX_Rect rect) {
+    WLX_Rect clip;
+    if (wlx_enclosing_clip(ctx, WLX_CLIP_CONTAINERS, &clip)) rect = wlx_rect_intersect(rect, clip);
+    return rect;
+}
+
+static inline bool wlx_interaction_mouse_over(WLX_Context *ctx, WLX_Rect rect) {
+    float mx = (float)ctx->input.mouse_x, my = (float)ctx->input.mouse_y;
+    if (!wlx_rect_contains(rect, mx, my)) return false;
+    return wlx_rect_contains(wlx_interaction_clip_rect(ctx, rect), mx, my);
+}
+
+// Record the focus ring geometry at the focused widget's query: the rect
+// clipped to the layer's containers, and the container clip itself so the
+// ring drawn at frame end stays inside it.
+static inline void wlx_focus_rect_record(WLX_Context *ctx, WLX_Rect rect) {
+    WLX_Rect clip = {0};
+    bool clipped = wlx_enclosing_clip(ctx, WLX_CLIP_CONTAINERS, &clip);
+    ctx->interaction.focus_rect = clipped ? wlx_rect_intersect(rect, clip) : rect;
+    ctx->interaction.focus_clip = clip;
+    ctx->interaction.focus_clip_active = clipped;
+}
+
+static inline void wlx_interaction_compute_hover(WLX_Context *ctx, WLX_Id id, bool mouse_over, WLX_Interaction *result) {
+    // Arbitrated frames resolve hover once at frame begin (hot_id holds the
+    // owner); the query-time capture below is the bootstrap fallback.
+    if (!ctx->interaction.arbitrate) {
+        if (mouse_over && (ctx->interaction.active_id == 0 || ctx->interaction.active_id == id)) {
+            ctx->interaction.hot_id = id;
+        }
+    }
+
+    result->hover = (ctx->interaction.hot_id == id);
+}
+
+static inline void wlx_interaction_handle_click(WLX_Context *ctx, WLX_Id id, bool mouse_over, WLX_Interaction *result) {
+    bool acquire = ctx->interaction.arbitrate
+        ? (ctx->interaction.press_owner == id && ctx->input.mouse_clicked
+           && ctx->interaction.active_id == 0)
+        : (mouse_over && ctx->interaction.active_id == 0 && ctx->input.mouse_clicked);
+    if (acquire) {
+        ctx->interaction.active_id = id;
+    }
+
+    result->active = (ctx->interaction.active_id == id);
+    result->pressed = result->active && ctx->input.mouse_down;
+
+    if (ctx->interaction.active_id == id && !ctx->input.mouse_down) {
+        if (ctx->interaction.hot_id == id) {
+            result->clicked = true;
+        }
+        ctx->interaction.active_id = 0;
+        result->active = false;
+    }
+}
+
+static inline void wlx_interaction_handle_focus(WLX_Context *ctx, WLX_Id id, bool mouse_over, WLX_Interaction *result, bool hold_enter) {
+    bool was_focused = (ctx->interaction.active_id == id);
+    result->focused = was_focused;
+
+    // Focus was force-released at frame begin (press outside the recorded
+    // rect): deliver the blur edge the widget would have seen from its own
+    // click-elsewhere branch.
+    if (ctx->interaction.focus_released_id == id) {
+        result->just_unfocused = true;
+        ctx->interaction.focus_released_id = 0;
+    }
+
+    // Keyboard traversal landed here this frame: acquire exactly as a
+    // click would, so Tab into a field focuses it for typing. One-shot, so
+    // an Escape blur later is not re-acquired next frame.
+    if (ctx->interaction.focus_gained_id == id) {
+        ctx->interaction.focus_gained_id = 0;
+        ctx->interaction.active_id = id;
+        result->focused = true;
+        if (!was_focused) {
+            result->just_focused = true;
+        }
+        was_focused = true;
+    }
+
+    if (ctx->input.mouse_clicked) {
+        bool acquire = ctx->interaction.arbitrate
+            ? (ctx->interaction.press_owner == id)
+            : mouse_over;
+        if (acquire) {
+            ctx->interaction.active_id = id;
+            result->focused = true;
+            if (!was_focused) {
+                result->just_focused = true;
+            }
+        } else if (was_focused) {
+            // Arbitrated outside-presses release at frame begin; this branch
+            // is the bootstrap fallback.
+            wlx_interaction_blur(ctx, result);
+        }
+    }
+
+    // A widget that held a composition last frame does not blur on Enter
+    // or Escape: the frame belongs to the input method, which confirms or
+    // cancels with those keys (the text handler runs no keys on it either).
+    bool composed = ctx->text_entry.composing_prev_id != 0 && ctx->text_entry.composing_prev_id == id;
+
+    if (result->focused && !hold_enter && !composed && wlx_is_key_pressed(ctx, WLX_KEY_ENTER)) {
+        wlx_interaction_blur(ctx, result);
+        // The same Enter press must not also keyboard-activate a widget
+        // processed later this frame.
+        ctx->interaction.enter_consumed = true;
+    }
+
+    if (result->focused && !composed && wlx_is_key_pressed(ctx, WLX_KEY_ESCAPE)) {
+        wlx_interaction_blur(ctx, result);
+    }
+
+    result->active = result->focused;
+}
+
+static inline void wlx_interaction_handle_drag(WLX_Context *ctx, WLX_Id id, bool mouse_over, WLX_Interaction *result) {
+    // press_owner stays latched while the button is held, so only the widget
+    // the press landed on may (re)acquire the drag.
+    bool acquire = ctx->interaction.arbitrate
+        ? (ctx->interaction.press_owner == id && ctx->interaction.active_id == 0
+           && ctx->input.mouse_down)
+        : (mouse_over && ctx->interaction.active_id == 0 && ctx->input.mouse_down);
+    if (acquire) {
+        ctx->interaction.active_id = id;
+    }
+
+    if (ctx->interaction.active_id == id) {
+        // The drag holds while the button is down.
+        if (ctx->input.mouse_down) {
+            result->active = true;
+            result->pressed = true;
+        } else {
+            ctx->interaction.active_id = 0;
+            result->active = false;
+        }
+    }
+}
+
+static inline void wlx_interaction_handle_keyboard(WLX_Context *ctx, WLX_Id id, WLX_Interaction *result) {
+    // Hovered or keyboard-focused widgets activate on Space/Enter.
+    if (ctx->interaction.hot_id != id && ctx->interaction.focus_id != id) return;
+    // Keyboard activation is only valid when no other widget owns active_id
+    // (a focused input field owns the keyboard).
+    if (ctx->interaction.active_id != 0 && ctx->interaction.active_id != id) return;
+    bool enter_hit = wlx_is_key_pressed(ctx, WLX_KEY_ENTER) && !ctx->interaction.enter_consumed;
+    if (wlx_is_key_pressed(ctx, WLX_KEY_SPACE) || enter_hit) {
+        result->clicked = true;
+    }
+}
+
+// Append one interactive query to this frame's candidate list (consumed by
+// next frame's ownership arbitration). Grow-and-reuse storage; a failed
+// grow drops the candidate and arbitration degrades gracefully.
+static inline void wlx_candidates_push(WLX_Context *ctx, WLX_Id id,
+                                       WLX_Rect rect, int layer,
+                                       WLX_Cursor_Shape cursor, bool focusable) {
+    WLX_Candidate_List *cur = &ctx->cands[ctx->cand_frame & 1];
+    if (cur->count == cur->capacity) {
+        size_t new_cap = cur->capacity == 0 ? WLX_GROW_INIT_CAP : cur->capacity * 2;
+        WLX_HARD_ASSERT(new_cap <= SIZE_MAX / sizeof(WLX_Interaction_Candidate),
+            "candidate list size overflow");
+        WLX_Interaction_Candidate *ni = (WLX_Interaction_Candidate *)
+            wlx_realloc(cur->items, new_cap * sizeof(*ni));
+        if (ni == NULL) return;
+        cur->items = ni;
+        cur->capacity = new_cap;
+    }
+    cur->items[cur->count++] = (WLX_Interaction_Candidate){
+        .id = id, .rect = rect, .layer = layer, .cursor = (uint8_t)cursor,
+        .focusable = focusable };
+}
+
+// Internal variant of wlx_get_interaction() that adds an explicit `disabled`
+// gate. When `disabled` is true, the global interaction state (hot_id and
+// active_id) is left untouched, all action booleans (clicked, pressed,
+// focused, active, just_focused, just_unfocused) are forced false, and
+// result.disabled is set. Hover is still reported when the WLX_INTERACT_HOVER
+// flag is set, but only as a local rect-containment check so a disabled
+// widget cannot claim hot ownership from a sibling.
+static inline WLX_Interaction wlx_get_interaction_for(WLX_Context *ctx, WLX_Rect rect, uint32_t flags, bool disabled, const char *file, int line) {
+    WLX_Id id = wlx_interaction_make_id(ctx, file, line);
+    WLX_Interaction result = { .id = id };
+
+    // The hit zone: the rect clipped to the layer's container clips (scroll
+    // panel viewports, .clip layouts, a popup's own rect). Containment
+    // against it is the mouse-over test, and it is the candidate rect
+    // recorded below.
+    WLX_Rect crect = wlx_interaction_clip_rect(ctx, rect);
+    bool mouse_over = wlx_rect_contains(crect, (float)ctx->input.mouse_x, (float)ctx->input.mouse_y);
+
+    if (disabled) {
+        if (flags & WLX_INTERACT_HOVER) {
+            result.hover = mouse_over;
+        }
+        result.disabled = true;
+        return result;
+    }
+
+    // Record the hit candidate for next frame's ownership arbitration: the
+    // same clipped zone the mouse-over test used, so scrolled-away or
+    // clipped-away widgets cannot own the pointer.
+    {
+        // A Tab stop must also be visible somewhere: a widget scrolled out of
+        // its panel or cropped away by a .clip layout has an empty hit zone
+        // and is skipped, or keystrokes would reach an invisible widget.
+        bool focusable = !(flags & WLX_INTERACT_TAB_SKIP)
+            && ((flags & WLX_INTERACT_FOCUS)
+                || ((flags & (WLX_INTERACT_CLICK | WLX_INTERACT_DRAG)) && (flags & WLX_INTERACT_KEYBOARD)))
+            && crect.w > 0.0f && crect.h > 0.0f;
+        wlx_candidates_push(ctx, id, crect, ctx->current_layer,
+            (flags & WLX_INTERACT_TEXT_CURSOR) ? WLX_CURSOR_IBEAM : WLX_CURSOR_ARROW,
+            focusable);
+        // The keyboard-focused widget records its rect for the focus ring
+        // and proves it is still declared (GC otherwise drops the focus).
+        if (ctx->interaction.focus_id != 0 && ctx->interaction.focus_id == id) {
+            ctx->interaction.focus_id_seen = true;
+            wlx_focus_rect_record(ctx, rect);
+        }
+    }
+
+    // The press owner announced itself: an enclosing popup comparing the
+    // flag before and after its subtree learns whether this frame's press
+    // landed inside it, with no rect math.
+    if (ctx->interaction.press_owner != 0
+            && id == ctx->interaction.press_owner) {
+        ctx->interaction.press_claimed = true;
+    }
+
+    // Right press is a press-frame edge resolved for every enabled query,
+    // independent of the flag set: the previous frame's topmost candidate
+    // under the pointer owns it; bootstrap frames fall back to direct
+    // containment. Fires on the press, not the release.
+    if (ctx->input.mouse_right_clicked) {
+        result.right_clicked = ctx->interaction.arbitrate
+            ? (ctx->interaction.right_press_owner == id)
+            : mouse_over;
+    }
+
+    if (flags & WLX_INTERACT_HOVER) {
+        wlx_interaction_compute_hover(ctx, id, mouse_over, &result);
+    }
+
+    if (flags & WLX_INTERACT_CLICK) {
+        wlx_interaction_handle_click(ctx, id, mouse_over, &result);
+    }
+
+    if (flags & WLX_INTERACT_FOCUS) {
+        wlx_interaction_handle_focus(ctx, id, mouse_over, &result,
+                                     (flags & WLX_INTERACT_FOCUS_HOLD_ENTER) != 0);
+    }
+
+    if (flags & WLX_INTERACT_DRAG) {
+        wlx_interaction_handle_drag(ctx, id, mouse_over, &result);
+    }
+
+    if (flags & WLX_INTERACT_KEYBOARD) {
+        wlx_interaction_handle_keyboard(ctx, id, &result);
+    }
+
+    // Track whether the currently active widget was seen this frame.
+    // Done AFTER handlers so newly-activated widgets are also tracked.
+    if (ctx->interaction.active_id != 0 && ctx->interaction.active_id == id) {
+        ctx->interaction.active_id_seen = true;
+        // Record the holder's class for the frame-begin focus release and
+        // for the Tab traversal gate.
+        ctx->interaction.active_is_focus = (flags & WLX_INTERACT_FOCUS) != 0;
+        ctx->interaction.active_consumes_tab =
+            (flags & (WLX_INTERACT_FOCUS | WLX_INTERACT_FOCUS_HOLD_TAB))
+            == (WLX_INTERACT_FOCUS | WLX_INTERACT_FOCUS_HOLD_TAB);
+    }
+
+    return result;
+}
+
+WLXDEF WLX_Id wlx_focused_id(WLX_Context *ctx) {
+    return ctx->interaction.focus_id;
+}
+
+WLXDEF WLX_Interaction wlx_get_interaction_impl(WLX_Context *ctx, WLX_Rect rect, uint32_t flags, const char *file, int line) {
+    // ID = mix(hash(file, line) ^ id_stack_hash).
+    // Use wlx_push_id()/wlx_pop_id() for loop disambiguation.
+    return wlx_get_interaction_for(ctx, rect, flags, false, file, line);
+}
+
+
+// ============================================================================
+// Content padding
+//
+// Resolving an option struct's content padding (per side over uniform, the
+// widget default, the theme's opt-in) and clamping it into a rect; layouts
+// and widgets both inset their content with it.
+// ============================================================================
+
+#define WLX_RESOLVE_CONTENT_PADDING(ctx, opt) \
+    wlx_resolve_content_padding((ctx)->theme, \
+        (opt).content_padding, (opt).content_padding_top, (opt).content_padding_right, \
+        (opt).content_padding_bottom, (opt).content_padding_left)
+
+// Same, for a widget whose unset uniform means its own default inset.
+#define WLX_RESOLVE_CONTENT_PADDING_EX(ctx, opt, widget_default) \
+    wlx_resolve_content_padding_ex((ctx)->theme, (widget_default), \
+        (opt).content_padding, (opt).content_padding_top, (opt).content_padding_right, \
+        (opt).content_padding_bottom, (opt).content_padding_left)
+
+// Resolved left+right content padding of a widget opt, for adding around an
+// intrinsic content width (the same field spread as WLX_RESOLVE_CONTENT_PADDING).
+#define WLX_INTRINSIC_PAD_LR(ctx, opt) \
+    wlx_intrinsic_pad_lr((ctx), (opt).content_padding, \
+        (opt).content_padding_top, (opt).content_padding_right, \
+        (opt).content_padding_bottom, (opt).content_padding_left)
+
+typedef struct {
+    float top, right, bottom, left;
+} WLX_Resolved_Padding;
+
+// Internal slot-padding resolver. Resolves uniform + per-side WLX_LAYOUT_SLOT
+// padding fields; per-side `>= 0` wins over the uniform, otherwise the
+// uniform is returned as-is (including negative sentinels). Public widget
+// padding goes through wlx_resolve_content_padding instead.
+static inline WLX_Resolved_Padding wlx_resolve_padding(
+    float uniform, float pt, float pr, float pb, float pl) {
+    return (WLX_Resolved_Padding){
+        .top    = (pt >= 0.0f) ? pt : uniform,
+        .right  = (pr >= 0.0f) ? pr : uniform,
+        .bottom = (pb >= 0.0f) ? pb : uniform,
+        .left   = (pl >= 0.0f) ? pl : uniform,
+    };
+}
+
+// Resolve content padding. Per-side values >= 0 win; otherwise the side
+// falls back to the uniform. An unset uniform resolves to `widget_default`
+// (0 for leaf widgets, the widget's documented inset for compound ones)
+// unless it is WLX_PADDING_USE_THEME, in which case the side resolves to
+// the theme's `padding` knob (0 in the bundled presets).
+static inline WLX_Resolved_Padding wlx_resolve_content_padding_ex(
+    const WLX_Theme *theme, float widget_default,
+    float uniform, float pt, float pr, float pb, float pl) {
+    bool theme_opt_in = (uniform == WLX_PADDING_USE_THEME);
+    float fallback = theme_opt_in ? theme->padding : widget_default;
+    float u = (uniform >= 0.0f) ? uniform : fallback;
+    return (WLX_Resolved_Padding){
+        .top    = (pt >= 0.0f) ? pt : u,
+        .right  = (pr >= 0.0f) ? pr : u,
+        .bottom = (pb >= 0.0f) ? pb : u,
+        .left   = (pl >= 0.0f) ? pl : u,
+    };
+}
+
+// Leaf-widget form (label, button, ...): an unset uniform is 0.
+static inline WLX_Resolved_Padding wlx_resolve_content_padding(
+    const WLX_Theme *theme,
+    float uniform, float pt, float pr, float pb, float pl) {
+    return wlx_resolve_content_padding_ex(theme, 0.0f, uniform, pt, pr, pb, pl);
+}
+
+// Clamp resolved padding so that left+right <= max_w and top+bottom <= max_h.
+// Scales the opposing pair proportionally rather than clipping one side, so
+// the inset stays balanced. Never produces negative values. Mirrors the
+// inputbox content_padding clamp.
+static inline void wlx_clamp_resolved_padding(WLX_Resolved_Padding *rp, float max_w, float max_h) {
+    if (rp->left < 0.0f) rp->left = 0.0f;
+    if (rp->right < 0.0f) rp->right = 0.0f;
+    if (rp->top < 0.0f) rp->top = 0.0f;
+    if (rp->bottom < 0.0f) rp->bottom = 0.0f;
+
+    if (max_w < 0.0f) max_w = 0.0f;
+    if (max_h < 0.0f) max_h = 0.0f;
+
+    float hsum = rp->left + rp->right;
+    if (hsum > max_w && hsum > 0.0f) {
+        float s = max_w / hsum;
+        rp->left  *= s;
+        rp->right *= s;
+    }
+    float vsum = rp->top + rp->bottom;
+    if (vsum > max_h && vsum > 0.0f) {
+        float s = max_h / vsum;
+        rp->top    *= s;
+        rp->bottom *= s;
+    }
+}
+
+// Resolve content padding, clamp it to widget_rect, and return the inset
+// content rect. Collapses the three-line "resolve, clamp, inset" pattern
+// repeated by every content-padded leaf widget. Inputbox does not use this
+// helper because its min-input-width calculation needs the resolved padding
+// before the inset step.
+static inline WLX_Rect wlx_resolve_content_rect_full(
+    const WLX_Theme *theme, WLX_Rect widget_rect,
+    float content_padding,
+    float content_padding_top, float content_padding_right,
+    float content_padding_bottom, float content_padding_left)
+{
+    WLX_Resolved_Padding rp = wlx_resolve_content_padding(theme,
+        content_padding, content_padding_top, content_padding_right,
+        content_padding_bottom, content_padding_left);
+    wlx_clamp_resolved_padding(&rp, widget_rect.w, widget_rect.h);
+    return wlx_rect_inset_sides(widget_rect, rp.top, rp.right, rp.bottom, rp.left);
+}
+
+// Convenience macro for widgets that embed WLX_CONTENT_PADDING_FIELDS.
+#define WLX_RESOLVE_CONTENT_RECT(ctx, opt, widget_rect) \
+    wlx_resolve_content_rect_full((ctx)->theme, (widget_rect), \
+        (opt).content_padding, \
+        (opt).content_padding_top, (opt).content_padding_right, \
+        (opt).content_padding_bottom, (opt).content_padding_left)
+
+
+// A layout gap is a non-negative spacing (Rule U, unset = 0): WLX_UNSET
+// and any other negative value read as 0, silently.
+static inline float wlx_layout_gap(float gap) {
+    return wlx_is_negative_unset(gap) ? 0.0f : gap;
+}
+
+// ============================================================================
+// Layout containers
+//
+// The layout constructors, the begin and end family for linear, auto, grid
+// and overlay layouts with their content sizing, the close sequencer, the
+// auto slots, grid cells and slot styles, and the parent queries.
+// ============================================================================
+
+// The layout constructors and the slot getter the begin / end functions build
+// on. They are internal: an application opens layouts with the begin macros
+// and takes a slot's rect with wlx_slot_rect.
+static WLX_Layout wlx_create_layout(WLX_Context *ctx, WLX_Rect r, size_t count, WLX_Orient orient, float gap) {
+    gap = wlx_layout_gap(gap);
+    count = wlx_contract_count(ctx, count,
+        "layout slot count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", NULL, 0);
+
+    size_t offsets_base = wlx_scratch_reserve(ctx, count + 1);
+
+    WLX_Layout l = {
+        .kind = WLX_LAYOUT_LINEAR,
+        .rect = r,
+        .index = 0,
+        .fetch_first = WLX_SLOT_SKIP,
+        .count = count,
+        .gap = gap,
+        .cmd_range_idx = -1,
+        .linear = {
+            .orient = orient,
+            .slot_size_offsets_base = offsets_base,
+        },
+    };
+
+    wlx_compute_slot_offsets(ctx, &l, NULL);
+
+    return l;
+}
+
+// Create a dynamic (auto-sizing) layout.  The slot sizes buffer holds only the
+// initial sentinel offset[0] = 0.  Each child widget appends one boundary via
+// wlx_layout_slot_rect() so no upfront count is required.
+//
+// slot_px  - fixed pixel size per slot along the layout axis. (Must be >= 0)
+static WLX_Layout wlx_create_layout_auto(WLX_Context *ctx, WLX_Rect r, WLX_Orient orient, float slot_px) {
+    slot_px = wlx_contract_nonneg_px(ctx, slot_px,
+        "auto layout slot size is negative (0 means variable-size mode); using 1 px", NULL, 0);
+
+    size_t base = ctx->arena.dyn_offsets.count;
+    wlx_sub_arena_extend_to(&ctx->arena.dyn_offsets, base + 1);
+    wlx_pool_dyn_offsets(ctx)[base] = 0.0f;
+
+    WLX_Layout l = {
+        .kind         = WLX_LAYOUT_LINEAR,
+        .rect         = r,
+        .index        = 0,
+        .fetch_first  = WLX_SLOT_SKIP,
+        .count        = 0,
+        .cmd_range_idx = -1,
+        .linear = {
+            .orient       = orient,
+            .dynamic      = true,
+            .slot_size    = slot_px,
+            .slot_size_offsets_base = base,
+        },
+    };
+
+    return l;
+}
+
+static WLX_Layout wlx_create_grid(WLX_Context *ctx, WLX_Rect r,
+    size_t rows, size_t cols, const WLX_Slot_Size *row_sizes, const WLX_Slot_Size *col_sizes, float gap)
+{
+    gap = wlx_layout_gap(gap);
+    rows = wlx_contract_count(ctx, rows,
+        "grid row count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", NULL, 0);
+    cols = wlx_contract_count(ctx, cols,
+        "grid column count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", NULL, 0);
+
+    // Both reservations first: the second may move the arena, so each
+    // offsets array is derived from its index only after it.
+    size_t row_base = wlx_scratch_reserve(ctx, rows + 1);
+    size_t col_base = wlx_scratch_reserve(ctx, cols + 1);
+    wlx_compute_offsets_ctx(ctx, wlx_pool_slot_size_offsets(ctx) + row_base,
+        rows, r.h, r.h, row_sizes, gap);
+    wlx_compute_offsets_ctx(ctx, wlx_pool_slot_size_offsets(ctx) + col_base,
+        cols, r.w, r.w, col_sizes, gap);
+
+    return (WLX_Layout){
+        .kind        = WLX_LAYOUT_GRID,
+        .rect        = r,
+        .count       = rows * cols,
+        .index       = 0,
+        .fetch_first = WLX_SLOT_SKIP,
+        .gap         = gap,
+        .cmd_range_idx = -1,
+        .grid = {
+            .rows             = rows,
+            .cols             = cols,
+            .rows_equal       = (row_sizes == NULL),
+            .row_offsets_base = row_base,
+            .col_offsets_base = col_base,
+        },
+    };
+}
+
+static WLX_Layout wlx_create_grid_auto(WLX_Context *ctx, WLX_Rect r,
+    size_t cols, float row_px, const WLX_Slot_Size *col_sizes, float gap)
+{
+    gap = wlx_layout_gap(gap);
+    cols = wlx_contract_count(ctx, cols,
+        "grid column count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", NULL, 0);
+    row_px = wlx_contract_positive_px(ctx, row_px,
+        "auto grid row size must be positive; using 1 px", NULL, 0);
+
+    // Column offsets: fixed, computed immediately
+    size_t col_base = wlx_scratch_reserve(ctx, cols + 1);
+    wlx_compute_offsets_ctx(ctx, wlx_pool_slot_size_offsets(ctx) + col_base,
+        cols, r.w, r.w, col_sizes, gap);
+
+    // Row offsets: dynamic, starts with sentinel only (on dyn_offsets arena)
+    size_t row_base = ctx->arena.dyn_offsets.count;
+    wlx_sub_arena_extend_to(&ctx->arena.dyn_offsets, row_base + 1);
+    wlx_pool_dyn_offsets(ctx)[row_base] = 0.0f;
+
+    return (WLX_Layout){
+        .kind  = WLX_LAYOUT_GRID,
+        .rect  = r,
+        .count = 0,
+        .index = 0,
+        .fetch_first = WLX_SLOT_SKIP,
+        .gap   = gap,
+        .cmd_range_idx = -1,
+        .grid  = {
+            .rows             = 0,
+            .cols             = cols,
+            .dynamic          = true,
+            .row_size         = row_px,
+            .row_offsets_base = row_base,
+            .col_offsets_base = col_base,
+        },
+    };
+}
+
+// Internal common options extracted from any layout opt type.
+// Use WLX_LAYOUT_COMMON_OPT(opt) to build from WLX_Layout_Opt,
+// WLX_Grid_Opt, or WLX_Grid_Auto_Opt.
+typedef struct {
+    int pos;
+    size_t span;
+    float padding;
+    float padding_top;
+    float padding_right;
+    float padding_bottom;
+    float padding_left;
+    WLX_CONTAINER_DECOR_FIELDS;
+    WLX_SLOT_DECOR_FIELDS;
+    const char *id;
+} WLX_Layout_Common_Opt;
+
+#define WLX_LAYOUT_COMMON_OPT(opt) \
+    (WLX_Layout_Common_Opt){ \
+        .pos = (opt).pos, .span = (opt).span, \
+        .padding = (opt).padding, .padding_top = (opt).padding_top, \
+        .padding_right = (opt).padding_right, .padding_bottom = (opt).padding_bottom, \
+        .padding_left = (opt).padding_left, \
+        WLX_CONTAINER_DECOR_COPY(opt), \
+        WLX_SLOT_DECOR_COPY(opt), \
+        .id = (opt).id, \
+    }
+
+// Internal per-layout-begin frame: captures common prologue results shared by
+// all five layout-begin entry points.
+typedef struct {
+    WLX_Rect rect;                 // inset content rect (post-padding)
+    WLX_Resolved_Padding padding;  // resolved padding values
+    int cmd_range_idx;             // command range index for this layout
+    float viewport_horz;           // horizontal viewport dimension for FILL resolution
+    float viewport_vert;           // vertical viewport dimension for FILL resolution
+    bool pushed_scope;          // true when co.id was non-NULL and a scope id was pushed
+} WLX_Layout_Frame;
+
+// Common prologue for all layout-begin entry points: selects the slot rect or
+// root rect, closes any open sibling range, opens a new command range, draws
+// the container decoration, resolves padding, insets the rect, and captures
+// the active viewport dimensions for WLX_SIZE_FILL resolution.
+static inline WLX_Layout_Frame wlx_layout_frame_begin(
+    WLX_Context *ctx, WLX_Layout_Common_Opt co,
+    const char *file, int line)
+{
+    bool pushed = wlx_scope_push(ctx, co.id);
+    WLX_Rect r;
+    if (ctx->arena.layouts.count <= 0) {
+        r = ctx->rect;
+    } else {
+        ctx->site_file = file;
+        ctx->site_line = line;
+        r = wlx_layout_slot_rect(ctx,
+            wlx_layout_top(ctx), co.pos, co.span);
+        ctx->site_file = NULL;
+        ctx->site_line = 0;
+    }
+    wlx_cmd_close_sibling_range(ctx);
+    int cmd_range_idx = wlx_cmd_open_range(ctx);
+
+    // Interaction-aware container: when co.interact is set, resolve the
+    // interaction on the container rect (the scope id is already pushed, so the
+    // id folds in the container scope, matching wlx_get_state's identity rule)
+    // before the chrome is recorded, then select hover-variant chrome colors
+    // with replace semantics - a non-zero hover twin replaces its base color
+    // while hovered, a {0} twin keeps the base. The raw result is handed back
+    // through co.interact_out. interact == 0 is the non-interactive default and
+    // skips the query entirely, keeping the chrome path byte-identical.
+    WLX_Color back = co.back_color;
+    WLX_Color bcol = co.border_color;
+    WLX_Color bc_t = co.border_color_top,    bc_r = co.border_color_right;
+    WLX_Color bc_b = co.border_color_bottom, bc_l = co.border_color_left;
+    if (co.interact != 0) {
+#ifdef WLX_DEBUG
+        if (co.interact & (WLX_INTERACT_FOCUS | WLX_INTERACT_DRAG)) {
+            wlx_dbg_warn_once(ctx, file, line,
+                "wollix: WLX_INTERACT_FOCUS / WLX_INTERACT_DRAG are not supported on "
+                "containers; use HOVER / CLICK / KEYBOARD");
+        }
+#endif
+        WLX_Interaction it = wlx_get_interaction_for(ctx, r, co.interact, false, file, line);
+        if (it.hover) {
+            if (!wlx_color_is_zero(co.hover_back_color))          back = co.hover_back_color;
+            if (!wlx_color_is_zero(co.hover_border_color))        bcol = co.hover_border_color;
+            if (!wlx_color_is_zero(co.hover_border_color_top))    bc_t = co.hover_border_color_top;
+            if (!wlx_color_is_zero(co.hover_border_color_right))  bc_r = co.hover_border_color_right;
+            if (!wlx_color_is_zero(co.hover_border_color_bottom)) bc_b = co.hover_border_color_bottom;
+            if (!wlx_color_is_zero(co.hover_border_color_left))   bc_l = co.hover_border_color_left;
+        }
+        if (co.interact_out != NULL) *co.interact_out = it;
+    }
+
+    // The container's box: per-side borders resolved against the uniform
+    // one (containers do not tint borders, so the sides go straight through
+    // the resolver), with the theme's border for a fill that asks for one
+    // without a colour.
+    WLX_Border_Sides sides = wlx_resolve_border_sides(bcol, co.border_width,
+        bc_t, bc_r, bc_b, bc_l,
+        co.border_width_top, co.border_width_right, co.border_width_bottom, co.border_width_left);
+    bool has_border = sides.top.width > 0 || sides.right.width > 0
+                   || sides.bottom.width > 0 || sides.left.width > 0;
+    WLX_Color border = wlx_container_border_color(ctx, back, bcol, has_border);
+    if (!wlx_color_eq(border, bcol)) {
+        sides = wlx_resolve_border_sides(border, co.border_width,
+            bc_t, bc_r, bc_b, bc_l,
+            co.border_width_top, co.border_width_right, co.border_width_bottom, co.border_width_left);
+    }
+    wlx_draw_box(ctx, r, (WLX_Box_Style){
+        .fill             = back,
+        .border           = border,
+        .border_width     = co.border_width,
+        .roundness        = co.roundness,
+        .corner_radius    = co.corner_radius,
+        .rounded_segments = co.rounded_segments,
+        .rounded_corners  = co.rounded_corners,
+        .sides            = sides,
+        .per_side         = true,
+        WLX_BOX_STYLE_EFFECTS(co),
+        .gradient_top     = co.gradient_top,
+        .gradient_bottom  = co.gradient_bottom,
+    });
+    WLX_Resolved_Padding p = wlx_resolve_padding(
+        co.padding, co.padding_top, co.padding_right, co.padding_bottom, co.padding_left);
+    r = wlx_rect_inset_sides(r, p.top, p.right, p.bottom, p.left);
+    WLX_Rect vp = wlx_layer_viewport(ctx);
+    float viewport_horz = vp.w, viewport_vert = vp.h;
+    return (WLX_Layout_Frame){
+        .rect            = r,
+        .padding         = p,
+        .cmd_range_idx   = cmd_range_idx,
+        .viewport_horz   = viewport_horz,
+        .viewport_vert   = viewport_vert,
+        .pushed_scope = pushed,
+    };
+}
+
+// Applies common layout fields (padding, slot decoration, gap, command-range
+// index) from co and frame to the already-created layout l.
+// Viewport assignment is left to each entry point since it depends on orient.
+static inline void wlx_layout_apply_common(
+    WLX_Layout *l, WLX_Layout_Common_Opt co, WLX_Layout_Frame frame)
+{
+    l->padding           = co.padding;
+    l->padding_top       = frame.padding.top;
+    l->padding_bottom    = frame.padding.bottom;
+    l->gap               = wlx_layout_gap(co.gap);
+    l->slot_back_color   = co.slot_back_color;
+    l->slot_border_color = co.slot_border_color;
+    l->slot_border_width = co.slot_border_width;
+    l->cmd_range_idx     = frame.cmd_range_idx;
+}
+
+// Returns true if any slot in sizes[0..count-1] has WLX_SIZE_CONTENT.
+// Null-safe: returns false when sizes is NULL.
+static inline bool wlx_has_content_sizes(const WLX_Slot_Size *sizes, size_t count) {
+    if (sizes == NULL) return false;
+    for (size_t i = 0; i < count; i++) {
+        if (sizes[i].kind == WLX_SIZE_CONTENT) return true;
+    }
+    return false;
+}
+
+// Salt of the state that holds a grid's CONTENT column widths. The grid's
+// CONTENT row heights keep the call site's own state, so a grid with both
+// has two blocks and neither axis reads the other's measurements.
+#define WLX_CONTENT_STATE_SALT_GRID_COLS ((WLX_Id)0x636f6c7357494454ull)
+
+// Prepares CONTENT sizing for a layout or grid begin:
+//  - asserts count <= WLX_CONTENT_SLOTS_MAX
+//  - fetches the persistent WLX_Content_Slot_State: the call site's own
+//    (state_salt 0, wlx_get_state_impl) or a second one for the same site
+//    (a non-zero salt: a grid's columns)
+//  - fills resolved[0..count-1] replacing CONTENT -> PX(measured)
+//  - copies original sizes to the byte scratch arena and writes the copy's
+//    byte offset to *out_sizes_off (an offset, never a pointer: the solver
+//    the caller runs next may grow and move that arena)
+// resolved must point to a caller-allocated buffer of at least WLX_CONTENT_SLOTS_MAX elements.
+// Returns false (and zeroes out-params) when no CONTENT slot is found.
+static inline bool wlx_prepare_content_sizes(
+    WLX_Context *ctx,
+    const WLX_Slot_Size *sizes, size_t count,
+    const char *file, int line,
+    WLX_Id state_salt,
+    WLX_Content_Slot_State **out_state,
+    WLX_Id *out_state_id,
+    size_t *out_sizes_off,
+    WLX_Slot_Size *resolved)
+{
+    *out_state     = NULL;
+    *out_state_id  = 0;
+    *out_sizes_off = 0;
+
+    if (!wlx_has_content_sizes(sizes, count)) return false;
+
+    // Tracking a layout past the limit would overflow the caller's resolved[]
+    // buffer and the persistent measured[] array, so it is reported and not
+    // tracked: its CONTENT slots size to their value (0) plus the min clamp
+    // in wlx_compute_offsets.
+    if (!WLX_CONTRACT_AT(ctx, count <= WLX_CONTENT_SLOTS_MAX, WLX_ERR_LIMIT,
+            (state_salt == 0)
+                ? "layout has more slots than WLX_CONTENT_SLOTS_MAX: CONTENT sizing is "
+                  "off for it and its CONTENT slots fall back to their minimum size"
+                : "grid has more columns than WLX_CONTENT_SLOTS_MAX: CONTENT sizing is "
+                  "off for its columns, which fall back to their minimum size",
+            file, line)) {
+        return false;
+    }
+
+    WLX_State persistent = (state_salt == 0)
+        ? wlx_get_state_impl(ctx, sizeof(WLX_Content_Slot_State), file, line)
+        : wlx_get_state_salted(ctx, sizeof(WLX_Content_Slot_State), state_salt, file, line);
+    WLX_Content_Slot_State *state = (WLX_Content_Slot_State *)persistent.data;
+    *out_state = state;
+    *out_state_id = persistent.id;
+    for (size_t i = 0; i < count; i++) {
+        resolved[i] = sizes[i];
+        if (sizes[i].kind == WLX_SIZE_CONTENT) {
+            // Last frame's main-axis measure (a height in VERT, a width in HORZ).
+            float m = state->measured[i];
+            if (m <= 0) m = (sizes[i].min > 0.0f) ? 0.0f : 1.0f;
+            else        m = wlx_content_size_on_grid(m, wlx_content_scale_of(ctx));
+            resolved[i].kind  = WLX_SIZE_PIXELS;
+            resolved[i].value = m;
+        }
+    }
+
+    size_t off = wlx_sub_arena_alloc_bytes(&ctx->arena.scratch,
+        count * sizeof(WLX_Slot_Size), _Alignof(WLX_Slot_Size));
+    memcpy(wlx_pool_scratch(ctx) + off, sizes, count * sizeof(WLX_Slot_Size));
+    *out_sizes_off = off;
+
+    return true;
+}
+
+// Reserves a zeroed buffer of `count` floats from the slot-size-offsets
+// scratch arena and returns its starting index.
+static inline size_t wlx_alloc_content_measure_buffer(WLX_Context *ctx, size_t count) {
+    size_t off = wlx_scratch_reserve(ctx, count);
+    wlx_zero_array(count, wlx_pool_slot_size_offsets(ctx) + off);
+    return off;
+}
+
+// Writes this frame's content measurements back to persistent state: a
+// linear layout's per-slot measures, a grid's CONTENT row heights, and a
+// grid's CONTENT column widths (their own state).
+// No-op for a layout that tracks no CONTENT slot, row or column.
+//
+// A grid lays out with these at its next begin and corrects nothing in the
+// frame that measured them, so that frame can draw just what the last one
+// drew (a widget clamped to its old cell); a track that changed asks for
+// the frame that lays out with it. A linear layout needs no request: its
+// replay deltas move the slots in the measuring frame itself.
+static inline void wlx_write_content_measurements(WLX_Context *ctx, WLX_Layout *l) {
+    bool grid_track_changed = false;
+    // A grid's CONTENT columns have their own state, whether or not it has
+    // a CONTENT row.
+    if (l->kind == WLX_LAYOUT_GRID && l->grid_col_content_state != NULL) {
+        const WLX_Slot_Size *col_sizes = wlx_grid_col_content_sizes(ctx, l);
+        const float *ccw = wlx_grid_col_content_widths(ctx, l);
+        for (size_t c = 0; c < l->grid.cols; c++) {
+            if (col_sizes[c].kind == WLX_SIZE_CONTENT) {
+                float *m = &l->grid_col_content_state->measured[c];
+                if (*m != ccw[c]) grid_track_changed = true;
+                *m = ccw[c];
+            }
+        }
+    }
+
+    const WLX_Slot_Size *sizes = wlx_layout_content_sizes(ctx, l);
+    if (l->content_state != NULL && sizes != NULL) {
+        if (l->kind == WLX_LAYOUT_GRID && l->has_grid_row_content_heights) {
+            const float *rch = wlx_grid_row_content_heights(ctx, l);
+            for (size_t r = 0; r < l->grid.rows; r++) {
+                if (sizes[r].kind == WLX_SIZE_CONTENT) {
+                    float *m = &l->content_state->measured[r];
+                    if (*m != rch[r]) grid_track_changed = true;
+                    *m = rch[r];
+                }
+            }
+        } else if (l->has_content_slot_measures) {
+            const float *csm = wlx_layout_content_measures(ctx, l);
+            for (size_t i = 0; i < l->count; i++) {
+                if (sizes[i].kind == WLX_SIZE_CONTENT) {
+                    l->content_state->measured[i] = csm[i];
+                }
+            }
+        }
+    }
+    if (grid_track_changed) wlx_request_frame(ctx);
+}
+
+// What a grid begin resolved for its CONTENT columns; tracked is false
+// when it has none (or more columns than can be tracked).
+typedef struct {
+    bool tracked;
+    WLX_Content_Slot_State *state;
+    WLX_Id state_id;
+    size_t sizes_off;
+} WLX_Grid_Col_Content;
+
+// CONTENT column pre-resolution for a grid begin. Fills *cc and returns
+// the column sizes to create the grid with: `resolved` (each CONTENT
+// column at last frame's measured width) when a column is tracked, else
+// col_sizes as given. resolved holds WLX_CONTENT_SLOTS_MAX elements.
+static inline const WLX_Slot_Size *wlx_grid_col_content_prepare(
+    WLX_Context *ctx, const WLX_Slot_Size *col_sizes, size_t cols,
+    const char *file, int line, WLX_Grid_Col_Content *cc, WLX_Slot_Size *resolved)
+{
+    cc->tracked = wlx_prepare_content_sizes(ctx, col_sizes, cols, file, line,
+        WLX_CONTENT_STATE_SALT_GRID_COLS,
+        &cc->state, &cc->state_id, &cc->sizes_off, resolved);
+    return cc->tracked ? resolved : col_sizes;
+}
+
+// Attach the column tracking to the grid record: the retained sizes, the
+// persistent state and a zeroed per-column width buffer for this frame.
+static inline void wlx_grid_col_content_attach(WLX_Context *ctx, WLX_Layout *l,
+                                               const WLX_Grid_Col_Content *cc) {
+    if (!cc->tracked) return;
+    l->grid_col_content_widths_off = wlx_alloc_content_measure_buffer(ctx, l->grid.cols);
+    l->has_grid_col_content_widths = true;
+    l->grid_col_sizes_scratch_off  = cc->sizes_off;
+    l->grid_col_content_state      = cc->state;
+    l->grid_col_content_state_id   = cc->state_id;
+}
+
+WLXDEF void wlx_layout_begin_impl(WLX_Context *ctx, size_t count, WLX_Orient orient, WLX_Layout_Opt opt,
+                                   const char *file, int line) {
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_layout_begin", "wlx_layout_opt_defaults", file, line);
+    count = wlx_contract_count(ctx, count,
+        "wlx_layout_begin: slot count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", file, line);
+    WLX_Layout_Frame frame = wlx_layout_frame_begin(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
+
+    WLX_Layout l = wlx_create_layout(ctx, frame.rect, count, orient, opt.gap);
+    l.file = file;
+    l.line = line;
+    wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), frame);
+    l.viewport = (orient == WLX_HORZ) ? frame.viewport_horz : frame.viewport_vert;
+
+    // --- CONTENT slot pre-resolution ---
+    WLX_Content_Slot_State *cstate = NULL;
+    WLX_Id cstate_id = 0;
+    size_t sizes_off = 0;
+    WLX_Slot_Size resolved[WLX_CONTENT_SLOTS_MAX];
+    if (wlx_prepare_content_sizes(ctx, opt.sizes, count, file, line, 0,
+            &cstate, &cstate_id, &sizes_off, resolved)) {
+        wlx_compute_slot_offsets(ctx, &l, resolved);
+        size_t slot_measures_off = wlx_alloc_content_measure_buffer(ctx, count);
+        l.has_content_sizes = true;
+        l.content_sizes_scratch_off = sizes_off;
+        l.content_state = cstate;
+        l.content_state_id = cstate_id;
+        l.content_slot_measures_off = slot_measures_off;
+        l.has_content_slot_measures = true;
+    } else if (opt.sizes != NULL) {
+        wlx_compute_slot_offsets(ctx, &l, opt.sizes);
+        // Retain a frame-local copy of the slot sizes so wlx_layout_end can read
+        // each slot's kind even when no slot is CONTENT. This lets the fixed-slot
+        // contribution override (which keeps PX/CONTENT slots from undercounting
+        // an auto-height scroll panel's content height) apply to pure PX layouts.
+        // The CONTENT-measurement machinery stays gated on content_state /
+        // has_content_slot_measures, which remain unset on this path.
+        WLX_Slot_Size *sizes_keep = (WLX_Slot_Size *)wlx_scratch_alloc_bytes(
+            ctx, count * sizeof(WLX_Slot_Size), _Alignof(WLX_Slot_Size));
+        memcpy(sizes_keep, opt.sizes, count * sizeof(WLX_Slot_Size));
+        l.has_content_sizes = true;
+        l.content_sizes_scratch_off = (size_t)((uint8_t *)sizes_keep - wlx_pool_scratch(ctx));
+    }
+
+    l.pushed_scope = frame.pushed_scope;
+    wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
+    // layout_begin(ctx, vb_force, sizes, count, orient, file, line)
+    //   vb_force=-1: auto-detect vert_bounded from parent chain (the class of
+    //     the slot this layout took)
+    //   sizes: original slot sizes array (for FLEX/FILL warning + child vert_bounded checks)
+    //   count: number of slots
+    //   orient: WLX_VERT/WLX_HORZ (only VERT triggers FLEX/FILL warnings)
+    //   file/line: caller location for warning deduplication
+    WLX_DBG(layout_begin, ctx, -1, opt.sizes, count, (int)orient, file, line);
+
+    // Opt-in clip on the pushed layout (see wlx_layout_clip_begin).
+    if (opt.clip) wlx_layout_clip_begin(ctx);
+
+    // Diagnose slot over-allocation (debug builds only): when fixed/min slot
+    // sizes resolve to a boundary past the layout extent, children overflow
+    // onto their siblings. Checked after redistribution, and suppressed when an
+    // active clip (this layout's own or an ancestor's) already contains it.
+    WLX_DBG(slot_overflow, ctx,
+        wlx_layout_top(ctx), file, line);
+}
+
+// Begin an absolutely positioned overlay subtree on the next layer. The
+// chrome (fill/border) records before the body scissor so it is never
+// cropped; the body is a linear layout rooted at the padded rect. The
+// overlay consumes no parent slot and contributes nothing to any parent
+// layout's content tracking.
+WLXDEF void wlx_overlay_begin_impl(WLX_Context *ctx, size_t count, WLX_Rect rect,
+    WLX_Overlay_Opt opt, const char *file, int line)
+{
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_overlay_begin", "wlx_overlay_opt_defaults", file, line);
+    bool pushed = wlx_scope_push(ctx, opt.id);
+
+#ifdef WLX_DEBUG
+    if (ctx->current_layer + 1 >= WLX_OVERLAY_MAX_LAYERS) {
+        wlx_dbg_warn_once(ctx, file, line,
+            "wollix: overlay nesting exceeds WLX_OVERLAY_MAX_LAYERS; content "
+            "draws on the top layer");
+    }
+#else
+    WLX_UNUSED(file);
+    WLX_UNUSED(line);
+#endif
+    ctx->current_layer++;   // wlx_cmd_open_range clamps at the cap
+
+    wlx_cmd_close_sibling_range(ctx);
+    int range_idx = wlx_cmd_open_range(ctx);
+
+    // Chrome before the scissor, like every container.
+    if (!wlx_color_is_zero(opt.back_color) || opt.border_width > 0.0f) {
+        wlx_draw_box(ctx, rect, (WLX_Box_Style){
+            .fill             = opt.back_color,
+            .border           = opt.border_color,
+            .border_width     = opt.border_width,
+            .roundness        = opt.roundness,
+            .rounded_segments = opt.rounded_segments,
+        });
+    }
+
+    if (opt.clip) {
+        // Deliberately NOT intersected with the active clip: escaping the
+        // base layer's clipping is the point of an overlay. The matching end
+        // in wlx_overlay_end records into this same range, so the layer's
+        // scissors stay balanced within its replay pass.
+        wlx_begin_scissor(ctx, rect);
+    }
+
+    WLX_Rect body = wlx_resolve_content_rect_full(ctx->theme, rect,
+        opt.content_padding,
+        opt.content_padding_top, opt.content_padding_right,
+        opt.content_padding_bottom, opt.content_padding_left);
+
+    count = wlx_contract_count(ctx, count,
+        "wlx_overlay_begin: slot count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", file, line);
+    WLX_Layout l = wlx_create_layout(ctx, body, count, opt.orient, opt.gap);
+    l.file            = file;
+    l.line            = line;
+    l.cmd_range_idx   = range_idx;
+    l.pushed_scope    = pushed;
+    l.owner           = WLX_OWNER_OVERLAY;
+    l.overlay_clip    = opt.clip;
+    l.clip_rect       = rect;     // the full overlay rect, not the padded body
+    l.viewport = (opt.orient == WLX_HORZ) ? body.w : body.h;
+    if (opt.sizes != NULL) {
+        wlx_compute_slot_offsets(ctx, &l, opt.sizes);
+    }
+    // Fresh clip context for this layer: the walkers start at the overlay
+    // root (pushed next, so it is the first layout they see) and ignore
+    // every base-layer panel, clip layout and scissor scope. The enclosing
+    // context is saved on the root and restored by wlx_overlay_end.
+    l.overlay_saved_base = ctx->clip_base;
+    ctx->clip_base = (WLX_Clip_Base){
+        .panels_from  = ctx->arena.scroll_panels.count,
+        .layouts_from = ctx->arena.layouts.count,
+        .scissor_from = ctx->scissor_stack_count,
+    };
+    wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
+}
+
+// wlx_layout_begin_auto_impl - dynamic variant of wlx_layout_begin_impl.
+// The layout's slot count starts at 0 and grows by one for each direct child
+// widget or nested layout_begin call.  slot_px controls the fixed pixel size
+// of every slot along the layout axis.
+WLXDEF void wlx_layout_begin_auto_impl(WLX_Context *ctx, WLX_Orient orient, float slot_px, WLX_Layout_Opt opt,
+                                       const char *file, int line) {
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_layout_begin_auto", "wlx_layout_opt_defaults", file, line);
+    WLX_Layout_Frame frame = wlx_layout_frame_begin(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
+
+    slot_px = wlx_contract_nonneg_px(ctx, slot_px,
+        "wlx_layout_begin_auto: slot size is negative (0 means variable-size mode); using 1 px",
+        file, line);
+    WLX_Layout l = wlx_create_layout_auto(ctx, frame.rect, orient, slot_px);
+    l.file = file;
+    l.line = line;
+    wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), frame);
+    l.viewport = (orient == WLX_HORZ) ? frame.viewport_horz : frame.viewport_vert;
+
+    l.pushed_scope = frame.pushed_scope;
+    wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
+    // layout_begin: auto layouts have no sizes array - inherit parent vert_bounded only
+    WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, file, line);
+
+    // Opt-in clip on the pushed layout, same path as the counted begin.
+    if (opt.clip) wlx_layout_clip_begin(ctx);
+}
+
+// Record a grid's row kinds when one of its rows resolves from the grid's
+// own height. The row total of such a grid follows the height it was
+// given, so wlx_layout_close counts its content height from the rows'
+// content instead. Under WLX_DEBUG, report rows whose sizes alone take
+// more than the grid: they overflow it, or leave the other rows nothing.
+static void wlx_grid_note_row_kinds(WLX_Context *ctx, WLX_Layout *l,
+                                    const WLX_Slot_Size *row_sizes, size_t rows) {
+    if (row_sizes == NULL) return;
+    bool flexible = false;
+    float share = 0.0f;
+    size_t others = 0;
+    for (size_t r = 0; r < rows; r++) {
+        WLX_Size_Kind k = row_sizes[r].kind;
+        if (k == WLX_SIZE_AUTO || k == WLX_SIZE_FLEX) flexible = true;
+        if (k == WLX_SIZE_PERCENT) share += row_sizes[r].value / 100.0f;
+        else if (k == WLX_SIZE_FILL) share += row_sizes[r].value;
+        else others++;
+    }
+#ifdef WLX_DEBUG
+    const float tol = 1.0f / 1024.0f;
+    if (share > 1.0f + tol && others == 0) {
+        wlx_dbg_warn_once(ctx, l->file, l->line,
+            "grid rows: percentage and FILL rows take %.0f%% of the grid; "
+            "the rows overflow it (a FILL row is the whole grid)",
+            (double)(share * 100.0f));
+    } else if (share >= 1.0f - tol && others > 0) {
+        wlx_dbg_warn_once(ctx, l->file, l->line,
+            "grid rows: percentage and FILL rows take %.0f%% of the grid beside %zu "
+            "other row(s); the rows overflow it or leave the others nothing "
+            "(a FILL row is the whole grid)",
+            (double)(share * 100.0f), others);
+    }
+#else
+    WLX_UNUSED(share);
+#endif
+    // A share row, or a flexible one.
+    if (!flexible && others == rows) return;
+    uint8_t *kinds = (uint8_t *)wlx_scratch_alloc_bytes(ctx, rows, 1);
+    for (size_t r = 0; r < rows; r++) {
+        WLX_Size_Kind k = row_sizes[r].kind;
+        kinds[r] = (uint8_t)(k == WLX_SIZE_PIXELS ? WLX_GRID_ROW_PX
+                           : (k == WLX_SIZE_PERCENT || k == WLX_SIZE_FILL) ? WLX_GRID_ROW_SHARE
+                           : (k == WLX_SIZE_FLEX || k == WLX_SIZE_AUTO) ? WLX_GRID_ROW_FLEXIBLE
+                           : 0);
+    }
+    l->grid_row_kinds_off = (size_t)(kinds - wlx_pool_scratch(ctx));
+    l->has_grid_row_kinds = true;
+    l->grid_has_flexible_row = flexible;
+}
+
+// Whether the open layout at stack index idx gets its height from its own
+// content report: it, or a layout it takes its height from, sits where the
+// height a frame gives it is the content that layout reported the frame
+// before.
+static bool wlx_layout_sized_by_own_report(WLX_Context *ctx, size_t idx) {
+    const WLX_Layout *pool = wlx_pool_layouts(ctx);
+    for (size_t i = idx; i > 0; i--) {
+        const WLX_Layout *child = &pool[i];
+        const WLX_Layout *parent = &pool[i - 1];
+        // An overlay floats outside the slot tree; its root's size is its own.
+        if (child->owner == WLX_OWNER_OVERLAY) return false;
+        // An auto-height scroll panel's body is as tall as last frame's content.
+        if (parent->owner == WLX_OWNER_SCROLL_PANEL) {
+            size_t n = ctx->arena.scroll_panels.count;
+            return n > 0 && wlx_pool_scroll_panels(ctx)[n - 1]->auto_height;
+        }
+        // A HORZ parent gives its children its own height.
+        if (wlx_layout_is_horz(parent)) continue;
+        // A VERT layout or a grid: the class of the slot this child took. A
+        // CONTENT slot or row is last frame's content; a fixed one (pixels,
+        // linear FILL, an auto slot, an auto grid row) is not; a share of
+        // the parent (PERCENT, FLEX, AUTO, equal division, a grid share or
+        // flexible row) follows the parent's height. A child over several
+        // slots or rows sizes none of them: its height is theirs.
+        switch (parent->fetch_class) {
+            case WLX_SLOT_CLASS_CONTENT: return true;
+            case WLX_SLOT_CLASS_FOLLOWS: continue;
+            default:                     return false;
+        }
+    }
+    // The root layout is the window's.
+    return false;
+}
+
+WLXDEF void wlx_grid_begin_impl(WLX_Context *ctx, size_t rows, size_t cols, WLX_Grid_Opt opt,
+                                const char *file, int line) {
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_grid_begin", "wlx_grid_opt_defaults", file, line);
+    rows = wlx_contract_count(ctx, rows,
+        "wlx_grid_begin: row count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", file, line);
+    cols = wlx_contract_count(ctx, cols,
+        "wlx_grid_begin: column count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", file, line);
+    WLX_Layout_Frame frame = wlx_layout_frame_begin(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
+
+    // --- CONTENT row pre-resolution ---
+    WLX_Content_Slot_State *cstate = NULL;
+    WLX_Id cstate_id = 0;
+    WLX_Slot_Size resolved[WLX_CONTENT_SLOTS_MAX];
+    const WLX_Slot_Size *effective_row_sizes = opt.row_sizes;
+    size_t sizes_copy_off = 0;
+    if (wlx_prepare_content_sizes(ctx, opt.row_sizes, rows, file, line, 0,
+            &cstate, &cstate_id, &sizes_copy_off, resolved)) {
+        effective_row_sizes = resolved;
+    }
+
+    // --- CONTENT column pre-resolution ---
+    WLX_Grid_Col_Content col_content;
+    WLX_Slot_Size col_resolved[WLX_CONTENT_SLOTS_MAX];
+    const WLX_Slot_Size *effective_col_sizes = wlx_grid_col_content_prepare(
+        ctx, opt.col_sizes, cols, file, line, &col_content, col_resolved);
+
+    WLX_Layout l = wlx_create_grid(ctx, frame.rect, rows, cols,
+                                         effective_row_sizes, effective_col_sizes, opt.gap);
+    l.file = file;
+    l.line = line;
+    wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), frame);
+
+    if (cstate != NULL) {
+        l.has_content_sizes = true;
+        l.content_sizes_scratch_off = sizes_copy_off;
+        l.content_state = cstate;
+        l.content_state_id = cstate_id;
+    }
+    wlx_grid_col_content_attach(ctx, &l, &col_content);
+
+    // Always allocate per-row content tracking. Used both for CONTENT-row
+    // measurement write-back and for intrinsic-height contribution when
+    // the grid's own rect is starved (frame-1 bootstrap inside CONTENT slot).
+    // It holds the tallest one-row cell of each row; a cell that spans
+    // rows is not in it.
+    if (rows > 0) {
+        l.grid_row_content_heights_off = wlx_alloc_content_measure_buffer(ctx, rows);
+        l.has_grid_row_content_heights = true;
+    }
+    wlx_grid_note_row_kinds(ctx, &l, opt.row_sizes, rows);
+
+    l.pushed_scope = frame.pushed_scope;
+    wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
+    // layout_begin: grid layouts - inherit parent vert_bounded, no per-slot FLEX/FILL check
+    WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, file, line);
+}
+
+WLXDEF void wlx_grid_begin_auto_impl(WLX_Context *ctx, size_t cols, float row_px, WLX_Grid_Auto_Opt opt,
+                                     const char *file, int line) {
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_grid_begin_auto", "wlx_grid_auto_opt_defaults", file, line);
+    cols = wlx_contract_count(ctx, cols,
+        "wlx_grid_begin_auto: column count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", file, line);
+    row_px = wlx_contract_positive_px(ctx, row_px,
+        "wlx_grid_begin_auto: row size must be positive; using 1 px", file, line);
+    WLX_Layout_Frame frame = wlx_layout_frame_begin(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
+
+    // --- CONTENT column pre-resolution ---
+    // The column count is fixed, so a CONTENT column works as in a fixed
+    // grid: it takes the widest cell among the rows laid out this frame.
+    WLX_Grid_Col_Content col_content;
+    WLX_Slot_Size col_resolved[WLX_CONTENT_SLOTS_MAX];
+    const WLX_Slot_Size *effective_col_sizes = wlx_grid_col_content_prepare(
+        ctx, opt.col_sizes, cols, file, line, &col_content, col_resolved);
+
+    WLX_Layout l = wlx_create_grid_auto(ctx, frame.rect, cols, row_px, effective_col_sizes, opt.gap);
+    l.file = file;
+    l.line = line;
+    wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), frame);
+    wlx_grid_col_content_attach(ctx, &l, &col_content);
+    l.pushed_scope = frame.pushed_scope;
+    wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
+    // layout_begin: grid auto - inherit parent vert_bounded
+    WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, file, line);
+}
+
+WLXDEF void wlx_grid_begin_auto_tile_impl(WLX_Context *ctx, float tile_w, float tile_h, WLX_Grid_Auto_Opt opt,
+                                          const char *file, int line) {
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_grid_begin_auto_tile", "wlx_grid_auto_opt_defaults", file, line);
+    tile_w = wlx_contract_positive_px(ctx, tile_w,
+        "wlx_grid_begin_auto_tile: tile width must be positive; using 1 px", file, line);
+    tile_h = wlx_contract_positive_px(ctx, tile_h,
+        "wlx_grid_begin_auto_tile: tile height must be positive; using 1 px", file, line);
+
+    WLX_Layout_Frame frame = wlx_layout_frame_begin(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
+
+    size_t cols = (opt.gap > 0.0f)
+        ? (size_t)((frame.rect.w + opt.gap) / (tile_w + opt.gap))
+        : (size_t)(frame.rect.w / tile_w);
+    if (cols < 1) cols = 1;
+
+    // No CONTENT column tracking here: the column count is derived from the
+    // width, so a column sized by its content would feed the count that
+    // places that content. CONTENT in col_sizes resolves to its minimum.
+    WLX_Layout l = wlx_create_grid_auto(ctx, frame.rect, cols, tile_h, opt.col_sizes, opt.gap);
+    l.file = file;
+    l.line = line;
+    wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), frame);
+    l.pushed_scope = frame.pushed_scope;
+    wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
+    // layout_begin: grid auto tile - inherit parent vert_bounded
+    WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, file, line);
+}
+
+// Scope-pop half of the layout frame lifecycle: pops the layout from the stack
+// and pops the scope id if one was pushed at begin.
+static inline void wlx_layout_frame_end(WLX_Context *ctx, WLX_Layout *l) {
+    bool pop_scope = l->pushed_scope;
+    ctx->arena.layouts.count -= 1;
+    wlx_scope_pop(ctx, pop_scope);
+}
+
+// The end-of-container family. Each public end checks that the innermost
+// container is the kind it closes; on a mismatch it reports
+// WLX_ERR_UNBALANCED_END once and repairs the frame through these
+// check-free closes, so every container is still closed by its own end.
+static void wlx_layout_close(WLX_Context *ctx) {
+    WLX_Layout *l = wlx_layout_top(ctx);
+
+    // Single owner of clip scissor release: any layout (including a panel body)
+    // that began a clip scissor at begin releases it here once its child range
+    // has been closed.
+    bool clip = l->clip_active;
+
+    // Close any open child widget/layout ranges (may span multiple levels
+    // when scroll panels sit between this layout and its children)
+    while (l->cmd_range_idx >= 0
+        && ctx->current_range_idx >= 0
+        && ctx->current_range_idx != l->cmd_range_idx) {
+        wlx_pool_cmd_ranges(ctx)[ctx->current_range_idx].end_idx = ctx->arena.commands.count;
+        ctx->current_range_idx = wlx_pool_cmd_ranges(ctx)[ctx->current_range_idx].parent_range_idx;
+    }
+
+    // --- Write CONTENT slot measurements to persistent state ---
+    WLX_DBG(layout_end, ctx);
+    wlx_write_content_measurements(ctx, l);
+
+    // A grid's content height, which its parent sizes a CONTENT track or an
+    // auto-height scroll panel by. It overrides the per-widget accumulation
+    // (which sums every cell of a multi-column grid). Two measures:
+    // - the per-row sum: each row's tallest one-row cell, adjusted per row
+    //   kind below; it does not depend on the height the grid was given.
+    // - the row total, the rows as resolved. A share or flexible row
+    //   resolves from the grid's height, so where that height is the
+    //   grid's own last report the row total feeds it back: rows over the
+    //   grid grow it every frame, and a flexible row holds it at its
+    //   largest. Such a grid counts the per-row sum alone; every other grid
+    //   counts the larger of the two, so a starved first frame still
+    //   measures its content and an all-pixel grid keeps room for a cell
+    //   taller than its rows.
+    // Must run before parent contribution so parent CONTENT slots see the
+    // corrected value.
+    if (l->kind == WLX_LAYOUT_GRID && l->grid.rows > 0) {
+        const float *row_off = wlx_grid_row_offsets(ctx, l);
+        float row_total = row_off[l->grid.rows];
+        float intrinsic = 0.0f;
+        bool own_report = false;
+        if (l->has_grid_row_content_heights) {
+            const float *rch = wlx_grid_row_content_heights(ctx, l);
+            const uint8_t *kinds = l->has_grid_row_kinds
+                ? wlx_pool_scratch(ctx) + l->grid_row_kinds_off : NULL;
+            own_report = kinds != NULL
+                && wlx_layout_sized_by_own_report(ctx, ctx->arena.layouts.count - 1);
+            bool flexible = kinds != NULL && l->grid_has_flexible_row;
+#ifdef WLX_DEBUG
+            // A share row over its track, reported after the sum.
+            size_t share_row = 0;
+            float share_h = 0.0f, share_track = 0.0f;
+            bool share_over = false;
+#endif
+            for (size_t r = 0; r < l->grid.rows; r++) {
+                float h = rch[r];
+                uint8_t kind = (kinds != NULL) ? kinds[r] : 0;
+                if (kind == WLX_GRID_ROW_PX || kind == WLX_GRID_ROW_SHARE) {
+                    float track = row_off[r + 1] - row_off[r]
+                        - ((r + 1 < l->grid.rows) ? l->gap : 0.0f);
+                    if (flexible) {
+                        // Beside a flexible row, which takes whatever the
+                        // grid is given:
+                        // - a cell taller than its row would grow the grid by
+                        //   its overflow on every frame, so the row counts
+                        //   its track and the cell draws past it;
+                        // - a pixel row with a shorter cell still draws its
+                        //   whole track, so it counts the track; counting the
+                        //   cell would leave the flexible row that much short;
+                        // - a share row keeps its shorter cell: its track
+                        //   follows the grid's height, and counting it would
+                        //   feed that height back into itself.
+#ifdef WLX_DEBUG
+                        if (h > track && kind == WLX_GRID_ROW_PX) {
+                            wlx_dbg_warn_once(ctx, l->file, l->line,
+                                "grid row %zu: its content (%.0f px) is taller than the fixed "
+                                "row (%.0f px) beside a flexible row; the grid does not grow "
+                                "for it, and the content draws past the row",
+                                r, (double)h, (double)track);
+                        }
+                        if (h > track && kind == WLX_GRID_ROW_SHARE && !share_over) {
+                            share_row = r;
+                            share_h = h;
+                            share_track = track;
+                            share_over = true;
+                        }
+#endif
+                        if (h > track || kind == WLX_GRID_ROW_PX) h = track;
+                    } else if (own_report && kind == WLX_GRID_ROW_PX && h < track) {
+                        // The row total no longer counts this row's track,
+                        // which it draws whole.
+                        h = track;
+                    }
+                }
+                intrinsic += h;
+            }
+            if (l->gap > 0.0f && l->grid.rows > 1) {
+                intrinsic += l->gap * (float)(l->grid.rows - 1);
+            }
+#ifdef WLX_DEBUG
+            // A share track follows the grid's height, which on the grid's
+            // first frames is still short of its content; only a grid that
+            // holds its content has the track for good.
+            if (share_over && row_total + 1.0f / 1024.0f >= intrinsic) {
+                wlx_dbg_warn_once(ctx, l->file, l->line,
+                    "grid row %zu: its content (%.0f px) is taller than the fixed "
+                    "row (%.0f px) beside a flexible row; the grid does not grow "
+                    "for it, and the content draws past the row",
+                    share_row, (double)share_h, (double)share_track);
+            }
+#endif
+        }
+#ifdef WLX_DEBUG
+        // Rows resolved past the grid's height draw past it. A grid that
+        // does not yet hold its content (a CONTENT slot's starting frame)
+        // has not taken its height, so it reports nothing.
+        if (row_total > l->rect.h + 0.5f && l->rect.h + 1.0f / 1024.0f >= intrinsic) {
+            wlx_dbg_warn_once(ctx, l->file, l->line,
+                "grid rows resolve to %.0f px in a grid %.0f px tall; the last rows "
+                "draw past the grid",
+                (double)row_total, (double)l->rect.h);
+        }
+#endif
+        l->accumulated_content_height = own_report ? intrinsic
+            : (intrinsic > row_total) ? intrinsic : row_total;
+    }
+
+    // A VERT linear layout's own gaps: one between each two placed children.
+    // A child over several slots is one placement, and the gaps inside its
+    // span are in its slot already. They are part of this layout's height,
+    // so they go in before any report to the parent below.
+    if (wlx_layout_is_vert(l) && l->gap > 0.0f && l->placed > 1) {
+        l->accumulated_content_height += l->gap * (float)(l->placed - 1);
+    }
+
+    // --- Report this layout's height to its parent ---
+    // Through the one contribution path a widget and a scroll panel take:
+    // its height (content, gaps and padding) goes to the parent's CONTENT
+    // bucket for the first slot its own fetch served, to a grid parent's row
+    // unless the cell spans rows, and to the parent's content height, where
+    // a fixed or CONTENT slot of a VERT parent counts whole. A nested layout
+    // offers no width (elastic layouts cannot report a natural width), so a
+    // HORZ parent's bucket and a grid column take nothing.
+    // Overlay roots float outside the slot tree and contribute nothing.
+    // A layout whose own slot fetch reported an overrun (parent->slot_clamped,
+    // still set: nothing fetches from the parent while its child is open)
+    // occupies no slot and contributes nothing.
+    if (l->owner != WLX_OWNER_OVERLAY && ctx->arena.layouts.count > 1
+        && !wlx_layout_parent(ctx)->slot_clamped) {
+        WLX_Layout *parent = wlx_layout_parent(ctx);
+        wlx_contribute_to_parent_layout(ctx, parent, (WLX_Parent_Contribution){
+            .h_contrib  = l->accumulated_content_height + l->padding_top + l->padding_bottom,
+            .slot_index = parent->fetch_first,
+            .grid_row   = parent->grid.last_placed_row,
+            .grid_col   = WLX_SLOT_SKIP,
+            .counts_content_slot = true,
+        });
+    }
+
+    // --- Compute CONTENT slot deltas for the replay ---
+    // The recorder owns the scratch lifetime the dx/dy correction relies on
+    // (the sizes array itself is re-derived from its offset by
+    // wlx_layout_content_sizes).
+    const WLX_Slot_Size *own_sizes = wlx_layout_content_sizes(ctx, l);
+    if (l->cmd_range_idx >= 0 && l->content_state != NULL
+        && own_sizes != NULL && l->kind == WLX_LAYOUT_LINEAR
+        && l->has_content_slot_measures) {
+        bool horz = wlx_layout_is_horz(l);
+        const float *csm = wlx_layout_content_measures(ctx, l);
+        WLX_Slot_Size resolved[WLX_CONTENT_SLOTS_MAX];
+        WLX_HARD_ASSERT(l->count <= WLX_CONTENT_SLOTS_MAX,
+            "CONTENT-tracked layout slot count exceeds WLX_CONTENT_SLOTS_MAX");
+        for (size_t i = 0; i < l->count; i++) {
+            resolved[i] = own_sizes[i];
+            if (own_sizes[i].kind == WLX_SIZE_CONTENT) {
+                // As the next frame's resolve will size it, so the shift
+                // applied now is the one that frame keeps.
+                resolved[i].kind = WLX_SIZE_PIXELS;
+                resolved[i].value = (csm[i] > 0.0f)
+                    ? wlx_content_size_on_grid(csm[i], wlx_content_scale_of(ctx)) : csm[i];
+            }
+        }
+        float new_offsets[WLX_CONTENT_SLOTS_MAX + 1];
+        float total = wlx_layout_main_extent(l);
+        wlx_compute_offsets_ctx(ctx, new_offsets, l->count, total, l->viewport, resolved, l->gap);
+
+        // Walk child ranges of this layout and assign per-slot deltas on the
+        // layout's main axis. Child ranges appear in slot order by
+        // construction.
+        const float *offsets = wlx_layout_offsets(ctx, l);
+        size_t slot = 0;
+        for (size_t ri = 0; ri < ctx->arena.cmd_ranges.count && slot < l->count; ri++) {
+            if (wlx_pool_cmd_ranges(ctx)[ri].parent_range_idx == l->cmd_range_idx) {
+                float delta = new_offsets[slot] - offsets[slot];
+                if (horz) wlx_pool_cmd_ranges(ctx)[ri].dx_offset = delta;
+                else      wlx_pool_cmd_ranges(ctx)[ri].dy_offset = delta;
+                slot++;
+            }
+        }
+    }
+
+    // Close this layout's range
+    if (l->cmd_range_idx >= 0) {
+        assert(ctx->current_range_idx == l->cmd_range_idx);
+        wlx_pool_cmd_ranges(ctx)[l->cmd_range_idx].end_idx = ctx->arena.commands.count;
+        ctx->current_range_idx = wlx_pool_cmd_ranges(ctx)[l->cmd_range_idx].parent_range_idx;
+    }
+
+    // Release the clip scissor after the range is closed, so the SCISSOR_END
+    // is recorded into the parent range (matching the original panel order).
+    // Backends end clipping by disabling the scissor test outright (raylib's
+    // EndScissorMode) rather than popping to the previously active region, so
+    // after releasing this layout's clip we must re-arm the enclosing scissor
+    // (an ancestor clip layout or a scroll panel). Without this, content drawn
+    // after a clipped layout inside a scroll panel escapes the panel clip and
+    // bleeds over neighbouring chrome (e.g. a top bar above the panel).
+    if (clip) {
+        wlx_end_scissor(ctx);
+        l->clip_active = false;  // exclude self from the enclosing-scissor query
+        wlx_rearm_enclosing_scissor(ctx);
+    }
+
+    wlx_layout_frame_end(ctx, l);
+}
+
+// Close the overlay: end the body scissor inside the overlay's own range,
+// close the subtree like a normal layout (minus parent content
+// contribution), restore the enclosing clip context, drop back to the
+// previous layer. The enclosing clip needs no re-arm: the overlay's scissors
+// replay in their own layer pass, so the base pass never loses its clip (a
+// re-arm there emitted a stray BEGIN that only the pass-boundary drain
+// closed).
+static void wlx_overlay_close(WLX_Context *ctx)
+{
+    WLX_Layout *top = wlx_layout_top(ctx);
+    assert(top->owner == WLX_OWNER_OVERLAY);
+    bool had_clip = top->overlay_clip;
+
+    if (had_clip) wlx_end_scissor(ctx);
+    // Restore the enclosing clip context before the pop (wlx_layout_close
+    // pops `top`, and an overlay root never takes its clip-release branch,
+    // the only clip query in there, so nothing observes the root's rect
+    // under the restored base).
+    ctx->clip_base = top->overlay_saved_base;
+    wlx_layout_close(ctx);
+    if (ctx->current_layer > 0) ctx->current_layer--;
+}
+
+// True when the innermost container is `want`; otherwise one report.
+static bool wlx_contract_closes(WLX_Context *ctx, WLX_Layout_Owner want, const char *msg) {
+    const WLX_Layout *top = wlx_layout_top(ctx);
+    return WLX_CONTRACT(ctx, top->owner == (uint8_t)want, WLX_ERR_UNBALANCED_END, msg);
+}
+
+static bool wlx_owner_open(const WLX_Context *ctx, WLX_Layout_Owner want) {
+    for (size_t i = ctx->arena.layouts.count; i > 0; i--) {
+        if (wlx_pool_layouts(ctx)[i - 1].owner == (uint8_t)want) return true;
+    }
+    return false;
+}
+
+static void wlx_scroll_panel_close(WLX_Context *ctx);
+
+// Close the innermost container with its own end.
+static void wlx_container_close(WLX_Context *ctx) {
+    switch ((WLX_Layout_Owner)wlx_layout_top(ctx)->owner) {
+    case WLX_OWNER_OVERLAY:      wlx_overlay_close(ctx); break;
+    case WLX_OWNER_SCROLL_PANEL: wlx_scroll_panel_close(ctx); break;
+    case WLX_OWNER_LAYOUT:
+    default:                     wlx_layout_close(ctx); break;
+    }
+}
+
+// Close containers until the innermost one is `want` (the caller checked
+// that one is open).
+static void wlx_close_until(WLX_Context *ctx, WLX_Layout_Owner want) {
+    while (ctx->arena.layouts.count > 0
+        && wlx_layout_top(ctx)->owner != (uint8_t)want) {
+        wlx_container_close(ctx);
+    }
+}
+
+WLXDEF void wlx_overlay_end(WLX_Context *ctx)
+{
+    // Hard guard: with an empty layout stack, count - 1 wraps to SIZE_MAX
+    // (out-of-bounds read here, corrupting pool writes downstream once
+    // wlx_layout_end underflows the count).
+    WLX_HARD_ASSERT(ctx->arena.layouts.count > 0,
+        "wlx_overlay_end without a matching begin");
+    // A container opened inside the overlay and still open is closed first;
+    // with no overlay open at all nothing is closed.
+    bool open = wlx_owner_open(ctx, WLX_OWNER_OVERLAY);
+    if (!wlx_contract_closes(ctx, WLX_OWNER_OVERLAY, open
+            ? "wlx_overlay_end: a container opened inside the overlay is still open; it is closed first"
+            : "wlx_overlay_end without an open overlay; nothing is closed")) {
+        if (!open) return;
+        wlx_close_until(ctx, WLX_OWNER_OVERLAY);
+    }
+    wlx_overlay_close(ctx);
+}
+
+WLXDEF void wlx_layout_end(WLX_Context *ctx) {
+    if (!WLX_CONTRACT(ctx, ctx->arena.layouts.count > 0, WLX_ERR_UNBALANCED_END,
+            "wlx_layout_end without a matching begin"))
+        return;
+    // A scroll panel or overlay that is innermost is closed with its own end:
+    // exactly one container closes, as the caller asked for.
+    if (!wlx_contract_closes(ctx, WLX_OWNER_LAYOUT,
+            "wlx_layout_end on a scroll panel or overlay; it is closed with its own end")) {
+        wlx_container_close(ctx);
+        return;
+    }
+    wlx_layout_close(ctx);
+}
+
+WLXDEF WLX_Rect wlx_get_parent_rect(WLX_Context *ctx) {
+    if (ctx->arena.layouts.count > 0) {
+        return wlx_layout_top(ctx)->rect;
+    }
+    return ctx->rect;
+}
+
+WLXDEF WLX_Rect wlx_get_scroll_panel_viewport(WLX_Context *ctx) {
+    const WLX_Scroll_Panel_State *sp = wlx_layer_scroll_panel(ctx);
+    return sp != NULL ? sp->panel_rect : (WLX_Rect){0};
+}
+
+WLXDEF float wlx_get_scroll_panel_offset(WLX_Context *ctx) {
+    const WLX_Scroll_Panel_State *sp = wlx_layer_scroll_panel(ctx);
+    return sp != NULL ? sp->scroll_offset : 0.0f;
+}
+
+// Rect of the most recent widget placed this frame (any widget on the
+// standard prologue: button, label, checkbox, dropdown face, ...). The
+// natural anchor for wlx_tooltip_for right after the widget call:
+//
+//   wlx_button(&ctx, "Save");
+//   wlx_tooltip_for(&ctx, wlx_last_rect(&ctx), "Write the file to disk");
+//
+// {0,0,0,0} before the first widget of a frame. A dropdown reports its
+// face even while its list is open (the rows are internal). Inside an
+// open menu body it reports the latest item; after the wlx_menu_end of a
+// wlx_menu_button_begin block it reports the face again, while a
+// point-anchored wlx_menu_begin leaves the last item in place.
+WLXDEF WLX_Rect wlx_last_rect(WLX_Context *ctx)
+{
+    return ctx->last_widget_rect;
+}
+
+// Resolve a WLX_Slot_Size to pixels and set it as the next slot size in the
+// innermost dynamic layout.  FLEX/AUTO are greedy (take all remaining space).
+WLXDEF void wlx_layout_auto_slot(WLX_Context *ctx, WLX_Slot_Size size) {
+    WLX_Layout *l = wlx_contract_layout(ctx, WLX_LAYOUT_LINEAR, true,
+        "wlx_layout_auto_slot called with no layout open",
+        "wlx_layout_auto_slot is only valid inside a wlx_layout_begin_auto block", NULL, 0);
+    if (l == NULL) return;
+
+    // Where the next slot starts: after the last slot and the gap in front
+    // of the new one.
+    float total = wlx_layout_main_extent(l);
+    float used  = (l->count > 0) ? wlx_layout_offsets(ctx, l)[l->count] + l->gap : 0.0f;
+    float px;
+
+    switch (size.kind) {
+        case WLX_SIZE_PIXELS:  px = size.value; break;
+        case WLX_SIZE_PERCENT: px = (size.value * total) / 100.0f; break;
+        case WLX_SIZE_FILL:    px = size.value * l->viewport; break;
+        case WLX_SIZE_FLEX:    px = (total - used > 0.0f) ? (total - used) : 0.0f; break;
+        case WLX_SIZE_AUTO:    px = (total - used > 0.0f) ? (total - used) : 0.0f; break;
+        case WLX_SIZE_CONTENT: px = size.value; break;  // pre-resolved or 0
+        default: px = 0.0f; break;
+    }
+
+    // Apply min/max constraints
+    if (size.min > 0.0f && px < size.min) px = size.min;
+    if (size.max > 0.0f && px > size.max) px = size.max;
+    if (px < 1.0f) {
+        WLX_DBG(auto_slot, ctx, px, size.kind, total, used);
+        px = 1.0f;
+    }
+
+    l->linear.next_slot_size = px;
+    l->linear.next_slot_kind = size.kind;
+}
+
+// Convenience wrapper: set the next slot to a fixed pixel size.
+WLXDEF void wlx_layout_auto_slot_px(WLX_Context *ctx, float px) {
+    wlx_layout_auto_slot(ctx, WLX_SLOT_PX(px));
+}
+
+WLXDEF void wlx_grid_auto_row_px(WLX_Context *ctx, float px) {
+    // The kind first: a call in the wrong layout returns with one report,
+    // whatever size it carried.
+    WLX_Layout *l = wlx_contract_layout(ctx, WLX_LAYOUT_GRID, true,
+        "wlx_grid_auto_row_px called with no layout open",
+        "wlx_grid_auto_row_px is only valid inside a wlx_grid_begin_auto block", NULL, 0);
+    if (l == NULL) return;
+    px = wlx_contract_positive_px(ctx, px,
+        "wlx_grid_auto_row_px: row size must be positive; using 1 px", NULL, 0);
+
+    l->grid.next_row_size = px;
+}
+
+WLXDEF void wlx_grid_cell_impl(WLX_Context *ctx, int row, int col, WLX_Slot_Style_Opt opt,
+                               const char *file, int line) {
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_grid_cell", "wlx_slot_style_opt_defaults", file, line);
+    WLX_Layout *l = wlx_contract_layout(ctx, WLX_LAYOUT_GRID, false,
+        "wlx_grid_cell called with no layout open",
+        "wlx_grid_cell is only valid inside a wlx_grid_begin block", file, line);
+    if (l == NULL) return;
+
+    // -1 means "use cursor position for that axis"
+    size_t r = (row < 0) ? l->grid.cursor_row : (size_t)row;
+    size_t c = (col < 0) ? l->grid.cursor_col : (size_t)col;
+
+    size_t rs = (opt.row_span == 0) ? 1 : opt.row_span;
+    size_t cs = (opt.col_span == 0) ? 1 : opt.col_span;
+    // A span past WLX_MAX_SLOT_COUNT (a negative int converted) is reported
+    // and takes one cell, before the sums below can wrap.
+    if (!WLX_CONTRACT_AT(ctx, rs <= WLX_MAX_SLOT_COUNT && cs <= WLX_MAX_SLOT_COUNT,
+            WLX_ERR_BAD_ARGUMENT,
+            "wlx_grid_cell: a span exceeds WLX_MAX_SLOT_COUNT (a negative int?); using 1",
+            file, line)) {
+        if (rs > WLX_MAX_SLOT_COUNT) rs = 1;
+        if (cs > WLX_MAX_SLOT_COUNT) cs = 1;
+    }
+    // An out-of-range placement is reported and ignored: the cursor stands.
+    // On an auto grid it may name rows not grown yet, and the slot fetch
+    // grows them; columns are fixed on every grid.
+    size_t row_bound = l->grid.dynamic ? (size_t)WLX_MAX_SLOT_COUNT : l->grid.rows;
+    if (!WLX_CONTRACT_AT(ctx, r + rs <= row_bound && c + cs <= l->grid.cols, WLX_ERR_GRID_BOUNDS,
+            "wlx_grid_cell: the cell or span lies outside the grid; the placement is ignored",
+            file, line))
+        return;
+
+    l->grid.cell_set      = true;
+    l->grid.next_row      = r;
+    l->grid.next_col      = c;
+    l->grid.next_row_span = rs;
+    l->grid.next_col_span = cs;
+
+    // The cell's style is the next cell's one-shot style, as wlx_slot_style
+    // sets it: it replaces any pending one, so a cell placed without a style
+    // clears an earlier wlx_slot_style.
+    l->pending_style = (WLX_Pending_Slot_Style){
+        opt.back_color, opt.border_color, opt.border_width };
+}
+
+// A one-shot style for the next slot of the open layout: the next slot of a
+// linear layout, the next cell of a grid. It replaces any style still
+// pending, all three fields, zero included.
+WLXDEF void wlx_slot_style_impl(WLX_Context *ctx, WLX_Slot_Style_Opt opt, const char *file, int line) {
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_slot_style", "wlx_slot_style_opt_defaults", file, line);
+    WLX_Layout *l = wlx_layout_top(ctx);
+    if (!WLX_CONTRACT_AT(ctx, l != NULL, WLX_ERR_NO_LAYOUT,
+            "wlx_slot_style called with no layout open", file, line))
+        return;
+    l->pending_style = (WLX_Pending_Slot_Style){
+        opt.back_color, opt.border_color, opt.border_width };
+}
+
+// ============================================================================
+// Widget prologue
+//
+// What every widget does first: its cell and rect in the slot, its intrinsic
+// width, its report to the parent, and the widget frame; then wlx_widget and
+// wlx_slot_rect.
+// ============================================================================
+
+static inline WLX_Rect wlx_get_widget_cell_rect(WLX_Context *ctx, int pos, size_t span,
+    float padding, float padding_top, float padding_right, float padding_bottom, float padding_left,
+    const char *file, int line) {
+    assert(ctx != NULL);
+    WLX_Rect rect;
+    // A widget with no layout open takes the root rect, as a root container
+    // does, so the screen still shows it.
+    if (!WLX_CONTRACT_AT(ctx, ctx->arena.layouts.count > 0, WLX_ERR_NO_LAYOUT,
+            "widget placed with no layout open", file, line)) {
+        rect = ctx->rect;
+    } else {
+        ctx->site_file = file;
+        ctx->site_line = line;
+        rect = wlx_layout_slot_rect(ctx, wlx_layout_top(ctx), pos, span);
+        ctx->site_file = NULL;
+        ctx->site_line = 0;
+    }
+    WLX_Resolved_Padding p = wlx_resolve_padding(padding, padding_top, padding_right, padding_bottom, padding_left);
+    return wlx_rect_inset_sides(rect, p.top, p.right, p.bottom, p.left);
+}
+
+static inline WLX_Rect wlx_resolve_widget_rect(WLX_Rect cell_rect, float width, float height,
+    float min_w, float min_h, float max_w, float max_h,
+    WLX_Align align, bool overflow) {
+    // Rule U: WLX_UNSET (negative) is the slot's size, 0 is a zero size.
+    float w = !wlx_is_negative_unset(width)  ? width  : cell_rect.w;
+    float h = !wlx_is_negative_unset(height) ? height : cell_rect.h;
+
+    // Clamp to widget-level min/max constraints (0 = unconstrained)
+    if (min_w > 0 && w < min_w) w = min_w;
+    if (max_w > 0 && w > max_w) w = max_w;
+    if (min_h > 0 && h < min_h) h = min_h;
+    if (max_h > 0 && h > max_h) h = max_h;
+
+    if (overflow) {
+        return (WLX_Rect){
+            .x = cell_rect.x,
+            .y = cell_rect.y,
+            .w = w,
+            .h = h,
+        };
+    }
+
+    WLX_Rect r = wlx_get_align_rect(cell_rect, w, h, align);
+    // wlx_get_align_rect won't grow beyond parent - enforce min constraints
+    if (min_w > 0 && r.w < w) r.w = w;
+    if (min_h > 0 && r.h < h) r.h = h;
+    return r;
 }
 
 // True when the slot this widget is about to occupy in the innermost layout
@@ -8261,504 +9977,66 @@ static inline void wlx_widget_frame_end(WLX_Context *ctx, WLX_Widget_Frame frame
     wlx_scope_pop(ctx, frame.pushed_scope);
 }
 
-// A layout gap is a non-negative spacing (Rule U, unset = 0): WLX_UNSET
-// and any other negative value read as 0, silently.
-static inline float wlx_layout_gap(float gap) {
-    return wlx_is_negative_unset(gap) ? 0.0f : gap;
+static void wlx_resolve_opt_widget(const WLX_Context *ctx, WLX_Widget_Opt *opt);
+
+WLXDEF void wlx_widget_impl(WLX_Context *ctx, WLX_Widget_Opt opt, const char *file, int line)
+{
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_widget", "wlx_widget_opt_defaults", file, line);
+    wlx_resolve_opt_widget(ctx, &opt);
+
+    // Prologue: compute widget frame and interaction state
+    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
+    WLX_Rect wr = frame.rect;
+
+    // wlx_widget intentionally does not carry .disabled (the coverage
+    // table under "Disabled state" in WIDGETS.md); the _for form with
+    // disabled=false keeps the call shape consistent with the
+    // disabled-aware widgets and makes a future opt-in a one-line
+    // change.
+    WLX_Interaction inter = wlx_get_interaction_for(
+        ctx,
+        wr,
+        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD
+            | WLX_INTERACT_TAB_SKIP,
+        false,
+        file, line
+    );
+
+    opt.back_color = wlx_color_hover_tint(
+        opt.back_color, inter.hover, inter.disabled, ctx->theme->hover_brightness);
+    opt.border_color = wlx_color_hover_tint(
+        opt.border_color, inter.hover, inter.disabled, ctx->theme->hover_brightness);
+
+    wlx_draw_box(ctx, wr, WLX_WIDGET_CHROME(ctx, opt, opt.back_color, inter.hover, inter.disabled));
+
+    // Epilogue: close widget frame
+    wlx_widget_frame_end(ctx, frame);
 }
 
-static WLX_Layout wlx_create_layout(WLX_Context *ctx, WLX_Rect r, size_t count, WLX_Orient orient, float gap) {
-    gap = wlx_layout_gap(gap);
-    count = wlx_contract_count(ctx, count,
-        "layout slot count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", NULL, 0);
-
-    size_t offsets_base = wlx_scratch_reserve(ctx, count + 1);
-
-    WLX_Layout l = {
-        .kind = WLX_LAYOUT_LINEAR,
-        .rect = r,
-        .index = 0,
-        .fetch_first = WLX_SLOT_SKIP,
-        .count = count,
-        .gap = gap,
-        .cmd_range_idx = -1,
-        .linear = {
-            .orient = orient,
-            .slot_size_offsets_base = offsets_base,
-        },
+// wlx_widget's slot handling with nothing drawn and no interaction: the
+// frame takes the slot and reports the given size.
+WLXDEF WLX_Rect wlx_slot_rect_impl(WLX_Context *ctx, WLX_Slot_Rect_Opt opt, const char *file, int line)
+{
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_slot_rect", "wlx_slot_rect_opt_defaults", file, line);
+    WLX_Widget_Layout ly = {
+        .pos = opt.pos, .span = opt.span, .padding = opt.padding,
+        .padding_top = opt.padding_top, .padding_right = opt.padding_right,
+        .padding_bottom = opt.padding_bottom, .padding_left = opt.padding_left,
+        .width = opt.width, .height = opt.height,
+        .align = WLX_LEFT, .overflow = false, .given_only = true,
     };
-
-    wlx_compute_slot_offsets(ctx, &l, NULL);
-
-    return l;
+    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, NULL, ly, file, line);
+    wlx_widget_frame_end(ctx, frame);
+    return frame.rect;
 }
 
-// Create a dynamic (auto-sizing) layout.  The slot sizes buffer holds only the
-// initial sentinel offset[0] = 0.  Each child widget appends one boundary via
-// wlx_layout_slot_rect() so no upfront count is required.
+// ============================================================================
+// Frame lifecycle
 //
-// slot_px  - fixed pixel size per slot along the layout axis. (Must be >= 0)
-static WLX_Layout wlx_create_layout_auto(WLX_Context *ctx, WLX_Rect r, WLX_Orient orient, float slot_px) {
-    slot_px = wlx_contract_nonneg_px(ctx, slot_px,
-        "auto layout slot size is negative (0 means variable-size mode); using 1 px", NULL, 0);
-
-    size_t base = ctx->arena.dyn_offsets.count;
-    wlx_sub_arena_extend_to(&ctx->arena.dyn_offsets, base + 1);
-    wlx_pool_dyn_offsets(ctx)[base] = 0.0f;
-
-    WLX_Layout l = {
-        .kind         = WLX_LAYOUT_LINEAR,
-        .rect         = r,
-        .index        = 0,
-        .fetch_first  = WLX_SLOT_SKIP,
-        .count        = 0,
-        .cmd_range_idx = -1,
-        .linear = {
-            .orient       = orient,
-            .dynamic      = true,
-            .slot_size    = slot_px,
-            .slot_size_offsets_base = base,
-        },
-    };
-
-    return l;
-}
-
-static WLX_Layout wlx_create_grid(WLX_Context *ctx, WLX_Rect r,
-    size_t rows, size_t cols, const WLX_Slot_Size *row_sizes, const WLX_Slot_Size *col_sizes, float gap)
-{
-    gap = wlx_layout_gap(gap);
-    rows = wlx_contract_count(ctx, rows,
-        "grid row count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", NULL, 0);
-    cols = wlx_contract_count(ctx, cols,
-        "grid column count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", NULL, 0);
-
-    // Both reservations first: the second may move the arena, so each
-    // offsets array is derived from its index only after it.
-    size_t row_base = wlx_scratch_reserve(ctx, rows + 1);
-    size_t col_base = wlx_scratch_reserve(ctx, cols + 1);
-    wlx_compute_offsets_ctx(ctx, wlx_pool_slot_size_offsets(ctx) + row_base,
-        rows, r.h, r.h, row_sizes, gap);
-    wlx_compute_offsets_ctx(ctx, wlx_pool_slot_size_offsets(ctx) + col_base,
-        cols, r.w, r.w, col_sizes, gap);
-
-    return (WLX_Layout){
-        .kind        = WLX_LAYOUT_GRID,
-        .rect        = r,
-        .count       = rows * cols,
-        .index       = 0,
-        .fetch_first = WLX_SLOT_SKIP,
-        .gap         = gap,
-        .cmd_range_idx = -1,
-        .grid = {
-            .rows             = rows,
-            .cols             = cols,
-            .rows_equal       = (row_sizes == NULL),
-            .row_offsets_base = row_base,
-            .col_offsets_base = col_base,
-        },
-    };
-}
-
-static WLX_Layout wlx_create_grid_auto(WLX_Context *ctx, WLX_Rect r,
-    size_t cols, float row_px, const WLX_Slot_Size *col_sizes, float gap)
-{
-    gap = wlx_layout_gap(gap);
-    cols = wlx_contract_count(ctx, cols,
-        "grid column count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", NULL, 0);
-    row_px = wlx_contract_positive_px(ctx, row_px,
-        "auto grid row size must be positive; using 1 px", NULL, 0);
-
-    // Column offsets: fixed, computed immediately
-    size_t col_base = wlx_scratch_reserve(ctx, cols + 1);
-    wlx_compute_offsets_ctx(ctx, wlx_pool_slot_size_offsets(ctx) + col_base,
-        cols, r.w, r.w, col_sizes, gap);
-
-    // Row offsets: dynamic, starts with sentinel only (on dyn_offsets arena)
-    size_t row_base = ctx->arena.dyn_offsets.count;
-    wlx_sub_arena_extend_to(&ctx->arena.dyn_offsets, row_base + 1);
-    wlx_pool_dyn_offsets(ctx)[row_base] = 0.0f;
-
-    return (WLX_Layout){
-        .kind  = WLX_LAYOUT_GRID,
-        .rect  = r,
-        .count = 0,
-        .index = 0,
-        .fetch_first = WLX_SLOT_SKIP,
-        .gap   = gap,
-        .cmd_range_idx = -1,
-        .grid  = {
-            .rows             = 0,
-            .cols             = cols,
-            .dynamic          = true,
-            .row_size         = row_px,
-            .row_offsets_base = row_base,
-            .col_offsets_base = col_base,
-        },
-    };
-}
-
-static inline WLX_Rect wlx_calc_grid_slot_rect(const WLX_Context *ctx, const WLX_Layout *l,
-    size_t row, size_t col, size_t row_span, size_t col_span)
-{
-    assert(l != NULL);
-    assert(l->kind == WLX_LAYOUT_GRID);
-    assert(row + row_span <= l->grid.rows);
-    assert(col + col_span <= l->grid.cols);
-
-    const float *row_off = wlx_grid_row_offsets(ctx, l);
-    const float *col_off = wlx_grid_col_offsets(ctx, l);
-    float raw_w = col_off[col + col_span] - col_off[col];
-    float raw_h = row_off[row + row_span] - row_off[row];
-    float col_gap = (col + col_span < l->grid.cols) ? l->gap : 0.0f;
-    float row_gap = (row + row_span < l->grid.rows) ? l->gap : 0.0f;
-
-    return (WLX_Rect){
-        .x = l->rect.x + col_off[col],
-        .y = l->rect.y + row_off[row],
-        .w = raw_w - col_gap,
-        .h = raw_h - row_gap,
-    };
-}
-
-static inline WLX_Rect wlx_calc_layout_slot_rect(const WLX_Context *ctx, const WLX_Layout *l, size_t cell_index, size_t span) {
-    assert(l != NULL);
-    assert(l->count > 0);
-    assert(cell_index < l->count);
-    assert((cell_index + span) <= l->count);
-
-    WLX_Rect slot_rect = {0};
-    const float *offsets = wlx_layout_offsets(ctx, l);
-    float raw = offsets[cell_index + span] - offsets[cell_index];
-    float trailing_gap = (cell_index + span < l->count) ? l->gap : 0.0f;
-
-    switch (l->linear.orient) {
-        case WLX_HORZ: {
-            slot_rect.x = l->rect.x + offsets[cell_index];
-            slot_rect.y = l->rect.y;
-            slot_rect.w = raw - trailing_gap;
-            slot_rect.h = l->rect.h;
-            break;
-        }
-        case WLX_VERT: {
-            slot_rect.x = l->rect.x;
-            slot_rect.y = l->rect.y + offsets[cell_index];
-            slot_rect.w = l->rect.w;
-            slot_rect.h = raw - trailing_gap;
-            break;
-        }
-        default:
-            WLX_UNREACHABLE("Undefined orientation");
-    }
-
-    return slot_rect;
-}
-
-// The rect a slot fetch returns after it reported an overrun: zero-size on
-// the main axis at the layout's far edge, so the child draws nothing
-// measurable and no real child is overdrawn. The fetch leaves index and
-// cursor where they were and marks the layout so the child's parent
-// contribution is skipped.
-static inline WLX_Rect wlx_layout_overrun_rect(const WLX_Layout *l) {
-    float extent = wlx_layout_main_extent(l);
-    if (l->linear.orient == WLX_HORZ) {
-        return (WLX_Rect){ l->rect.x + extent, l->rect.y, 0.0f, l->rect.h };
-    }
-    return (WLX_Rect){ l->rect.x, l->rect.y + extent, l->rect.w, 0.0f };
-}
-
-static inline WLX_Rect wlx_grid_overrun_rect(const WLX_Context *ctx, const WLX_Layout *l) {
-    const float *row_off = wlx_grid_row_offsets(ctx, l);
-    return (WLX_Rect){ l->rect.x, l->rect.y + row_off[l->grid.rows], l->rect.w, 0.0f };
-}
-
-
-// A grid row's kind, one byte a row: pixels, a share of the grid's height
-// (PERCENT, and FILL, which in a grid resolves against the grid itself), or
-// flexible (FLEX and AUTO take what the other rows leave); 0 for CONTENT.
-enum { WLX_GRID_ROW_PX = 1, WLX_GRID_ROW_SHARE = 2, WLX_GRID_ROW_FLEXIBLE = 3 };
-
-// The class of one slot of a linear layout with slot sizes: pixels and FILL
-// (which resolves against the visible rect) are fixed, CONTENT is the
-// child's measure, and PERCENT, FLEX and AUTO are shares of the layout.
-static inline WLX_Slot_Class wlx_slot_class_of_kind(WLX_Size_Kind kind) {
-    switch (kind) {
-        case WLX_SIZE_PIXELS:
-        case WLX_SIZE_FILL:    return WLX_SLOT_CLASS_FIXED;
-        case WLX_SIZE_CONTENT: return WLX_SLOT_CLASS_CONTENT;
-        default:               return WLX_SLOT_CLASS_FOLLOWS;
-    }
-}
-
-// The class of one-row cell `row` of grid l.
-static WLX_Slot_Class wlx_grid_row_class(const WLX_Context *ctx, const WLX_Layout *l, size_t row) {
-    if (l->grid.dynamic) return WLX_SLOT_CLASS_FIXED;
-    if (wlx_grid_row_is_content(ctx, l, row)) return WLX_SLOT_CLASS_CONTENT;
-    if (l->grid.rows_equal) return WLX_SLOT_CLASS_FOLLOWS;
-    if (l->has_grid_row_kinds && row < l->grid.rows) {
-        uint8_t k = wlx_pool_scratch(ctx)[l->grid_row_kinds_off + row];
-        if (k == WLX_GRID_ROW_SHARE || k == WLX_GRID_ROW_FLEXIBLE) return WLX_SLOT_CLASS_FOLLOWS;
-        if (k == 0) return WLX_SLOT_CLASS_CONTENT;
-    }
-    // A grid that recorded no row kinds has only pixel and CONTENT rows.
-    return WLX_SLOT_CLASS_FIXED;
-}
-
-// Record a successful fetch: its first slot, its span, its class, and one
-// more child placed.
-static inline void wlx_layout_note_fetch(WLX_Layout *l, size_t first, size_t span,
-                                         WLX_Slot_Class cls) {
-    l->fetch_first = first;
-    l->fetch_span  = span;
-    l->fetch_class = cls;
-    l->placed     += 1;
-}
-
-// The grid arm of the slot fetch: the explicit placement of wlx_grid_cell
-// or the cursor's cell (a span counts columns), rows grown on demand in an
-// auto grid, the cell's decor drawn and the cursor advanced row-major.
-static WLX_Rect wlx_grid_slot_rect(WLX_Context *ctx, WLX_Layout *l, size_t span) {
-    size_t row, col, rspan, cspan;
-
-    if (l->grid.cell_set) {
-        // Explicit placement via grid_cell()
-        row   = l->grid.next_row;
-        col   = l->grid.next_col;
-        rspan = l->grid.next_row_span;
-        cspan = l->grid.next_col_span;
-        l->grid.cell_set = false;
-    } else {
-        // Auto-advance: row-major, left-to-right, top-to-bottom
-        row   = l->grid.cursor_row;
-        col   = l->grid.cursor_col;
-        rspan = 1;
-        cspan = span;  // 1D span -> col_span for grid auto-advance
-    }
-
-    // Dynamic grid: grow rows on demand when cursor/explicit placement
-    // reaches beyond the current row count. A span that does not fit
-    // the columns is an overrun and grows nothing.
-    bool cols_ok = col + cspan <= l->grid.cols;
-    if (cols_ok && l->grid.dynamic && (row + rspan) > l->grid.rows) {
-        size_t rows_needed = (row + rspan) - l->grid.rows;
-        size_t new_total = l->grid.rows + rows_needed;
-
-        wlx_sub_arena_extend_to(&ctx->arena.dyn_offsets,
-            l->grid.row_offsets_base + new_total + 1);
-
-        // row_off[r] is where row r starts, as in a fixed grid: a row after
-        // the first moves the boundary in front of it past the gap, so the
-        // trailing-gap rule of wlx_calc_grid_slot_rect holds for every row.
-        // Each boundary snaps to the device grid as it is written, as in
-        // the auto linear growth.
-        float *row_off = wlx_grid_row_offsets(ctx, l);
-        float scale = wlx_content_scale_of(ctx);
-        for (size_t r = l->grid.rows; r < new_total; r++) {
-            float effective = (l->grid.next_row_size > 0.0f)
-                ? l->grid.next_row_size : l->grid.row_size;
-            if (r > 0) row_off[r] = wlx_snap_unit(row_off[r] + l->gap, scale);
-            row_off[r + 1] = wlx_snap_unit(row_off[r] + effective, scale);
-            l->grid.next_row_size = 0.0f;
-        }
-        l->grid.rows = new_total;
-        l->count = l->grid.rows * l->grid.cols;
-    }
-
-    if (!WLX_CONTRACT(ctx, cols_ok && row + rspan <= l->grid.rows,
-            WLX_ERR_GRID_BOUNDS, "grid overrun: the cell or span lies outside the grid")) {
-        (void)wlx_layout_take_pending(l);
-        l->slot_clamped = true;
-        return wlx_grid_overrun_rect(ctx, l);
-    }
-
-    WLX_Rect slot_rect = wlx_calc_grid_slot_rect(ctx, l, row, col, rspan, cspan);
-    wlx_layout_draw_slot_decor(ctx, l, slot_rect);
-
-    l->grid.last_placed_row      = row;
-    l->grid.last_placed_col      = col;
-    l->grid.last_placed_row_span = rspan;
-    l->grid.last_placed_col_span = cspan;
-    wlx_layout_note_fetch(l, row * l->grid.cols + col, cspan,
-        (rspan > 1) ? WLX_SLOT_CLASS_SPAN : wlx_grid_row_class(ctx, l, row));
-
-    // Advance cursor past this cell (row-major order)
-    l->grid.cursor_col = col + cspan;
-    if (l->grid.cursor_col >= l->grid.cols) {
-        l->grid.cursor_col = 0;
-        l->grid.cursor_row += 1;
-    }
-
-    // Keep l->index in sync for compatibility (e.g. scroll height)
-    l->index = l->grid.cursor_row * l->grid.cols + l->grid.cursor_col;
-
-    return slot_rect;
-}
-
-// Append span slots to an auto linear layout: the next size (from
-// wlx_layout_auto_slot, else the fixed slot size; a missing size is
-// reported and takes 1 px), snapped offsets past the last slot. As in a
-// fixed layout, offsets[i] is where slot i starts: a slot after the first
-// moves the boundary in front of it past the gap, so the trailing-gap rule
-// of wlx_calc_layout_slot_rect holds. A position is reported and dropped
-// (the slot is taken in sequence); returns the position to use. *cls gets
-// the class of the size the slots took: a pending auto slot's kind
-// (pixels, CONTENT and FILL resolve to a fixed size; PERCENT, FLEX and AUTO
-// to a share of the layout), else the layout's fixed slot size.
-static int wlx_layout_grow_dynamic(WLX_Context *ctx, WLX_Layout *l, int pos, size_t span,
-                                   WLX_Slot_Class *cls) {
-    if (!WLX_CONTRACT(ctx, pos < 0, WLX_ERR_BAD_ARGUMENT,
-            "positional slot access on a dynamic layout: the slot is taken in sequence"))
-        pos = -1;
-
-    *cls = WLX_SLOT_CLASS_FIXED;
-    if (l->linear.next_slot_size > 0.0f) {
-        WLX_Size_Kind k = l->linear.next_slot_kind;
-        if (k == WLX_SIZE_PERCENT || k == WLX_SIZE_FLEX || k == WLX_SIZE_AUTO)
-            *cls = WLX_SLOT_CLASS_FOLLOWS;
-    }
-    float effective = (l->linear.next_slot_size > 0.0f) ? l->linear.next_slot_size : l->linear.slot_size;
-    effective = wlx_contract_positive_px(ctx, effective,
-        "auto layout in variable-size mode: no wlx_layout_auto_slot_px before this child; using 1 px",
-        NULL, 0);
-    l->linear.next_slot_size = 0.0f;
-
-    wlx_sub_arena_extend_to(&ctx->arena.dyn_offsets,
-        l->linear.slot_size_offsets_base + l->count + span + 1);
-    float *offsets = wlx_layout_offsets(ctx, l);
-    float scale = wlx_content_scale_of(ctx);
-    for (size_t s = 0; s < span; s++) {
-        size_t i = l->count + s;
-        if (i > 0) offsets[i] = wlx_snap_unit(offsets[i] + l->gap, scale);
-        offsets[i + 1] = wlx_snap_unit(offsets[i] + effective, scale);
-    }
-    l->count += span;
-    return pos;
-}
-
-static WLX_Rect wlx_layout_slot_rect(WLX_Context *ctx, WLX_Layout *l, int pos, size_t span) {
-    assert(l != NULL);
-    l->slot_clamped = false;
-
-    // A span is a slot count. 0 takes one slot (a zeroed option struct;
-    // wlx_grid_cell reads it the same way), and a span past
-    // WLX_MAX_SLOT_COUNT - a negative int converted - is reported and takes
-    // one slot, before any sum below can wrap.
-    if (span == 0) span = 1;
-    else if (!WLX_CONTRACT(ctx, span <= WLX_MAX_SLOT_COUNT, WLX_ERR_BAD_ARGUMENT,
-            "slot span exceeds WLX_MAX_SLOT_COUNT (a negative int?); using 1"))
-        span = 1;
-
-    if (l->kind == WLX_LAYOUT_GRID) return wlx_grid_slot_rect(ctx, l, span);
-    WLX_Slot_Class dyn_class = WLX_SLOT_CLASS_NONE;
-    if (l->linear.dynamic) pos = wlx_layout_grow_dynamic(ctx, l, pos, span, &dyn_class);
-
-    size_t cell_index = (pos < 0) ? l->index : (size_t)pos;
-    if (!l->linear.dynamic
-        && !WLX_CONTRACT(ctx, cell_index + span <= l->count, WLX_ERR_SLOT_OVERRUN,
-               (pos < 0) ? "slot overrun: more children than slots in this layout"
-                         : "slot position past the layout's slot count")) {
-        (void)wlx_layout_take_pending(l);
-        l->slot_clamped = true;
-        return wlx_layout_overrun_rect(l);
-    }
-    WLX_Rect slot_rect = wlx_calc_layout_slot_rect(ctx, l, cell_index, span);
-    wlx_layout_draw_slot_decor(ctx, l, slot_rect);
-
-    l->index = cell_index + span;
-    WLX_Slot_Class cls;
-    if (span > 1) {
-        cls = WLX_SLOT_CLASS_SPAN;
-    } else if (l->linear.dynamic) {
-        cls = dyn_class;
-    } else {
-        const WLX_Slot_Size *sizes = wlx_layout_content_sizes(ctx, l);
-        cls = (sizes != NULL) ? wlx_slot_class_of_kind(sizes[cell_index].kind)
-                              : WLX_SLOT_CLASS_FOLLOWS;
-    }
-    wlx_layout_note_fetch(l, cell_index, span, cls);
-
-    return slot_rect;
-}
-
-WLXDEF bool wlx_is_key_down(WLX_Context *ctx, WLX_Key_Code key) {
-    return key >= 0 && key < WLX_KEY_COUNT && ctx->input.keys_down[key];
-}
-
-WLXDEF bool wlx_is_key_pressed(WLX_Context *ctx, WLX_Key_Code key) {
-    return key >= 0 && key < WLX_KEY_COUNT && ctx->input.keys_pressed[key];
-}
-
-WLXDEF bool wlx_is_key_actuated(WLX_Context *ctx, WLX_Key_Code key) {
-    return key >= 0 && key < WLX_KEY_COUNT &&
-           (ctx->input.keys_pressed[key] || ctx->input.keys_repeated[key]);
-}
-
-WLXDEF bool wlx_mod_down(WLX_Context *ctx, uint32_t mask) {
-    return (ctx->input.modifiers & mask) == mask;
-}
-
-WLXDEF bool wlx_mod_command_down(WLX_Context *ctx) {
-#if defined(__APPLE__)
-    return wlx_mod_down(ctx, WLX_MOD_SUPER);
-#else
-    // Ctrl with Alt also down is AltGr on Windows (browsers, SDL3 and GLFW
-    // all report it so), which types the layout's character: not a chord.
-    return wlx_mod_down(ctx, WLX_MOD_CTRL) && !wlx_mod_down(ctx, WLX_MOD_ALT);
-#endif
-}
-
-WLXDEF bool wlx_is_mouse_down(WLX_Context *ctx, WLX_Mouse_Button button) {
-    switch (button) {
-        case WLX_MOUSE_LEFT:   return ctx->input.mouse_down;
-        case WLX_MOUSE_RIGHT:  return ctx->input.mouse_right_down;
-        case WLX_MOUSE_MIDDLE: return ctx->input.mouse_middle_down;
-    }
-    return false;
-}
-
-WLXDEF bool wlx_is_mouse_pressed(WLX_Context *ctx, WLX_Mouse_Button button) {
-    switch (button) {
-        case WLX_MOUSE_LEFT:   return ctx->input.mouse_clicked;
-        case WLX_MOUSE_RIGHT:  return ctx->input.mouse_right_clicked;
-        case WLX_MOUSE_MIDDLE: return ctx->input.mouse_middle_clicked;
-    }
-    return false;
-}
-
-WLXDEF void wlx_clipboard_set_text(WLX_Context *ctx, const char *text, size_t len) {
-    if (ctx->backend.clipboard_set == NULL || text == NULL) return;
-    ctx->backend.clipboard_set(text, len, ctx->backend.user);
-}
-
-WLXDEF size_t wlx_clipboard_get_copy(WLX_Context *ctx, char *out, size_t out_size) {
-    if (out == NULL || out_size == 0) return 0;
-    out[0] = '\0';
-    if (ctx->backend.clipboard_get == NULL) return 0;
-    const char *src = ctx->backend.clipboard_get(ctx->backend.user);
-    if (src == NULL) return 0;
-
-    size_t src_len = strlen(src);
-    size_t copy = src_len < out_size - 1 ? src_len : out_size - 1;
-    // Never split a UTF-8 codepoint at the truncation boundary: back up over
-    // any trailing continuation bytes (0b10xxxxxx) of an incomplete sequence.
-    copy = wlx_utf8_floor(src, copy);
-    memcpy(out, src, copy);
-    out[copy] = '\0';
-    return copy;
-}
-
-// A backend clipboard transport's C string: the span copied into a
-// grow-and-reuse buffer (wlx_buf_reserve), NUL terminated, capped at
-// max - 1 bytes and cut at a UTF-8 boundary there. NULL when the buffer
-// cannot grow; text may be NULL when len is 0.
-static inline const char *wlx_clipboard_cstr(char **buf, size_t *cap,
-                                             const char *text, size_t len, size_t max) {
-    if (len > max - 1) len = wlx_utf8_floor(text, max - 1);
-    if (!wlx_buf_reserve(buf, cap, len + 1)) return NULL;
-    if (len > 0) memcpy(*buf, text, len);
-    (*buf)[len] = '\0';
-    return *buf;
-}
+// wlx_begin (input, arbitration, content scale, reset), frame demand and the
+// frame digest, wlx_end's replay through the backend with the focus ring, the
+// context setters, allocators and wlx_context_destroy.
+// ============================================================================
 
 WLXDEF void wlx_context_set_allocators(WLX_Context *ctx, const WLX_Arena_Pool_Config *cfg) {
     bool holds = false;
@@ -8770,205 +10048,6 @@ WLXDEF void wlx_context_set_allocators(WLX_Context *ctx, const WLX_Arena_Pool_Co
         return;
     wlx_arena_pool_init(&ctx->arena, cfg);
 }
-
-// The Tab ring's next stop. Focusable candidates on the highest layer that
-// has any form the ring, in declaration (array) order; start_id is the
-// current keyboard focus (or the mouse-focused field), 0 for none. Forward
-// returns the first ring member after start (wrapping to the first member),
-// backward the latest member before it (wrapping to the last); a start that
-// is not on the ring lands on the first / last member; a ring of one returns
-// that member. 0 when no candidate is focusable.
-static WLX_Id wlx_focus_next_stop(const WLX_Candidate_List *prev,
-                                  WLX_Id start_id, bool backward)
-{
-    int top = -1;
-    for (size_t i = 0; i < prev->count; i++) {
-        if (prev->items[i].focusable && prev->items[i].layer > top) top = prev->items[i].layer;
-    }
-    if (top < 0) return 0;
-
-    bool   have_start = false, have_first = false;
-    bool   have_after = false, have_before = false;
-    size_t first = 0, last = 0, after = 0, before = 0;
-    for (size_t i = 0; i < prev->count; i++) {
-        const WLX_Interaction_Candidate *c = &prev->items[i];
-        if (!c->focusable || c->layer != top) continue;
-        if (!have_first) { first = i; have_first = true; }
-        last = i;
-        if (start_id != 0 && c->id == start_id) { have_start = true; continue; }
-        if (!have_start) { before = i; have_before = true; }    // latest member before start
-        else if (!have_after) { after = i; have_after = true; } // first member after start
-    }
-    size_t target;
-    if (!have_start)   target = backward ? last : first;
-    else if (backward) target = have_before ? before : last;
-    else               target = have_after ? after : first;
-    return prev->items[target].id;
-}
-
-// Release the typing-focus holder (inputbox / editor) at frame begin: it
-// reports just_unfocused when queried this frame (focus_released_id), and
-// its successor may take active_id the same frame. Clears the holder's Tab
-// claim too - the next holder recomputes it when queried.
-static inline void wlx_interaction_release_focus_holder(WLX_Context *ctx) {
-    ctx->interaction.focus_released_id = ctx->interaction.active_id;
-    ctx->interaction.active_id = 0;
-    ctx->interaction.active_is_focus = false;
-    ctx->interaction.active_consumes_tab = false;
-}
-
-// Blur the queried focus widget now: drop active_id and report the edge.
-static inline void wlx_interaction_blur(WLX_Context *ctx, WLX_Interaction *result) {
-    ctx->interaction.active_id = 0;
-    result->focused = false;
-    result->just_unfocused = true;
-}
-
-// Frame-begin ownership arbitration from the previous frame's candidate
-// list: the topmost candidate under the pointer (highest layer, then latest
-// query) owns hover and the cursor shape, a fresh left or right press
-// latches its owner at the press point until release, a press or a
-// bare Escape drops the keyboard focus ring, and Tab walks the ring. A
-// frame with no previous candidates (first frame of a context) has nothing
-// to arbitrate with and falls back to query-time capture.
-static void wlx_frame_arbitrate(WLX_Context *ctx)
-{
-    ctx->cand_frame ^= 1;
-    ctx->cands[ctx->cand_frame & 1].count = 0;
-    WLX_Candidate_List *prev = &ctx->cands[(ctx->cand_frame ^ 1) & 1];
-    ctx->interaction.arbitrate = prev->count > 0;
-
-    WLX_Id owner = 0;
-    int best_layer = -1;
-    uint8_t owner_cursor = WLX_CURSOR_ARROW;
-    uint8_t active_cursor = WLX_CURSOR_ARROW;
-    for (size_t i = 0; i < prev->count; i++) {
-        if (ctx->interaction.active_id != 0
-                && prev->items[i].id == ctx->interaction.active_id) {
-            active_cursor = prev->items[i].cursor;
-        }
-        if (!wlx_rect_contains(prev->items[i].rect,
-                (float)ctx->input.mouse_x, (float)ctx->input.mouse_y)) continue;
-        if (prev->items[i].layer >= best_layer) {
-            best_layer = prev->items[i].layer;
-            owner = prev->items[i].id;
-            owner_cursor = prev->items[i].cursor;
-        }
-    }
-
-    ctx->interaction.pointer_layer = (best_layer >= 0) ? best_layer : 0;
-
-    // Cursor shape follows the pointer's topmost candidate; while a
-    // press is latched the active widget's shape wins, so a text
-    // selection drag keeps the I-beam after leaving the rect. Pushed to
-    // the backend only on change.
-    {
-        uint8_t shape = owner_cursor;
-        if (ctx->interaction.active_id != 0 && ctx->input.mouse_down) {
-            shape = active_cursor;
-        }
-        if (shape != ctx->cursor_applied) {
-            ctx->cursor_applied = shape;
-            if (ctx->backend.set_cursor != NULL) {
-                ctx->backend.set_cursor((WLX_Cursor_Shape)shape, ctx->backend.user);
-            }
-        }
-    }
-
-    // While a widget is active (pressed or focused), only it may be
-    // hot - the pre-arbitration rule, preserved.
-    WLX_Id hover_owner = owner;
-    if (ctx->interaction.active_id != 0
-            && hover_owner != ctx->interaction.active_id) {
-        hover_owner = 0;
-    }
-    if (ctx->interaction.arbitrate) {
-        ctx->interaction.hot_id = hover_owner;
-    }
-
-    ctx->interaction.focus_released_id = 0;
-    ctx->interaction.press_claimed = false;
-    if (ctx->input.mouse_clicked) {
-        ctx->interaction.press_owner = owner;
-        // A fresh press owned by anyone but the focused widget releases
-        // focus before any widget is queried, so the same press can
-        // activate its real target regardless of declaration order.
-        // Drag/click holders are never released here.
-        if (ctx->interaction.arbitrate
-                && ctx->interaction.active_id != 0
-                && ctx->interaction.active_is_focus
-                && owner != ctx->interaction.active_id) {
-            wlx_interaction_release_focus_holder(ctx);
-        }
-    } else if (!ctx->input.mouse_down) {
-        ctx->interaction.press_owner = 0;
-    }
-
-    // Right-press ownership mirrors the left latch through the same
-    // topmost candidate walk. A right press never releases focus,
-    // never touches the left press owner, and never moves hot_id.
-    if (ctx->input.mouse_right_clicked) {
-        ctx->interaction.right_press_owner = owner;
-    } else if (!ctx->input.mouse_right_down) {
-        ctx->interaction.right_press_owner = 0;
-    }
-
-    // Keyboard focus traversal. The ring is keyboard-modal: a pointer
-    // press drops it, and Escape drops it when no widget is active (a
-    // focused field's own Escape blur runs in its handler). Tab walks
-    // the previous frame's focusable candidates on the highest layer
-    // that has any, in declaration order (Shift reverses, both ends
-    // wrap), unless the active widget holds Tab for itself (editor), a
-    // composition was held last frame (the frame is the input method's;
-    // wlx_begin has rolled that owner into text_entry.composing_prev_id),
-    // or the frame has a fresh press.
-    if (ctx->input.mouse_clicked) {
-        ctx->interaction.focus_id = 0;
-    }
-    if (wlx_is_key_pressed(ctx, WLX_KEY_ESCAPE) && ctx->interaction.active_id == 0) {
-        ctx->interaction.focus_id = 0;
-    }
-    // The input method's Tab is no widget's either: a text field that
-    // takes focus by this frame's press must not insert it.
-    if (ctx->text_entry.composing_prev_id != 0 && wlx_is_key_actuated(ctx, WLX_KEY_TAB)) {
-        ctx->interaction.tab_consumed = true;
-    }
-    bool tab_walks = ctx->interaction.arbitrate
-            && wlx_is_key_actuated(ctx, WLX_KEY_TAB)
-            && !(ctx->interaction.active_id != 0 && ctx->interaction.active_consumes_tab);
-    // A fresh press wins the frame: the press owner alone decides focus
-    // (walked as well, the Tab's target would acquire and blur in its own
-    // query, so whichever was queried last decided), and the ring stays
-    // dropped. The Tab goes with the walk it would have made: a field the
-    // press focuses must not insert it, while an editor the press landed
-    // on with focus kept still holds it.
-    if (tab_walks && ctx->input.mouse_clicked) {
-        ctx->interaction.tab_consumed = true;
-    }
-    if (tab_walks
-            && ctx->text_entry.composing_prev_id == 0
-            && !ctx->input.mouse_clicked) {
-        // Start from the keyboard-focused widget, else from a mouse-focused
-        // field, so Tab continues from where the user is.
-        WLX_Id start_id = ctx->interaction.focus_id != 0
-            ? ctx->interaction.focus_id : ctx->interaction.active_id;
-        WLX_Id next_id = wlx_focus_next_stop(prev, start_id, wlx_mod_down(ctx, WLX_MOD_SHIFT));
-        if (next_id != 0) {
-            ctx->interaction.focus_id = next_id;
-            ctx->interaction.focus_gained_id = next_id;
-            ctx->interaction.tab_consumed = true;
-            // A typing-focus holder that lost the ring releases now, so it
-            // reports just_unfocused and the target can take active_id the
-            // same frame.
-            if (ctx->interaction.active_id != 0
-                    && ctx->interaction.active_is_focus
-                    && ctx->interaction.active_id != next_id) {
-                wlx_interaction_release_focus_holder(ctx);
-            }
-        }
-    }
-}
-static void wlx_text_entry_frame_begin(WLX_Context *ctx);
 
 // Run the frame's input handler between the input perf marks. No handler
 // means no input this frame, not a call through NULL.
@@ -9133,67 +10212,6 @@ static void wlx_frame_demand_finish(WLX_Context *ctx) {
     }
     ctx->prev_frame_digest = ctx->frame_digest;
     ctx->frame_seen = true;
-}
-
-WLXDEF WLX_Text_Input_Area wlx_text_input_area(const WLX_Context *ctx) {
-    return ctx->text_entry.applied;
-}
-
-WLXDEF bool wlx_text_composing(const WLX_Context *ctx) {
-    return ctx->text_entry.composing_id != 0;
-}
-
-static inline bool wlx_text_input_area_equal(const WLX_Text_Input_Area *a,
-    const WLX_Text_Input_Area *b)
-{
-    return a->active == b->active && a->multiline == b->multiline
-        && a->password == b->password && a->cursor == b->cursor
-        && a->line.x == b->line.x && a->line.y == b->line.y
-        && a->line.w == b->line.w && a->line.h == b->line.h;
-}
-
-// Record the focused editable text widget's caret line for this frame's
-// composition anchor. One widget holds focus, so the last record wins.
-static inline void wlx_text_input_area_record(WLX_Context *ctx, WLX_Id id, WLX_Rect line,
-    float cursor, bool multiline, bool password)
-{
-    WLX_Text_Input_Area a;
-    a.active = true;
-    a.line = line;
-    a.cursor = cursor;
-    a.multiline = multiline;
-    a.password = password;
-    ctx->text_entry.area = a;
-    ctx->text_entry.owner = id;
-}
-
-// The composition anchor and its owner are rebuilt by this frame's
-// widgets; last frame's composition owner rolls into composing_prev_id.
-static void wlx_text_entry_frame_begin(WLX_Context *ctx) {
-    memset(&ctx->text_entry.area, 0, sizeof(ctx->text_entry.area));
-    ctx->text_entry.owner = 0;
-    ctx->text_entry.composing_prev_id = ctx->text_entry.composing_id;
-    ctx->text_entry.composing_id = 0;
-}
-
-// Composition anchor: pushed to the backend only when it changed since
-// the last push (an inactive frame after an active one pushes once).
-// Focus moving straight from one text widget to another is a loss
-// first: the backend gets one inactive frame, which ends the leaving
-// widget's composition on the platform, and the new owner's anchor
-// follows on the next frame.
-static void wlx_text_entry_frame_flush(WLX_Context *ctx) {
-    if (ctx->text_entry.area.active && ctx->text_entry.applied.active
-            && ctx->text_entry.owner != ctx->text_entry.applied_owner) {
-        memset(&ctx->text_entry.area, 0, sizeof(ctx->text_entry.area));
-    }
-    if (!wlx_text_input_area_equal(&ctx->text_entry.area, &ctx->text_entry.applied)) {
-        ctx->text_entry.applied = ctx->text_entry.area;
-        ctx->text_entry.applied_owner = ctx->text_entry.area.active ? ctx->text_entry.owner : 0;
-        if (ctx->backend.set_text_input_area != NULL) {
-            ctx->backend.set_text_input_area(&ctx->text_entry.applied, ctx->backend.user);
-        }
-    }
 }
 
 static inline uint64_t wlx_digest_texture(uint64_t h, WLX_Texture t) {
@@ -9686,1070 +10704,6 @@ WLXDEF void wlx_context_destroy(WLX_Context *ctx) {
     wlx_zero_struct(*ctx);
 }
 
-// Internal common options extracted from any layout opt type.
-// Use WLX_LAYOUT_COMMON_OPT(opt) to build from WLX_Layout_Opt,
-// WLX_Grid_Opt, or WLX_Grid_Auto_Opt.
-typedef struct {
-    int pos;
-    size_t span;
-    float padding;
-    float padding_top;
-    float padding_right;
-    float padding_bottom;
-    float padding_left;
-    WLX_CONTAINER_DECOR_FIELDS;
-    WLX_SLOT_DECOR_FIELDS;
-    const char *id;
-} WLX_Layout_Common_Opt;
-
-#define WLX_LAYOUT_COMMON_OPT(opt) \
-    (WLX_Layout_Common_Opt){ \
-        .pos = (opt).pos, .span = (opt).span, \
-        .padding = (opt).padding, .padding_top = (opt).padding_top, \
-        .padding_right = (opt).padding_right, .padding_bottom = (opt).padding_bottom, \
-        .padding_left = (opt).padding_left, \
-        WLX_CONTAINER_DECOR_COPY(opt), \
-        WLX_SLOT_DECOR_COPY(opt), \
-        .id = (opt).id, \
-    }
-
-// Internal per-layout-begin frame: captures common prologue results shared by
-// all five layout-begin entry points.
-typedef struct {
-    WLX_Rect rect;                 // inset content rect (post-padding)
-    WLX_Resolved_Padding padding;  // resolved padding values
-    int cmd_range_idx;             // command range index for this layout
-    float viewport_horz;           // horizontal viewport dimension for FILL resolution
-    float viewport_vert;           // vertical viewport dimension for FILL resolution
-    bool pushed_scope;          // true when co.id was non-NULL and a scope id was pushed
-} WLX_Layout_Frame;
-
-// Common prologue for all layout-begin entry points: selects the slot rect or
-// root rect, closes any open sibling range, opens a new command range, draws
-// the container decoration, resolves padding, insets the rect, and captures
-// the active viewport dimensions for WLX_SIZE_FILL resolution.
-static inline WLX_Layout_Frame wlx_layout_frame_begin(
-    WLX_Context *ctx, WLX_Layout_Common_Opt co,
-    const char *file, int line)
-{
-    bool pushed = wlx_scope_push(ctx, co.id);
-    WLX_Rect r;
-    if (ctx->arena.layouts.count <= 0) {
-        r = ctx->rect;
-    } else {
-        ctx->site_file = file;
-        ctx->site_line = line;
-        r = wlx_layout_slot_rect(ctx,
-            wlx_layout_top(ctx), co.pos, co.span);
-        ctx->site_file = NULL;
-        ctx->site_line = 0;
-    }
-    wlx_cmd_close_sibling_range(ctx);
-    int cmd_range_idx = wlx_cmd_open_range(ctx);
-
-    // Interaction-aware container: when co.interact is set, resolve the
-    // interaction on the container rect (the scope id is already pushed, so the
-    // id folds in the container scope, matching wlx_get_state's identity rule)
-    // before the chrome is recorded, then select hover-variant chrome colors
-    // with replace semantics - a non-zero hover twin replaces its base color
-    // while hovered, a {0} twin keeps the base. The raw result is handed back
-    // through co.interact_out. interact == 0 is the non-interactive default and
-    // skips the query entirely, keeping the chrome path byte-identical.
-    WLX_Color back = co.back_color;
-    WLX_Color bcol = co.border_color;
-    WLX_Color bc_t = co.border_color_top,    bc_r = co.border_color_right;
-    WLX_Color bc_b = co.border_color_bottom, bc_l = co.border_color_left;
-    if (co.interact != 0) {
-#ifdef WLX_DEBUG
-        if (co.interact & (WLX_INTERACT_FOCUS | WLX_INTERACT_DRAG)) {
-            wlx_dbg_warn_once(ctx, file, line,
-                "wollix: WLX_INTERACT_FOCUS / WLX_INTERACT_DRAG are not supported on "
-                "containers; use HOVER / CLICK / KEYBOARD");
-        }
-#endif
-        WLX_Interaction it = wlx_get_interaction_for(ctx, r, co.interact, false, file, line);
-        if (it.hover) {
-            if (!wlx_color_is_zero(co.hover_back_color))          back = co.hover_back_color;
-            if (!wlx_color_is_zero(co.hover_border_color))        bcol = co.hover_border_color;
-            if (!wlx_color_is_zero(co.hover_border_color_top))    bc_t = co.hover_border_color_top;
-            if (!wlx_color_is_zero(co.hover_border_color_right))  bc_r = co.hover_border_color_right;
-            if (!wlx_color_is_zero(co.hover_border_color_bottom)) bc_b = co.hover_border_color_bottom;
-            if (!wlx_color_is_zero(co.hover_border_color_left))   bc_l = co.hover_border_color_left;
-        }
-        if (co.interact_out != NULL) *co.interact_out = it;
-    }
-
-    // The container's box: per-side borders resolved against the uniform
-    // one (containers do not tint borders, so the sides go straight through
-    // the resolver), with the theme's border for a fill that asks for one
-    // without a colour.
-    WLX_Border_Sides sides = wlx_resolve_border_sides(bcol, co.border_width,
-        bc_t, bc_r, bc_b, bc_l,
-        co.border_width_top, co.border_width_right, co.border_width_bottom, co.border_width_left);
-    bool has_border = sides.top.width > 0 || sides.right.width > 0
-                   || sides.bottom.width > 0 || sides.left.width > 0;
-    WLX_Color border = wlx_container_border_color(ctx, back, bcol, has_border);
-    if (!wlx_color_eq(border, bcol)) {
-        sides = wlx_resolve_border_sides(border, co.border_width,
-            bc_t, bc_r, bc_b, bc_l,
-            co.border_width_top, co.border_width_right, co.border_width_bottom, co.border_width_left);
-    }
-    wlx_draw_box(ctx, r, (WLX_Box_Style){
-        .fill             = back,
-        .border           = border,
-        .border_width     = co.border_width,
-        .roundness        = co.roundness,
-        .corner_radius    = co.corner_radius,
-        .rounded_segments = co.rounded_segments,
-        .rounded_corners  = co.rounded_corners,
-        .sides            = sides,
-        .per_side         = true,
-        WLX_BOX_STYLE_EFFECTS(co),
-        .gradient_top     = co.gradient_top,
-        .gradient_bottom  = co.gradient_bottom,
-    });
-    WLX_Resolved_Padding p = wlx_resolve_padding(
-        co.padding, co.padding_top, co.padding_right, co.padding_bottom, co.padding_left);
-    r = wlx_rect_inset_sides(r, p.top, p.right, p.bottom, p.left);
-    WLX_Rect vp = wlx_layer_viewport(ctx);
-    float viewport_horz = vp.w, viewport_vert = vp.h;
-    return (WLX_Layout_Frame){
-        .rect            = r,
-        .padding         = p,
-        .cmd_range_idx   = cmd_range_idx,
-        .viewport_horz   = viewport_horz,
-        .viewport_vert   = viewport_vert,
-        .pushed_scope = pushed,
-    };
-}
-
-// Applies common layout fields (padding, slot decoration, gap, command-range
-// index) from co and frame to the already-created layout l.
-// Viewport assignment is left to each entry point since it depends on orient.
-static inline void wlx_layout_apply_common(
-    WLX_Layout *l, WLX_Layout_Common_Opt co, WLX_Layout_Frame frame)
-{
-    l->padding           = co.padding;
-    l->padding_top       = frame.padding.top;
-    l->padding_bottom    = frame.padding.bottom;
-    l->gap               = wlx_layout_gap(co.gap);
-    l->slot_back_color   = co.slot_back_color;
-    l->slot_border_color = co.slot_border_color;
-    l->slot_border_width = co.slot_border_width;
-    l->cmd_range_idx     = frame.cmd_range_idx;
-}
-
-// ============================================================================
-// CONTENT sizing lifecycle helpers
-// ============================================================================
-
-// Returns true if any slot in sizes[0..count-1] has WLX_SIZE_CONTENT.
-// Null-safe: returns false when sizes is NULL.
-static inline bool wlx_has_content_sizes(const WLX_Slot_Size *sizes, size_t count) {
-    if (sizes == NULL) return false;
-    for (size_t i = 0; i < count; i++) {
-        if (sizes[i].kind == WLX_SIZE_CONTENT) return true;
-    }
-    return false;
-}
-
-// Salt of the state that holds a grid's CONTENT column widths. The grid's
-// CONTENT row heights keep the call site's own state, so a grid with both
-// has two blocks and neither axis reads the other's measurements.
-#define WLX_CONTENT_STATE_SALT_GRID_COLS ((WLX_Id)0x636f6c7357494454ull)
-
-// Prepares CONTENT sizing for a layout or grid begin:
-//  - asserts count <= WLX_CONTENT_SLOTS_MAX
-//  - fetches the persistent WLX_Content_Slot_State: the call site's own
-//    (state_salt 0, wlx_get_state_impl) or a second one for the same site
-//    (a non-zero salt: a grid's columns)
-//  - fills resolved[0..count-1] replacing CONTENT -> PX(measured)
-//  - copies original sizes to the byte scratch arena and writes the copy's
-//    byte offset to *out_sizes_off (an offset, never a pointer: the solver
-//    the caller runs next may grow and move that arena)
-// resolved must point to a caller-allocated buffer of at least WLX_CONTENT_SLOTS_MAX elements.
-// Returns false (and zeroes out-params) when no CONTENT slot is found.
-static inline bool wlx_prepare_content_sizes(
-    WLX_Context *ctx,
-    const WLX_Slot_Size *sizes, size_t count,
-    const char *file, int line,
-    WLX_Id state_salt,
-    WLX_Content_Slot_State **out_state,
-    WLX_Id *out_state_id,
-    size_t *out_sizes_off,
-    WLX_Slot_Size *resolved)
-{
-    *out_state     = NULL;
-    *out_state_id  = 0;
-    *out_sizes_off = 0;
-
-    if (!wlx_has_content_sizes(sizes, count)) return false;
-
-    // Tracking a layout past the limit would overflow the caller's resolved[]
-    // buffer and the persistent measured[] array, so it is reported and not
-    // tracked: its CONTENT slots size to their value (0) plus the min clamp
-    // in wlx_compute_offsets.
-    if (!WLX_CONTRACT_AT(ctx, count <= WLX_CONTENT_SLOTS_MAX, WLX_ERR_LIMIT,
-            (state_salt == 0)
-                ? "layout has more slots than WLX_CONTENT_SLOTS_MAX: CONTENT sizing is "
-                  "off for it and its CONTENT slots fall back to their minimum size"
-                : "grid has more columns than WLX_CONTENT_SLOTS_MAX: CONTENT sizing is "
-                  "off for its columns, which fall back to their minimum size",
-            file, line)) {
-        return false;
-    }
-
-    WLX_State persistent = (state_salt == 0)
-        ? wlx_get_state_impl(ctx, sizeof(WLX_Content_Slot_State), file, line)
-        : wlx_get_state_salted(ctx, sizeof(WLX_Content_Slot_State), state_salt, file, line);
-    WLX_Content_Slot_State *state = (WLX_Content_Slot_State *)persistent.data;
-    *out_state = state;
-    *out_state_id = persistent.id;
-    for (size_t i = 0; i < count; i++) {
-        resolved[i] = sizes[i];
-        if (sizes[i].kind == WLX_SIZE_CONTENT) {
-            // Last frame's main-axis measure (a height in VERT, a width in HORZ).
-            float m = state->measured[i];
-            if (m <= 0) m = (sizes[i].min > 0.0f) ? 0.0f : 1.0f;
-            else        m = wlx_content_size_on_grid(m, wlx_content_scale_of(ctx));
-            resolved[i].kind  = WLX_SIZE_PIXELS;
-            resolved[i].value = m;
-        }
-    }
-
-    size_t off = wlx_sub_arena_alloc_bytes(&ctx->arena.scratch,
-        count * sizeof(WLX_Slot_Size), _Alignof(WLX_Slot_Size));
-    memcpy(wlx_pool_scratch(ctx) + off, sizes, count * sizeof(WLX_Slot_Size));
-    *out_sizes_off = off;
-
-    return true;
-}
-
-// Reserves a zeroed buffer of `count` floats from the slot-size-offsets
-// scratch arena and returns its starting index.
-static inline size_t wlx_alloc_content_measure_buffer(WLX_Context *ctx, size_t count) {
-    size_t off = wlx_scratch_reserve(ctx, count);
-    wlx_zero_array(count, wlx_pool_slot_size_offsets(ctx) + off);
-    return off;
-}
-
-// Writes this frame's content measurements back to persistent state: a
-// linear layout's per-slot measures, a grid's CONTENT row heights, and a
-// grid's CONTENT column widths (their own state).
-// No-op for a layout that tracks no CONTENT slot, row or column.
-//
-// A grid lays out with these at its next begin and corrects nothing in the
-// frame that measured them, so that frame can draw just what the last one
-// drew (a widget clamped to its old cell); a track that changed asks for
-// the frame that lays out with it. A linear layout needs no request: its
-// replay deltas move the slots in the measuring frame itself.
-static inline void wlx_write_content_measurements(WLX_Context *ctx, WLX_Layout *l) {
-    bool grid_track_changed = false;
-    // A grid's CONTENT columns have their own state, whether or not it has
-    // a CONTENT row.
-    if (l->kind == WLX_LAYOUT_GRID && l->grid_col_content_state != NULL) {
-        const WLX_Slot_Size *col_sizes = wlx_grid_col_content_sizes(ctx, l);
-        const float *ccw = wlx_grid_col_content_widths(ctx, l);
-        for (size_t c = 0; c < l->grid.cols; c++) {
-            if (col_sizes[c].kind == WLX_SIZE_CONTENT) {
-                float *m = &l->grid_col_content_state->measured[c];
-                if (*m != ccw[c]) grid_track_changed = true;
-                *m = ccw[c];
-            }
-        }
-    }
-
-    const WLX_Slot_Size *sizes = wlx_layout_content_sizes(ctx, l);
-    if (l->content_state != NULL && sizes != NULL) {
-        if (l->kind == WLX_LAYOUT_GRID && l->has_grid_row_content_heights) {
-            const float *rch = wlx_grid_row_content_heights(ctx, l);
-            for (size_t r = 0; r < l->grid.rows; r++) {
-                if (sizes[r].kind == WLX_SIZE_CONTENT) {
-                    float *m = &l->content_state->measured[r];
-                    if (*m != rch[r]) grid_track_changed = true;
-                    *m = rch[r];
-                }
-            }
-        } else if (l->has_content_slot_measures) {
-            const float *csm = wlx_layout_content_measures(ctx, l);
-            for (size_t i = 0; i < l->count; i++) {
-                if (sizes[i].kind == WLX_SIZE_CONTENT) {
-                    l->content_state->measured[i] = csm[i];
-                }
-            }
-        }
-    }
-    if (grid_track_changed) wlx_request_frame(ctx);
-}
-
-// What a grid begin resolved for its CONTENT columns; tracked is false
-// when it has none (or more columns than can be tracked).
-typedef struct {
-    bool tracked;
-    WLX_Content_Slot_State *state;
-    WLX_Id state_id;
-    size_t sizes_off;
-} WLX_Grid_Col_Content;
-
-// CONTENT column pre-resolution for a grid begin. Fills *cc and returns
-// the column sizes to create the grid with: `resolved` (each CONTENT
-// column at last frame's measured width) when a column is tracked, else
-// col_sizes as given. resolved holds WLX_CONTENT_SLOTS_MAX elements.
-static inline const WLX_Slot_Size *wlx_grid_col_content_prepare(
-    WLX_Context *ctx, const WLX_Slot_Size *col_sizes, size_t cols,
-    const char *file, int line, WLX_Grid_Col_Content *cc, WLX_Slot_Size *resolved)
-{
-    cc->tracked = wlx_prepare_content_sizes(ctx, col_sizes, cols, file, line,
-        WLX_CONTENT_STATE_SALT_GRID_COLS,
-        &cc->state, &cc->state_id, &cc->sizes_off, resolved);
-    return cc->tracked ? resolved : col_sizes;
-}
-
-// Attach the column tracking to the grid record: the retained sizes, the
-// persistent state and a zeroed per-column width buffer for this frame.
-static inline void wlx_grid_col_content_attach(WLX_Context *ctx, WLX_Layout *l,
-                                               const WLX_Grid_Col_Content *cc) {
-    if (!cc->tracked) return;
-    l->grid_col_content_widths_off = wlx_alloc_content_measure_buffer(ctx, l->grid.cols);
-    l->has_grid_col_content_widths = true;
-    l->grid_col_sizes_scratch_off  = cc->sizes_off;
-    l->grid_col_content_state      = cc->state;
-    l->grid_col_content_state_id   = cc->state_id;
-}
-
-WLXDEF void wlx_layout_begin_impl(WLX_Context *ctx, size_t count, WLX_Orient orient, WLX_Layout_Opt opt,
-                                   const char *file, int line) {
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_layout_begin", "wlx_layout_opt_defaults", file, line);
-    count = wlx_contract_count(ctx, count,
-        "wlx_layout_begin: slot count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", file, line);
-    WLX_Layout_Frame frame = wlx_layout_frame_begin(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
-
-    WLX_Layout l = wlx_create_layout(ctx, frame.rect, count, orient, opt.gap);
-    l.file = file;
-    l.line = line;
-    wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), frame);
-    l.viewport = (orient == WLX_HORZ) ? frame.viewport_horz : frame.viewport_vert;
-
-    // --- CONTENT slot pre-resolution ---
-    WLX_Content_Slot_State *cstate = NULL;
-    WLX_Id cstate_id = 0;
-    size_t sizes_off = 0;
-    WLX_Slot_Size resolved[WLX_CONTENT_SLOTS_MAX];
-    if (wlx_prepare_content_sizes(ctx, opt.sizes, count, file, line, 0,
-            &cstate, &cstate_id, &sizes_off, resolved)) {
-        wlx_compute_slot_offsets(ctx, &l, resolved);
-        size_t slot_measures_off = wlx_alloc_content_measure_buffer(ctx, count);
-        l.has_content_sizes = true;
-        l.content_sizes_scratch_off = sizes_off;
-        l.content_state = cstate;
-        l.content_state_id = cstate_id;
-        l.content_slot_measures_off = slot_measures_off;
-        l.has_content_slot_measures = true;
-    } else if (opt.sizes != NULL) {
-        wlx_compute_slot_offsets(ctx, &l, opt.sizes);
-        // Retain a frame-local copy of the slot sizes so wlx_layout_end can read
-        // each slot's kind even when no slot is CONTENT. This lets the fixed-slot
-        // contribution override (which keeps PX/CONTENT slots from undercounting
-        // an auto-height scroll panel's content height) apply to pure PX layouts.
-        // The CONTENT-measurement machinery stays gated on content_state /
-        // has_content_slot_measures, which remain unset on this path.
-        WLX_Slot_Size *sizes_keep = (WLX_Slot_Size *)wlx_scratch_alloc_bytes(
-            ctx, count * sizeof(WLX_Slot_Size), _Alignof(WLX_Slot_Size));
-        memcpy(sizes_keep, opt.sizes, count * sizeof(WLX_Slot_Size));
-        l.has_content_sizes = true;
-        l.content_sizes_scratch_off = (size_t)((uint8_t *)sizes_keep - wlx_pool_scratch(ctx));
-    }
-
-    l.pushed_scope = frame.pushed_scope;
-    wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
-    // layout_begin(ctx, vb_force, sizes, count, orient, file, line)
-    //   vb_force=-1: auto-detect vert_bounded from parent chain (the class of
-    //     the slot this layout took)
-    //   sizes: original slot sizes array (for FLEX/FILL warning + child vert_bounded checks)
-    //   count: number of slots
-    //   orient: WLX_VERT/WLX_HORZ (only VERT triggers FLEX/FILL warnings)
-    //   file/line: caller location for warning deduplication
-    WLX_DBG(layout_begin, ctx, -1, opt.sizes, count, (int)orient, file, line);
-
-    // Opt-in clip on the pushed layout (see wlx_layout_clip_begin).
-    if (opt.clip) wlx_layout_clip_begin(ctx);
-
-    // Diagnose slot over-allocation (debug builds only): when fixed/min slot
-    // sizes resolve to a boundary past the layout extent, children overflow
-    // onto their siblings. Checked after redistribution, and suppressed when an
-    // active clip (this layout's own or an ancestor's) already contains it.
-    WLX_DBG(slot_overflow, ctx,
-        wlx_layout_top(ctx), file, line);
-}
-
-// Begin an absolutely positioned overlay subtree on the next layer. The
-// chrome (fill/border) records before the body scissor so it is never
-// cropped; the body is a linear layout rooted at the padded rect. The
-// overlay consumes no parent slot and contributes nothing to any parent
-// layout's content tracking.
-WLXDEF void wlx_overlay_begin_impl(WLX_Context *ctx, size_t count, WLX_Rect rect,
-    WLX_Overlay_Opt opt, const char *file, int line)
-{
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_overlay_begin", "wlx_overlay_opt_defaults", file, line);
-    bool pushed = wlx_scope_push(ctx, opt.id);
-
-#ifdef WLX_DEBUG
-    if (ctx->current_layer + 1 >= WLX_OVERLAY_MAX_LAYERS) {
-        wlx_dbg_warn_once(ctx, file, line,
-            "wollix: overlay nesting exceeds WLX_OVERLAY_MAX_LAYERS; content "
-            "draws on the top layer");
-    }
-#else
-    WLX_UNUSED(file);
-    WLX_UNUSED(line);
-#endif
-    ctx->current_layer++;   // wlx_cmd_open_range clamps at the cap
-
-    wlx_cmd_close_sibling_range(ctx);
-    int range_idx = wlx_cmd_open_range(ctx);
-
-    // Chrome before the scissor, like every container.
-    if (!wlx_color_is_zero(opt.back_color) || opt.border_width > 0.0f) {
-        wlx_draw_box(ctx, rect, (WLX_Box_Style){
-            .fill             = opt.back_color,
-            .border           = opt.border_color,
-            .border_width     = opt.border_width,
-            .roundness        = opt.roundness,
-            .rounded_segments = opt.rounded_segments,
-        });
-    }
-
-    if (opt.clip) {
-        // Deliberately NOT intersected with the active clip: escaping the
-        // base layer's clipping is the point of an overlay. The matching end
-        // in wlx_overlay_end records into this same range, so the layer's
-        // scissors stay balanced within its replay pass.
-        wlx_begin_scissor(ctx, rect);
-    }
-
-    WLX_Rect body = wlx_resolve_content_rect_full(ctx->theme, rect,
-        opt.content_padding,
-        opt.content_padding_top, opt.content_padding_right,
-        opt.content_padding_bottom, opt.content_padding_left);
-
-    count = wlx_contract_count(ctx, count,
-        "wlx_overlay_begin: slot count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", file, line);
-    WLX_Layout l = wlx_create_layout(ctx, body, count, opt.orient, opt.gap);
-    l.file            = file;
-    l.line            = line;
-    l.cmd_range_idx   = range_idx;
-    l.pushed_scope    = pushed;
-    l.owner           = WLX_OWNER_OVERLAY;
-    l.overlay_clip    = opt.clip;
-    l.clip_rect       = rect;     // the full overlay rect, not the padded body
-    l.viewport = (opt.orient == WLX_HORZ) ? body.w : body.h;
-    if (opt.sizes != NULL) {
-        wlx_compute_slot_offsets(ctx, &l, opt.sizes);
-    }
-    // Fresh clip context for this layer: the walkers start at the overlay
-    // root (pushed next, so it is the first layout they see) and ignore
-    // every base-layer panel, clip layout and scissor scope. The enclosing
-    // context is saved on the root and restored by wlx_overlay_end.
-    l.overlay_saved_base = ctx->clip_base;
-    ctx->clip_base = (WLX_Clip_Base){
-        .panels_from  = ctx->arena.scroll_panels.count,
-        .layouts_from = ctx->arena.layouts.count,
-        .scissor_from = ctx->scissor_stack_count,
-    };
-    wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
-}
-
-// Close the overlay: end the body scissor inside the overlay's own range,
-// close the subtree like a normal layout (minus parent content
-// contribution), restore the enclosing clip context, drop back to the
-// previous layer. The enclosing clip needs no re-arm: the overlay's scissors
-// replay in their own layer pass, so the base pass never loses its clip (a
-// re-arm there emitted a stray BEGIN that only the pass-boundary drain
-// closed).
-// The end-of-container family. Each public end checks that the innermost
-// container is the kind it closes; on a mismatch it reports
-// WLX_ERR_UNBALANCED_END once and repairs the frame through these
-// check-free closes, so every container is still closed by its own end.
-static void wlx_layout_close(WLX_Context *ctx);
-static void wlx_overlay_close(WLX_Context *ctx);
-static void wlx_scroll_panel_close(WLX_Context *ctx);
-static void wlx_container_close(WLX_Context *ctx);
-static void wlx_close_until(WLX_Context *ctx, WLX_Layout_Owner want);
-static bool wlx_owner_open(const WLX_Context *ctx, WLX_Layout_Owner want);
-static bool wlx_contract_closes(WLX_Context *ctx, WLX_Layout_Owner want, const char *msg);
-
-WLXDEF void wlx_overlay_end(WLX_Context *ctx)
-{
-    // Hard guard: with an empty layout stack, count - 1 wraps to SIZE_MAX
-    // (out-of-bounds read here, corrupting pool writes downstream once
-    // wlx_layout_end underflows the count).
-    WLX_HARD_ASSERT(ctx->arena.layouts.count > 0,
-        "wlx_overlay_end without a matching begin");
-    // A container opened inside the overlay and still open is closed first;
-    // with no overlay open at all nothing is closed.
-    bool open = wlx_owner_open(ctx, WLX_OWNER_OVERLAY);
-    if (!wlx_contract_closes(ctx, WLX_OWNER_OVERLAY, open
-            ? "wlx_overlay_end: a container opened inside the overlay is still open; it is closed first"
-            : "wlx_overlay_end without an open overlay; nothing is closed")) {
-        if (!open) return;
-        wlx_close_until(ctx, WLX_OWNER_OVERLAY);
-    }
-    wlx_overlay_close(ctx);
-}
-
-static void wlx_overlay_close(WLX_Context *ctx)
-{
-    WLX_Layout *top = wlx_layout_top(ctx);
-    assert(top->owner == WLX_OWNER_OVERLAY);
-    bool had_clip = top->overlay_clip;
-
-    if (had_clip) wlx_end_scissor(ctx);
-    // Restore the enclosing clip context before the pop (wlx_layout_close
-    // pops `top`, and an overlay root never takes its clip-release branch,
-    // the only clip query in there, so nothing observes the root's rect
-    // under the restored base).
-    ctx->clip_base = top->overlay_saved_base;
-    wlx_layout_close(ctx);
-    if (ctx->current_layer > 0) ctx->current_layer--;
-}
-
-// wlx_layout_begin_auto_impl - dynamic variant of wlx_layout_begin_impl.
-// The layout's slot count starts at 0 and grows by one for each direct child
-// widget or nested layout_begin call.  slot_px controls the fixed pixel size
-// of every slot along the layout axis.
-WLXDEF void wlx_layout_begin_auto_impl(WLX_Context *ctx, WLX_Orient orient, float slot_px, WLX_Layout_Opt opt,
-                                       const char *file, int line) {
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_layout_begin_auto", "wlx_layout_opt_defaults", file, line);
-    WLX_Layout_Frame frame = wlx_layout_frame_begin(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
-
-    slot_px = wlx_contract_nonneg_px(ctx, slot_px,
-        "wlx_layout_begin_auto: slot size is negative (0 means variable-size mode); using 1 px",
-        file, line);
-    WLX_Layout l = wlx_create_layout_auto(ctx, frame.rect, orient, slot_px);
-    l.file = file;
-    l.line = line;
-    wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), frame);
-    l.viewport = (orient == WLX_HORZ) ? frame.viewport_horz : frame.viewport_vert;
-
-    l.pushed_scope = frame.pushed_scope;
-    wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
-    // layout_begin: auto layouts have no sizes array - inherit parent vert_bounded only
-    WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, file, line);
-
-    // Opt-in clip on the pushed layout, same path as the counted begin.
-    if (opt.clip) wlx_layout_clip_begin(ctx);
-}
-
-// Record a grid's row kinds when one of its rows resolves from the grid's
-// own height. The row total of such a grid follows the height it was
-// given, so wlx_layout_close counts its content height from the rows'
-// content instead. Under WLX_DEBUG, report rows whose sizes alone take
-// more than the grid: they overflow it, or leave the other rows nothing.
-static void wlx_grid_note_row_kinds(WLX_Context *ctx, WLX_Layout *l,
-                                    const WLX_Slot_Size *row_sizes, size_t rows) {
-    if (row_sizes == NULL) return;
-    bool flexible = false;
-    float share = 0.0f;
-    size_t others = 0;
-    for (size_t r = 0; r < rows; r++) {
-        WLX_Size_Kind k = row_sizes[r].kind;
-        if (k == WLX_SIZE_AUTO || k == WLX_SIZE_FLEX) flexible = true;
-        if (k == WLX_SIZE_PERCENT) share += row_sizes[r].value / 100.0f;
-        else if (k == WLX_SIZE_FILL) share += row_sizes[r].value;
-        else others++;
-    }
-#ifdef WLX_DEBUG
-    const float tol = 1.0f / 1024.0f;
-    if (share > 1.0f + tol && others == 0) {
-        wlx_dbg_warn_once(ctx, l->file, l->line,
-            "grid rows: percentage and FILL rows take %.0f%% of the grid; "
-            "the rows overflow it (a FILL row is the whole grid)",
-            (double)(share * 100.0f));
-    } else if (share >= 1.0f - tol && others > 0) {
-        wlx_dbg_warn_once(ctx, l->file, l->line,
-            "grid rows: percentage and FILL rows take %.0f%% of the grid beside %zu "
-            "other row(s); the rows overflow it or leave the others nothing "
-            "(a FILL row is the whole grid)",
-            (double)(share * 100.0f), others);
-    }
-#else
-    WLX_UNUSED(share);
-#endif
-    // A share row, or a flexible one.
-    if (!flexible && others == rows) return;
-    uint8_t *kinds = (uint8_t *)wlx_scratch_alloc_bytes(ctx, rows, 1);
-    for (size_t r = 0; r < rows; r++) {
-        WLX_Size_Kind k = row_sizes[r].kind;
-        kinds[r] = (uint8_t)(k == WLX_SIZE_PIXELS ? WLX_GRID_ROW_PX
-                           : (k == WLX_SIZE_PERCENT || k == WLX_SIZE_FILL) ? WLX_GRID_ROW_SHARE
-                           : (k == WLX_SIZE_FLEX || k == WLX_SIZE_AUTO) ? WLX_GRID_ROW_FLEXIBLE
-                           : 0);
-    }
-    l->grid_row_kinds_off = (size_t)(kinds - wlx_pool_scratch(ctx));
-    l->has_grid_row_kinds = true;
-    l->grid_has_flexible_row = flexible;
-}
-
-// Whether the open layout at stack index idx gets its height from its own
-// content report: it, or a layout it takes its height from, sits where the
-// height a frame gives it is the content that layout reported the frame
-// before.
-static bool wlx_layout_sized_by_own_report(WLX_Context *ctx, size_t idx) {
-    const WLX_Layout *pool = wlx_pool_layouts(ctx);
-    for (size_t i = idx; i > 0; i--) {
-        const WLX_Layout *child = &pool[i];
-        const WLX_Layout *parent = &pool[i - 1];
-        // An overlay floats outside the slot tree; its root's size is its own.
-        if (child->owner == WLX_OWNER_OVERLAY) return false;
-        // An auto-height scroll panel's body is as tall as last frame's content.
-        if (parent->owner == WLX_OWNER_SCROLL_PANEL) {
-            size_t n = ctx->arena.scroll_panels.count;
-            return n > 0 && wlx_pool_scroll_panels(ctx)[n - 1]->auto_height;
-        }
-        // A HORZ parent gives its children its own height.
-        if (wlx_layout_is_horz(parent)) continue;
-        // A VERT layout or a grid: the class of the slot this child took. A
-        // CONTENT slot or row is last frame's content; a fixed one (pixels,
-        // linear FILL, an auto slot, an auto grid row) is not; a share of
-        // the parent (PERCENT, FLEX, AUTO, equal division, a grid share or
-        // flexible row) follows the parent's height. A child over several
-        // slots or rows sizes none of them: its height is theirs.
-        switch (parent->fetch_class) {
-            case WLX_SLOT_CLASS_CONTENT: return true;
-            case WLX_SLOT_CLASS_FOLLOWS: continue;
-            default:                     return false;
-        }
-    }
-    // The root layout is the window's.
-    return false;
-}
-
-WLXDEF void wlx_grid_begin_impl(WLX_Context *ctx, size_t rows, size_t cols, WLX_Grid_Opt opt,
-                                const char *file, int line) {
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_grid_begin", "wlx_grid_opt_defaults", file, line);
-    rows = wlx_contract_count(ctx, rows,
-        "wlx_grid_begin: row count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", file, line);
-    cols = wlx_contract_count(ctx, cols,
-        "wlx_grid_begin: column count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", file, line);
-    WLX_Layout_Frame frame = wlx_layout_frame_begin(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
-
-    // --- CONTENT row pre-resolution ---
-    WLX_Content_Slot_State *cstate = NULL;
-    WLX_Id cstate_id = 0;
-    WLX_Slot_Size resolved[WLX_CONTENT_SLOTS_MAX];
-    const WLX_Slot_Size *effective_row_sizes = opt.row_sizes;
-    size_t sizes_copy_off = 0;
-    if (wlx_prepare_content_sizes(ctx, opt.row_sizes, rows, file, line, 0,
-            &cstate, &cstate_id, &sizes_copy_off, resolved)) {
-        effective_row_sizes = resolved;
-    }
-
-    // --- CONTENT column pre-resolution ---
-    WLX_Grid_Col_Content col_content;
-    WLX_Slot_Size col_resolved[WLX_CONTENT_SLOTS_MAX];
-    const WLX_Slot_Size *effective_col_sizes = wlx_grid_col_content_prepare(
-        ctx, opt.col_sizes, cols, file, line, &col_content, col_resolved);
-
-    WLX_Layout l = wlx_create_grid(ctx, frame.rect, rows, cols,
-                                         effective_row_sizes, effective_col_sizes, opt.gap);
-    l.file = file;
-    l.line = line;
-    wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), frame);
-
-    if (cstate != NULL) {
-        l.has_content_sizes = true;
-        l.content_sizes_scratch_off = sizes_copy_off;
-        l.content_state = cstate;
-        l.content_state_id = cstate_id;
-    }
-    wlx_grid_col_content_attach(ctx, &l, &col_content);
-
-    // Always allocate per-row content tracking. Used both for CONTENT-row
-    // measurement write-back and for intrinsic-height contribution when
-    // the grid's own rect is starved (frame-1 bootstrap inside CONTENT slot).
-    // It holds the tallest one-row cell of each row; a cell that spans
-    // rows is not in it.
-    if (rows > 0) {
-        l.grid_row_content_heights_off = wlx_alloc_content_measure_buffer(ctx, rows);
-        l.has_grid_row_content_heights = true;
-    }
-    wlx_grid_note_row_kinds(ctx, &l, opt.row_sizes, rows);
-
-    l.pushed_scope = frame.pushed_scope;
-    wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
-    // layout_begin: grid layouts - inherit parent vert_bounded, no per-slot FLEX/FILL check
-    WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, file, line);
-}
-
-WLXDEF void wlx_grid_begin_auto_impl(WLX_Context *ctx, size_t cols, float row_px, WLX_Grid_Auto_Opt opt,
-                                     const char *file, int line) {
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_grid_begin_auto", "wlx_grid_auto_opt_defaults", file, line);
-    cols = wlx_contract_count(ctx, cols,
-        "wlx_grid_begin_auto: column count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", file, line);
-    row_px = wlx_contract_positive_px(ctx, row_px,
-        "wlx_grid_begin_auto: row size must be positive; using 1 px", file, line);
-    WLX_Layout_Frame frame = wlx_layout_frame_begin(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
-
-    // --- CONTENT column pre-resolution ---
-    // The column count is fixed, so a CONTENT column works as in a fixed
-    // grid: it takes the widest cell among the rows laid out this frame.
-    WLX_Grid_Col_Content col_content;
-    WLX_Slot_Size col_resolved[WLX_CONTENT_SLOTS_MAX];
-    const WLX_Slot_Size *effective_col_sizes = wlx_grid_col_content_prepare(
-        ctx, opt.col_sizes, cols, file, line, &col_content, col_resolved);
-
-    WLX_Layout l = wlx_create_grid_auto(ctx, frame.rect, cols, row_px, effective_col_sizes, opt.gap);
-    l.file = file;
-    l.line = line;
-    wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), frame);
-    wlx_grid_col_content_attach(ctx, &l, &col_content);
-    l.pushed_scope = frame.pushed_scope;
-    wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
-    // layout_begin: grid auto - inherit parent vert_bounded
-    WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, file, line);
-}
-
-WLXDEF void wlx_grid_begin_auto_tile_impl(WLX_Context *ctx, float tile_w, float tile_h, WLX_Grid_Auto_Opt opt,
-                                          const char *file, int line) {
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_grid_begin_auto_tile", "wlx_grid_auto_opt_defaults", file, line);
-    tile_w = wlx_contract_positive_px(ctx, tile_w,
-        "wlx_grid_begin_auto_tile: tile width must be positive; using 1 px", file, line);
-    tile_h = wlx_contract_positive_px(ctx, tile_h,
-        "wlx_grid_begin_auto_tile: tile height must be positive; using 1 px", file, line);
-
-    WLX_Layout_Frame frame = wlx_layout_frame_begin(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
-
-    size_t cols = (opt.gap > 0.0f)
-        ? (size_t)((frame.rect.w + opt.gap) / (tile_w + opt.gap))
-        : (size_t)(frame.rect.w / tile_w);
-    if (cols < 1) cols = 1;
-
-    // No CONTENT column tracking here: the column count is derived from the
-    // width, so a column sized by its content would feed the count that
-    // places that content. CONTENT in col_sizes resolves to its minimum.
-    WLX_Layout l = wlx_create_grid_auto(ctx, frame.rect, cols, tile_h, opt.col_sizes, opt.gap);
-    l.file = file;
-    l.line = line;
-    wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), frame);
-    l.pushed_scope = frame.pushed_scope;
-    wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
-    // layout_begin: grid auto tile - inherit parent vert_bounded
-    WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, file, line);
-}
-
-// Scope-pop half of the layout frame lifecycle: pops the layout from the stack
-// and pops the scope id if one was pushed at begin.
-static inline void wlx_layout_frame_end(WLX_Context *ctx, WLX_Layout *l) {
-    bool pop_scope = l->pushed_scope;
-    ctx->arena.layouts.count -= 1;
-    wlx_scope_pop(ctx, pop_scope);
-}
-
-WLXDEF void wlx_layout_end(WLX_Context *ctx) {
-    if (!WLX_CONTRACT(ctx, ctx->arena.layouts.count > 0, WLX_ERR_UNBALANCED_END,
-            "wlx_layout_end without a matching begin"))
-        return;
-    // A scroll panel or overlay that is innermost is closed with its own end:
-    // exactly one container closes, as the caller asked for.
-    if (!wlx_contract_closes(ctx, WLX_OWNER_LAYOUT,
-            "wlx_layout_end on a scroll panel or overlay; it is closed with its own end")) {
-        wlx_container_close(ctx);
-        return;
-    }
-    wlx_layout_close(ctx);
-}
-
-// True when the innermost container is `want`; otherwise one report.
-static bool wlx_contract_closes(WLX_Context *ctx, WLX_Layout_Owner want, const char *msg) {
-    const WLX_Layout *top = wlx_layout_top(ctx);
-    return WLX_CONTRACT(ctx, top->owner == (uint8_t)want, WLX_ERR_UNBALANCED_END, msg);
-}
-
-static bool wlx_owner_open(const WLX_Context *ctx, WLX_Layout_Owner want) {
-    for (size_t i = ctx->arena.layouts.count; i > 0; i--) {
-        if (wlx_pool_layouts(ctx)[i - 1].owner == (uint8_t)want) return true;
-    }
-    return false;
-}
-
-// Close the innermost container with its own end.
-static void wlx_container_close(WLX_Context *ctx) {
-    switch ((WLX_Layout_Owner)wlx_layout_top(ctx)->owner) {
-    case WLX_OWNER_OVERLAY:      wlx_overlay_close(ctx); break;
-    case WLX_OWNER_SCROLL_PANEL: wlx_scroll_panel_close(ctx); break;
-    case WLX_OWNER_LAYOUT:
-    default:                     wlx_layout_close(ctx); break;
-    }
-}
-
-// Close containers until the innermost one is `want` (the caller checked
-// that one is open).
-static void wlx_close_until(WLX_Context *ctx, WLX_Layout_Owner want) {
-    while (ctx->arena.layouts.count > 0
-        && wlx_layout_top(ctx)->owner != (uint8_t)want) {
-        wlx_container_close(ctx);
-    }
-}
-
-static void wlx_layout_close(WLX_Context *ctx) {
-    WLX_Layout *l = wlx_layout_top(ctx);
-
-    // Single owner of clip scissor release: any layout (including a panel body)
-    // that began a clip scissor at begin releases it here once its child range
-    // has been closed.
-    bool clip = l->clip_active;
-
-    // Close any open child widget/layout ranges (may span multiple levels
-    // when scroll panels sit between this layout and its children)
-    while (l->cmd_range_idx >= 0
-        && ctx->current_range_idx >= 0
-        && ctx->current_range_idx != l->cmd_range_idx) {
-        wlx_pool_cmd_ranges(ctx)[ctx->current_range_idx].end_idx = ctx->arena.commands.count;
-        ctx->current_range_idx = wlx_pool_cmd_ranges(ctx)[ctx->current_range_idx].parent_range_idx;
-    }
-
-    // --- Write CONTENT slot measurements to persistent state ---
-    WLX_DBG(layout_end, ctx);
-    wlx_write_content_measurements(ctx, l);
-
-    // A grid's content height, which its parent sizes a CONTENT track or an
-    // auto-height scroll panel by. It overrides the per-widget accumulation
-    // (which sums every cell of a multi-column grid). Two measures:
-    // - the per-row sum: each row's tallest one-row cell, adjusted per row
-    //   kind below; it does not depend on the height the grid was given.
-    // - the row total, the rows as resolved. A share or flexible row
-    //   resolves from the grid's height, so where that height is the
-    //   grid's own last report the row total feeds it back: rows over the
-    //   grid grow it every frame, and a flexible row holds it at its
-    //   largest. Such a grid counts the per-row sum alone; every other grid
-    //   counts the larger of the two, so a starved first frame still
-    //   measures its content and an all-pixel grid keeps room for a cell
-    //   taller than its rows.
-    // Must run before parent contribution so parent CONTENT slots see the
-    // corrected value.
-    if (l->kind == WLX_LAYOUT_GRID && l->grid.rows > 0) {
-        const float *row_off = wlx_grid_row_offsets(ctx, l);
-        float row_total = row_off[l->grid.rows];
-        float intrinsic = 0.0f;
-        bool own_report = false;
-        if (l->has_grid_row_content_heights) {
-            const float *rch = wlx_grid_row_content_heights(ctx, l);
-            const uint8_t *kinds = l->has_grid_row_kinds
-                ? wlx_pool_scratch(ctx) + l->grid_row_kinds_off : NULL;
-            own_report = kinds != NULL
-                && wlx_layout_sized_by_own_report(ctx, ctx->arena.layouts.count - 1);
-            bool flexible = kinds != NULL && l->grid_has_flexible_row;
-#ifdef WLX_DEBUG
-            // A share row over its track, reported after the sum.
-            size_t share_row = 0;
-            float share_h = 0.0f, share_track = 0.0f;
-            bool share_over = false;
-#endif
-            for (size_t r = 0; r < l->grid.rows; r++) {
-                float h = rch[r];
-                uint8_t kind = (kinds != NULL) ? kinds[r] : 0;
-                if (kind == WLX_GRID_ROW_PX || kind == WLX_GRID_ROW_SHARE) {
-                    float track = row_off[r + 1] - row_off[r]
-                        - ((r + 1 < l->grid.rows) ? l->gap : 0.0f);
-                    if (flexible) {
-                        // Beside a flexible row, which takes whatever the
-                        // grid is given:
-                        // - a cell taller than its row would grow the grid by
-                        //   its overflow on every frame, so the row counts
-                        //   its track and the cell draws past it;
-                        // - a pixel row with a shorter cell still draws its
-                        //   whole track, so it counts the track; counting the
-                        //   cell would leave the flexible row that much short;
-                        // - a share row keeps its shorter cell: its track
-                        //   follows the grid's height, and counting it would
-                        //   feed that height back into itself.
-#ifdef WLX_DEBUG
-                        if (h > track && kind == WLX_GRID_ROW_PX) {
-                            wlx_dbg_warn_once(ctx, l->file, l->line,
-                                "grid row %zu: its content (%.0f px) is taller than the fixed "
-                                "row (%.0f px) beside a flexible row; the grid does not grow "
-                                "for it, and the content draws past the row",
-                                r, (double)h, (double)track);
-                        }
-                        if (h > track && kind == WLX_GRID_ROW_SHARE && !share_over) {
-                            share_row = r;
-                            share_h = h;
-                            share_track = track;
-                            share_over = true;
-                        }
-#endif
-                        if (h > track || kind == WLX_GRID_ROW_PX) h = track;
-                    } else if (own_report && kind == WLX_GRID_ROW_PX && h < track) {
-                        // The row total no longer counts this row's track,
-                        // which it draws whole.
-                        h = track;
-                    }
-                }
-                intrinsic += h;
-            }
-            if (l->gap > 0.0f && l->grid.rows > 1) {
-                intrinsic += l->gap * (float)(l->grid.rows - 1);
-            }
-#ifdef WLX_DEBUG
-            // A share track follows the grid's height, which on the grid's
-            // first frames is still short of its content; only a grid that
-            // holds its content has the track for good.
-            if (share_over && row_total + 1.0f / 1024.0f >= intrinsic) {
-                wlx_dbg_warn_once(ctx, l->file, l->line,
-                    "grid row %zu: its content (%.0f px) is taller than the fixed "
-                    "row (%.0f px) beside a flexible row; the grid does not grow "
-                    "for it, and the content draws past the row",
-                    share_row, (double)share_h, (double)share_track);
-            }
-#endif
-        }
-#ifdef WLX_DEBUG
-        // Rows resolved past the grid's height draw past it. A grid that
-        // does not yet hold its content (a CONTENT slot's starting frame)
-        // has not taken its height, so it reports nothing.
-        if (row_total > l->rect.h + 0.5f && l->rect.h + 1.0f / 1024.0f >= intrinsic) {
-            wlx_dbg_warn_once(ctx, l->file, l->line,
-                "grid rows resolve to %.0f px in a grid %.0f px tall; the last rows "
-                "draw past the grid",
-                (double)row_total, (double)l->rect.h);
-        }
-#endif
-        l->accumulated_content_height = own_report ? intrinsic
-            : (intrinsic > row_total) ? intrinsic : row_total;
-    }
-
-    // A VERT linear layout's own gaps: one between each two placed children.
-    // A child over several slots is one placement, and the gaps inside its
-    // span are in its slot already. They are part of this layout's height,
-    // so they go in before any report to the parent below.
-    if (wlx_layout_is_vert(l) && l->gap > 0.0f && l->placed > 1) {
-        l->accumulated_content_height += l->gap * (float)(l->placed - 1);
-    }
-
-    // --- Report this layout's height to its parent ---
-    // Through the one contribution path a widget and a scroll panel take:
-    // its height (content, gaps and padding) goes to the parent's CONTENT
-    // bucket for the first slot its own fetch served, to a grid parent's row
-    // unless the cell spans rows, and to the parent's content height, where
-    // a fixed or CONTENT slot of a VERT parent counts whole. A nested layout
-    // offers no width (elastic layouts cannot report a natural width), so a
-    // HORZ parent's bucket and a grid column take nothing.
-    // Overlay roots float outside the slot tree and contribute nothing.
-    // A layout whose own slot fetch reported an overrun (parent->slot_clamped,
-    // still set: nothing fetches from the parent while its child is open)
-    // occupies no slot and contributes nothing.
-    if (l->owner != WLX_OWNER_OVERLAY && ctx->arena.layouts.count > 1
-        && !wlx_layout_parent(ctx)->slot_clamped) {
-        WLX_Layout *parent = wlx_layout_parent(ctx);
-        wlx_contribute_to_parent_layout(ctx, parent, (WLX_Parent_Contribution){
-            .h_contrib  = l->accumulated_content_height + l->padding_top + l->padding_bottom,
-            .slot_index = parent->fetch_first,
-            .grid_row   = parent->grid.last_placed_row,
-            .grid_col   = WLX_SLOT_SKIP,
-            .counts_content_slot = true,
-        });
-    }
-
-    // --- Compute CONTENT slot deltas for the replay ---
-    // The recorder owns the scratch lifetime the dx/dy correction relies on
-    // (the sizes array itself is re-derived from its offset by
-    // wlx_layout_content_sizes).
-    const WLX_Slot_Size *own_sizes = wlx_layout_content_sizes(ctx, l);
-    if (l->cmd_range_idx >= 0 && l->content_state != NULL
-        && own_sizes != NULL && l->kind == WLX_LAYOUT_LINEAR
-        && l->has_content_slot_measures) {
-        bool horz = wlx_layout_is_horz(l);
-        const float *csm = wlx_layout_content_measures(ctx, l);
-        WLX_Slot_Size resolved[WLX_CONTENT_SLOTS_MAX];
-        WLX_HARD_ASSERT(l->count <= WLX_CONTENT_SLOTS_MAX,
-            "CONTENT-tracked layout slot count exceeds WLX_CONTENT_SLOTS_MAX");
-        for (size_t i = 0; i < l->count; i++) {
-            resolved[i] = own_sizes[i];
-            if (own_sizes[i].kind == WLX_SIZE_CONTENT) {
-                // As the next frame's resolve will size it, so the shift
-                // applied now is the one that frame keeps.
-                resolved[i].kind = WLX_SIZE_PIXELS;
-                resolved[i].value = (csm[i] > 0.0f)
-                    ? wlx_content_size_on_grid(csm[i], wlx_content_scale_of(ctx)) : csm[i];
-            }
-        }
-        float new_offsets[WLX_CONTENT_SLOTS_MAX + 1];
-        float total = wlx_layout_main_extent(l);
-        wlx_compute_offsets_ctx(ctx, new_offsets, l->count, total, l->viewport, resolved, l->gap);
-
-        // Walk child ranges of this layout and assign per-slot deltas on the
-        // layout's main axis. Child ranges appear in slot order by
-        // construction.
-        const float *offsets = wlx_layout_offsets(ctx, l);
-        size_t slot = 0;
-        for (size_t ri = 0; ri < ctx->arena.cmd_ranges.count && slot < l->count; ri++) {
-            if (wlx_pool_cmd_ranges(ctx)[ri].parent_range_idx == l->cmd_range_idx) {
-                float delta = new_offsets[slot] - offsets[slot];
-                if (horz) wlx_pool_cmd_ranges(ctx)[ri].dx_offset = delta;
-                else      wlx_pool_cmd_ranges(ctx)[ri].dy_offset = delta;
-                slot++;
-            }
-        }
-    }
-
-    // Close this layout's range
-    if (l->cmd_range_idx >= 0) {
-        assert(ctx->current_range_idx == l->cmd_range_idx);
-        wlx_pool_cmd_ranges(ctx)[l->cmd_range_idx].end_idx = ctx->arena.commands.count;
-        ctx->current_range_idx = wlx_pool_cmd_ranges(ctx)[l->cmd_range_idx].parent_range_idx;
-    }
-
-    // Release the clip scissor after the range is closed, so the SCISSOR_END
-    // is recorded into the parent range (matching the original panel order).
-    // Backends end clipping by disabling the scissor test outright (raylib's
-    // EndScissorMode) rather than popping to the previously active region, so
-    // after releasing this layout's clip we must re-arm the enclosing scissor
-    // (an ancestor clip layout or a scroll panel). Without this, content drawn
-    // after a clipped layout inside a scroll panel escapes the panel clip and
-    // bleeds over neighbouring chrome (e.g. a top bar above the panel).
-    if (clip) {
-        wlx_end_scissor(ctx);
-        l->clip_active = false;  // exclude self from the enclosing-scissor query
-        wlx_rearm_enclosing_scissor(ctx);
-    }
-
-    wlx_layout_frame_end(ctx, l);
-}
-
-WLXDEF WLX_Rect wlx_get_parent_rect(WLX_Context *ctx) {
-    if (ctx->arena.layouts.count > 0) {
-        return wlx_layout_top(ctx)->rect;
-    }
-    return ctx->rect;
-}
-
-WLXDEF WLX_Rect wlx_get_scroll_panel_viewport(WLX_Context *ctx) {
-    const WLX_Scroll_Panel_State *sp = wlx_layer_scroll_panel(ctx);
-    return sp != NULL ? sp->panel_rect : (WLX_Rect){0};
-}
-
-WLXDEF float wlx_get_scroll_panel_offset(WLX_Context *ctx) {
-    const WLX_Scroll_Panel_State *sp = wlx_layer_scroll_panel(ctx);
-    return sp != NULL ? sp->scroll_offset : 0.0f;
-}
-
-// Rect of the most recent widget placed this frame (any widget on the
-// standard prologue: button, label, checkbox, dropdown face, ...). The
-// natural anchor for wlx_tooltip_for right after the widget call:
-//
-//   wlx_button(&ctx, "Save");
-//   wlx_tooltip_for(&ctx, wlx_last_rect(&ctx), "Write the file to disk");
-//
-// {0,0,0,0} before the first widget of a frame. A dropdown reports its
-// face even while its list is open (the rows are internal). Inside an
-// open menu body it reports the latest item; after the wlx_menu_end of a
-// wlx_menu_button_begin block it reports the face again, while a
-// point-anchored wlx_menu_begin leaves the last item in place.
-WLXDEF WLX_Rect wlx_last_rect(WLX_Context *ctx)
-{
-    return ctx->last_widget_rect;
-}
-
 WLXDEF void wlx_set_style_transform(WLX_Context *ctx, WLX_Style_Transform_Fn fn, void *user) {
     ctx->style_transform = fn;
     ctx->style_transform_user = user;
@@ -10760,467 +10714,572 @@ WLXDEF void wlx_set_cull_offscreen(WLX_Context *ctx, bool enabled) {
     ctx->cull_offscreen = enabled;
 }
 
-// Resolve a WLX_Slot_Size to pixels and set it as the next slot size in the
-// innermost dynamic layout.  FLEX/AUTO are greedy (take all remaining space).
-WLXDEF void wlx_layout_auto_slot(WLX_Context *ctx, WLX_Slot_Size size) {
-    WLX_Layout *l = wlx_contract_layout(ctx, WLX_LAYOUT_LINEAR, true,
-        "wlx_layout_auto_slot called with no layout open",
-        "wlx_layout_auto_slot is only valid inside a wlx_layout_begin_auto block", NULL, 0);
-    if (l == NULL) return;
+// ============================================================================
+// Adapter toolkit
+//
+// Internals the backend adapters may use besides the public API. Here: the
+// C-string scratch for a platform that needs a terminated string, the
+// measure-argument rule, and the text cache index with its frame counting.
+// Elsewhere: the allocation wrappers and wlx_utf8_append_whole (the public
+// part's internal section), wlx_color_lerp, wlx_hash_fnv1a64,
+// wlx_rect_round_edges, wlx_clipboard_cstr, the text section's UTF-8 decode
+// and encode helpers, and under WLX_PERF the perf scope macros and the
+// backend perf helpers.
+// ============================================================================
 
-    // Where the next slot starts: after the last slot and the gap in front
-    // of the new one.
-    float total = wlx_layout_main_extent(l);
-    float used  = (l->count > 0) ? wlx_layout_offsets(ctx, l)[l->count] + l->gap : 0.0f;
-    float px;
+// Temporary NUL-terminated copy of a byte span, for an adapter whose
+// platform draws or measures NUL-terminated text (the text callbacks receive
+// spans that are not NUL-terminated at len). The span is never peeked past `len` (a slice
+// at the end of an allocation must not read text[len]); the copy is always
+// made. Stack buffer for short spans, heap fallback for long ones.
+// wlx_cstr_tmp_begin returns NULL when the heap fallback fails;
+// wlx_cstr_tmp_end releases the heap copy.
+typedef struct {
+    char  stack_buf[WLX_TEXT_RANGE_STACK_CAP];
+    char *ptr;
+    bool  heap;
+} WLX_CStr_Tmp;
 
-    switch (size.kind) {
-        case WLX_SIZE_PIXELS:  px = size.value; break;
-        case WLX_SIZE_PERCENT: px = (size.value * total) / 100.0f; break;
-        case WLX_SIZE_FILL:    px = size.value * l->viewport; break;
-        case WLX_SIZE_FLEX:    px = (total - used > 0.0f) ? (total - used) : 0.0f; break;
-        case WLX_SIZE_AUTO:    px = (total - used > 0.0f) ? (total - used) : 0.0f; break;
-        case WLX_SIZE_CONTENT: px = size.value; break;  // pre-resolved or 0
-        default: px = 0.0f; break;
+static inline const char *wlx_cstr_tmp_begin(WLX_CStr_Tmp *t,
+        const char *text, size_t len) {
+    t->ptr = t->stack_buf;
+    t->heap = false;
+    if (len + 1 > sizeof(t->stack_buf)) {
+        t->ptr = (char *)wlx_alloc(len + 1);
+        if (t->ptr == NULL) return NULL;
+        t->heap = true;
     }
-
-    // Apply min/max constraints
-    if (size.min > 0.0f && px < size.min) px = size.min;
-    if (size.max > 0.0f && px > size.max) px = size.max;
-    if (px < 1.0f) {
-        WLX_DBG(auto_slot, ctx, px, size.kind, total, used);
-        px = 1.0f;
-    }
-
-    l->linear.next_slot_size = px;
-    l->linear.next_slot_kind = size.kind;
+    if (len > 0) memcpy(t->ptr, text, len);
+    t->ptr[len] = '\0';
+    return t->ptr;
 }
 
-// Convenience wrapper: set the next slot to a fixed pixel size.
-WLXDEF void wlx_layout_auto_slot_px(WLX_Context *ctx, float px) {
-    wlx_layout_auto_slot(ctx, WLX_SLOT_PX(px));
+static inline void wlx_cstr_tmp_end(WLX_CStr_Tmp *t) {
+    if (t->heap) wlx_free(t->ptr);
 }
 
-WLXDEF void wlx_grid_auto_row_px(WLX_Context *ctx, float px) {
-    // The kind first: a call in the wrong layout returns with one report,
-    // whatever size it carried.
-    WLX_Layout *l = wlx_contract_layout(ctx, WLX_LAYOUT_GRID, true,
-        "wlx_grid_auto_row_px called with no layout open",
-        "wlx_grid_auto_row_px is only valid inside a wlx_grid_begin_auto block", NULL, 0);
-    if (l == NULL) return;
-    px = wlx_contract_positive_px(ctx, px,
-        "wlx_grid_auto_row_px: row size must be positive; using 1 px", NULL, 0);
-
-    l->grid.next_row_size = px;
+// The argument rule of an adapter's measure callback, one for every
+// adapter: NULL outputs measure nothing (returns false), NULL text measures
+// as the empty string.
+static inline bool wlx_measure_args(const char **text, size_t *len,
+        const float *out_w, const float *out_h) {
+    if (out_w == NULL || out_h == NULL) return false;
+    if (*text == NULL) { *text = ""; *len = 0; }
+    return true;
 }
 
-WLXDEF void wlx_grid_cell_impl(WLX_Context *ctx, int row, int col, WLX_Slot_Style_Opt opt,
-                               const char *file, int line) {
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_grid_cell", "wlx_slot_style_opt_defaults", file, line);
-    WLX_Layout *l = wlx_contract_layout(ctx, WLX_LAYOUT_GRID, false,
-        "wlx_grid_cell called with no layout open",
-        "wlx_grid_cell is only valid inside a wlx_grid_begin block", file, line);
-    if (l == NULL) return;
+// ---------------------------------------------------------------------------
+// The adapters' cache index
+// ---------------------------------------------------------------------------
+// One index for the backend adapters' text caches. Each adapter owns its
+// storage: a power-of-two array of slots, and its payload (a measured
+// size, a retained text object) in an array parallel to it, at the same
+// position. A lookup reads a window of probe_limit slots from the key's
+// home and never scans the table. A miss takes the first empty
+// slot in the window, else the slot used longest ago. Slots carry the frame
+// of their last hit or fill, so the strings a frame repeats survive a table
+// that everything measured before them filled. The adapter counts frames
+// (wlx_cache_next_frame, exactly once per frame) and clears in O(1)
+// (wlx_cache_clear: a slot of another generation is empty).
 
-    // -1 means "use cursor position for that axis"
-    size_t r = (row < 0) ? l->grid.cursor_row : (size_t)row;
-    size_t c = (col < 0) ? l->grid.cursor_col : (size_t)col;
+// The smallest power of two at or above x, for x up to 65536.
+#define WLX_CACHE_POW2_GE(x) \
+    ((x) <= 1u     ? 1u     : (x) <= 2u     ? 2u     : (x) <= 4u     ? 4u     : \
+     (x) <= 8u     ? 8u     : (x) <= 16u    ? 16u    : (x) <= 32u    ? 32u    : \
+     (x) <= 64u    ? 64u    : (x) <= 128u   ? 128u   : (x) <= 256u   ? 256u   : \
+     (x) <= 512u   ? 512u   : (x) <= 1024u  ? 1024u  : (x) <= 2048u  ? 2048u  : \
+     (x) <= 4096u  ? 4096u  : (x) <= 8192u  ? 8192u  : (x) <= 16384u ? 16384u : \
+     (x) <= 32768u ? 32768u : 65536u)
 
-    size_t rs = (opt.row_span == 0) ? 1 : opt.row_span;
-    size_t cs = (opt.col_span == 0) ? 1 : opt.col_span;
-    // A span past WLX_MAX_SLOT_COUNT (a negative int converted) is reported
-    // and takes one cell, before the sums below can wrap.
-    if (!WLX_CONTRACT_AT(ctx, rs <= WLX_MAX_SLOT_COUNT && cs <= WLX_MAX_SLOT_COUNT,
-            WLX_ERR_BAD_ARGUMENT,
-            "wlx_grid_cell: a span exceeds WLX_MAX_SLOT_COUNT (a negative int?); using 1",
-            file, line)) {
-        if (rs > WLX_MAX_SLOT_COUNT) rs = 1;
-        if (cs > WLX_MAX_SLOT_COUNT) cs = 1;
-    }
-    // An out-of-range placement is reported and ignored: the cursor stands.
-    // On an auto grid it may name rows not grown yet, and the slot fetch
-    // grows them; columns are fixed on every grid.
-    size_t row_bound = l->grid.dynamic ? (size_t)WLX_MAX_SLOT_COUNT : l->grid.rows;
-    if (!WLX_CONTRACT_AT(ctx, r + rs <= row_bound && c + cs <= l->grid.cols, WLX_ERR_GRID_BOUNDS,
-            "wlx_grid_cell: the cell or span lies outside the grid; the placement is ignored",
-            file, line))
-        return;
+// The slot count for a capacity of `cap` entries: the smallest power of two
+// above cap * 5/3, so `cap` entries keep the table under 0.6 load (4096
+// slots for 2048).
+#define WLX_CACHE_SLOTS_FOR(cap) WLX_CACHE_POW2_GE((unsigned)((cap) * 5 / 3 + 1))
 
-    l->grid.cell_set      = true;
-    l->grid.next_row      = r;
-    l->grid.next_col      = c;
-    l->grid.next_row_span = rs;
-    l->grid.next_col_span = cs;
+// A cached string's key: the bytes' hash and length, and the text style
+// they were measured or shaped in.
+typedef struct {
+    uint64_t  hash;       // wlx_hash_fnv1a64 of the bytes
+    uintptr_t font;       // the style's font handle, or the adapter's resolved font
+    int32_t   size;
+    int32_t   spacing;
+    uint32_t  len;        // byte length
+} WLX_Cache_Key;
 
-    // The cell's style is the next cell's one-shot style, as wlx_slot_style
-    // sets it: it replaces any pending one, so a cell placed without a style
-    // clears an earlier wlx_slot_style.
-    l->pending_style = (WLX_Pending_Slot_Style){
-        opt.back_color, opt.border_color, opt.border_width };
+// The one spelling of the key for every adapter: size and spacing as the
+// integers WLX_Text_Style carries.
+static inline WLX_Cache_Key wlx_cache_key(uintptr_t font, int size, int spacing,
+        size_t len, uint64_t hash) {
+    WLX_Cache_Key k;
+    k.hash = hash;
+    k.font = font;
+    k.size = (int32_t)size;
+    k.spacing = (int32_t)spacing;
+    k.len = (uint32_t)len;
+    return k;
 }
 
-// A one-shot style for the next slot of the open layout: the next slot of a
-// linear layout, the next cell of a grid. It replaces any style still
-// pending, all three fields, zero included.
-WLXDEF void wlx_slot_style_impl(WLX_Context *ctx, WLX_Slot_Style_Opt opt, const char *file, int line) {
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_slot_style", "wlx_slot_style_opt_defaults", file, line);
-    WLX_Layout *l = wlx_layout_top(ctx);
-    if (!WLX_CONTRACT_AT(ctx, l != NULL, WLX_ERR_NO_LAYOUT,
-            "wlx_slot_style called with no layout open", file, line))
-        return;
-    l->pending_style = (WLX_Pending_Slot_Style){
-        opt.back_color, opt.border_color, opt.border_width };
+typedef struct {
+    WLX_Cache_Key key;
+    uint32_t generation;   // the index's generation when filled; any other value is empty
+    uint32_t used;         // the frame of its last hit or fill
+} WLX_Cache_Slot;
+
+typedef struct {
+    WLX_Cache_Slot *slots;
+    uint32_t slot_count;   // a power of two
+    uint32_t probe_limit;  // slots a lookup reads (at most slot_count)
+    uint32_t generation;   // live generation, never 0: zeroed slots are empty
+    uint32_t frame;        // frames counted; ages are differences, so a wrap is harmless
+    uint32_t env;          // the text environment the entries were measured under
+} WLX_Cache_Index;
+
+// The payload of a measurement cache: the size measured for the key.
+typedef struct {
+    float w;
+    float h;
+} WLX_Cache_Size;
+
+// A static index over a static slot array: generation 1, frame 0.
+#define WLX_CACHE_INDEX_INIT(slot_array, limit) \
+    { (slot_array), (uint32_t)(sizeof(slot_array) / sizeof((slot_array)[0])), \
+      (uint32_t)(limit), 1u, 0u, 0u }
+
+// The slot a key's probe window starts at: the text hash, offset by a mix of
+// the key's style (font, size and spacing). The core measures one string in
+// many styles in every frame (a space, in each style that asks for its line
+// height), and equal hashes must not share a window: a window holds
+// probe_limit entries, so one string in more styles than that would evict
+// its own entries every frame. The style enters as an offset rather than
+// through the mix of the hash itself, so the strings of one style keep the
+// placement their hash gives them: FNV-1a's low bits spread similar strings
+// (numbered labels, a line's prefixes) more evenly than a random placement,
+// which fills windows sooner at the same load.
+static inline uint32_t wlx_cache_home(const WLX_Cache_Index *ix, const WLX_Cache_Key *k) {
+    uint64_t style = ((uint64_t)(uint32_t)k->size << 32) | (uint64_t)(uint32_t)k->spacing;
+    uint64_t off = ((uint64_t)k->font * 0x9E3779B97F4A7C15ull) ^ (style * 0xBF58476D1CE4E5B9ull);
+    off ^= off >> 31;
+    off *= 0x94D049BB133111EBull;
+    off ^= off >> 29;
+    return (uint32_t)(k->hash + off) & (ix->slot_count - 1u);
 }
 
-static inline WLX_Id wlx_interaction_make_id(WLX_Context *ctx, const char *file, int line) {
-    WLX_Id id = wlx_widget_id(ctx, file, line);
-    WLX_DBG(interaction_id, ctx, id, file, line);
-    return id;
-}
+// What a lookup found, for the adapter's fill and its perf counters.
+typedef struct {
+    size_t   slot;        // the hit, or on a miss the slot the fill takes
+    bool     hit;
+    bool     evicts;      // a miss whose slot holds a live entry
+    uint32_t collisions;  // live slots in the window with the key's font, size, spacing
+                          // and length but another hash: a count that keeps growing
+                          // points at the hash
+    uint32_t steps;       // slots read
+} WLX_Cache_Find;
 
-// A widget rect clipped to the current layer's container clips - scroll
-// panel viewports, .clip layouts, and the overlay root's own rect on a popup
-// layer: the zone the pointer must be inside for the widget to claim it, and
-// the candidate rect recorded for arbitration. Widgets scrolled or clipped
-// out of view thus cannot claim the pointer, and popup content is never
-// gated by the base panels it floats over.
-static inline WLX_Rect wlx_interaction_clip_rect(WLX_Context *ctx, WLX_Rect rect) {
-    WLX_Rect clip;
-    if (wlx_enclosing_clip(ctx, WLX_CLIP_CONTAINERS, &clip)) rect = wlx_rect_intersect(rect, clip);
-    return rect;
-}
-
-static inline bool wlx_interaction_mouse_over(WLX_Context *ctx, WLX_Rect rect) {
-    float mx = (float)ctx->input.mouse_x, my = (float)ctx->input.mouse_y;
-    if (!wlx_rect_contains(rect, mx, my)) return false;
-    return wlx_rect_contains(wlx_interaction_clip_rect(ctx, rect), mx, my);
-}
-
-// Record the focus ring geometry at the focused widget's query: the rect
-// clipped to the layer's containers, and the container clip itself so the
-// ring drawn at frame end stays inside it.
-static inline void wlx_focus_rect_record(WLX_Context *ctx, WLX_Rect rect) {
-    WLX_Rect clip = {0};
-    bool clipped = wlx_enclosing_clip(ctx, WLX_CLIP_CONTAINERS, &clip);
-    ctx->interaction.focus_rect = clipped ? wlx_rect_intersect(rect, clip) : rect;
-    ctx->interaction.focus_clip = clip;
-    ctx->interaction.focus_clip_active = clipped;
-}
-
-static inline void wlx_interaction_compute_hover(WLX_Context *ctx, WLX_Id id, bool mouse_over, WLX_Interaction *result) {
-    // Arbitrated frames resolve hover once at frame begin (hot_id holds the
-    // owner); the query-time capture below is the bootstrap fallback.
-    if (!ctx->interaction.arbitrate) {
-        if (mouse_over && (ctx->interaction.active_id == 0 || ctx->interaction.active_id == id)) {
-            ctx->interaction.hot_id = id;
-        }
-    }
-
-    result->hover = (ctx->interaction.hot_id == id);
-}
-
-static inline void wlx_interaction_handle_click(WLX_Context *ctx, WLX_Id id, bool mouse_over, WLX_Interaction *result) {
-    bool acquire = ctx->interaction.arbitrate
-        ? (ctx->interaction.press_owner == id && ctx->input.mouse_clicked
-           && ctx->interaction.active_id == 0)
-        : (mouse_over && ctx->interaction.active_id == 0 && ctx->input.mouse_clicked);
-    if (acquire) {
-        ctx->interaction.active_id = id;
-    }
-
-    result->active = (ctx->interaction.active_id == id);
-    result->pressed = result->active && ctx->input.mouse_down;
-
-    if (ctx->interaction.active_id == id && !ctx->input.mouse_down) {
-        if (ctx->interaction.hot_id == id) {
-            result->clicked = true;
-        }
-        ctx->interaction.active_id = 0;
-        result->active = false;
-    }
-}
-
-static inline void wlx_interaction_handle_focus(WLX_Context *ctx, WLX_Id id, bool mouse_over, WLX_Interaction *result, bool hold_enter) {
-    bool was_focused = (ctx->interaction.active_id == id);
-    result->focused = was_focused;
-
-    // Focus was force-released at frame begin (press outside the recorded
-    // rect): deliver the blur edge the widget would have seen from its own
-    // click-elsewhere branch.
-    if (ctx->interaction.focus_released_id == id) {
-        result->just_unfocused = true;
-        ctx->interaction.focus_released_id = 0;
-    }
-
-    // Keyboard traversal landed here this frame: acquire exactly as a
-    // click would, so Tab into a field focuses it for typing. One-shot, so
-    // an Escape blur later is not re-acquired next frame.
-    if (ctx->interaction.focus_gained_id == id) {
-        ctx->interaction.focus_gained_id = 0;
-        ctx->interaction.active_id = id;
-        result->focused = true;
-        if (!was_focused) {
-            result->just_focused = true;
-        }
-        was_focused = true;
-    }
-
-    if (ctx->input.mouse_clicked) {
-        bool acquire = ctx->interaction.arbitrate
-            ? (ctx->interaction.press_owner == id)
-            : mouse_over;
-        if (acquire) {
-            ctx->interaction.active_id = id;
-            result->focused = true;
-            if (!was_focused) {
-                result->just_focused = true;
+// Look the key up in the window from its home (wlx_cache_home). A hit
+// stamps its slot with the current frame. A miss names the slot to fill: the
+// first empty one in the window, else the one used longest ago (the window's
+// first slot on a tie), so never one this frame used while an older one is
+// there.
+static inline WLX_Cache_Find wlx_cache_find(WLX_Cache_Index *ix, const WLX_Cache_Key *k) {
+    WLX_Cache_Find f = {0};
+    uint32_t mask = ix->slot_count - 1u;
+    uint32_t start = wlx_cache_home(ix, k);
+    uint32_t limit = ix->probe_limit < ix->slot_count ? ix->probe_limit : ix->slot_count;
+    bool target_empty = false;
+    uint32_t target_age = 0;
+    f.slot = start;
+    for (uint32_t step = 0; step < limit; ++step) {
+        uint32_t slot = (start + step) & mask;
+        WLX_Cache_Slot *s = &ix->slots[slot];
+        f.steps++;
+        if (s->generation == ix->generation) {
+            bool same_shape = s->key.font == k->font && s->key.size == k->size
+                && s->key.spacing == k->spacing && s->key.len == k->len;
+            if (same_shape && s->key.hash == k->hash) {
+                s->used = ix->frame;
+                f.slot = slot;
+                f.hit = true;
+                return f;
             }
-        } else if (was_focused) {
-            // Arbitrated outside-presses release at frame begin; this branch
-            // is the bootstrap fallback.
-            wlx_interaction_blur(ctx, result);
+            if (same_shape) f.collisions++;
+            uint32_t age = ix->frame - s->used;
+            if (!target_empty && age > target_age) {
+                f.slot = slot;
+                target_age = age;
+            }
+        } else if (!target_empty) {
+            f.slot = slot;
+            target_empty = true;
         }
     }
-
-    // A widget that held a composition last frame does not blur on Enter
-    // or Escape: the frame belongs to the input method, which confirms or
-    // cancels with those keys (the text handler runs no keys on it either).
-    bool composed = ctx->text_entry.composing_prev_id != 0 && ctx->text_entry.composing_prev_id == id;
-
-    if (result->focused && !hold_enter && !composed && wlx_is_key_pressed(ctx, WLX_KEY_ENTER)) {
-        wlx_interaction_blur(ctx, result);
-        // The same Enter press must not also keyboard-activate a widget
-        // processed later this frame.
-        ctx->interaction.enter_consumed = true;
-    }
-
-    if (result->focused && !composed && wlx_is_key_pressed(ctx, WLX_KEY_ESCAPE)) {
-        wlx_interaction_blur(ctx, result);
-    }
-
-    result->active = result->focused;
+    f.evicts = !target_empty;
+    return f;
 }
 
-static inline void wlx_interaction_handle_drag(WLX_Context *ctx, WLX_Id id, bool mouse_over, WLX_Interaction *result) {
-    // press_owner stays latched while the button is held, so only the widget
-    // the press landed on may (re)acquire the drag.
-    bool acquire = ctx->interaction.arbitrate
-        ? (ctx->interaction.press_owner == id && ctx->interaction.active_id == 0
-           && ctx->input.mouse_down)
-        : (mouse_over && ctx->interaction.active_id == 0 && ctx->input.mouse_down);
-    if (acquire) {
-        ctx->interaction.active_id = id;
-    }
+// Take `slot` (a miss's) for the key, used this frame. The adapter writes
+// its payload at the same position.
+static inline void wlx_cache_fill(WLX_Cache_Index *ix, size_t slot, const WLX_Cache_Key *k) {
+    WLX_Cache_Slot *s = &ix->slots[slot];
+    s->key = *k;
+    s->generation = ix->generation;
+    s->used = ix->frame;
+}
 
-    if (ctx->interaction.active_id == id) {
-        // The drag holds while the button is down.
-        if (ctx->input.mouse_down) {
-            result->active = true;
-            result->pressed = true;
-        } else {
-            ctx->interaction.active_id = 0;
-            result->active = false;
-        }
+// Empty one slot, whose payload the adapter has released.
+static inline void wlx_cache_drop(WLX_Cache_Index *ix, size_t slot) {
+    ix->slots[slot].generation = 0;
+}
+
+// Empty every slot: one increment. 0 marks a slot never filled, so after
+// four billion clears the generation wraps and every slot is reset once.
+static inline void wlx_cache_clear(WLX_Cache_Index *ix) {
+    if (++ix->generation == 0) {
+        for (uint32_t i = 0; i < ix->slot_count; ++i) ix->slots[i].generation = 0;
+        ix->generation = 1;
     }
 }
 
-static inline void wlx_interaction_handle_keyboard(WLX_Context *ctx, WLX_Id id, WLX_Interaction *result) {
-    // Hovered or keyboard-focused widgets activate on Space/Enter.
-    if (ctx->interaction.hot_id != id && ctx->interaction.focus_id != id) return;
-    // Keyboard activation is only valid when no other widget owns active_id
-    // (a focused input field owns the keyboard).
-    if (ctx->interaction.active_id != 0 && ctx->interaction.active_id != id) return;
-    bool enter_hit = wlx_is_key_pressed(ctx, WLX_KEY_ENTER) && !ctx->interaction.enter_consumed;
-    if (wlx_is_key_pressed(ctx, WLX_KEY_SPACE) || enter_hit) {
-        result->clicked = true;
-    }
+// Count a frame, for the eviction order. The adapter calls it exactly once
+// per frame.
+static inline void wlx_cache_next_frame(WLX_Cache_Index *ix) {
+    ix->frame++;
 }
 
-// Append one interactive query to this frame's candidate list (consumed by
-// next frame's ownership arbitration). Grow-and-reuse storage; a failed
-// grow drops the candidate and arbitration degrades gracefully.
-static inline void wlx_candidates_push(WLX_Context *ctx, WLX_Id id,
-                                       WLX_Rect rect, int layer,
-                                       WLX_Cursor_Shape cursor, bool focusable) {
-    WLX_Candidate_List *cur = &ctx->cands[ctx->cand_frame & 1];
-    if (cur->count == cur->capacity) {
-        size_t new_cap = cur->capacity == 0 ? WLX_GROW_INIT_CAP : cur->capacity * 2;
-        WLX_HARD_ASSERT(new_cap <= SIZE_MAX / sizeof(WLX_Interaction_Candidate),
-            "candidate list size overflow");
-        WLX_Interaction_Candidate *ni = (WLX_Interaction_Candidate *)
-            wlx_realloc(cur->items, new_cap * sizeof(*ni));
-        if (ni == NULL) return;
-        cur->items = ni;
-        cur->capacity = new_cap;
-    }
-    cur->items[cur->count++] = (WLX_Interaction_Candidate){
-        .id = id, .rect = rect, .layer = layer, .cursor = (uint8_t)cursor,
-        .focusable = focusable };
+// Whether the context's text environment moved since the entries were
+// measured (a font that arrived, a style transform, a content-scale
+// change); it records the new one. The adapter then runs its own clear,
+// which empties the index and resets the adapter's own state with it.
+static inline bool wlx_cache_env_changed(WLX_Cache_Index *ix, uint32_t env) {
+    if (env == ix->env) return false;
+    ix->env = env;
+    return true;
 }
 
-// Internal variant of wlx_get_interaction() that adds an explicit `disabled`
-// gate. When `disabled` is true, the global interaction state (hot_id and
-// active_id) is left untouched, all action booleans (clicked, pressed,
-// focused, active, just_focused, just_unfocused) are forced false, and
-// result.disabled is set. Hover is still reported when the WLX_INTERACT_HOVER
-// flag is set, but only as a local rect-containment check so a disabled
-// widget cannot claim hot ownership from a sibling.
-static inline WLX_Interaction wlx_get_interaction_for(WLX_Context *ctx, WLX_Rect rect, uint32_t flags, bool disabled, const char *file, int line) {
-    WLX_Id id = wlx_interaction_make_id(ctx, file, line);
-    WLX_Interaction result = { .id = id };
+// Count one lookup in an adapter's perf counters, through its increment
+// macro (a no-op without WLX_PERF).
+#define WLX_CACHE_PERF_COUNT(INC, f) do { \
+    INC(text_cache_lookups); \
+    for (uint32_t wlx_c_ = 0; wlx_c_ < (f).collisions; ++wlx_c_) \
+        INC(text_cache_collision_rejections); \
+    if ((f).hit) { \
+        INC(text_cache_hits); \
+    } else { \
+        INC(text_cache_misses); \
+        if ((f).evicts) INC(text_cache_evictions); \
+    } \
+} while (0)
 
-    // The hit zone: the rect clipped to the layer's container clips (scroll
-    // panel viewports, .clip layouts, a popup's own rect). Containment
-    // against it is the mouse-over test, and it is the candidate rect
-    // recorded below.
-    WLX_Rect crect = wlx_interaction_clip_rect(ctx, rect);
-    bool mouse_over = wlx_rect_contains(crect, (float)ctx->input.mouse_x, (float)ctx->input.mouse_y);
+#ifdef WLX_PERF
+// The cache counters every adapter's perf frame carries, zeroed in the
+// frame being captured and the last one: a clear starts them over.
+#define WLX_CACHE_PERF_RESET(state) do { \
+    (state).current.text_cache_lookups = 0; \
+    (state).current.text_cache_hits = 0; \
+    (state).current.text_cache_misses = 0; \
+    (state).current.text_cache_evictions = 0; \
+    (state).current.text_cache_collision_rejections = 0; \
+    (state).last.text_cache_lookups = 0; \
+    (state).last.text_cache_hits = 0; \
+    (state).last.text_cache_misses = 0; \
+    (state).last.text_cache_evictions = 0; \
+    (state).last.text_cache_collision_rejections = 0; \
+} while (0)
+#endif
 
-    if (disabled) {
-        if (flags & WLX_INTERACT_HOVER) {
-            result.hover = mouse_over;
-        }
-        result.disabled = true;
-        return result;
-    }
 
-    // Record the hit candidate for next frame's ownership arbitration: the
-    // same clipped zone the mouse-over test used, so scrolled-away or
-    // clipped-away widgets cannot own the pointer.
-    {
-        // A Tab stop must also be visible somewhere: a widget scrolled out of
-        // its panel or cropped away by a .clip layout has an empty hit zone
-        // and is skipped, or keystrokes would reach an invisible widget.
-        bool focusable = !(flags & WLX_INTERACT_TAB_SKIP)
-            && ((flags & WLX_INTERACT_FOCUS)
-                || ((flags & (WLX_INTERACT_CLICK | WLX_INTERACT_DRAG)) && (flags & WLX_INTERACT_KEYBOARD)))
-            && crect.w > 0.0f && crect.h > 0.0f;
-        wlx_candidates_push(ctx, id, crect, ctx->current_layer,
-            (flags & WLX_INTERACT_TEXT_CURSOR) ? WLX_CURSOR_IBEAM : WLX_CURSOR_ARROW,
-            focusable);
-        // The keyboard-focused widget records its rect for the focus ring
-        // and proves it is still declared (GC otherwise drops the focus).
-        if (ctx->interaction.focus_id != 0 && ctx->interaction.focus_id == id) {
-            ctx->interaction.focus_id_seen = true;
-            wlx_focus_rect_record(ctx, rect);
-        }
-    }
 
-    // The press owner announced itself: an enclosing popup comparing the
-    // flag before and after its subtree learns whether this frame's press
-    // landed inside it, with no rect math.
-    if (ctx->interaction.press_owner != 0
-            && id == ctx->interaction.press_owner) {
-        ctx->interaction.press_claimed = true;
-    }
 
-    // Right press is a press-frame edge resolved for every enabled query,
-    // independent of the flag set: the previous frame's topmost candidate
-    // under the pointer owns it; bootstrap frames fall back to direct
-    // containment. Fires on the press, not the release.
-    if (ctx->input.mouse_right_clicked) {
-        result.right_clicked = ctx->interaction.arbitrate
-            ? (ctx->interaction.right_press_owner == id)
-            : mouse_over;
-    }
+// ============================================================================
+// Theme preset definitions
+// ============================================================================
 
-    if (flags & WLX_INTERACT_HOVER) {
-        wlx_interaction_compute_hover(ctx, id, mouse_over, &result);
-    }
+// Shared default for disabled-state alpha multiplier across built-in presets.
+// Custom themes that omit `disabled_opacity` get the back-compat fall-back
+// (no multiply); the built-in presets opt into this dim treatment.
+#define WLX_DEFAULT_DISABLED_OPACITY 0.55f
 
-    if (flags & WLX_INTERACT_CLICK) {
-        wlx_interaction_handle_click(ctx, id, mouse_over, &result);
-    }
+const WLX_Theme wlx_theme_dark = {
+    .background       = { 27,  27,  27, 255},
+    .foreground       = {200, 200, 200, 255},
+    .surface          = { 40,  40,  40, 255},
+    .border           = { 60,  60,  60, 255},
+    .border_width     = 0,
+    .accent           = { 90, 140, 210, 255},
+    .font              = WLX_FONT_DEFAULT,
+    .font_size        = 16,
+    .padding          = 0,
+    .roundness        = 0,
+    .rounded_segments = 0,
+    .min_rounded_segments = 16,
+    .hover_brightness = 0.08f,
+    .disabled_brightness = -0.35f,
+    .opacity          = WLX_UNSET,
+    .disabled_opacity = WLX_DEFAULT_DISABLED_OPACITY,
+    .input = {
+        .border_focus = { 90, 140, 210, 255},
+        .cursor       = {200, 200, 200, 255},
+        .selection    = { 90, 140, 210,  90},
+        .border_width = 0.5f,
+    },
+    .slider = {
+        .track        = { 50,  50,  50, 255},
+        .thumb        = {170, 170, 170, 255},
+        .label        = {200, 200, 200, 255},
+        .track_height = 6.0f,
+        .thumb_width  = 14.0f,
+    },
+    .checkbox = {
+        .check  = {170, 170, 170, 255},
+        .border = { 60,  60,  60, 255},
+        .border_width = 0.5f,
+    },
+    .toggle = {
+        .track        = {0},
+        .track_active = { 90, 140, 210, 255},
+        .thumb        = {0},
+    },
+    .radio = {
+        .ring         = {0},
+        .fill         = {0},
+        .label        = {0},
+        .border_width = 1.5f,
+    },
+    .progress = {
+        .track        = { 50,  50,  50, 255},
+        .fill         = { 90, 140, 210, 255},
+        .track_height = 6.0f,
+    },
+    .scrollbar = {
+        .bar   = { 50,  50,  50, 255},
+        .width = 10.0f,
+    },
+};
 
-    if (flags & WLX_INTERACT_FOCUS) {
-        wlx_interaction_handle_focus(ctx, id, mouse_over, &result,
-                                     (flags & WLX_INTERACT_FOCUS_HOLD_ENTER) != 0);
-    }
+const WLX_Theme wlx_theme_light = {
+    .background       = {245, 246, 250, 255},
+    .foreground       = { 30,  35,  50, 255},
+    .surface          = {255, 255, 255, 255},
+    .border           = {185, 190, 210, 255},
+    .border_width     = 0,
+    .accent           = { 55,  80, 190, 255},
+    .font              = WLX_FONT_DEFAULT,
+    .font_size        = 16,
+    .padding          = 0,
+    .roundness        = 0,
+    .rounded_segments = 0,
+    .min_rounded_segments = 16,
+    .hover_brightness = -0.08f,
+    .disabled_brightness = 0.30f,
+    .opacity          = WLX_UNSET,
+    .disabled_opacity = WLX_DEFAULT_DISABLED_OPACITY,
+    .input = {
+        .border_focus = { 55,  80, 190, 255},
+        .cursor       = { 30,  35,  50, 255},
+        .selection    = { 55,  80, 190,  60},
+        .border_width = 0.5f,
+    },
+    .slider = {
+        .track        = {210, 215, 225, 255},
+        .thumb        = { 55,  80, 190, 255},
+        .label        = { 30,  35,  50, 255},
+        .track_height = 6.0f,
+        .thumb_width  = 14.0f,
+    },
+    .checkbox = {
+        .check  = { 55,  80, 190, 255},
+        .border = {185, 190, 210, 255},
+        .border_width = 0.5f,
+    },
+    .toggle = {
+        .track        = {0},
+        .track_active = { 55,  80, 190, 255},
+        .thumb        = {0},
+    },
+    .radio = {
+        .ring         = {0},
+        .fill         = {0},
+        .label        = {0},
+        .border_width = 1.5f,
+    },
+    .progress = {
+        .track        = {210, 215, 225, 255},
+        .fill         = { 55,  80, 190, 255},
+        .track_height = 6.0f,
+    },
+    .scrollbar = {
+        .bar   = {200, 205, 220, 255},
+        .width = 10.0f,
+    },
+};
 
-    if (flags & WLX_INTERACT_DRAG) {
-        wlx_interaction_handle_drag(ctx, id, mouse_over, &result);
-    }
+const WLX_Theme wlx_theme_glass = {
+    .background       = {  6,   8,  20, 255},
+    .foreground       = {210, 215, 235, 255},
+    .surface          = { 14,  18,  35, 220},
+    .border           = { 50,  60, 100, 180},
+    .border_width     = 0,
+    .accent           = { 90, 110, 200, 255},
+    .font             = WLX_FONT_DEFAULT,
+    .font_size        = 16,
+    .padding          = 0,
+    .roundness        = 0,
+    .rounded_segments = 0,
+    // .roundness        = 0.35f,
+    // .rounded_segments = 6,
+    .min_rounded_segments = 16,
+    .hover_brightness = 0.05f,
+    .disabled_brightness = -0.25f,
+    .opacity          = WLX_UNSET,
+    .disabled_opacity = WLX_DEFAULT_DISABLED_OPACITY,
+    .input = {
+        .border_focus = { 90, 110, 200, 255},
+        .cursor       = {210, 215, 235, 255},
+        .selection    = { 90, 110, 200, 100},
+        .border_width = 1.2f,
+    },
+    .slider = {
+        .track        = { 20,  28,  60, 200},
+        .thumb        = {210, 215, 235, 255},
+        .label        = {190, 195, 215, 255},
+        .track_height = 6.0f,
+        .thumb_width  = 14.0f,
+    },
+    .checkbox = {
+        .check  = {210, 215, 235, 255},
+        .border = { 50,  60, 100, 180},
+        .border_width = 1.2f,
+    },
+    .toggle = {
+        .track        = {0},
+        .track_active = { 90, 110, 200, 255},
+        .thumb        = {0},
+    },
+    .radio = {
+        .ring         = {0},
+        .fill         = {0},
+        .label        = {0},
+        .border_width = 1.5f,
+    },
+    .progress = {
+        .track        = { 20,  28,  60, 200},
+        .fill         = { 90, 110, 200, 255},
+        .track_height = 6.0f,
+    },
+    .scrollbar = {
+        .bar   = { 30,  38,  65, 200},
+        .width = 10.0f,
+    },
+};
 
-    if (flags & WLX_INTERACT_KEYBOARD) {
-        wlx_interaction_handle_keyboard(ctx, id, &result);
-    }
+// The theme's per-widget overrides that fall back to a global or a fixed
+// size: a zero colour or a size <= 0 takes the fallback the field's comment
+// names. Read through these at every use rather than resolved once, since
+// the theme pointer may change within a frame.
+static const float WLX_THEME_SLIDER_TRACK_HEIGHT = 6.0f;
+static const float WLX_THEME_SLIDER_THUMB_WIDTH  = 14.0f;
+// Scrollbar strip width when the theme leaves its knob unset.
+static const float WLX_SCROLLBAR_FALLBACK_WIDTH  = 10.0f;
+// Toggle track width as a multiple of its height, and the thumb's inset as
+// a fraction of the track height, when the theme leaves them unset.
+static const float WLX_TOGGLE_TRACK_RATIO_FALLBACK = 2.0f;
+static const float WLX_TOGGLE_THUMB_INSET_FALLBACK = 0.15f;
+// The selected radio's fill inset, as a fraction of the ring size, when the
+// theme leaves it unset.
+static const float WLX_RADIO_SELECTED_INSET_FALLBACK = 0.25f;
+// Gap between progress segments, in px, when the theme leaves it unset.
+static const float WLX_PROGRESS_SEGMENT_GAP_FALLBACK = 2.0f;
+// Alpha of the accent a text selection falls back to on a custom theme that
+// predates the selection colour, so the highlight is never invisible.
+static const uint8_t WLX_TEXT_SELECTION_FALLBACK_ALPHA = 90;
 
-    // Track whether the currently active widget was seen this frame.
-    // Done AFTER handlers so newly-activated widgets are also tracked.
-    if (ctx->interaction.active_id != 0 && ctx->interaction.active_id == id) {
-        ctx->interaction.active_id_seen = true;
-        // Record the holder's class for the frame-begin focus release and
-        // for the Tab traversal gate.
-        ctx->interaction.active_is_focus = (flags & WLX_INTERACT_FOCUS) != 0;
-        ctx->interaction.active_consumes_tab =
-            (flags & (WLX_INTERACT_FOCUS | WLX_INTERACT_FOCUS_HOLD_TAB))
-            == (WLX_INTERACT_FOCUS | WLX_INTERACT_FOCUS_HOLD_TAB);
-    }
+// The gap between a widget's glyph or image and its label, as a fraction of
+// the font size ("half an em"): the glyph row's label gap, the image-text
+// gap, the slider's label gap.
+static const float WLX_LABEL_GAP_EM = 0.5f;
+// A secondary part's hover tint (a toggle's thumb, a slider's thumb, a text
+// field's fill) as a fraction of the widget's hover brightness.
+static const float WLX_SUBTLE_HOVER_FACTOR = 0.5f;
 
-    return result;
+static inline WLX_Color wlx_theme_input_border_focus(const WLX_Theme *t) {
+    return wlx_color_or(t->input.border_focus, t->accent);
 }
-
-WLXDEF WLX_Id wlx_focused_id(WLX_Context *ctx) {
-    return ctx->interaction.focus_id;
+static inline WLX_Color wlx_theme_input_cursor(const WLX_Theme *t) {
+    return wlx_color_or(t->input.cursor, t->foreground);
 }
-
-WLXDEF WLX_Interaction wlx_get_interaction_impl(WLX_Context *ctx, WLX_Rect rect, uint32_t flags, const char *file, int line) {
-    // ID = mix(hash(file, line) ^ id_stack_hash).
-    // Use wlx_push_id()/wlx_pop_id() for loop disambiguation.
-    return wlx_get_interaction_for(ctx, rect, flags, false, file, line);
+// Midway between the surface the track sits on and the border colour.
+static inline WLX_Color wlx_theme_slider_track(const WLX_Theme *t) {
+    return wlx_color_is_zero(t->slider.track)
+        ? wlx_color_lerp(t->surface, t->border, 0.5f) : t->slider.track;
 }
-
-static void wlx_resolve_opt_widget(const WLX_Context *ctx, WLX_Widget_Opt *opt);
-
-WLXDEF void wlx_widget_impl(WLX_Context *ctx, WLX_Widget_Opt opt, const char *file, int line)
-{
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_widget", "wlx_widget_opt_defaults", file, line);
-    wlx_resolve_opt_widget(ctx, &opt);
-
-    // Prologue: compute widget frame and interaction state
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
-    WLX_Rect wr = frame.rect;
-
-    // wlx_widget intentionally does not carry .disabled (the coverage
-    // table under "Disabled state" in WIDGETS.md); the _for form with
-    // disabled=false keeps the call shape consistent with the
-    // disabled-aware widgets and makes a future opt-in a one-line
-    // change.
-    WLX_Interaction inter = wlx_get_interaction_for(
-        ctx,
-        wr,
-        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD
-            | WLX_INTERACT_TAB_SKIP,
-        false,
-        file, line
-    );
-
-    opt.back_color = wlx_color_hover_tint(
-        opt.back_color, inter.hover, inter.disabled, ctx->theme->hover_brightness);
-    opt.border_color = wlx_color_hover_tint(
-        opt.border_color, inter.hover, inter.disabled, ctx->theme->hover_brightness);
-
-    wlx_draw_box(ctx, wr, WLX_WIDGET_CHROME(ctx, opt, opt.back_color, inter.hover, inter.disabled));
-
-    // Epilogue: close widget frame
-    wlx_widget_frame_end(ctx, frame);
+static inline WLX_Color wlx_theme_slider_thumb(const WLX_Theme *t) {
+    return wlx_color_or(t->slider.thumb, t->foreground);
 }
-
-// wlx_widget's slot handling with nothing drawn and no interaction: the
-// frame takes the slot and reports the given size.
-WLXDEF WLX_Rect wlx_slot_rect_impl(WLX_Context *ctx, WLX_Slot_Rect_Opt opt, const char *file, int line)
-{
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_slot_rect", "wlx_slot_rect_opt_defaults", file, line);
-    WLX_Widget_Layout ly = {
-        .pos = opt.pos, .span = opt.span, .padding = opt.padding,
-        .padding_top = opt.padding_top, .padding_right = opt.padding_right,
-        .padding_bottom = opt.padding_bottom, .padding_left = opt.padding_left,
-        .width = opt.width, .height = opt.height,
-        .align = WLX_LEFT, .overflow = false, .given_only = true,
-    };
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, NULL, ly, file, line);
-    wlx_widget_frame_end(ctx, frame);
-    return frame.rect;
+static inline WLX_Color wlx_theme_slider_label(const WLX_Theme *t) {
+    return wlx_color_or(t->slider.label, t->foreground);
+}
+static inline float wlx_theme_slider_track_height(const WLX_Theme *t) {
+    return t->slider.track_height > 0.0f ? t->slider.track_height : WLX_THEME_SLIDER_TRACK_HEIGHT;
+}
+static inline float wlx_theme_slider_thumb_width(const WLX_Theme *t) {
+    return t->slider.thumb_width > 0.0f ? t->slider.thumb_width : WLX_THEME_SLIDER_THUMB_WIDTH;
+}
+static inline WLX_Color wlx_theme_checkbox_check(const WLX_Theme *t) {
+    return wlx_color_or(t->checkbox.check, t->foreground);
+}
+static inline WLX_Color wlx_theme_radio_label(const WLX_Theme *t) {
+    return wlx_color_or(t->radio.label, t->foreground);
+}
+static inline float wlx_theme_scrollbar_width(const WLX_Theme *t) {
+    return t->scrollbar.width > 0.0f ? t->scrollbar.width : WLX_SCROLLBAR_FALLBACK_WIDTH;
+}
+static inline WLX_Color wlx_theme_toggle_track(const WLX_Theme *t) {
+    return wlx_color_or(t->toggle.track, wlx_theme_slider_track(t));
+}
+static inline WLX_Color wlx_theme_toggle_track_active(const WLX_Theme *t) {
+    return wlx_color_or(t->toggle.track_active, t->accent);
+}
+static inline WLX_Color wlx_theme_toggle_thumb(const WLX_Theme *t) {
+    return wlx_color_or(t->toggle.thumb, t->foreground);
+}
+static inline float wlx_theme_toggle_track_ratio(const WLX_Theme *t) {
+    return t->toggle.track_to_height_ratio > 0.0f ? t->toggle.track_to_height_ratio
+                                                  : WLX_TOGGLE_TRACK_RATIO_FALLBACK;
+}
+static inline float wlx_theme_toggle_thumb_inset(const WLX_Theme *t) {
+    return t->toggle.thumb_inset_ratio > 0.0f ? t->toggle.thumb_inset_ratio
+                                              : WLX_TOGGLE_THUMB_INSET_FALLBACK;
+}
+static inline WLX_Color wlx_theme_radio_ring(const WLX_Theme *t) {
+    return wlx_color_or(t->radio.ring, t->border);
+}
+static inline WLX_Color wlx_theme_radio_fill(const WLX_Theme *t) {
+    return wlx_color_or(t->radio.fill, t->accent);
+}
+static inline float wlx_theme_radio_selected_inset(const WLX_Theme *t) {
+    return t->radio.selected_inset_ratio > 0.0f ? t->radio.selected_inset_ratio
+                                                : WLX_RADIO_SELECTED_INSET_FALLBACK;
+}
+static inline WLX_Color wlx_theme_progress_track(const WLX_Theme *t) {
+    return wlx_color_or(t->progress.track, wlx_theme_slider_track(t));
+}
+static inline WLX_Color wlx_theme_progress_fill(const WLX_Theme *t) {
+    return wlx_color_or(t->progress.fill, t->accent);
+}
+static inline float wlx_theme_progress_track_height(const WLX_Theme *t) {
+    return t->progress.track_height > 0 ? t->progress.track_height
+                                        : wlx_theme_slider_track_height(t);
+}
+static inline float wlx_theme_progress_segment_gap(const WLX_Theme *t) {
+    return t->progress.segment_gap > 0 ? t->progress.segment_gap
+                                       : WLX_PROGRESS_SEGMENT_GAP_FALLBACK;
+}
+// A custom theme that predates the selection colour falls back to a
+// translucent accent.
+static inline WLX_Color wlx_theme_input_selection(const WLX_Theme *t) {
+    if (!wlx_color_is_zero(t->input.selection)) return t->input.selection;
+    WLX_Color c = t->accent;
+    c.a = WLX_TEXT_SELECTION_FALLBACK_ALPHA;
+    return c;
 }
 
 // ============================================================================
