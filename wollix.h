@@ -10513,6 +10513,38 @@ static void wlx_frame_check_balance(WLX_Context *ctx) {
     }
 }
 
+// The layered replay: one ascending pass per layer, so higher layers draw
+// over everything below. Each pass ends any clip it left open and skips
+// ends that belong to another layer's scope, so no pass crops the next.
+static void wlx_replay_layered(WLX_Context *ctx, const float *cmd_dx, const float *cmd_dy,
+    uint8_t *cmd_layer, size_t cmd_count, int max_layer)
+{
+    memset(cmd_layer, 0, cmd_count);
+    for (size_t i = 0; i < ctx->arena.cmd_ranges.count; i++) {
+        WLX_Cmd_Range *r = &wlx_pool_cmd_ranges(ctx)[i];
+        for (size_t ci = r->start_idx; ci < r->end_idx; ci++) {
+            cmd_layer[ci] = (uint8_t)r->layer;
+        }
+    }
+    for (int layer = 0; layer <= max_layer; layer++) {
+        int scissor_depth = 0;
+        for (size_t i = 0; i < ctx->arena.commands.count; i++) {
+            if (cmd_layer[i] != (uint8_t)layer) continue;
+            WLX_Cmd *c = &wlx_pool_commands(ctx)[i];
+            if (c->type == WLX_CMD_SCISSOR_BEGIN) {
+                scissor_depth++;
+            } else if (c->type == WLX_CMD_SCISSOR_END) {
+                if (scissor_depth == 0) continue;
+                scissor_depth--;
+            }
+            wlx_replay_dispatch_cmd(ctx, c, cmd_dx[i], cmd_dy[i]);
+        }
+        while (scissor_depth-- > 0) {
+            if (ctx->backend.end_scissor) ctx->backend.end_scissor(ctx->backend.user);
+        }
+    }
+}
+
 WLXDEF void wlx_end(WLX_Context *ctx) {
     WLX_PERF_HOOK(end_begin, ctx);
     if (ctx->interaction.active_id != 0 && !ctx->interaction.active_id_seen) {
@@ -10601,30 +10633,7 @@ WLXDEF void wlx_end(WLX_Context *ctx) {
         // left open, already reported) is released, as the layered passes do.
         if (scissor_on && ctx->backend.end_scissor) ctx->backend.end_scissor(ctx->backend.user);
     } else {
-        memset(cmd_layer, 0, cmd_count);
-        for (size_t i = 0; i < ctx->arena.cmd_ranges.count; i++) {
-            WLX_Cmd_Range *r = &wlx_pool_cmd_ranges(ctx)[i];
-            for (size_t ci = r->start_idx; ci < r->end_idx; ci++) {
-                cmd_layer[ci] = (uint8_t)r->layer;
-            }
-        }
-        for (int layer = 0; layer <= max_layer; layer++) {
-            int scissor_depth = 0;
-            for (size_t i = 0; i < ctx->arena.commands.count; i++) {
-                if (cmd_layer[i] != (uint8_t)layer) continue;
-                WLX_Cmd *c = &wlx_pool_commands(ctx)[i];
-                if (c->type == WLX_CMD_SCISSOR_BEGIN) {
-                    scissor_depth++;
-                } else if (c->type == WLX_CMD_SCISSOR_END) {
-                    if (scissor_depth == 0) continue;
-                    scissor_depth--;
-                }
-                wlx_replay_dispatch_cmd(ctx, c, cmd_dx[i], cmd_dy[i]);
-            }
-            while (scissor_depth-- > 0) {
-                if (ctx->backend.end_scissor) ctx->backend.end_scissor(ctx->backend.user);
-            }
-        }
+        wlx_replay_layered(ctx, cmd_dx, cmd_dy, cmd_layer, cmd_count, max_layer);
     }
     WLX_PERF_HOOK(dispatch_end, ctx);
     // The focus ring goes on after every layer: Tab traverses the top layer
