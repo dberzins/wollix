@@ -83,11 +83,11 @@ static void run_frame(WLX_Context *ctx, const WLX_Slot_Size *content, Frame_Resu
     wlx_layout_begin(ctx, CONTENT_SLOTS, WLX_VERT, .sizes = content);
     r->cap_after = ctx->arena.scratch.capacity;
     const WLX_Layout *l = &wlx_pool_layouts(ctx)[ctx->arena.layouts.count - 1];
-    r->copy_in_range = l->has_content_sizes
-        && l->content_sizes_scratch_off + CONTENT_SLOTS * sizeof(WLX_Slot_Size)
+    r->copy_in_range = l->has_slot_sizes
+        && l->slot_sizes_scratch_off + CONTENT_SLOTS * sizeof(WLX_Slot_Size)
            <= ctx->arena.scratch.count;
     r->copy_matches = r->copy_in_range
-        && memcmp(wlx_layout_content_sizes(ctx, l), content,
+        && memcmp(wlx_layout_slot_sizes(ctx, l), content,
                   CONTENT_SLOTS * sizeof(WLX_Slot_Size)) == 0;
     for (size_t i = 0; i < CONTENT_SLOTS; i++) {
         r->rects[i] = wlx_calc_layout_slot_rect(ctx, l, i, 1);

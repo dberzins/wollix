@@ -552,12 +552,12 @@ TEST(scroll_unended_auto_height_is_not_tracked_next_frame) {
     wlx_scroll_panel_begin_impl(&ctx, -1,
         wlx_default_scroll_panel_opt(.wheel_scroll_speed = 20.0f),
         __FILE__, __LINE__);
-    ASSERT_TRUE(ctx.auto_scroll.panel_id != 0);
+    ASSERT_TRUE(wlx_innermost_panel_auto_height(&ctx));
     wlx_end(&ctx);                                    // the panel is left open
 
     sp_warns = 0;
     test_frame_begin(&ctx, 200, 150, false, false);
-    ASSERT_EQ_ID(0, ctx.auto_scroll.panel_id);
+    ASSERT_TRUE(!wlx_innermost_panel_auto_height(&ctx));
     wlx_layout_begin(&ctx, 2, WLX_VERT,
         .sizes = (WLX_Slot_Size[]){ WLX_SLOT_FLEX(1), WLX_SLOT_FLEX(1) });
     wlx_layout_end(&ctx);

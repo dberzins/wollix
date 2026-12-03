@@ -3791,7 +3791,6 @@ typedef struct WLX_Layout {
     // contribution; the next fetch clears it.
     bool slot_clamped;
     float accumulated_content_height;
-    float padding;         // original uniform inset padding
     float padding_top;     // resolved top padding (for content-height propagation)
     float padding_bottom;  // resolved bottom padding (for content-height propagation)
     float gap;             // inter-slot spacing (stored for dynamic append + content-height)
@@ -3801,19 +3800,22 @@ typedef struct WLX_Layout {
     float viewport;  // viewport dimension along orient axis (for WLX_SIZE_FILL)
     int cmd_range_idx;     // command range table index for this layout (-1 = none)
     bool pushed_scope;  // true when a scope id was pushed at begin and must be popped at end
-    bool clip_active;      // true when this layout began a clip scissor that wlx_layout_end must release
+    // A clip scissor this layout holds: released by wlx_layout_close, or
+    // for an overlay root (its body scissor) by wlx_overlay_close.
+    bool clip_active;
     uint8_t owner;         // WLX_Layout_Owner: the end that closes this record; an overlay root
                            // contributes nothing to parent content tracking
-    bool overlay_clip;     // overlay root recorded a body scissor that wlx_overlay_end must release
-    WLX_Rect clip_rect;    // rect this layout clips to (clip_active layouts and overlay_clip roots)
+    WLX_Rect clip_rect;    // rect this layout clips to while clip_active
     WLX_Clip_Base overlay_saved_base;  // overlay root only: enclosing clip context, saved at begin / restored at end
 
     // Content-fit tracking (content_state NULL when no CONTENT slots)
-    bool   has_content_sizes;               // a slot-size array was retained in the byte scratch
-    size_t content_sizes_scratch_off;       // byte offset into ctx->scratch of that array;
-                                            // read only via wlx_layout_content_sizes
+    bool   has_slot_sizes;                  // a slot-size array was retained in the byte scratch
+    size_t slot_sizes_scratch_off;          // byte offset into ctx->scratch of that array;
+                                            // read only via wlx_layout_slot_sizes
     WLX_Content_Slot_State *content_state;  // persistent state pointer
+#ifdef WLX_DEBUG
     WLX_Id content_state_id;                // that state's id (keys the debug oscillation check)
+#endif
     size_t content_slot_measures_off;        // index into slot_size_offsets for the content measure buffer
     bool has_content_slot_measures;          // true when content_slot_measures_off is valid
     size_t grid_row_content_heights_off;    // index into slot_size_offsets for grid_row_content_heights
@@ -3830,7 +3832,9 @@ typedef struct WLX_Layout {
     size_t grid_col_sizes_scratch_off;      // byte offset into ctx->scratch of the col_sizes copy;
                                             // read only via wlx_grid_col_content_sizes
     WLX_Content_Slot_State *grid_col_content_state;  // persistent column widths
+#ifdef WLX_DEBUG
     WLX_Id grid_col_content_state_id;       // that state's id (keys the debug oscillation check)
+#endif
 
     // A grid with a row that resolves from the grid's own height (PERCENT,
     // FILL, FLEX or AUTO): one byte per row naming its kind (pixels, a
@@ -4410,12 +4414,6 @@ typedef struct WLX_Context {
     // widget id. Freed in wlx_context_destroy.
     WLX_Text_Undo_Cache text_undo;
 
-    // Auto scroll panel content height tracking
-    struct {
-        WLX_Id panel_id;      // 0 = not tracking
-        float  total_height;
-    } auto_scroll;
-
     int current_range_idx;     // active range during recording, -1 when none
     int current_layer;         // layer stamped onto newly opened ranges (0 = base)
     bool cull_offscreen;       // true = skip recording rect-bounded draw commands
@@ -4963,9 +4961,9 @@ static inline float *wlx_grid_col_content_widths(const WLX_Context *ctx, const W
 // every read: the scratch sub-arena is realloc-grown, so any pointer taken
 // at layout_begin may be stale by the time a child reads it. NULL when the
 // layout retained no array. This is the only read path.
-static inline const WLX_Slot_Size *wlx_layout_content_sizes(const WLX_Context *ctx, const WLX_Layout *l) {
-    if (!l->has_content_sizes) return NULL;
-    return (const WLX_Slot_Size *)&wlx_pool_scratch(ctx)[l->content_sizes_scratch_off];
+static inline const WLX_Slot_Size *wlx_layout_slot_sizes(const WLX_Context *ctx, const WLX_Layout *l) {
+    if (!l->has_slot_sizes) return NULL;
+    return (const WLX_Slot_Size *)&wlx_pool_scratch(ctx)[l->slot_sizes_scratch_off];
 }
 
 // Axis predicates for the "linear and HORZ / VERT" tests the layout core
@@ -4988,13 +4986,13 @@ static inline float wlx_layout_main_extent(const WLX_Layout *l) {
 // table, and declared CONTENT.
 static inline bool wlx_layout_slot_is_content(const WLX_Context *ctx, const WLX_Layout *l, size_t slot) {
     if (!l->has_content_slot_measures || slot >= l->count || slot >= WLX_CONTENT_SLOTS_MAX) return false;
-    const WLX_Slot_Size *sizes = wlx_layout_content_sizes(ctx, l);
+    const WLX_Slot_Size *sizes = wlx_layout_slot_sizes(ctx, l);
     return sizes != NULL && sizes[slot].kind == WLX_SIZE_CONTENT;
 }
 
 // The col_sizes array a grid with a tracked CONTENT column retained at
 // begin, re-derived from its byte-scratch offset on every read (as
-// wlx_layout_content_sizes is). NULL for every other layout.
+// wlx_layout_slot_sizes is). NULL for every other layout.
 static inline const WLX_Slot_Size *wlx_grid_col_content_sizes(const WLX_Context *ctx, const WLX_Layout *l) {
     if (!l->has_grid_col_content_widths) return NULL;
     return (const WLX_Slot_Size *)&wlx_pool_scratch(ctx)[l->grid_col_sizes_scratch_off];
@@ -5012,7 +5010,7 @@ static inline bool wlx_grid_col_is_content(const WLX_Context *ctx, const WLX_Lay
 static inline bool wlx_grid_row_is_content(const WLX_Context *ctx, const WLX_Layout *l, size_t row) {
     if (l->kind != WLX_LAYOUT_GRID || l->content_state == NULL) return false;
     if (row >= l->grid.rows || row >= WLX_CONTENT_SLOTS_MAX) return false;
-    const WLX_Slot_Size *sizes = wlx_layout_content_sizes(ctx, l);
+    const WLX_Slot_Size *sizes = wlx_layout_slot_sizes(ctx, l);
     return sizes != NULL && sizes[row].kind == WLX_SIZE_CONTENT;
 }
 
@@ -5414,9 +5412,6 @@ typedef struct WLX_Scroll_Panel_State {
     float wheel_scroll_speed;
     bool pushed_scope;        // true when a scope id was pushed at begin; popped in wlx_scroll_panel_end
 
-    // Saved outer auto-scroll context (for nesting non-auto panels inside auto panels)
-    WLX_Id saved_auto_scroll_panel_id;
-    float  saved_auto_scroll_total_height;
 } WLX_Scroll_Panel_State;
 
 // Persistent per-id menu state. item_count is last frame's item tally; it
@@ -6016,9 +6011,7 @@ static inline bool wlx_enclosing_clip(const WLX_Context *ctx, WLX_Clip_Query que
 
     for (size_t i = ctx->clip_base.layouts_from; i < ctx->arena.layouts.count; i++) {
         const WLX_Layout *layout = &wlx_pool_layouts(ctx)[i];
-        bool clips = (layout->owner == WLX_OWNER_OVERLAY && layout->overlay_clip)
-                  || layout->clip_active;
-        if (!clips) continue;
+        if (!layout->clip_active) continue;
         clip = active ? wlx_rect_intersect(clip, layout->clip_rect) : layout->clip_rect;
         active = true;
     }
@@ -7404,9 +7397,6 @@ static WLX_Rect wlx_grid_slot_rect(WLX_Context *ctx, WLX_Layout *l, size_t span)
         l->grid.cursor_row += 1;
     }
 
-    // Keep l->index in sync for compatibility (e.g. scroll height)
-    l->index = l->grid.cursor_row * l->grid.cols + l->grid.cursor_col;
-
     return slot_rect;
 }
 
@@ -7487,7 +7477,7 @@ static WLX_Rect wlx_layout_slot_rect(WLX_Context *ctx, WLX_Layout *l, int pos, s
     } else if (l->linear.dynamic) {
         cls = dyn_class;
     } else {
-        const WLX_Slot_Size *sizes = wlx_layout_content_sizes(ctx, l);
+        const WLX_Slot_Size *sizes = wlx_layout_slot_sizes(ctx, l);
         cls = (sizes != NULL) ? wlx_slot_class_of_kind(sizes[cell_index].kind)
                               : WLX_SLOT_CLASS_FOLLOWS;
     }
@@ -8708,12 +8698,11 @@ static inline WLX_Layout_Call wlx_layout_open(
 }
 
 // Applies common layout fields (padding, slot decoration, gap, command-range
-// index) from co and frame to the already-created layout l.
+// index) from co and the call to the already-created layout l.
 // Viewport assignment is left to each entry point since it depends on orient.
 static inline void wlx_layout_apply_common(
     WLX_Layout *l, WLX_Layout_Common_Opt co, WLX_Layout_Call call)
 {
-    l->padding           = co.padding;
     l->padding_top       = call.padding.top;
     l->padding_bottom    = call.padding.bottom;
     l->gap               = wlx_layout_gap(co.gap);
@@ -8839,7 +8828,7 @@ static inline void wlx_write_content_measurements(WLX_Context *ctx, WLX_Layout *
         }
     }
 
-    const WLX_Slot_Size *sizes = wlx_layout_content_sizes(ctx, l);
+    const WLX_Slot_Size *sizes = wlx_layout_slot_sizes(ctx, l);
     if (l->content_state != NULL && sizes != NULL) {
         if (l->kind == WLX_LAYOUT_GRID && l->has_grid_row_content_heights) {
             const float *rch = wlx_grid_row_content_heights(ctx, l);
@@ -8894,7 +8883,9 @@ static inline void wlx_grid_col_content_attach(WLX_Context *ctx, WLX_Layout *l,
     l->has_grid_col_content_widths = true;
     l->grid_col_sizes_scratch_off  = cc->sizes_off;
     l->grid_col_content_state      = cc->state;
+#ifdef WLX_DEBUG
     l->grid_col_content_state_id   = cc->state_id;
+#endif
 }
 
 WLXDEF void wlx_layout_begin_impl(WLX_Context *ctx, size_t count, WLX_Orient orient, WLX_Layout_Opt opt,
@@ -8919,10 +8910,12 @@ WLXDEF void wlx_layout_begin_impl(WLX_Context *ctx, size_t count, WLX_Orient ori
             &cstate, &cstate_id, &sizes_off, resolved)) {
         wlx_compute_slot_offsets(ctx, &l, resolved);
         size_t slot_measures_off = wlx_alloc_content_measure_buffer(ctx, count);
-        l.has_content_sizes = true;
-        l.content_sizes_scratch_off = sizes_off;
+        l.has_slot_sizes = true;
+        l.slot_sizes_scratch_off = sizes_off;
         l.content_state = cstate;
+#ifdef WLX_DEBUG
         l.content_state_id = cstate_id;
+#endif
         l.content_slot_measures_off = slot_measures_off;
         l.has_content_slot_measures = true;
     } else if (opt.sizes != NULL) {
@@ -8936,8 +8929,8 @@ WLXDEF void wlx_layout_begin_impl(WLX_Context *ctx, size_t count, WLX_Orient ori
         WLX_Slot_Size *sizes_keep = (WLX_Slot_Size *)wlx_scratch_alloc_bytes(
             ctx, count * sizeof(WLX_Slot_Size), _Alignof(WLX_Slot_Size));
         memcpy(sizes_keep, opt.sizes, count * sizeof(WLX_Slot_Size));
-        l.has_content_sizes = true;
-        l.content_sizes_scratch_off = (size_t)((uint8_t *)sizes_keep - wlx_pool_scratch(ctx));
+        l.has_slot_sizes = true;
+        l.slot_sizes_scratch_off = (size_t)((uint8_t *)sizes_keep - wlx_pool_scratch(ctx));
     }
 
     l.pushed_scope = call.pushed_scope;
@@ -9020,7 +9013,7 @@ WLXDEF void wlx_overlay_begin_impl(WLX_Context *ctx, size_t count, WLX_Rect rect
     l.cmd_range_idx   = range_idx;
     l.pushed_scope    = pushed;
     l.owner           = WLX_OWNER_OVERLAY;
-    l.overlay_clip    = opt.clip;
+    l.clip_active     = opt.clip;
     l.clip_rect       = rect;     // the full overlay rect, not the padded body
     l.viewport = (opt.orient == WLX_HORZ) ? body.w : body.h;
     if (opt.sizes != NULL) {
@@ -9183,10 +9176,12 @@ WLXDEF void wlx_grid_begin_impl(WLX_Context *ctx, size_t rows, size_t cols, WLX_
     wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), call);
 
     if (cstate != NULL) {
-        l.has_content_sizes = true;
-        l.content_sizes_scratch_off = sizes_copy_off;
+        l.has_slot_sizes = true;
+        l.slot_sizes_scratch_off = sizes_copy_off;
         l.content_state = cstate;
+#ifdef WLX_DEBUG
         l.content_state_id = cstate_id;
+#endif
     }
     wlx_grid_col_content_attach(ctx, &l, &col_content);
 
@@ -9437,8 +9432,8 @@ static void wlx_layout_close(WLX_Context *ctx) {
     // --- Compute CONTENT slot deltas for the replay ---
     // The recorder owns the scratch lifetime the dx/dy correction relies on
     // (the sizes array itself is re-derived from its offset by
-    // wlx_layout_content_sizes).
-    const WLX_Slot_Size *own_sizes = wlx_layout_content_sizes(ctx, l);
+    // wlx_layout_slot_sizes).
+    const WLX_Slot_Size *own_sizes = wlx_layout_slot_sizes(ctx, l);
     if (l->cmd_range_idx >= 0 && l->content_state != NULL
         && own_sizes != NULL && l->kind == WLX_LAYOUT_LINEAR
         && l->has_content_slot_measures) {
@@ -9511,9 +9506,12 @@ static void wlx_overlay_close(WLX_Context *ctx)
 {
     WLX_Layout *top = wlx_layout_top(ctx);
     assert(top->owner == WLX_OWNER_OVERLAY);
-    bool had_clip = top->overlay_clip;
-
-    if (had_clip) wlx_end_scissor(ctx);
+    // The body scissor ends inside the overlay's own range; clearing the
+    // flag keeps wlx_layout_close from releasing it a second time.
+    if (top->clip_active) {
+        wlx_end_scissor(ctx);
+        top->clip_active = false;
+    }
     // Restore the enclosing clip context before the pop (wlx_layout_close
     // pops `top`, and an overlay root never takes its clip-release branch,
     // the only clip query in there, so nothing observes the root's rect
@@ -10073,8 +10071,7 @@ static void wlx_frame_sample_content_scale(WLX_Context *ctx) {
     ctx->prev_content_scale = ctx->content_scale;
 }
 
-// The per-frame scalars, reset after arbitration. An auto-height scroll
-// panel the previous frame left open is not tracked into this one.
+// The per-frame scalars, reset after arbitration.
 static void wlx_frame_reset(WLX_Context *ctx, WLX_Rect r) {
     ctx->current_range_idx = -1;
     ctx->current_layer = 0;
@@ -10084,8 +10081,6 @@ static void wlx_frame_reset(WLX_Context *ctx, WLX_Rect r) {
     // A frame that left a split open (already reported) must not carry its
     // depth into this one.
     ctx->split_depth = 0;
-    ctx->auto_scroll.panel_id = 0;
-    ctx->auto_scroll.total_height = 0;
     ctx->last_widget_rect = (WLX_Rect){0};
     ctx->rect = r;
     if (ctx->theme == NULL) ctx->theme = &wlx_theme_dark;
@@ -19143,23 +19138,10 @@ static inline WLX_Scroll_Panel_Call wlx_scroll_panel_open(
     // circular for a CONTENT-sized slot).
     wlx_widget_report(ctx, ly, r);
 
-    // Save outer auto-scroll tracking context before potentially changing it.
-    state->saved_auto_scroll_panel_id = ctx->auto_scroll.panel_id;
-    state->saved_auto_scroll_total_height = ctx->auto_scroll.total_height;
-
     // For auto height: keep previous frame's measured content_height (stored in state).
     // For explicit height: update directly.
     if (!state->auto_height) {
         state->content_height = content_height;
-    }
-
-    if (state->auto_height) {
-        ctx->auto_scroll.panel_id = persistent.id;
-        ctx->auto_scroll.total_height = 0;
-    } else {
-        // Clear so inner widgets don't pollute outer panel's auto-height measurement.
-        ctx->auto_scroll.panel_id = 0;
-        ctx->auto_scroll.total_height = 0;
     }
 
     float ch = state->content_height;
@@ -19261,10 +19243,7 @@ static void wlx_scroll_panel_close(WLX_Context *ctx) {
     // fully-aggregated content tree height, propagated up from all nested
     // layouts via wlx_layout_end.  This is the single authoritative source
     // for auto-scroll content measurement.
-    WLX_Layout *wrapper = wlx_layout_top(ctx);
-    if (ctx->auto_scroll.panel_id) {
-        ctx->auto_scroll.total_height = wrapper->accumulated_content_height;
-    }
+    float measured_h = wlx_layout_top(ctx)->accumulated_content_height;
     ctx->arena.layouts.count -= 1;
 
     // Pop scroll panel from the stack.
@@ -19276,13 +19255,13 @@ static void wlx_scroll_panel_close(WLX_Context *ctx) {
     // deltas are clamped to the stale (previous-frame) content_height, then
     // the content_height changes, and next frame's clamp snaps the offset
     // to a different value - producing visible flicker.
-    if (state_sp->auto_height && ctx->auto_scroll.total_height > 0) {
+    if (state_sp->auto_height && measured_h > 0) {
         // The scrollbar is drawn from this height at the next begin. The
         // frame that measures a new height can draw nothing new itself (a
         // blank spacer, rows culled below the viewport), so it asks for the
         // frame that draws the scrollbar for it.
-        if (ctx->auto_scroll.total_height != state_sp->content_height) wlx_request_frame(ctx);
-        state_sp->content_height = ctx->auto_scroll.total_height;
+        if (measured_h != state_sp->content_height) wlx_request_frame(ctx);
+        state_sp->content_height = measured_h;
     }
 
     // Handle wheel scrolling with the up-to-date content_height.
@@ -19304,9 +19283,6 @@ static void wlx_scroll_panel_close(WLX_Context *ctx) {
         if (state_sp->scroll_offset < 0) state_sp->scroll_offset = 0;
     }
 
-    // Restore outer auto-scroll tracking context.
-    ctx->auto_scroll.panel_id = state_sp->saved_auto_scroll_panel_id;
-    ctx->auto_scroll.total_height = state_sp->saved_auto_scroll_total_height;
 
     wlx_end_scissor(ctx);
     wlx_rearm_enclosing_scissor(ctx);
@@ -20875,8 +20851,18 @@ static inline void wlx_dbg_interaction_id(WLX_Context *ctx, WLX_Id base,
 // copy when it retained one (re-derived per read - the scratch may have
 // grown since begin), else the caller-supplied array recorded at begin.
 static inline const WLX_Slot_Size *wlx_dbg_shadow_sizes(const WLX_Context *ctx, size_t idx) {
-    const WLX_Slot_Size *cs = wlx_layout_content_sizes(ctx, &wlx_pool_layouts(ctx)[idx]);
+    const WLX_Slot_Size *cs = wlx_layout_slot_sizes(ctx, &wlx_pool_layouts(ctx)[idx]);
     return cs != NULL ? cs : ctx->dbg->layout_shadow[idx].sizes;
+}
+
+// True when the innermost open scroll panel, on any layer, sizes itself
+// from its content: the layouts inside it measure their height rather
+// than receive one.
+static inline bool wlx_innermost_panel_auto_height(const WLX_Context *ctx) {
+    size_t n = ctx->arena.scroll_panels.count;
+    if (n == 0) return false;
+    const WLX_Scroll_Panel_State *top = wlx_pool_scroll_panels(ctx)[n - 1];
+    return top != NULL && top->auto_height;
 }
 
 static inline void wlx_dbg_layout_begin(WLX_Context *ctx, int vb_force,
@@ -20889,8 +20875,8 @@ static inline void wlx_dbg_layout_begin(WLX_Context *ctx, int vb_force,
     bool vb;
     if (vb_force >= 0) {
         vb = (bool)vb_force;
-    } else if (ctx->auto_scroll.panel_id == 0) {
-        vb = true;  // no auto-scroll active - always bounded
+    } else if (!wlx_innermost_panel_auto_height(ctx)) {
+        vb = true;  // no auto-height panel encloses it - always bounded
     } else if (idx > 0) {
         WLX_Debug_Layout_Shadow *parent_shadow = &ctx->dbg->layout_shadow[idx-1];
         vb = parent_shadow->vert_bounded;  // inherit from parent
@@ -20918,7 +20904,7 @@ static inline void wlx_dbg_layout_begin(WLX_Context *ctx, int vb_force,
     // layouts that retained no copy.
     {
         WLX_Layout *self = &wlx_pool_layouts(ctx)[idx];
-        shadow->sizes = self->has_content_sizes ? NULL : sizes;
+        shadow->sizes = self->has_slot_sizes ? NULL : sizes;
     }
     shadow->count = count;
 
@@ -21049,7 +21035,7 @@ static inline void wlx_dbg_layout_end(WLX_Context *ctx) {
             wlx_grid_col_content_widths(ctx, l), l->grid.cols, "column");
     }
 
-    const WLX_Slot_Size *sizes = wlx_layout_content_sizes(ctx, l);
+    const WLX_Slot_Size *sizes = wlx_layout_slot_sizes(ctx, l);
     if (l->content_state == NULL || sizes == NULL) return;
 
     // Determine iteration count and measure source based on layout kind

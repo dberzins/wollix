@@ -1408,11 +1408,6 @@ typedef struct {
 
     WLX_State_Map   states;    // Persistent per-widget state map
 
-    struct {
-        WLX_Id panel_id;
-        float  total_height;
-    } auto_scroll;
-
     WLX_Error_Fn error_handler;  // contract-error handler; set through wlx_set_error_handler
     void        *error_user;
     int          error_count;    // read through wlx_error_count
