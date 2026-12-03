@@ -638,9 +638,15 @@ static Gallery_Semantic_Theme gallery_semantic_theme(const WLX_Theme *theme) {
     };
 }
 
+// The gallery's own type and spacing floor: a sub-heading's size, and the
+// smallest inset a padded row takes (and the spacing base for a theme
+// without one).
+#define GALLERY_HEADING_FONT_SIZE 20
+#define GALLERY_MIN_PADDING       8.0f
+
 static Gallery_Semantic_Spacing gallery_semantic_spacing(const WLX_Theme *theme) {
-    float base = theme ? theme->padding : (float)WLX_STYLE_CONTENT_PADDING;
-    if (base < 0.0f) base = (float)WLX_STYLE_CONTENT_PADDING;
+    float base = theme ? theme->padding : GALLERY_MIN_PADDING;
+    if (base < 0.0f) base = GALLERY_MIN_PADDING;
 
     return (Gallery_Semantic_Spacing){
         .space_shell = 0.0f,
@@ -862,7 +868,7 @@ static void gallery_panel_heading_helper(WLX_Context *ctx,
 
 #define SUB_HEADING(ctx, title) \
     wlx_label(ctx, title, \
-        .font_size = WLX_STYLE_HEADING_FONT_SIZE, .content_align = WLX_LEFT, .height = SUB_HEADING_H, \
+        .font_size = GALLERY_HEADING_FONT_SIZE, .content_align = WLX_LEFT, .height = SUB_HEADING_H, \
         .show_background = true, .back_color = SECTION_BG(ctx), \
         .content_padding_top = GALLERY_SPACING(ctx, space_heading_y), \
         .content_padding_right = GALLERY_SPACING(ctx, space_heading_x), \
@@ -889,7 +895,7 @@ static void gallery_panel_heading_helper(WLX_Context *ctx,
 
 static float gallery_option_content_padding(WLX_Context *ctx) {
     float inset = GALLERY_SPACING(ctx, space_control_x);
-    float minimum = (float)WLX_STYLE_CONTENT_PADDING;
+    float minimum = GALLERY_MIN_PADDING;
     return inset < minimum ? minimum : inset;
 }
 

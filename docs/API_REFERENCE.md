@@ -156,9 +156,6 @@ within one pixel of its bound. Note this cannot remove a physical overflow
 when fixed + min sizes already exceed the container; contain that with an
 opt-in layout `.clip`.
 
-> `WLX_SLOT_MINMAX_REDISTRIBUTE` (the former opt-in symbol) is ignored:
-> defining it has no effect, and it stays accepted.
-
 ---
 
 ### `WLX_PERF`

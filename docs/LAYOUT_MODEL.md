@@ -437,8 +437,7 @@ to its min or max, its surplus or deficit is handed to unfrozen flex/auto
 siblings so the resolved boundary stays at `total` (no gap, no overflow). Define
 `WLX_SLOT_SINGLE_PASS_CLAMP` before including `wollix.h` to opt out and use the
 simpler O(n) single-pass clamp, which may leave a gap or overflow when min/max
-fires. (`WLX_SLOT_MINMAX_REDISTRIBUTE`, the former opt-in symbol, is
-ignored: defining it has no effect, and it stays accepted.)
+fires.
 
 Redistribution cannot remove a *physical* floor: if the fixed and min-clamped
 sizes together exceed the container, there is no slack to redistribute and the

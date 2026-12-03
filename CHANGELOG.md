@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed (Breaking)
 
+- **Dead knobs, types and a debug flag removed.**
+  - **Style constants:** `WLX_STYLE_ROW_HEIGHT`, `_BUTTON_HEIGHT`,
+    `_INPUT_HEIGHT`, `_BORDER_WIDTH` and `_ROUNDNESS` had no reader.
+    `WLX_STYLE_HEADING_FONT_SIZE` and `WLX_STYLE_CONTENT_PADDING` were read
+    only by the gallery (and by a NULL-theme branch that never ran), so
+    the gallery keeps its own. `WLX_SCISSOR_STACK_MAX` moves to the
+    limits block, unchanged.
+  - **Types:** `WLX_Scratch_Offsets` and `WLX_Scratch_Bytes` were unused.
+  - **`WLX_MEMORY_DEBUG`** is gone: it printed every internal allocation.
+    The allocation wrappers no longer take a site, so the header no
+    longer uses `__FUNCTION__`. Defining the flag does nothing.
+    `WLX_SLOT_MINMAX_REDISTRIBUTE`, already ignored, is no longer
+    mentioned.
+  - **Migration:** a define of a removed knob does nothing; delete it.
+    For allocation counts build with `WLX_PERF`; for leaks use
+    AddressSanitizer (`make test-asan`).
 - **One mouse-button pair; `wlx_get_interaction` takes its call site;
   context setup without the wiping init.**
   - **Mouse buttons:** `WLX_Mouse_Button` (`WLX_MOUSE_LEFT`, `_RIGHT`,

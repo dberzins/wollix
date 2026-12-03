@@ -174,7 +174,7 @@ existing document-identity machinery:
 
 The store is LRU-bounded at about twice the window's line count
 (minimum 16 entries; not an exposed knob), its allocations grow and are
-reused but never freed per frame, and it is `WLX_MEMORY_DEBUG`-tracked.
+reused but never freed per frame, and they are counted under `WLX_PERF`.
 The measured consequences, asserted by the `make perf-editor` traffic
 gate: an idle or post-scroll steady frame issues zero line measures
 (one reference measure for the frame's line height is all that

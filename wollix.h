@@ -79,11 +79,10 @@
  *           conforming preprocessor is required)
  * The CMake target wollix::wollix carries all of these.
  *
- * The header also relies on two widely supported C11 extensions: empty
- * __VA_ARGS__ in the option macros (standard C23) and __FUNCTION__ in the
- * allocation wrappers. GCC, Clang (including Apple clang) and MSVC (Visual
- * Studio 2019 16.8 or later) are the supported compilers; CI tests all
- * three.
+ * The header also relies on one widely supported C11 extension: empty
+ * __VA_ARGS__ in the option macros (standard C23). GCC, Clang (including
+ * Apple clang) and MSVC (Visual Studio 2019 16.8 or later) are the
+ * supported compilers; CI tests all three.
  *
  * ---------------------------------------------------------------------------
  * IMPORTANT COMPILE-TIME MACROS (define BEFORE including wollix.h)
@@ -110,11 +109,6 @@
  *     or deficit from a clamped slot is NOT handed back to its siblings, so
  *     a clamped slot may leave a small gap or overflow when min/max fires.
  *     Default (undefined): redistribute, so offsets stay consistent.
- *
- * WLX_SLOT_MINMAX_REDISTRIBUTE
- *     Ignored: defining it has no effect, and it stays accepted.
- *     Redistribution is the default; use WLX_SLOT_SINGLE_PASS_CLAMP to opt
- *     out of it.
  *
  * ---------------------------------------------------------------------------
  * LIMITS, DEFAULTS, AND HOOK MACROS
@@ -229,12 +223,6 @@
  *     1 keeps reclaimed state blocks on a free list and reuses them zeroed;
  *     0 frees them, so a sanitizer reports a use after reclamation.
  *
- * WLX_STYLE_ROW_HEIGHT / WLX_STYLE_BUTTON_HEIGHT / WLX_STYLE_INPUT_HEIGHT
- * WLX_STYLE_HEADING_FONT_SIZE / WLX_STYLE_BORDER_WIDTH
- * WLX_STYLE_ROUNDNESS / WLX_STYLE_CONTENT_PADDING
- *     Advisory style-guide defaults for widget sizing and decoration.
- *     These may be overridden before including wollix.h.
- *
  * wlx_alloc(size)  /  wlx_calloc(count, size)  /  wlx_realloc(ptr, size)  /  wlx_free(ptr)
  *     Internal allocation macros used by the implementation. They currently
  *     forward to malloc/calloc/realloc/free.
@@ -266,11 +254,6 @@
  *     add their own counters. Read with wlx_perf_get_last_frame. It adds
  *     members to WLX_Context, so like WLX_DEBUG it is defined the same way
  *     in every translation unit of a program.
- *
- * WLX_MEMORY_DEBUG
- *     When defined, every internal malloc/realloc/free prints the source
- *     location, pointer address, and byte count to stdout. Useful for
- *     tracking down leaks inside the library. Not intended for user code.
  *
  * WLX_FRAME_CHECK
  *     When defined, checks the frame requests behind wlx_frame_delay. A
@@ -467,6 +450,12 @@ typedef struct {
 #define WLX_OFFSET_STACK_LIMIT 64
 #endif
 
+// Maximum depth of explicit scissor scopes (the context's scissor stack).
+// Overridable before include.
+#ifndef WLX_SCISSOR_STACK_MAX
+#define WLX_SCISSOR_STACK_MAX 64
+#endif
+
 // Keyboard focus ring: an accent outline drawn at frame end around the
 // Tab-focused widget, this thick and this far outside its rect (pixels).
 // Overridable before include.
@@ -547,60 +536,39 @@ static inline void wlx_fatal_print(const char *file, int line, const char *kind,
 #define wlx_zero_struct(instance) memset(&(instance), 0, sizeof(instance))
 #define wlx_zero_array(count, pointer) memset((pointer), 0, (count) * sizeof((pointer)[0]))
 
-#define wlx_alloc(size) wlx_alloc_impl(size, __FILE__, __LINE__, __FUNCTION__)
-static inline void* wlx_alloc_impl(size_t size, const char *file, int line, const char *func) {
+// The allocation wrappers every internal allocation goes through; under
+// WLX_PERF they count, for the allocator tests and the perf snapshot.
+#define wlx_alloc(size) wlx_alloc_impl(size)
+static inline void* wlx_alloc_impl(size_t size) {
     void *ptr = malloc(size);
     #ifdef WLX_PERF
         wlx_perf_note_alloc(size);
     #endif
-    #ifdef WLX_MEMORY_DEBUG
-        printf("%s:%d: Allocated = %s, %p [%li bytes]\n", file, line, func, ptr, size);
-    #else
-        WLX_UNUSED(file); WLX_UNUSED(line); WLX_UNUSED(func);
-    #endif
     return ptr;
 }
 
-#define wlx_calloc(count, size) wlx_calloc_impl(count, size, __FILE__, __LINE__, __FUNCTION__)
-static inline void* wlx_calloc_impl(size_t count, size_t size, const char *file, int line, const char *func) {
+#define wlx_calloc(count, size) wlx_calloc_impl(count, size)
+static inline void* wlx_calloc_impl(size_t count, size_t size) {
     void *ptr = calloc(count, size);
     #ifdef WLX_PERF
         wlx_perf_note_calloc(count, size);
     #endif
-    #ifdef WLX_MEMORY_DEBUG
-        printf("%s:%d: Callocated = %s, %p [%zu x %li bytes]\n", file, line, func, ptr, count, size);
-    #else
-        WLX_UNUSED(file); WLX_UNUSED(line); WLX_UNUSED(func);
-    #endif
     return ptr;
 }
 
-#define wlx_realloc(pointer, size) wlx_realloc_impl(pointer, size, __FILE__, __LINE__, __FUNCTION__)
-static inline void* wlx_realloc_impl(void* ptr, size_t size, const char *file, int line, const char *func) {
+#define wlx_realloc(pointer, size) wlx_realloc_impl(pointer, size)
+static inline void* wlx_realloc_impl(void* ptr, size_t size) {
     void *new_ptr = realloc(ptr, size);
-    if (new_ptr) {
-        #ifdef WLX_PERF
-            wlx_perf_note_realloc(size);
-        #endif
-        #ifdef WLX_MEMORY_DEBUG
-            printf("%s:%d: Deallocated = %s, %p\n", file, line, func, ptr);
-            printf("%s:%d: Reallocated = %s, %p [%li bytes]\n", file, line, func, new_ptr, size);
-        #else
-            WLX_UNUSED(file); WLX_UNUSED(line); WLX_UNUSED(func);
-        #endif
-    }
+    #ifdef WLX_PERF
+        if (new_ptr) wlx_perf_note_realloc(size);
+    #endif
     return new_ptr;
 }
 
-#define wlx_free(pointer) wlx_free_impl(pointer, __FILE__, __LINE__, __FUNCTION__)
-static inline void wlx_free_impl(void* ptr, const char *file, int line, const char *func) {
+#define wlx_free(pointer) wlx_free_impl(pointer)
+static inline void wlx_free_impl(void* ptr) {
     #ifdef WLX_PERF
         wlx_perf_note_free(ptr);
-    #endif
-    #ifdef WLX_MEMORY_DEBUG
-        printf("%s:%d: Deallocated = %s, %p\n", file, line, func, ptr);
-    #else
-        WLX_UNUSED(file); WLX_UNUSED(line); WLX_UNUSED(func);
     #endif
     free(ptr);
 }
@@ -1302,26 +1270,6 @@ typedef struct WLX_Layout {
         WLX_Layout_Grid   grid;
     };
 } WLX_Layout;
-
-// Growable slot sizes buffer for layout slot offsets - reused across frames,
-// reset each frame in wlx_begin(). Layouts reserve slices from this buffer
-// via wlx_scratch_reserve(), which returns an index (the buffer moves when it
-// grows), so there is zero per-layout heap traffic.
-typedef struct {
-    float *items;
-    size_t count;
-    size_t capacity;
-} WLX_Scratch_Offsets;
-
-// Generic byte-level scratch arena - same lifetime as WLX_Scratch_Offsets
-// (reset each frame, grows as needed, never freed until context_destroy).
-// Used for frame-local allocations that aren't float arrays (e.g. copies
-// of WLX_Slot_Size arrays that must outlive the caller's stack frame).
-typedef struct {
-    uint8_t *items;
-    size_t count;      // bytes used
-    size_t capacity;   // bytes allocated
-} WLX_Scratch_Bytes;
 
 // Optional runtime allocator for frame-managed buffers. When omitted, callers
 // continue using the compile-time wlx_alloc/wlx_realloc/wlx_free overrides.
@@ -2054,34 +2002,6 @@ static inline void wlx_arena_pool_destroy(WLX_Arena_Pool *pool) {
 // ============================================================================
 // Theme system
 // ============================================================================
-
-// Style guide constants - advisory defaults for widget sizing.
-// Override before including wollix.h to customize.
-#ifndef WLX_STYLE_ROW_HEIGHT
-#define WLX_STYLE_ROW_HEIGHT        40
-#endif
-#ifndef WLX_STYLE_BUTTON_HEIGHT
-#define WLX_STYLE_BUTTON_HEIGHT     44
-#endif
-#ifndef WLX_STYLE_INPUT_HEIGHT
-#define WLX_STYLE_INPUT_HEIGHT      44
-#endif
-#ifndef WLX_STYLE_HEADING_FONT_SIZE
-#define WLX_STYLE_HEADING_FONT_SIZE 20
-#endif
-
-#ifndef WLX_SCISSOR_STACK_MAX
-#define WLX_SCISSOR_STACK_MAX 64
-#endif
-#ifndef WLX_STYLE_BORDER_WIDTH
-#define WLX_STYLE_BORDER_WIDTH      1.0f
-#endif
-#ifndef WLX_STYLE_ROUNDNESS
-#define WLX_STYLE_ROUNDNESS         0.25f
-#endif
-#ifndef WLX_STYLE_CONTENT_PADDING
-#define WLX_STYLE_CONTENT_PADDING   8
-#endif
 
 // Option-field unset rules (the full taxonomy is docs/SENTINEL.md):
 //   - Rule Z: zero is unset. Only for fields where zero can never be a
@@ -6055,15 +5975,12 @@ static inline WLX_Resolved_Padding wlx_resolve_padding(
 // falls back to the uniform. An unset uniform resolves to `widget_default`
 // (0 for leaf widgets, the widget's documented inset for compound ones)
 // unless it is WLX_PADDING_USE_THEME, in which case the side resolves to
-// the theme's `padding` knob (0 in the bundled presets;
-// WLX_STYLE_CONTENT_PADDING only for a NULL theme, which wlx_begin never
-// leaves in a frame).
+// the theme's `padding` knob (0 in the bundled presets).
 static inline WLX_Resolved_Padding wlx_resolve_content_padding_ex(
     const WLX_Theme *theme, float widget_default,
     float uniform, float pt, float pr, float pb, float pl) {
     bool theme_opt_in = (uniform == WLX_PADDING_USE_THEME);
-    float theme_value = theme ? theme->padding : (float)WLX_STYLE_CONTENT_PADDING;
-    float fallback = theme_opt_in ? theme_value : widget_default;
+    float fallback = theme_opt_in ? theme->padding : widget_default;
     float u = (uniform >= 0.0f) ? uniform : fallback;
     return (WLX_Resolved_Padding){
         .top    = (pt >= 0.0f) ? pt : u,
