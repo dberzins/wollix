@@ -13562,6 +13562,32 @@ static void wlx_text_probe_take(WLX_Text_Probe *p, size_t from, const size_t *en
     p->fit_units += count;
 }
 
+// A display wrap that overflowed at whitespace: the whitespace run hangs on
+// the row it follows, measured past the width, and a non-whitespace unit
+// before the line end rejects the overflow. False when a tab or a failed
+// measure declines the probe.
+static bool wlx_text_probe_hang(WLX_Text_Probe *p, size_t over_end, size_t budget,
+    WLX_Text_Scan *r)
+{
+    const char *text = p->m->text;
+    size_t length = p->m->length;
+    size_t sep_end = 0;
+    size_t run_end = over_end, run_units = p->fit_units + 1;
+    bool rejected = false;
+    while (run_end < length && run_units < budget
+        && !wlx_text_newline_at(text, length, run_end, &sep_end)) {
+        if (!wlx_text_wrap_ws_at(text, length, run_end)) { rejected = true; break; }
+        if (text[run_end] == '\t') return false;
+        run_end = wlx_text_unit_next(text, length, run_end);
+        run_units++;
+    }
+    if (!wlx_text_probe_at(p, run_end, &r->measured_w, &r->measured_h)) return false;
+    r->visible_end = run_end;
+    r->units = run_units;
+    r->overflowed = rejected;
+    return true;
+}
+
 // The display-text probe: the measuring walk's record for builds outside
 // the editor, from a few prefix measures instead of one per unit. While
 // the prefixes grow (wlx_text_prefixes_grow), the units that fit are a
@@ -13651,19 +13677,7 @@ static bool wlx_text_scan_probe(const WLX_Text_Build_Inputs *inputs,
         if (!wlx_text_wrap_ws_at(text, length, over_start)) { ink_units = 1; ink_end = over_end; }
     } else if (wlx_text_mode_wraps(inputs->mode) && !wlx_text_mode_strict_ws(inputs->mode)
         && wlx_text_wrap_ws_at(text, length, over_start)) {
-        size_t run_end = over_end, run_units = p.fit_units + 1;
-        bool rejected = false;
-        while (run_end < length && run_units < budget
-            && !wlx_text_newline_at(text, length, run_end, &sep_end)) {
-            if (!wlx_text_wrap_ws_at(text, length, run_end)) { rejected = true; break; }
-            if (text[run_end] == '\t') return false;
-            run_end = wlx_text_unit_next(text, length, run_end);
-            run_units++;
-        }
-        if (!wlx_text_probe_at(&p, run_end, &r.measured_w, &r.measured_h)) return false;
-        r.visible_end = run_end;
-        r.units = run_units;
-        r.overflowed = rejected;
+        if (!wlx_text_probe_hang(&p, over_end, budget, &r)) return false;
     } else if (wlx_text_mode_wraps(inputs->mode) && p.ws_units > 0) {
         if (!wlx_text_probe_at(&p, p.ws_end, &r.measured_w, &r.measured_h)) return false;
         r.visible_end = p.ws_end;
