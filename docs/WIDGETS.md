@@ -1100,8 +1100,8 @@ Text input field. Click to focus, type to edit, press Enter or Escape (or
 click elsewhere) to unfocus. With `.multiline = true`, Enter instead inserts
 a newline and keeps focus — Escape or a click elsewhere leaves the field (see
 [Multiline mode](#multiline-mode)). Returns `true` when the buffer text
-changed this frame (typed or deleted) — since v0.6; focus state is reported
-through the `.out_focused` out-param (the pre-v0.6 return value).
+changed this frame (typed or deleted); focus state is reported through the
+`.out_focused` out-param.
 
 Uses persistent state internally (`WLX_Inputbox_State`) to track cursor
 position, selection, blink timer and scroll across frames. The buffer is
@@ -1373,11 +1373,9 @@ horizontally, the model of a browser's single-line `<input>`:
 - **Password** fields scroll their mask the same way; the composition
   anchor reported to the platform follows the scrolled caret.
 
-Pre-v0.9 a non-multiline field honoured `.wrap`, showing several rows when
-tall enough and blurring on Enter; a one-row field with overflowing text
-jumped up and lost its caret. Where several rows were meant, use
-`wlx_textarea` (or set `.multiline = true, .wrap = true`); where one row
-was meant, drop `.wrap`.
+A non-multiline field is always one row: `.wrap` does not apply to it.
+For several rows, use `wlx_textarea` (or set `.multiline = true,
+.wrap = true`).
 
 ### Multiline mode
 
@@ -1828,7 +1826,7 @@ In `WLX_Slider_Opt`:
 | `font_size` | `int` | `0` | Font size. `0` = use theme default |
 | `content_align` | `WLX_Align` | `WLX_LEFT` | Text alignment for the label |
 | `spacing` | `int` | `0` | Opt-in extra tracking for label and value text. `0` = natural backend spacing |
-| `show_value` | `bool` | `true` | Show the numeric value readout to the right of the track (renamed from `show_label` in v0.6; the alias was removed in v0.7) |
+| `show_value` | `bool` | `true` | Show the numeric value readout to the right of the track (the label text always shows) |
 | `track_color` | `WLX_Color` | `{0}` | Track bar background color. `{0}` = derive from theme `slider.track` |
 | `thumb_color` | `WLX_Color` | `{0}` | Thumb handle color. `{0}` = theme `slider.thumb` |
 | `label_color` | `WLX_Color` | `{0}` | Text label color. `{0}` = theme `slider.label` |
@@ -1903,7 +1901,7 @@ In `WLX_Separator_Opt`:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `back_color` | `WLX_Color` | `{0}` | Divider color. `{0}` = theme `border` (renamed from `color` in v0.6; the alias was removed in v0.7) |
+| `back_color` | `WLX_Color` | `{0}` | Divider color. `{0}` = theme `border` |
 | `thickness` | `float` | `1.0` | Line thickness in units |
 
 Shared placement and sizing fields also apply.
@@ -2294,7 +2292,7 @@ float h = wlx_list_clipper_height(count, ROW_H, NULL);
 wlx_scroll_panel_begin(ctx, h, .id = "log");
     WLX_List_Clipper c = wlx_list_clipper_begin(ctx, count, ROW_H,
         .id = "rows", .overscan = ROW_H);
-    for (int i = c.first; i < c.last; i++) {
+    for (size_t i = c.first; i < c.last; i++) {
         // build row i (e.g. a HORZ layout with labels)
     }
     wlx_list_clipper_end(ctx, &c);
@@ -2307,7 +2305,7 @@ Variable-height rows: pass a prefix-sum `item_offsets` array (length
 ```c
 WLX_List_Clipper c = wlx_list_clipper_begin(ctx, count, fallback_h,
     .id = "rows", .item_offsets = offsets);
-for (int i = c.first; i < c.last; i++) {
+for (size_t i = c.first; i < c.last; i++) {
     wlx_layout_auto_slot_px(ctx, wlx_list_clipper_item_height(&c, i));
     // build row i
 }
@@ -2487,8 +2485,8 @@ wlx_panel_end(ctx);
 | `title_align` | `WLX_Align` | `WLX_CENTER` | Heading text alignment |
 | `title_back_color` | `WLX_Color` | `{0}` | Heading background color |
 | `back_color` | `WLX_Color` | `{0}` | Panel body background color. `{0}` = transparent |
-| `border_color` | `WLX_Color` | `{0}` | Panel border color. `{0}` = theme `border` (v0.6) |
-| `border_width` | `float` | `WLX_UNSET` | Border thickness in units. unset inherits theme `border_width` (v0.6); explicit `0` = borderless |
+| `border_color` | `WLX_Color` | `{0}` | Panel border color. `{0}` = theme `border` |
+| `border_width` | `float` | `WLX_UNSET` | Border thickness in units. unset inherits theme `border_width`; explicit `0` = borderless |
 | `roundness` | `float` | `WLX_UNSET` | Corner roundness for border/background (fraction of the shorter side). unset inherits theme `roundness` (the bundled themes ship `0`); `0` = sharp |
 | `rounded_segments` | `int` | `WLX_UNSET` | Corner tessellation. unset or `0` = theme `rounded_segments` |
 | `corner_radius` | `float` | `0` | Absolute corner radius in **units**. `> 0` overrides `roundness`; `0` = unset. See [Absolute corner radius](#absolute-corner-radius-corner_radius) |
@@ -2902,7 +2900,7 @@ In `WLX_Widget_Opt`:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `back_color` | `WLX_Color` | `{0}` | Fill color of the rectangle (renamed from `color` in v0.6; the alias was removed in v0.7) |
+| `back_color` | `WLX_Color` | `{0}` | Fill color of the rectangle |
 
 All shared placement, sizing, and border fields also apply.
 
@@ -3049,10 +3047,10 @@ wlx_image(ctx, icon_texture,
 
 ### Notes
 
-- **Empty texture**: if `texture.width <= 0` or `texture.height <= 0`, no draw
-  command is emitted and the widget frame still closes cleanly so subsequent
-  widgets in the layout receive the correct slots. Under `-DWLX_DEBUG` an
-  assertion fires to catch unloaded textures early.
+- **Empty texture**: if `texture.width <= 0` or `texture.height <= 0`, the
+  call is reported as `WLX_ERR_BAD_ARGUMENT` in every build, no draw command
+  is emitted, and the widget still takes its slot, so subsequent widgets in
+  the layout receive the correct slots.
 - **Full texture by default**: `src.w <= 0` (including a zero-initialized `src`)
   means "use the entire texture". Set `src` only when you need a sub-region.
 - **Spritesheet pattern**: combine `scale = WLX_IMAGE_SCALE_NONE` with a `src`

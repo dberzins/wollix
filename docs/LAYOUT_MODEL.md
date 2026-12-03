@@ -1430,7 +1430,7 @@ core uses the table.
 
 - **Version and `user`.** `contract_version` must equal
   `WLX_BACKEND_CONTRACT_VERSION`, which is 3. Every callback takes a
-  trailing `void *user` (since v0.9), which is the table's own `user`
+  trailing `void *user`, which is the table's own `user`
   member.
   The core passes it on every call and never reads it, so an adapter can
   reach per-instance state without file-scope globals.

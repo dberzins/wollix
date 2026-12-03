@@ -345,34 +345,34 @@ byte over mixed LF/CRLF/UTF-8 content.
 
 ## 7. Wrap and No-Wrap Modes
 
-The build has one boolean input, `wrap`, and one no-wrap refinement,
-truncate-and-continue. The two flags select four regimes:
+The build takes one mode, `WLX_Text_Build_Mode`, on its inputs. Each mode
+is one regime:
 
-```mermaid
-flowchart TD
-    b["build inputs"] --> w{"wrap?"}
-    w -- "no" --> t1{"truncate_continue?"}
-    w -- "yes" --> t2{"truncate_continue?"}
-    t1 -- "no" --> classic["classic no-wrap: a width-truncated line stops the build - labels, buttons, single-line inputbox"]
-    t1 -- "yes" --> tc["truncate-and-continue: per-record budget, invisible tail skipped unmeasured, build continues - editor no-wrap"]
-    t2 -- "no" --> ws["wrap on the shared build cap: an exhausted budget ends the build - multiline inputbox, textarea"]
-    t2 -- "yes" --> wl["per-hard-line budget: one budget shared by a line's rows, exhausted lines freeze their tail - editor wrap"]
-```
+| Mode | Lines | Whitespace past the width | Unit budget | Used by |
+|---|---|---|---|---|
+| `WLX_TEXT_BUILD_LINE` | width-truncated; the build stops after a truncated line | - | the shared build cap | labels, buttons, single-line inputbox |
+| `WLX_TEXT_BUILD_WRAP` | wrapped | hangs | the shared build cap | labels, buttons, captions |
+| `WLX_TEXT_BUILD_WRAP_STRICT` | wrapped | strict | the shared build cap: an exhausted budget ends the build | multiline inputbox, textarea |
+| `WLX_TEXT_BUILD_EDITOR_LINE` | width-truncated; the invisible tail is skipped unmeasured and the build continues | - | per record | the editor without wrap |
+| `WLX_TEXT_BUILD_EDITOR_WRAP` | wrapped | strict | per hard line, shared by its rows; an exhausted line freezes its tail | the editor's wrap |
 
-**Wrap mode** (`wrap = true`): a line that reaches the rect width breaks
+The widgets reach these through `WLX_Text_Prepare_Opt`'s `wrap` and
+`wrap_strict_ws`, which the prepare core maps to `LINE`, `WRAP` or
+`WRAP_STRICT`; the editor sets its two modes directly.
+
+**Wrap modes** (`WRAP`, `WRAP_STRICT`, `EDITOR_WRAP`): a line that reaches the rect width breaks
 at its latest **break opportunity** — after the last whitespace unit
 (space or tab) that fit — and the next record continues from there, so
 rows end at word boundaries. A word wider than the row breaks inside
 the word, at the last unit that fit. Whitespace that overflows the width
-is placed by the build's whitespace mode (`wrap_strict_ws` on the build
-inputs):
+is placed by the build mode:
 
-- **Display builds** (labels, buttons, captions; the flag off): the
+- **Display builds** (labels, buttons, captions; `WRAP`): the
   whitespace **hangs** — it stays on the row it follows, measured past
   the width, so no row after a wrap break starts with whitespace and a
   word that fit is never moved to the next row.
 - **Editable builds** (multiline inputbox, textarea, the editor's
-  wrapped mode; the flag on): the whitespace is treated like any
+  wrapped mode; `WRAP_STRICT`, `EDITOR_WRAP`): the whitespace is treated like any
   overflowing unit — the row cuts at its latest break opportunity, so
   the word before the whitespace moves down with it, or with no earlier
   opportunity the whitespace opens the next row at column zero. Every
@@ -388,14 +388,14 @@ text end or the unit budget keep `advance_w == measured_w`, trailing
 whitespace included. Opportunities are whitespace only: no ideographic
 break-anywhere class and no hyphenation (Section 16).
 
-**No-wrap mode** (`wrap = false`): a line that reaches the rect width is
-width-truncated. What happens next depends on the flavor:
+**No-wrap modes** (`LINE`, `EDITOR_LINE`): a line that reaches the rect
+width is width-truncated. What happens next depends on the mode:
 
-- *Classic no-wrap* (labels, buttons, single-line inputbox): the build
+- *Classic no-wrap* (`LINE`: labels, buttons, single-line inputbox): the build
   stops after the truncated line (`stop_after_line`). Lines that fit and
   end in newlines still stack normally, so multi-line no-wrap text works
   as long as every line fits.
-- *Truncate-and-continue* (`truncate_continue = true`, editor only): the
+- *Truncate-and-continue* (`EDITOR_LINE`, the editor only): the
   truncated record keeps its full source range, the invisible tail is
   skipped to the next hard line start **without measuring a single
   byte**, and the build proceeds with the next line. The per-record unit
@@ -404,20 +404,19 @@ width-truncated. What happens next depends on the flavor:
   visible prefix is measured, the tail costs a byte scan, and every other
   line is unaffected.
 
-Setting `truncate_continue` **together with** `wrap` (the wrapped editor)
-refines the wrap budget instead: the unit budget is **per hard line** —
+`EDITOR_WRAP` (the wrapped editor) refines the wrap budget instead: the
+unit budget is **per hard line** —
 one `WLX_TEXT_LINE_MAX_UNITS` budget shared by a line's wrapped rows,
 refreshed at every hard line start via a build-cursor counter. A line
 that exhausts it freezes: its final row skips the unmeasured tail exactly
 like a truncated record, and the next line starts with a fresh budget.
-Without the flag, wrap keeps the shared build-wide cap (the note-scale
+`WRAP` and `WRAP_STRICT` keep the shared build-wide cap (the note-scale
 inputbox model, where an exhausted budget ends the build).
 
 The tail skip normally costs a newline scan over the skipped bytes. A
 caller that already knows where the line ends — the editor's line index
 does — can pass the next hard line start in `known_line_next` and the
-skip becomes O(1); 0 keeps the scan, and every pre-existing caller is
-unchanged.
+skip becomes O(1); 0 keeps the scan.
 
 Offset math over a truncated line stays well-defined because the record's
 source range covers the skipped tail; a caret inside the invisible tail

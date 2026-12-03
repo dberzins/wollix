@@ -1339,6 +1339,7 @@ typedef struct {
         WLX_Color track;         // {0} → slider.track (and its fallback)
         WLX_Color fill;          // {0} → accent
         float     track_height;  // <= 0 → slider.track_height (and its fallback)
+        float     segment_gap;   // gap between segmented cells; <= 0 → 2 px
     } progress;
 
     struct {
@@ -2870,7 +2871,7 @@ into `max(1, rect.h / 4)` solid bands interpolating the two stops (each band
 | `wlx_toggle` | `bool` | **changed** — a click flipped `*value` this frame |
 | `wlx_radio` | `bool` | **changed** — a click selected this option this frame; a click on the option already selected returns `false` |
 | `wlx_slider` | `bool` | **changed** — the value moved this frame (drag or keyboard) |
-| `wlx_inputbox` | `bool` | **changed** — the buffer text was mutated this frame (typed or deleted). Since v0.6; focus is reported through the `.out_focused` out-param |
+| `wlx_inputbox` | `bool` | **changed** — the buffer text was mutated this frame (typed or deleted). Focus is reported through the `.out_focused` out-param |
 | `wlx_editor` | `bool` | **changed** — the document was mutated this frame (`*length` already updated); focus is reported through the `.out_focused` out-param |
 | `wlx_label`, `wlx_image`, `wlx_separator`, `wlx_progress`, `wlx_widget` | `void` | No interaction result; decoration / display only |
 
@@ -2899,8 +2900,7 @@ wlx_widget(ctx,
 );
 ```
 
-The fill field is `back_color` since v0.6 (consistent with every other
-widget); the deprecated `color` alias was removed in v0.7.
+The fill field is `back_color`, as on every other widget.
 
 ## `wlx_slot_rect`
 
@@ -3150,8 +3150,8 @@ content height below the glyph row's top edge.
 
 ```c
 #define wlx_inputbox(ctx, label, buffer, buffer_size, ...options)
-// Returns: bool — true when the buffer text changed this frame (v0.6;
-// previously returned focus — use .out_focused for that)
+// Returns: bool — true when the buffer text changed this frame (focus is
+// reported through .out_focused)
 
 #define wlx_textarea(ctx, label, buffer, buffer_size, ...options)
 // Sugar: wlx_inputbox with .multiline = true, .wrap = true, .label_wrap = true,
@@ -3253,7 +3253,7 @@ no caret, selection edge, delete or truncation ever lands inside one):
 | `image_placement` | `WLX_Image_Placement` | `WLX_IMAGE_PLACEMENT_LEFT` | Interior edge for the icon. Only `LEFT`/`RIGHT` meaningful; `TOP`/`BOTTOM` treated as `LEFT` |
 | `image_size` | `float` | `0` | Reserved square icon size. `<= 0` = auto from `font_size`, clamped to the field interior |
 | `image_text_gap` | `float` | `WLX_UNSET` | Gap between the icon band and text. `< 0` = `font_size * 0.5` |
-| `out_focused` | `bool *` | `NULL` | Optional out-param: receives this frame's focus state (the pre-v0.6 return value). `NULL` = not reported |
+| `out_focused` | `bool *` | `NULL` | Optional out-param: receives this frame's focus state. `NULL` = not reported |
 | `id` | `const char *` | `NULL` | Explicit widget ID. `NULL` = auto from call-site |
 
 `content_padding*` controls the outer gutter (label area, input rect
@@ -3403,7 +3403,7 @@ repeat; never on hover).
 | `font_size` | `int` | `0` | Font size |
 | `content_align` | `WLX_Align` | `WLX_LEFT` | Label text alignment |
 | `spacing` | `int` | `0` | Opt-in extra tracking for label/value text. `0` = natural backend spacing |
-| `show_value` | `bool` | `true` | Show the numeric value readout beside the track (renamed from `show_label` in v0.6; the alias was removed in v0.7) |
+| `show_value` | `bool` | `true` | Show the numeric value readout beside the track (the label text always shows) |
 | `track_color` | `WLX_Color` | `{0}` | Track background. `{0}` = theme `slider.track` |
 | `thumb_color` | `WLX_Color` | `{0}` | Thumb handle. `{0}` = theme `slider.thumb` |
 | `label_color` | `WLX_Color` | `{0}` | Label text. `{0}` = theme `slider.label` |
@@ -3444,7 +3444,7 @@ is wider than tall, and a vertical line when it is taller than wide.
 |-------|------|---------|-------------|
 | *placement* | | | See [Shared Option Field Macros](#shared-option-field-macros) |
 | *sizing* | | | See [Shared Option Field Macros](#shared-option-field-macros) |
-| `back_color` | `WLX_Color` | `{0}` | Divider color. `{0}` = theme `border` (renamed from `color` in v0.6; the alias was removed in v0.7) |
+| `back_color` | `WLX_Color` | `{0}` | Divider color. `{0}` = theme `border` |
 | `thickness` | `float` | `1.0` | Divider thickness in units |
 | `id` | `const char *` | `NULL` | Explicit widget ID. `NULL` = auto from call-site |
 
@@ -3736,8 +3736,8 @@ impact. Adding or removing child widgets requires no slot-count updates.
 | `title_align` | `WLX_Align` | `WLX_CENTER` | Heading text alignment |
 | `title_back_color` | `WLX_Color` | `{0}` | Heading background color. `{0}` = theme surface |
 | `back_color` | `WLX_Color` | `{0}` | Panel background color drawn behind the full panel area. `{0}` = transparent (surrounding container surface shows through) |
-| `border_color` | `WLX_Color` | `{0}` | Panel border color. `{0}` = theme `border` (v0.6) |
-| `border_width` | `float` | `WLX_UNSET` | Panel border thickness in units. unset inherits theme `border_width` (v0.6); an explicit `0` keeps the panel borderless |
+| `border_color` | `WLX_Color` | `{0}` | Panel border color. `{0}` = theme `border` |
+| `border_width` | `float` | `WLX_UNSET` | Panel border thickness in units. unset inherits theme `border_width`; an explicit `0` keeps the panel borderless |
 | `roundness` | `float` | `WLX_UNSET` | Corner roundness for the panel background and border (fraction of shorter side). unset inherits theme `roundness` (the bundled themes ship `0`); `0` = sharp corners |
 | `corner_radius` | `float` | `0` | Absolute corner radius in units; `> 0` overrides `roundness`, `0` = unset. See [`WLX_BORDER_FIELDS`](#wlx_border_fields--wlx_border_defaults) |
 | `border_color_top` / `_right` / `_bottom` / `_left` | `WLX_Color` | `{0}` | Per-side border color. `{0}` inherits `border_color`. See [Per-side container decor](#per-side-container-decor) |
