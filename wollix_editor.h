@@ -1045,6 +1045,23 @@ static float wlx_editor_pseudo_scroll_y(const WLX_Editor_State *state,
         state->y_frac, anchor_rows, line_h);
 }
 
+// Moves the wrapped anchor by delta_px in row space, the motion of the
+// wheel and of a drag's auto-scroll: whole rows step the (line, row)
+// anchor through wlx_editor_wrap_anchor_step, the remainder lands in
+// y_frac, and a step stopped at the document start zeroes it. Overshoot
+// past the last row is left for the window build's bottom clamp.
+static void wlx_editor_anchor_scroll_rows(const WLX_Editor_Call *f, float delta_px)
+{
+    WLX_Editor_State *state = f->state;
+    float line_h = f->line_h;
+    float px = state->y_frac * line_h + delta_px;
+    float steps = floorf(px / line_h);
+    state->y_frac = (px - steps * line_h) / line_h;
+    ptrdiff_t left = wlx_editor_wrap_anchor_step(f->wrap_inputs, f->idx,
+        &state->first_line, &state->first_row, (ptrdiff_t)steps);
+    if (left < 0) state->y_frac = 0.0f;
+}
+
 // Decompose a pixel (wrapped: pseudo) scroll into the anchor - the
 // inverse of the derivations above, and the only way scroll motion
 // reaches the anchor. Each gesture that moves the scroll (wheel, thumb
@@ -1702,13 +1719,8 @@ static void wlx_editor_scroll_wheel(const WLX_Editor_Call *f, WLX_Editor_Scroll 
                 // hard lines, so heavily wrapped regions scroll evenly.
                 // Overshoot past the last row is left for the window
                 // build's bottom clamp.
-                float px = state->y_frac * line_h
-                    - ctx->input.wheel_delta * WLX_WHEEL_SCROLL_SPEED;
-                float steps = floorf(px / line_h);
-                state->y_frac = (px - steps * line_h) / line_h;
-                ptrdiff_t left = wlx_editor_wrap_anchor_step(wrap_inputs, idx,
-                    &state->first_line, &state->first_row, (ptrdiff_t)steps);
-                if (left < 0) state->y_frac = 0.0f;
+                wlx_editor_anchor_scroll_rows(f,
+                    -(ctx->input.wheel_delta * WLX_WHEEL_SCROLL_SPEED));
                 *anchor_rows = wlx_editor_wrap_line_rows(wrap_inputs, idx,
                     state->first_line);
                 *scroll_y = wlx_editor_pseudo_scroll_y(state, *anchor_rows, line_h);
@@ -1856,13 +1868,7 @@ static bool wlx_editor_mouse_auto_scroll(void *user, float over_x, float over_y,
         // scroll, whose range ends exactly at the bottom anchor.
         if (over_y != 0.0f && f->eb.wrap_overflow) {
             room = wlx_text_drag_scroll_room(u->scr->scroll_y, u->scr->max_scroll_y, over_y);
-            float px = state->y_frac * f->line_h
-                + over_y * WLX_TEXT_DRAG_SCROLL_GAIN * dt;
-            float steps = floorf(px / f->line_h);
-            state->y_frac = (px - steps * f->line_h) / f->line_h;
-            ptrdiff_t left_over = wlx_editor_wrap_anchor_step(f->wrap_inputs, f->idx,
-                &state->first_line, &state->first_row, (ptrdiff_t)steps);
-            if (left_over < 0) state->y_frac = 0.0f;
+            wlx_editor_anchor_scroll_rows(f, over_y * WLX_TEXT_DRAG_SCROLL_GAIN * dt);
         }
     } else if (over_y != 0.0f && u->scr->max_scroll_y > 0.0f) {
         room = wlx_text_drag_scroll_room(u->scr->scroll_y, u->scr->max_scroll_y, over_y);
