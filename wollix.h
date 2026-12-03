@@ -9256,6 +9256,110 @@ static inline void wlx_layout_pop(WLX_Context *ctx, WLX_Layout *l) {
     wlx_scope_pop(ctx, pop_scope);
 }
 
+// A grid's content height, which its parent sizes a CONTENT track or an
+// auto-height scroll panel by. It overrides the per-widget accumulation
+// (which sums every cell of a multi-column grid). Two measures:
+// - the per-row sum: each row's tallest one-row cell, adjusted per row
+//   kind below; it does not depend on the height the grid was given.
+// - the row total, the rows as resolved. A share or flexible row
+//   resolves from the grid's height, so where that height is the
+//   grid's own last report the row total feeds it back: rows over the
+//   grid grow it every frame, and a flexible row holds it at its
+//   largest. Such a grid counts the per-row sum alone; every other grid
+//   counts the larger of the two, so a starved first frame still
+//   measures its content and an all-pixel grid keeps room for a cell
+//   taller than its rows.
+static void wlx_grid_content_height(WLX_Context *ctx, WLX_Layout *l) {
+    const float *row_off = wlx_grid_row_offsets(ctx, l);
+    float row_total = row_off[l->grid.rows];
+    float intrinsic = 0.0f;
+    bool own_report = false;
+    if (l->has_grid_row_content_heights) {
+        const float *rch = wlx_grid_row_content_heights(ctx, l);
+        const uint8_t *kinds = l->has_grid_row_kinds
+            ? wlx_pool_scratch(ctx) + l->grid_row_kinds_off : NULL;
+        own_report = kinds != NULL
+            && wlx_layout_sized_by_own_report(ctx, ctx->arena.layouts.count - 1);
+        bool flexible = kinds != NULL && l->grid_has_flexible_row;
+#ifdef WLX_DEBUG
+        // A share row over its track, reported after the sum.
+        size_t share_row = 0;
+        float share_h = 0.0f, share_track = 0.0f;
+        bool share_over = false;
+#endif
+        for (size_t r = 0; r < l->grid.rows; r++) {
+            float h = rch[r];
+            uint8_t kind = (kinds != NULL) ? kinds[r] : 0;
+            if (kind == WLX_GRID_ROW_PX || kind == WLX_GRID_ROW_SHARE) {
+                float track = row_off[r + 1] - row_off[r]
+                    - ((r + 1 < l->grid.rows) ? l->gap : 0.0f);
+                if (flexible) {
+                    // Beside a flexible row, which takes whatever the
+                    // grid is given:
+                    // - a cell taller than its row would grow the grid by
+                    //   its overflow on every frame, so the row counts
+                    //   its track and the cell draws past it;
+                    // - a pixel row with a shorter cell still draws its
+                    //   whole track, so it counts the track; counting the
+                    //   cell would leave the flexible row that much short;
+                    // - a share row keeps its shorter cell: its track
+                    //   follows the grid's height, and counting it would
+                    //   feed that height back into itself.
+#ifdef WLX_DEBUG
+                    if (h > track && kind == WLX_GRID_ROW_PX) {
+                        wlx_dbg_warn_once(ctx, l->file, l->line,
+                            "grid row %zu: its content (%.0f px) is taller than the fixed "
+                            "row (%.0f px) beside a flexible row; the grid does not grow "
+                            "for it, and the content draws past the row",
+                            r, (double)h, (double)track);
+                    }
+                    if (h > track && kind == WLX_GRID_ROW_SHARE && !share_over) {
+                        share_row = r;
+                        share_h = h;
+                        share_track = track;
+                        share_over = true;
+                    }
+#endif
+                    if (h > track || kind == WLX_GRID_ROW_PX) h = track;
+                } else if (own_report && kind == WLX_GRID_ROW_PX && h < track) {
+                    // A pixel row draws its whole track, so the row
+                    // total counts the track, not the shorter cell.
+                    h = track;
+                }
+            }
+            intrinsic += h;
+        }
+        if (l->gap > 0.0f && l->grid.rows > 1) {
+            intrinsic += l->gap * (float)(l->grid.rows - 1);
+        }
+#ifdef WLX_DEBUG
+        // A share track follows the grid's height, which on the grid's
+        // first frames is still short of its content; only a grid that
+        // holds its content has the track for good.
+        if (share_over && row_total + 1.0f / 1024.0f >= intrinsic) {
+            wlx_dbg_warn_once(ctx, l->file, l->line,
+                "grid row %zu: its content (%.0f px) is taller than the fixed "
+                "row (%.0f px) beside a flexible row; the grid does not grow "
+                "for it, and the content draws past the row",
+                share_row, (double)share_h, (double)share_track);
+        }
+#endif
+    }
+#ifdef WLX_DEBUG
+    // Rows resolved past the grid's height draw past it. A grid that
+    // does not yet hold its content (a CONTENT slot's starting frame)
+    // has not taken its height, so it reports nothing.
+    if (row_total > l->rect.h + 0.5f && l->rect.h + 1.0f / 1024.0f >= intrinsic) {
+        wlx_dbg_warn_once(ctx, l->file, l->line,
+            "grid rows resolve to %.0f px in a grid %.0f px tall; the last rows "
+            "draw past the grid",
+            (double)row_total, (double)l->rect.h);
+    }
+#endif
+    l->accumulated_content_height = own_report ? intrinsic
+        : (intrinsic > row_total) ? intrinsic : row_total;
+}
+
 // The end-of-container family. Each public end checks that the innermost
 // container is the kind it closes; on a mismatch it reports
 // WLX_ERR_UNBALANCED_END once and repairs the frame through these
@@ -9281,111 +9385,9 @@ static void wlx_layout_close(WLX_Context *ctx) {
     WLX_DBG(layout_end, ctx);
     wlx_write_content_measurements(ctx, l);
 
-    // A grid's content height, which its parent sizes a CONTENT track or an
-    // auto-height scroll panel by. It overrides the per-widget accumulation
-    // (which sums every cell of a multi-column grid). Two measures:
-    // - the per-row sum: each row's tallest one-row cell, adjusted per row
-    //   kind below; it does not depend on the height the grid was given.
-    // - the row total, the rows as resolved. A share or flexible row
-    //   resolves from the grid's height, so where that height is the
-    //   grid's own last report the row total feeds it back: rows over the
-    //   grid grow it every frame, and a flexible row holds it at its
-    //   largest. Such a grid counts the per-row sum alone; every other grid
-    //   counts the larger of the two, so a starved first frame still
-    //   measures its content and an all-pixel grid keeps room for a cell
-    //   taller than its rows.
     // Must run before parent contribution so parent CONTENT slots see the
     // corrected value.
-    if (l->kind == WLX_LAYOUT_GRID && l->grid.rows > 0) {
-        const float *row_off = wlx_grid_row_offsets(ctx, l);
-        float row_total = row_off[l->grid.rows];
-        float intrinsic = 0.0f;
-        bool own_report = false;
-        if (l->has_grid_row_content_heights) {
-            const float *rch = wlx_grid_row_content_heights(ctx, l);
-            const uint8_t *kinds = l->has_grid_row_kinds
-                ? wlx_pool_scratch(ctx) + l->grid_row_kinds_off : NULL;
-            own_report = kinds != NULL
-                && wlx_layout_sized_by_own_report(ctx, ctx->arena.layouts.count - 1);
-            bool flexible = kinds != NULL && l->grid_has_flexible_row;
-#ifdef WLX_DEBUG
-            // A share row over its track, reported after the sum.
-            size_t share_row = 0;
-            float share_h = 0.0f, share_track = 0.0f;
-            bool share_over = false;
-#endif
-            for (size_t r = 0; r < l->grid.rows; r++) {
-                float h = rch[r];
-                uint8_t kind = (kinds != NULL) ? kinds[r] : 0;
-                if (kind == WLX_GRID_ROW_PX || kind == WLX_GRID_ROW_SHARE) {
-                    float track = row_off[r + 1] - row_off[r]
-                        - ((r + 1 < l->grid.rows) ? l->gap : 0.0f);
-                    if (flexible) {
-                        // Beside a flexible row, which takes whatever the
-                        // grid is given:
-                        // - a cell taller than its row would grow the grid by
-                        //   its overflow on every frame, so the row counts
-                        //   its track and the cell draws past it;
-                        // - a pixel row with a shorter cell still draws its
-                        //   whole track, so it counts the track; counting the
-                        //   cell would leave the flexible row that much short;
-                        // - a share row keeps its shorter cell: its track
-                        //   follows the grid's height, and counting it would
-                        //   feed that height back into itself.
-#ifdef WLX_DEBUG
-                        if (h > track && kind == WLX_GRID_ROW_PX) {
-                            wlx_dbg_warn_once(ctx, l->file, l->line,
-                                "grid row %zu: its content (%.0f px) is taller than the fixed "
-                                "row (%.0f px) beside a flexible row; the grid does not grow "
-                                "for it, and the content draws past the row",
-                                r, (double)h, (double)track);
-                        }
-                        if (h > track && kind == WLX_GRID_ROW_SHARE && !share_over) {
-                            share_row = r;
-                            share_h = h;
-                            share_track = track;
-                            share_over = true;
-                        }
-#endif
-                        if (h > track || kind == WLX_GRID_ROW_PX) h = track;
-                    } else if (own_report && kind == WLX_GRID_ROW_PX && h < track) {
-                        // A pixel row draws its whole track, so the row
-                        // total counts the track, not the shorter cell.
-                        h = track;
-                    }
-                }
-                intrinsic += h;
-            }
-            if (l->gap > 0.0f && l->grid.rows > 1) {
-                intrinsic += l->gap * (float)(l->grid.rows - 1);
-            }
-#ifdef WLX_DEBUG
-            // A share track follows the grid's height, which on the grid's
-            // first frames is still short of its content; only a grid that
-            // holds its content has the track for good.
-            if (share_over && row_total + 1.0f / 1024.0f >= intrinsic) {
-                wlx_dbg_warn_once(ctx, l->file, l->line,
-                    "grid row %zu: its content (%.0f px) is taller than the fixed "
-                    "row (%.0f px) beside a flexible row; the grid does not grow "
-                    "for it, and the content draws past the row",
-                    share_row, (double)share_h, (double)share_track);
-            }
-#endif
-        }
-#ifdef WLX_DEBUG
-        // Rows resolved past the grid's height draw past it. A grid that
-        // does not yet hold its content (a CONTENT slot's starting frame)
-        // has not taken its height, so it reports nothing.
-        if (row_total > l->rect.h + 0.5f && l->rect.h + 1.0f / 1024.0f >= intrinsic) {
-            wlx_dbg_warn_once(ctx, l->file, l->line,
-                "grid rows resolve to %.0f px in a grid %.0f px tall; the last rows "
-                "draw past the grid",
-                (double)row_total, (double)l->rect.h);
-        }
-#endif
-        l->accumulated_content_height = own_report ? intrinsic
-            : (intrinsic > row_total) ? intrinsic : row_total;
-    }
+    if (l->kind == WLX_LAYOUT_GRID && l->grid.rows > 0) wlx_grid_content_height(ctx, l);
 
     // A VERT linear layout's own gaps: one between each two placed children.
     // A child over several slots is one placement, and the gaps inside its
