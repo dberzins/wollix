@@ -9731,8 +9731,7 @@ WLXDEF void wlx_slot_style_impl(WLX_Context *ctx, WLX_Slot_Style_Opt opt, const 
 // Widget prologue
 //
 // What every widget does first: its cell and rect in the slot, its intrinsic
-// width, its report to the parent, and the widget frame; then wlx_widget and
-// wlx_slot_rect.
+// width, its report to the parent, and the widget frame.
 // ============================================================================
 
 static inline WLX_Rect wlx_get_widget_cell_rect(WLX_Context *ctx, int pos, size_t span,
@@ -9855,42 +9854,6 @@ static inline float wlx_text_line_height(WLX_Context *ctx, WLX_Text_Style style,
     return (h > 0.0f) ? h : (float)style.font_size;
 }
 
-// Defined with the widget-content layout helpers below; declared here so the
-// intrinsic width can reserve the same band the face draws.
-static inline float wlx_widget_auto_image_size(float image_size, WLX_Image_Placement placement,
-    WLX_Rect widget_rect, float font_size, bool has_text);
-
-// Intrinsic content width of an image-capable text widget: measured text
-// plus the image band for side placements, or the wider of the two for
-// TOP/BOTTOM (the image stacks over the text column there). Callers add
-// resolved padding.
-static inline float wlx_intrinsic_text_image_width(WLX_Context *ctx,
-    const char *text, size_t len, WLX_Text_Style ts,
-    WLX_Texture texture, WLX_Rect texture_src, float image_size,
-    WLX_Image_Placement image_placement, float image_text_gap)
-{
-    float text_w = wlx_intrinsic_text_width_slice(ctx, text, len, ts);
-    float img_w = 0.0f;
-    if (texture.width > 0) {
-        // With text, the face reserves the auto band (image_size, else a
-        // font-derived band) - a zero rect disables the draw-time clamp, so
-        // the result stays a pure function of content. Without text the
-        // face fills the cell; the texture is the only content-derived
-        // width an intrinsic can report.
-        img_w = (text_w > 0.0f)
-            ? wlx_widget_auto_image_size(image_size, image_placement,
-                                         (WLX_Rect){0}, (float)ts.font_size, true)
-            : ((image_size > 0.0f) ? image_size
-               : (texture_src.w > 0.0f) ? texture_src.w : (float)texture.width);
-    }
-    if (img_w <= 0.0f) return text_w;
-    if (image_placement == WLX_IMAGE_PLACEMENT_TOP
-        || image_placement == WLX_IMAGE_PLACEMENT_BOTTOM) {
-        return text_w > img_w ? text_w : img_w;
-    }
-    return text_w + ((text_w > 0.0f) ? image_text_gap : 0.0f) + img_w;
-}
-
 // A widget's report to its parent layout, for a widget whose slot fetch
 // gave it `cell`: height always (the parent folds it into its content
 // height, so widgets never need to know about scroll panels), width when
@@ -10004,59 +9967,6 @@ static inline WLX_Widget_Frame wlx_widget_frame_begin(
 static inline void wlx_widget_frame_end(WLX_Context *ctx, WLX_Widget_Frame frame)
 {
     wlx_scope_pop(ctx, frame.pushed_scope);
-}
-
-static void wlx_resolve_opt_widget(const WLX_Context *ctx, WLX_Widget_Opt *opt);
-
-WLXDEF void wlx_widget_impl(WLX_Context *ctx, WLX_Widget_Opt opt, const char *file, int line)
-{
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_widget", "wlx_widget_opt_defaults", file, line);
-    wlx_resolve_opt_widget(ctx, &opt);
-
-    // Prologue: compute widget frame and interaction state
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
-    WLX_Rect wr = frame.rect;
-
-    // wlx_widget intentionally does not carry .disabled (the coverage
-    // table under "Disabled state" in WIDGETS.md); the _for form with
-    // disabled=false keeps the call shape consistent with the
-    // disabled-aware widgets and makes a future opt-in a one-line
-    // change.
-    WLX_Interaction inter = wlx_get_interaction_for(
-        ctx,
-        wr,
-        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD
-            | WLX_INTERACT_TAB_SKIP,
-        false,
-        file, line
-    );
-
-    opt.back_color = wlx_color_hover_tint(
-        opt.back_color, inter.hover, inter.disabled, ctx->theme->hover_brightness);
-    opt.border_color = wlx_color_hover_tint(
-        opt.border_color, inter.hover, inter.disabled, ctx->theme->hover_brightness);
-
-    wlx_draw_box(ctx, wr, WLX_WIDGET_CHROME(ctx, opt, opt.back_color, inter.hover, inter.disabled));
-
-    // Epilogue: close widget frame
-    wlx_widget_frame_end(ctx, frame);
-}
-
-// wlx_widget's slot handling with nothing drawn and no interaction: the
-// frame takes the slot and reports the given size.
-WLXDEF WLX_Rect wlx_slot_rect_impl(WLX_Context *ctx, WLX_Slot_Rect_Opt opt, const char *file, int line)
-{
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_slot_rect", "wlx_slot_rect_opt_defaults", file, line);
-    WLX_Widget_Layout ly = {
-        .pos = opt.pos, .span = opt.span, .padding = opt.padding,
-        .padding_top = opt.padding_top, .padding_right = opt.padding_right,
-        .padding_bottom = opt.padding_bottom, .padding_left = opt.padding_left,
-        .width = opt.width, .height = opt.height,
-        .align = WLX_LEFT, .overflow = false, .given_only = true,
-    };
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, NULL, ly, file, line);
-    wlx_widget_frame_end(ctx, frame);
-    return frame.rect;
 }
 
 // ============================================================================
@@ -16499,6 +16409,37 @@ static inline float wlx_widget_auto_image_size(
     return s > 0 ? s : 0;
 }
 
+// Intrinsic content width of an image-capable text widget: measured text
+// plus the image band for side placements, or the wider of the two for
+// TOP/BOTTOM (the image stacks over the text column there). Callers add
+// resolved padding.
+static inline float wlx_intrinsic_text_image_width(WLX_Context *ctx,
+    const char *text, size_t len, WLX_Text_Style ts,
+    WLX_Texture texture, WLX_Rect texture_src, float image_size,
+    WLX_Image_Placement image_placement, float image_text_gap)
+{
+    float text_w = wlx_intrinsic_text_width_slice(ctx, text, len, ts);
+    float img_w = 0.0f;
+    if (texture.width > 0) {
+        // With text, the face reserves the auto band (image_size, else a
+        // font-derived band) - a zero rect disables the draw-time clamp, so
+        // the result stays a pure function of content. Without text the
+        // face fills the cell; the texture is the only content-derived
+        // width an intrinsic can report.
+        img_w = (text_w > 0.0f)
+            ? wlx_widget_auto_image_size(image_size, image_placement,
+                                         (WLX_Rect){0}, (float)ts.font_size, true)
+            : ((image_size > 0.0f) ? image_size
+               : (texture_src.w > 0.0f) ? texture_src.w : (float)texture.width);
+    }
+    if (img_w <= 0.0f) return text_w;
+    if (image_placement == WLX_IMAGE_PLACEMENT_TOP
+        || image_placement == WLX_IMAGE_PLACEMENT_BOTTOM) {
+        return text_w > img_w ? text_w : img_w;
+    }
+    return text_w + ((text_w > 0.0f) ? image_text_gap : 0.0f) + img_w;
+}
+
 // Compute image and text rects for an image+text widget. The combined block
 // (image + gap + text) is aligned inside widget_rect using `align`; the
 // reserved image rect is square (image_size x image_size) and centered on
@@ -16649,9 +16590,61 @@ static void wlx_draw_widget_content(WLX_Context *ctx, WLX_Rect content_rect,
 // ----------------------------------------------------------------------------
 // W3 Leaf widgets
 //
-// Label and button; the glyph-widget frame checkbox, toggle and radio share;
-// then slider, progress, separator and image.
+// The generic widget and the slot rect; label and button; the glyph-widget
+// frame checkbox, toggle and radio share; then slider, progress, separator
+// and image.
 // ----------------------------------------------------------------------------
+
+WLXDEF void wlx_widget_impl(WLX_Context *ctx, WLX_Widget_Opt opt, const char *file, int line)
+{
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_widget", "wlx_widget_opt_defaults", file, line);
+    wlx_resolve_opt_widget(ctx, &opt);
+
+    // Prologue: compute widget frame and interaction state
+    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
+    WLX_Rect wr = frame.rect;
+
+    // wlx_widget intentionally does not carry .disabled (the coverage
+    // table under "Disabled state" in WIDGETS.md); the _for form with
+    // disabled=false keeps the call shape consistent with the
+    // disabled-aware widgets and makes a future opt-in a one-line
+    // change.
+    WLX_Interaction inter = wlx_get_interaction_for(
+        ctx,
+        wr,
+        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD
+            | WLX_INTERACT_TAB_SKIP,
+        false,
+        file, line
+    );
+
+    opt.back_color = wlx_color_hover_tint(
+        opt.back_color, inter.hover, inter.disabled, ctx->theme->hover_brightness);
+    opt.border_color = wlx_color_hover_tint(
+        opt.border_color, inter.hover, inter.disabled, ctx->theme->hover_brightness);
+
+    wlx_draw_box(ctx, wr, WLX_WIDGET_CHROME(ctx, opt, opt.back_color, inter.hover, inter.disabled));
+
+    // Epilogue: close widget frame
+    wlx_widget_frame_end(ctx, frame);
+}
+
+// wlx_widget's slot handling with nothing drawn and no interaction: the
+// frame takes the slot and reports the given size.
+WLXDEF WLX_Rect wlx_slot_rect_impl(WLX_Context *ctx, WLX_Slot_Rect_Opt opt, const char *file, int line)
+{
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_slot_rect", "wlx_slot_rect_opt_defaults", file, line);
+    WLX_Widget_Layout ly = {
+        .pos = opt.pos, .span = opt.span, .padding = opt.padding,
+        .padding_top = opt.padding_top, .padding_right = opt.padding_right,
+        .padding_bottom = opt.padding_bottom, .padding_left = opt.padding_left,
+        .width = opt.width, .height = opt.height,
+        .align = WLX_LEFT, .overflow = false, .given_only = true,
+    };
+    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, NULL, ly, file, line);
+    wlx_widget_frame_end(ctx, frame);
+    return frame.rect;
+}
 
 static void wlx_resolve_opt_label(const WLX_Context *ctx, WLX_Label_Opt *opt) {
     const WLX_Theme *theme = ctx->theme;
