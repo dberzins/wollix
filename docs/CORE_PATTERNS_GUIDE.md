@@ -34,9 +34,9 @@ work.  Three families use it:
 **Canonical example:** `wlx_widget_impl()`.
 
 ```c
-WLX_Widget_Call frame = wlx_widget_open(
+WLX_Widget_Call call = wlx_widget_open(
     ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
-WLX_Rect wr = frame.rect;
+WLX_Rect wr = call.rect;
 
 WLX_Interaction inter = wlx_get_interaction_for(
     ctx,
@@ -48,7 +48,7 @@ WLX_Interaction inter = wlx_get_interaction_for(
 
 // ... widget body ...
 
-wlx_widget_close(ctx, frame);
+wlx_widget_close(ctx, call);
 ```
 
 ### Layout/Grid call
@@ -66,20 +66,20 @@ wlx_widget_close(ctx, frame);
 - Selects the slot rect, opens the command range, draws the container
   background, resolves padding, captures viewport dimensions for
   `WLX_SIZE_FILL` resolution.
-- Returns `frame.pushed_scope`; each begin impl copies it into
+- Returns `call.pushed_scope`; each begin impl copies it into
   `l.pushed_scope` so `wlx_layout_pop` can pop the id at end.
 
 **Canonical example:** `wlx_layout_begin_impl()`.
 
 ```c
-WLX_Layout_Call frame = wlx_layout_open(
+WLX_Layout_Call call = wlx_layout_open(
     ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
 
-WLX_Layout l = wlx_create_layout(ctx, frame.rect, count, orient, opt.gap);
-wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), frame);
-l.viewport = (orient == WLX_HORZ) ? frame.viewport_horz : frame.viewport_vert;
+WLX_Layout l = wlx_create_layout(ctx, call.rect, count, orient, opt.gap);
+wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), call);
+l.viewport = (orient == WLX_HORZ) ? call.viewport_horz : call.viewport_vert;
 // ... CONTENT pre-resolution, slot offsets ...
-l.pushed_scope = frame.pushed_scope;
+l.pushed_scope = call.pushed_scope;
 wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
 ```
 
@@ -116,7 +116,7 @@ wlx_scroll_panel_pop(ctx, state_sp);  // pops id if pushed
 - Calling `wlx_push_id()` / `wlx_pop_id()` manually inside a begin or end impl
   instead of delegating to the open helper.
 - Returning early from a begin impl on a path that skips copying
-  `frame.pushed_scope` into the layout record, which would leave the id
+  `call.pushed_scope` into the layout record, which would leave the id
   stack unbalanced.
 
 ---

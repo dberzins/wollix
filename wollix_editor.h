@@ -2655,8 +2655,8 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
     if (!wlx_is_negative_unset(opt.height) && opt.height < min_h) opt.height = min_h;
 
     // Prologue: open the widget call and resolve its interaction
-    WLX_Widget_Call frame = wlx_widget_open(ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
-    WLX_Rect wr = frame.rect;
+    WLX_Widget_Call call = wlx_widget_open(ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
+    WLX_Rect wr = call.rect;
     wlx_clamp_resolved_padding(&rp, wr.w, wr.h);
 
     WLX_State persistent = wlx_get_state_impl(ctx, sizeof(WLX_Editor_State), file, line);
@@ -2881,7 +2881,7 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
     }
 
     // Epilogue: close the widget call
-    wlx_widget_close(ctx, frame);
+    wlx_widget_close(ctx, call);
     return changed;
 }
 
