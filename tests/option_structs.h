@@ -23,7 +23,7 @@
                                           G(CONTENT_PADDING)) \
     X(dropdown,     WLX_Dropdown_Opt,     G(LAYOUT_SLOT) G(WIDGET_SIZING) G(WIDGET_STATE) \
                                           G(TEXT_TYPOGRAPHY) G(TEXT_COLOR) G(BORDER) G(CONTENT_PADDING)) \
-    X(tooltip,      WLX_Tooltip_Opt,      ) \
+    X(tooltip,      WLX_Tooltip_Opt,      G(CONTENT_PADDING)) \
     X(menu,         WLX_Menu_Opt,         G(TEXT_TYPOGRAPHY)) \
     X(menu_item,    WLX_Menu_Item_Opt,    G(WIDGET_STATE)) \
     X(menu_button,  WLX_Menu_Button_Opt,  G(LAYOUT_SLOT) G(WIDGET_SIZING) G(WIDGET_STATE) \

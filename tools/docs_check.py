@@ -49,6 +49,13 @@ when any check finds a problem.
               wlx_<x>_opt_defaults(): the column shows the value the struct
               holds, and a value resolved at use follows in parentheses,
               "`WLX_UNSET` (10)". Any other cell is prose: skipped, counted.
+  rules       Every field of every option struct in tests/option_structs.h,
+              declared in the struct or in a WLX_*_FIELDS group it embeds,
+              opens its comment with its unset rule: [Z], [U], [U signed],
+              [gap], [0 unset] or [literal], or a group field's
+              "[rule; rule2 in WLX_X_Opt]" for a struct that differs. The
+              struct's wlx_<x>_opt_defaults() must hold WLX_UNSET in a
+              [U] or [U signed] field and zero in a [Z] or [gap] field.
   identity    The tagline and the sentence that say what Wollix is
               (IDENTITY_TAGLINE and IDENTITY_SENTENCE below) appear, word
               for word, at each site that states them (IDENTITY_SITES):
@@ -669,6 +676,149 @@ def check_options():
 
 
 # ============================================================================
+# rules
+# ============================================================================
+
+RULE_TAGS = ("Z", "U", "U signed", "gap", "0 unset", "literal")
+RULE_TAG = re.compile(r"(?://|/\*)\s*\[([^\]]+)\]")
+
+
+def rule_of(tag):
+    """(base rule, {struct: rule}) for a tag's text, or None when malformed."""
+    parts = [p.strip() for p in tag.split(";")]
+    if parts[0] not in RULE_TAGS:
+        return None
+    over = {}
+    for p in parts[1:]:
+        m = re.fullmatch(r"(.+) in (WLX_\w+_Opt)", p)
+        if not m or m.group(1) not in RULE_TAGS:
+            return None
+        over[m.group(2)] = m.group(1)
+    return parts[0], over
+
+
+def decl_names(code):
+    """The field names one line of a struct body or a FIELDS macro declares."""
+    names = []
+    for d in code.split(";"):
+        if not d.strip() or re.fullmatch(r"\s*WLX_\w+_FIELDS\s*", d):
+            continue
+        ids = re.findall(r"[A-Za-z_]\w*", d)
+        if ids:
+            names.append(ids[-1])
+    return names
+
+
+def tagged_fields(lines, first, last, macro):
+    """{name: (tag text or None, line number)} over lines[first:last]."""
+    out = {}
+    for k in range(first, last):
+        line = lines[k]
+        code = re.sub(r"/\*.*?\*/", "", line).split("//")[0]
+        if macro:
+            code = code.rstrip().rstrip("\\")
+        elif code.strip().startswith("#"):
+            continue
+        m = RULE_TAG.search(line)
+        for name in decl_names(code):
+            out[name] = (m.group(1) if m else None, k + 1)
+    return out
+
+
+def check_rules():
+    structs, nested = option_registry()
+    decl = {}       # struct or group -> {field: (tag, line)}
+    where = {}      # struct or group -> header path
+    for h in ("wollix.h", "wollix_editor.h"):
+        lines = read(h).split("\n")
+        i = 0
+        while i < len(lines):
+            m = re.match(r"#define (WLX_\w+_FIELDS)\s*\\$", lines[i])
+            if m:
+                j = i + 1
+                while lines[j].rstrip().endswith("\\"):
+                    j += 1
+                decl[m.group(1)] = tagged_fields(lines, i + 1, j + 1, True)
+                where[m.group(1)] = h
+                i = j
+            elif re.match(r"typedef struct(?: \w+)? \{$", lines[i]):
+                j = i + 1
+                while not re.match(r"\} \w+;", lines[j]):
+                    j += 1
+                name = re.match(r"\} (\w+);", lines[j]).group(1)
+                if name in structs:
+                    decl[name] = tagged_fields(lines, i + 1, j, False)
+                    where[name] = h
+                i = j
+            i += 1
+    checks = []     # (struct, stem, field, rule, path, line)
+    for typ, (stem, groups) in sorted(structs.items()):
+        if typ not in decl:
+            report("rules", "%s: no struct body found" % typ)
+            continue
+        fields = dict((f, (typ,) + v) for f, v in decl[typ].items())
+        for g in sorted(groups):
+            todo, seen = [g], set()
+            while todo:
+                grp = todo.pop()
+                if grp in seen:
+                    continue
+                seen.add(grp)
+                todo.extend(nested.get(grp, ()))
+                for f, v in decl.get(grp, {}).items():
+                    fields.setdefault(f, (grp,) + v)
+        for f, (owner, tag, line) in sorted(fields.items()):
+            if f == "from_defaults":
+                continue
+            loc = "%s:%d" % (where[owner], line)
+            if tag is None:
+                report("rules", "%s: %s.%s has no rule tag ([Z], [U], [U signed], [gap], "
+                       "[0 unset] or [literal])" % (loc, typ, f))
+                continue
+            parsed = rule_of(tag)
+            if parsed is None:
+                report("rules", "%s: %s.%s: [%s] is not a rule tag" % (loc, typ, f, tag))
+                continue
+            rule = parsed[1].get(typ, parsed[0])
+            if rule in ("U", "U signed", "Z", "gap"):
+                checks.append((typ, stem, f, rule, loc))
+    src = ["#include <stdio.h>", "#include <string.h>", "#define WOLLIX_IMPLEMENTATION",
+           '#include "wollix.h"', '#include "wollix_editor.h"', "int main(void) {",
+           "    static const unsigned char zero[256];", "    int bad = 0;"]
+    for typ, stem, f, rule, loc in checks:
+        if rule.startswith("U"):
+            test = "__typeof__(d.%s) w = (__typeof__(d.%s))WLX_UNSET; " \
+                   "int ok = memcmp(&d.%s, &w, sizeof w) == 0;" % (f, f, f)
+            want = "WLX_UNSET"
+        else:
+            test = "int ok = memcmp(&d.%s, zero, sizeof d.%s) == 0;" % (f, f)
+            want = "zero"
+        src.append("    { %s d = wlx_%s_opt_defaults(); %s if (!ok) { printf(\"%s: %s.%s is [%s] "
+                   "but its default is not %s\\n\"); bad++; } }"
+                   % (typ, stem, test, loc, typ, f, rule, want))
+    src.append("    return bad != 0;\n}")
+    d = tempfile.mkdtemp(prefix="wlx_docs_rules_")
+    c, exe = os.path.join(d, "rules.c"), os.path.join(d, "rules")
+    open(c, "w").write("\n".join(src) + "\n")
+    r = subprocess.run([CC, "-std=gnu11", "-w", "-I" + ROOT, "-o", exe, c, "-lm"],
+                       capture_output=True, text=True, env=COMPILER_ENV)
+    if r.returncode != 0:
+        for diag in r.stderr.split("\n"):
+            if " error: " in diag:
+                report("rules", diag)
+    else:
+        run = subprocess.run([exe], capture_output=True, text=True)
+        for out in run.stdout.split("\n"):
+            if out:
+                report("rules", out)
+    for name in os.listdir(d):
+        os.unlink(os.path.join(d, name))
+    os.rmdir(d)
+    print("rules: %d option structs, %d defaults held to their tag, %d problems"
+          % (len(structs), len(checks), len(failures.get("rules", []))))
+
+
+# ============================================================================
 # identity
 # ============================================================================
 
@@ -744,7 +894,7 @@ def check_identity():
 def main():
     checks = [("blocks", check_blocks), ("pair", check_pair), ("anchors", check_anchors),
               ("names", check_names), ("records", check_records), ("registries", check_registries),
-              ("options", check_options), ("identity", check_identity)]
+              ("options", check_options), ("rules", check_rules), ("identity", check_identity)]
     only = sys.argv[1:]
     for name, fn in checks:
         if only and name not in only:

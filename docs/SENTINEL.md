@@ -20,6 +20,14 @@ border", "sharp corners", "no hover effect"). Two rules decide, per field,
 what omission means and what `0` means. A designator follows the
 same rule in every option struct that declares it.
 
+In `wollix.h` and `wollix_editor.h`, each option field's comment opens
+with its rule: `[Z]`, `[U]`, `[U signed]`, `[gap]`, `[0 unset]` or
+`[literal]`, as the sections below define them. A group field whose rule
+differs in one struct names it (`[literal; U in WLX_Panel_Opt]`).
+`make docs-check` requires the tag on every field and holds it to the
+value the defaults install: `WLX_UNSET` for the Rule U tags, zero for
+`[Z]` and `[gap]`.
+
 ---
 
 ## Rule Z: zero is unset
@@ -85,13 +93,14 @@ wlx_slider(ctx, "Vol", &v, .hover_brightness = 0.0f);   // no hover effect
 wlx_slider(ctx, "Vol", &v, .hover_brightness = -0.1f);  // darken on hover
 ```
 
-**Four fields read 0 as unset too.** None of them has a usable literal
+**Five fields read 0 as unset too.** None of them has a usable literal
 zero, so `0` and `WLX_UNSET` both take the default:
 
 | Field | `0` or unset resolves to | Why zero is not literal |
 |---|---|---|
 | `rounded_segments` (widgets, panel and every container) | the theme's segment count | no backend draws a zero-segment corner |
 | `wheel_scroll_speed` (scroll panel) | 20 px per wheel notch | a zero speed would swallow the wheel event, and the panel behind would not scroll either |
+| `tab_columns` (editor) | 4 columns | a zero-width tab stop has no position to advance to |
 | scroll panel `roundness`, `rounded_segments` | ignored: the fill is square | the panel's scissor is rectangular; `corner_radius` still rounds the fill |
 
 ---

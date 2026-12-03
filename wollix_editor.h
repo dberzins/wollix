@@ -129,44 +129,44 @@ typedef struct {
     // Styles
     WLX_TEXT_COLOR_FIELDS;
     WLX_BORDER_FIELDS;
-    WLX_Color border_focus_color;
-    WLX_Color cursor_color;
-    WLX_Color selection_color;   // {0} -> theme->input.selection
+    WLX_Color border_focus_color;  // [Z]
+    WLX_Color cursor_color;  // [Z]
+    WLX_Color selection_color;   // [Z] {0} -> theme->input.selection
 
     // Optional per-span colour (syntax highlighting): asked at draw time
     // for the visible records only, never retained; NULL = one colour.
     // The application owns the tokenizer and its state. Span colours take
     // the widget's disabled shift and opacity like front_color.
-    WLX_Text_Span_Color_Fn span_color;
-    void *span_color_user;
+    WLX_Text_Span_Color_Fn span_color;  // [Z]
+    void *span_color_user;  // [Z]
 
     // Optional out-param: receives this frame's focus state.
-    bool *out_focused;
+    bool *out_focused;  // [Z]
 
     // Read-only mode: focus, selection, and copy keep working; every
     // mutation is rejected.
-    bool read_only;
+    bool read_only;  // [literal]
 
     // Draw draggable scrollbars while the content overflows the band
     // (vertical: exact from the line count; horizontal: proportional to the
     // widest line seen so far).
-    bool show_scrollbar;
+    bool show_scrollbar;  // [literal]
 
     // Line-number gutter on the leading edge. Gutter presses never touch
     // caret, selection, or focus.
-    bool line_numbers;
+    bool line_numbers;  // [literal]
 
     // Tab-stop width in space-advance columns for rendering '\t'.
-    int tab_columns;
+    int tab_columns;  // [0 unset]
 
     // External-mutation guard: bump after mutating the buffer outside the
     // widget (same length included); the widget rebuilds its line index when
     // the revision or the document length changes (its own edits patch the
     // index from their span instead).
-    uint32_t revision;
+    uint32_t revision;  // [literal]
 
     // Explicit string ID (NULL = auto from call-site)
-    const char *id;
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Editor_Opt;
 

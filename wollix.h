@@ -1075,8 +1075,8 @@ typedef struct {
 // Option-field unset rules (the full taxonomy is docs/SENTINEL.md):
 //   - Rule Z: zero is unset. Only for fields where zero can never be a
 //     meaningful explicit value: colors ({0}), fonts, pointers and ids,
-//     flags that default to false, and numbers whose domain excludes zero
-//     (font_size, track_height, shadow_blur, min/max sizes, ...).
+//     and numbers whose domain excludes zero (font_size, track_height,
+//     shadow_blur, min/max sizes, ...).
 //   - Rule U: WLX_UNSET is unset. For every numeric field where zero is a
 //     meaningful explicit value (border widths, roundness, opacity, width
 //     and height, content padding, brightness shifts, container gaps, ...).
@@ -1085,16 +1085,20 @@ typedef struct {
 //     fallback and passes every value >= 0 through unchanged.
 //     Brightness shifts are the one signed-domain Rule U family: their
 //     domain is -1 < b <= 1 and -1 is the sentinel.
-//   - Four fields with no usable literal zero read 0 as unset as well:
+//   - Five fields with no usable literal zero read 0 as unset as well:
 //     rounded_segments (the theme's count), wheel_scroll_speed (20 px a
-//     notch) and the scroll panel's roundness / rounded_segments (ignored:
-//     its fill is square).
+//     notch), the editor's tab_columns (4), and the scroll panel's
+//     roundness / rounded_segments (ignored: its fill is square).
 //   - Everything else is a literal default installed by the macro and used
-//     as written (span, wrap, the align fields, container chrome, knobs).
-//     A span of 0 takes one slot.
-// A designator follows the same rule in every option struct. New fields
-// must follow these rules; the request tokens below are explicit values,
-// not unset markers.
+//     as written (span, the flags, the align fields, container chrome,
+//     knobs). A span of 0 takes one slot.
+// Each option field's comment opens with its rule: [Z], [U], [U signed]
+// (the brightness shifts), [gap] (a container gap: Rule U, unset 0),
+// [0 unset] or [literal]. A group field whose rule differs in one struct
+// names it: [literal; U in WLX_Panel_Opt]. A designator follows the same
+// rule in every option struct. New fields must follow these rules and
+// carry their tag; the request tokens below are explicit values, not
+// unset markers.
 #define WLX_UNSET (-1)
 
 // Request token for WLX_CONTENT_PADDING_FIELDS uniform `content_padding`.
@@ -1612,13 +1616,13 @@ WLXDEF void wlx_cmd_record_gradient_v(WLX_Context *ctx, WLX_Rect rect,
 //   nested layout uses it.
 
 #define WLX_LAYOUT_SLOT_FIELDS \
-    int pos; \
-    size_t span; \
-    float padding; \
-    float padding_top; \
-    float padding_right; \
-    float padding_bottom; \
-    float padding_left
+    int pos; /* [U] */ \
+    size_t span; /* [literal] */ \
+    float padding; /* [literal] */ \
+    float padding_top; /* [U] */ \
+    float padding_right; /* [U] */ \
+    float padding_bottom; /* [U] */ \
+    float padding_left /* [U] */
 
 #define WLX_LAYOUT_SLOT_DEFAULTS \
     .pos = WLX_UNSET, .span = 1, .padding = 0, \
@@ -1643,11 +1647,11 @@ WLXDEF void wlx_cmd_record_gradient_v(WLX_Context *ctx, WLX_Rect rect,
 // defaults (and then hard-coded fallbacks) when left at 0 / <= 0, so a
 // zero-initialized option emits no shadow.
 #define WLX_SHADOW_FIELDS \
-    WLX_Color shadow_color;    /* {0} -> no shadow (disabled) */ \
-    float     shadow_offset_x; /* px right; literal 0 = no horizontal shift */ \
-    float     shadow_offset_y; /* px down;  literal 0 = no vertical shift */ \
-    float     shadow_blur;     /* approx blur radius px; <= 0 -> theme default */ \
-    int       shadow_layers    /* fallback layer count; 0 -> theme default */
+    WLX_Color shadow_color;    /* [Z] {0} -> no shadow (disabled) */ \
+    float     shadow_offset_x; /* [literal] px right; literal 0 = no horizontal shift */ \
+    float     shadow_offset_y; /* [literal] px down;  literal 0 = no vertical shift */ \
+    float     shadow_blur;     /* [Z] approx blur radius px; <= 0 -> theme default */ \
+    int       shadow_layers    /* [Z] fallback layer count; 0 -> theme default */
 #define WLX_SHADOW_DEFAULTS \
     .shadow_color = {0}, .shadow_offset_x = 0, .shadow_offset_y = 0, \
     .shadow_blur = 0, .shadow_layers = 0
@@ -1660,9 +1664,9 @@ WLXDEF void wlx_cmd_record_gradient_v(WLX_Context *ctx, WLX_Rect rect,
 // A zero glow_color disables the effect; spread / rings fall back to theme
 // defaults when 0 / <= 0.
 #define WLX_GLOW_FIELDS \
-    WLX_Color glow_color;  /* {0} -> no glow (disabled) */ \
-    float     glow_spread; /* outward growth per ring px; <= 0 -> theme default */ \
-    int       glow_rings   /* fallback ring count; 0 -> theme default */
+    WLX_Color glow_color;  /* [Z] {0} -> no glow (disabled) */ \
+    float     glow_spread; /* [Z] outward growth per ring px; <= 0 -> theme default */ \
+    int       glow_rings   /* [Z] fallback ring count; 0 -> theme default */
 #define WLX_GLOW_DEFAULTS \
     .glow_color = {0}, .glow_spread = 0, .glow_rings = 0
 #define WLX_GLOW_COPY(src) \
@@ -1674,8 +1678,8 @@ WLXDEF void wlx_cmd_record_gradient_v(WLX_Context *ctx, WLX_Rect rect,
 // fill); a zero gradient_bottom is treated as equal to gradient_top (uniform
 // fill). The gradient replaces the solid fill, never the border.
 #define WLX_GRADIENT_FIELDS \
-    WLX_Color gradient_top;    /* {0} -> no gradient; fall back to solid fill */ \
-    WLX_Color gradient_bottom  /* {0} -> treated as gradient_top (solid)       */
+    WLX_Color gradient_top;    /* [Z] {0} -> no gradient; fall back to solid fill */ \
+    WLX_Color gradient_bottom  /* [Z] {0} -> treated as gradient_top (solid)       */
 #define WLX_GRADIENT_DEFAULTS \
     .gradient_top = {0}, .gradient_bottom = {0}
 #define WLX_GRADIENT_COPY(src) \
@@ -1705,18 +1709,18 @@ typedef enum {
 #define WLX_CORNERS_RIGHT  (WLX_CORNER_TOP_RIGHT | WLX_CORNER_BOTTOM_RIGHT)
 
 #define WLX_CONTAINER_DECOR_FIELDS \
-    WLX_Color back_color; \
-    WLX_Color border_color; \
-    float     border_width; \
-    float     roundness; \
-    float     corner_radius;   /* > 0 -> absolute px radius, overrides roundness; 0 -> unset */ \
-    int       rounded_segments; \
-    int       rounded_corners; /* WLX_CORNERS_* mask; 0 -> all corners rounded */ \
-    float     gap; \
-    WLX_Color border_color_top;    WLX_Color border_color_right; \
-    WLX_Color border_color_bottom; WLX_Color border_color_left; \
-    float     border_width_top;    float     border_width_right; \
-    float     border_width_bottom; float     border_width_left; \
+    WLX_Color back_color; /* [Z] */ \
+    WLX_Color border_color; /* [Z] */ \
+    float     border_width; /* [literal; U in WLX_Panel_Opt] */ \
+    float     roundness; /* [literal; U in WLX_Panel_Opt] */ \
+    float     corner_radius;   /* [Z] > 0 -> absolute px radius, overrides roundness; 0 -> unset */ \
+    int       rounded_segments; /* [0 unset] */ \
+    int       rounded_corners; /* [Z] WLX_CORNERS_* mask; 0 -> all corners rounded */ \
+    float     gap; /* [gap] */ \
+    WLX_Color border_color_top;    WLX_Color border_color_right; /* [Z] */ \
+    WLX_Color border_color_bottom; WLX_Color border_color_left; /* [Z] */ \
+    float     border_width_top;    float     border_width_right; /* [U] */ \
+    float     border_width_bottom; float     border_width_left; /* [U] */ \
     WLX_SHADOW_FIELDS; \
     WLX_GLOW_FIELDS; \
     WLX_GRADIENT_FIELDS; \
@@ -1727,12 +1731,12 @@ typedef enum {
     /* Each non-zero hover_* color replaces its base color while hovered; a */ \
     /* {0} twin leaves the base color unchanged. Widths/gradient/shadow/glow */ \
     /* have no hover variant. */ \
-    uint32_t         interact;       /* WLX_Interact_Flags; 0 -> non-interactive */ \
-    WLX_Interaction *interact_out;   /* non-NULL -> begin writes the result here */ \
-    WLX_Color hover_back_color; \
-    WLX_Color hover_border_color; \
-    WLX_Color hover_border_color_top;    WLX_Color hover_border_color_right; \
-    WLX_Color hover_border_color_bottom; WLX_Color hover_border_color_left
+    uint32_t         interact;       /* [literal] WLX_Interact_Flags; 0 -> non-interactive */ \
+    WLX_Interaction *interact_out;   /* [Z] non-NULL -> begin writes the result here */ \
+    WLX_Color hover_back_color; /* [Z] */ \
+    WLX_Color hover_border_color; /* [Z] */ \
+    WLX_Color hover_border_color_top;    WLX_Color hover_border_color_right; /* [Z] */ \
+    WLX_Color hover_border_color_bottom; WLX_Color hover_border_color_left /* [Z] */
 
 // Container chrome defaults. Layouts, grids and slot styles have no theme
 // chrome, so their border width, roundness and segment count are literal
@@ -1758,9 +1762,9 @@ typedef enum {
     .hover_border_color_bottom = {0}, .hover_border_color_left = {0}
 
 #define WLX_SLOT_DECOR_FIELDS \
-    WLX_Color slot_back_color; \
-    WLX_Color slot_border_color; \
-    float     slot_border_width
+    WLX_Color slot_back_color; /* [Z] */ \
+    WLX_Color slot_border_color; /* [Z] */ \
+    float     slot_border_width /* [literal] */
 
 #define WLX_SLOT_DECOR_DEFAULTS \
     .slot_back_color = {0}, .slot_border_color = {0}, .slot_border_width = 0
@@ -1810,11 +1814,11 @@ typedef enum {
 #define WLX_PANEL_CONTENT_PADDING       2.0f
 #define WLX_TOOLTIP_CONTENT_PADDING   6.0f
 #define WLX_CONTENT_PADDING_FIELDS \
-    float content_padding; \
-    float content_padding_top; \
-    float content_padding_right; \
-    float content_padding_bottom; \
-    float content_padding_left
+    float content_padding; /* [U] */ \
+    float content_padding_top; /* [U] */ \
+    float content_padding_right; /* [U] */ \
+    float content_padding_bottom; /* [U] */ \
+    float content_padding_left /* [U] */
 
 #define WLX_CONTENT_PADDING_DEFAULTS \
     .content_padding = WLX_UNSET, \
@@ -1839,15 +1843,15 @@ typedef enum {
 // They pair with `padding` (the slot inset) and `content_padding` (the
 // content inset).
 #define WLX_WIDGET_SIZING_FIELDS \
-    bool overflow;    /* the widget may exceed its slot instead of being clamped */ \
-    WLX_Align slot_align; \
-    float width;      /* WLX_UNSET: use parent width  */ \
-    float height;     /* WLX_UNSET: use parent height */ \
-    float min_width;  /* 0 = unconstrained */ \
-    float min_height; /* 0 = unconstrained */ \
-    float max_width;  /* 0 = unconstrained */ \
-    float max_height; /* 0 = unconstrained */ \
-    float opacity       /* <0 = unset (sentinel), 0.0-1.0 = explicit */
+    bool overflow;    /* [literal] the widget may exceed its slot instead of being clamped */ \
+    WLX_Align slot_align; /* [literal] */ \
+    float width;      /* [U] WLX_UNSET: use parent width  */ \
+    float height;     /* [U] WLX_UNSET: use parent height */ \
+    float min_width;  /* [Z] 0 = unconstrained */ \
+    float min_height; /* [Z] 0 = unconstrained */ \
+    float max_width;  /* [Z] 0 = unconstrained */ \
+    float max_height; /* [Z] 0 = unconstrained */ \
+    float opacity       /* [U] <0 = unset (sentinel), 0.0-1.0 = explicit */
 
 #define WLX_WIDGET_SIZING_DEFAULTS \
     .overflow = false, .slot_align = WLX_LEFT, .width = WLX_UNSET, .height = WLX_UNSET, \
@@ -1865,7 +1869,7 @@ typedef enum {
 // and the visual treatment is shifted by `theme->disabled_brightness` and
 // `theme->disabled_opacity`. Hover arbitration is preserved (tooltip anchor).
 #define WLX_WIDGET_STATE_FIELDS \
-    bool disabled
+    bool disabled /* [literal] */
 
 #define WLX_WIDGET_STATE_DEFAULTS \
     .disabled = false
@@ -1873,10 +1877,10 @@ typedef enum {
     .disabled = (src).disabled
 
 #define WLX_TEXT_TYPOGRAPHY_FIELDS \
-    WLX_Font font; \
-    int font_size; \
-    WLX_Align content_align; \
-    int spacing
+    WLX_Font font; /* [Z] */ \
+    int font_size; /* [Z] */ \
+    WLX_Align content_align; /* [literal] */ \
+    int spacing /* [literal] */
 
 #define WLX_TEXT_TYPOGRAPHY_DEFAULTS \
     .font = WLX_FONT_DEFAULT, .font_size = 0, .content_align = WLX_LEFT, .spacing = 0
@@ -1888,14 +1892,14 @@ typedef enum {
 // can opt in independently. Embed alongside the typography macro when the
 // widget renders multi-line text; omit (e.g. on slider) when wrap is meaningless.
 #define WLX_TEXT_WRAP_FIELDS \
-    bool wrap
+    bool wrap /* [literal] */
 
 #define WLX_TEXT_WRAP_DEFAULTS \
     .wrap = false
 
 #define WLX_TEXT_COLOR_FIELDS \
-    WLX_Color front_color; \
-    WLX_Color back_color
+    WLX_Color front_color; /* [Z] */ \
+    WLX_Color back_color /* [Z] */
 
 #define WLX_TEXT_COLOR_DEFAULTS \
     .front_color = {0}, .back_color = {0}
@@ -1903,16 +1907,16 @@ typedef enum {
     .front_color = (src).front_color, .back_color = (src).back_color
 
 #define WLX_BORDER_FIELDS \
-    WLX_Color border_color; \
-    float     border_width; \
-    float     roundness; \
-    float     corner_radius;   /* > 0 -> absolute px radius, overrides roundness; 0 -> unset */ \
-    int       rounded_segments; \
-    int       rounded_corners; /* WLX_CORNERS_* mask; 0 -> all corners rounded */ \
-    WLX_Color border_color_top;    WLX_Color border_color_right; \
-    WLX_Color border_color_bottom; WLX_Color border_color_left; \
-    float     border_width_top;    float     border_width_right; \
-    float     border_width_bottom; float     border_width_left; \
+    WLX_Color border_color; /* [Z] */ \
+    float     border_width; /* [U] */ \
+    float     roundness; /* [U] */ \
+    float     corner_radius;   /* [Z] > 0 -> absolute px radius, overrides roundness; 0 -> unset */ \
+    int       rounded_segments; /* [0 unset] */ \
+    int       rounded_corners; /* [Z] WLX_CORNERS_* mask; 0 -> all corners rounded */ \
+    WLX_Color border_color_top;    WLX_Color border_color_right; /* [Z] */ \
+    WLX_Color border_color_bottom; WLX_Color border_color_left; /* [Z] */ \
+    float     border_width_top;    float     border_width_right; /* [U] */ \
+    float     border_width_bottom; float     border_width_left; /* [U] */ \
     WLX_SHADOW_FIELDS; \
     WLX_GLOW_FIELDS; \
     WLX_GRADIENT_FIELDS
@@ -1945,10 +1949,10 @@ typedef enum {
 // effects, for a widget whose shape is fixed (a track, a thumb) and so
 // takes no per-side border, corner radius, corner mask or gradient.
 #define WLX_STROKE_FIELDS \
-    WLX_Color border_color; \
-    float     border_width; \
-    float     roundness; \
-    int       rounded_segments; \
+    WLX_Color border_color; /* [Z] */ \
+    float     border_width; /* [U] */ \
+    float     roundness; /* [U] */ \
+    int       rounded_segments; /* [0 unset] */ \
     WLX_SHADOW_FIELDS; \
     WLX_GLOW_FIELDS
 
@@ -1972,27 +1976,27 @@ typedef enum {
 
 typedef struct {
     WLX_LAYOUT_SLOT_FIELDS;
-    const WLX_Slot_Size *sizes;
+    const WLX_Slot_Size *sizes;  // [Z]
     WLX_CONTAINER_DECOR_FIELDS;
     WLX_SLOT_DECOR_FIELDS;
     // Scope ID: when non-NULL, scopes all descendants for the layout body.
-    const char *id;
+    const char *id;  // [Z]
     // Clip: when true, children draw clipped to this layout's content rect.
     // A scissor is begun at layout begin (after the chrome is recorded) and
     // released at layout end. Container chrome is outside the clip; a child's
     // own glow/shadow is inside it. The clip rect also bounds the pointer: a
     // child's hit zone is intersected with it, as with a scroll panel
     // viewport. Defaults false.
-    bool clip;
+    bool clip;  // [literal]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Layout_Opt;
 
 typedef struct {
-    size_t    row_span;
-    size_t    col_span;
-    WLX_Color back_color;
-    WLX_Color border_color;
-    float     border_width;
+    size_t    row_span;  // [literal]
+    size_t    col_span;  // [literal]
+    WLX_Color back_color;  // [Z]
+    WLX_Color border_color;  // [Z]
+    float     border_width;  // [literal]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Slot_Style_Opt;
 
@@ -2003,12 +2007,12 @@ typedef struct {
 
 typedef struct {
     WLX_LAYOUT_SLOT_FIELDS;
-    const WLX_Slot_Size *row_sizes;
-    const WLX_Slot_Size *col_sizes;
+    const WLX_Slot_Size *row_sizes;  // [Z]
+    const WLX_Slot_Size *col_sizes;  // [Z]
     WLX_CONTAINER_DECOR_FIELDS;
     WLX_SLOT_DECOR_FIELDS;
     // Scope ID: when non-NULL, scopes all descendants for the grid body.
-    const char *id;
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Grid_Opt;
 
@@ -2023,11 +2027,11 @@ typedef struct {
 
 typedef struct {
     WLX_LAYOUT_SLOT_FIELDS;
-    const WLX_Slot_Size *col_sizes;
+    const WLX_Slot_Size *col_sizes;  // [Z]
     WLX_CONTAINER_DECOR_FIELDS;
     WLX_SLOT_DECOR_FIELDS;
     // Scope ID: when non-NULL, scopes all descendants for the grid body.
-    const char *id;
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Grid_Auto_Opt;
 
@@ -2057,16 +2061,16 @@ WLXDEF void wlx_layout_begin_impl(WLX_Context *ctx, size_t count, WLX_Orient ori
 // Options for wlx_overlay_begin. The overlay body is a linear layout of
 // `count` slots rooted at an absolute window-space rect on the next layer.
 typedef struct {
-    const char *id;              // scope id for the overlay body
-    const WLX_Slot_Size *sizes;  // per-slot sizes (NULL = equal split); CONTENT is unsupported here
-    WLX_Orient orient;           // body orientation (default WLX_VERT)
-    float gap;
-    bool clip;                   // scissor body content to the rect (default true)
-    WLX_Color back_color;        // panel fill ({0} = none)
-    WLX_Color border_color;
-    float border_width;
-    float roundness;
-    int rounded_segments;
+    const char *id;              // [Z] scope id for the overlay body
+    const WLX_Slot_Size *sizes;  // [Z] per-slot sizes (NULL = equal split); CONTENT is unsupported here
+    WLX_Orient orient;           // [literal] body orientation (default WLX_VERT)
+    float gap;  // [gap]
+    bool clip;                   // [literal] scissor body content to the rect (default true)
+    WLX_Color back_color;        // [Z] panel fill ({0} = none)
+    WLX_Color border_color;  // [Z]
+    float border_width;  // [literal]
+    float roundness;  // [literal]
+    int rounded_segments;  // [0 unset]
     WLX_CONTENT_PADDING_FIELDS;  // body inset
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Overlay_Opt;
@@ -2188,13 +2192,13 @@ typedef struct {
 
     // Fill (renamed from `.color` in the v0.6 group for cross-widget
     // consistency; the deprecated alias was removed in v0.7).
-    WLX_Color back_color;
+    WLX_Color back_color;  // [Z]
 
     // Border
     WLX_BORDER_FIELDS;
 
     // Explicit string ID (NULL = auto from call-site)
-    const char *id;
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Widget_Opt;
 
@@ -2222,8 +2226,8 @@ WLXDEF void wlx_widget_impl(WLX_Context *ctx, WLX_Widget_Opt opt, const char *fi
 // unset one reports nothing, so the slot holds only what the caller gives.
 typedef struct {
     WLX_LAYOUT_SLOT_FIELDS;
-    float width;    // WLX_UNSET: the slot's width
-    float height;   // WLX_UNSET: the slot's height
+    float width;    // [U] WLX_UNSET: the slot's width
+    float height;   // [U] WLX_UNSET: the slot's height
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Slot_Rect_Opt;
 
@@ -2285,16 +2289,16 @@ typedef struct {
 
     // Optional aggregate text style. When .style.font_size > 0 it overrides
     // the individual font / font_size / front_color / spacing fields.
-    WLX_Text_Style       style;
+    WLX_Text_Style       style;  // [Z]
 
     // Vertical centering basis for the text block. Default LINE_HEIGHT
     // reproduces existing behavior; FONT_SIZE pins centering to the
     // typographic em size for cross-backend cap-height parity.
-    WLX_Vertical_Metric  vertical_metric;
+    WLX_Vertical_Metric  vertical_metric;  // [literal]
 
     // Styles
     WLX_TEXT_COLOR_FIELDS;
-    bool show_background;
+    bool show_background;  // [literal]
 
     // Border
     WLX_BORDER_FIELDS;
@@ -2307,16 +2311,16 @@ typedef struct {
     WLX_CONTENT_PADDING_FIELDS;
 
     // Optional image content. .texture = {0} means text-only.
-    WLX_Texture         texture;
-    WLX_Rect            texture_src;     // src.w <= 0 -> full texture
-    WLX_Image_Scale     texture_scale;   // default WLX_IMAGE_SCALE_FIT
-    WLX_Color           texture_tint;    // {0} -> WLX_WHITE
-    WLX_Image_Placement image_placement; // default WLX_IMAGE_PLACEMENT_LEFT
-    float               image_size;      // <= 0 -> automatic
-    float               image_text_gap;  // < 0 -> font-derived
+    WLX_Texture         texture;  // [Z]
+    WLX_Rect            texture_src;     // [Z] src.w <= 0 -> full texture
+    WLX_Image_Scale     texture_scale;   // [literal] default WLX_IMAGE_SCALE_FIT
+    WLX_Color           texture_tint;    // [Z] {0} -> WLX_WHITE
+    WLX_Image_Placement image_placement; // [literal] default WLX_IMAGE_PLACEMENT_LEFT
+    float               image_size;      // [Z] <= 0 -> automatic
+    float               image_text_gap;  // [U] < 0 -> font-derived
 
     // Explicit string ID (NULL = auto from call-site)
-    const char *id;
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Label_Opt;
 
@@ -2380,24 +2384,24 @@ typedef struct {
     WLX_CONTENT_PADDING_FIELDS;
 
     // Optional image content. .texture = {0} means text-only.
-    WLX_Texture         texture;
-    WLX_Rect            texture_src;     // src.w <= 0 -> full texture
-    WLX_Image_Scale     texture_scale;   // default WLX_IMAGE_SCALE_FIT
-    WLX_Color           texture_tint;    // {0} -> WLX_WHITE
-    WLX_Image_Placement image_placement; // default WLX_IMAGE_PLACEMENT_LEFT
-    float               image_size;      // <= 0 -> automatic
-    float               image_text_gap;  // < 0 -> font-derived
+    WLX_Texture         texture;  // [Z]
+    WLX_Rect            texture_src;     // [Z] src.w <= 0 -> full texture
+    WLX_Image_Scale     texture_scale;   // [literal] default WLX_IMAGE_SCALE_FIT
+    WLX_Color           texture_tint;    // [Z] {0} -> WLX_WHITE
+    WLX_Image_Placement image_placement; // [literal] default WLX_IMAGE_PLACEMENT_LEFT
+    float               image_size;      // [Z] <= 0 -> automatic
+    float               image_text_gap;  // [U] < 0 -> font-derived
 
     // Per-call hover override for the fill, mirroring wlx_toggle/wlx_radio/
     // wlx_slider. hover_brightness defaults to WLX_UNSET (use
     // theme->hover_brightness); a negative value darkens. hover_back_color
     // defaults to {0} (use the brightness path); when set it replaces the
     // fill while hovered.
-    float     hover_brightness;
-    WLX_Color hover_back_color;
+    float     hover_brightness;  // [U signed]
+    WLX_Color hover_back_color;  // [Z]
 
     // Explicit string ID (NULL = auto from call-site)
-    const char *id;
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Button_Opt;
 
@@ -2451,10 +2455,10 @@ typedef struct {
 
     // Styles
     WLX_TEXT_COLOR_FIELDS;
-    bool full_slot_hit;
+    bool full_slot_hit;  // [literal]
     WLX_BORDER_FIELDS;
-    WLX_Color check_color;
-    float     hover_brightness;   // the box's hover tint; unset -> the theme's
+    WLX_Color check_color;  // [Z]
+    float     hover_brightness;   // [U signed] the box's hover tint; unset -> the theme's
 
     // Content padding: inset around the compound content (checkbox glyph +
     // label) only. Chrome and hit rect stay at the full widget rect.
@@ -2468,15 +2472,15 @@ typedef struct {
     // the image-capable label/button/image contract.
     //   tex_*_src  {0} -> full selected texture
     //   tex_*_tint {0} -> WLX_WHITE
-    WLX_Texture tex_checked;
-    WLX_Texture tex_unchecked;
-    WLX_Rect    tex_checked_src;
-    WLX_Rect    tex_unchecked_src;
-    WLX_Color   tex_checked_tint;
-    WLX_Color   tex_unchecked_tint;
+    WLX_Texture tex_checked;  // [Z]
+    WLX_Texture tex_unchecked;  // [Z]
+    WLX_Rect    tex_checked_src;  // [Z]
+    WLX_Rect    tex_unchecked_src;  // [Z]
+    WLX_Color   tex_checked_tint;  // [Z]
+    WLX_Color   tex_unchecked_tint;  // [Z]
 
     // Explicit string ID (NULL = auto from call-site)
-    const char *id;
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Checkbox_Opt;
 
@@ -2515,12 +2519,12 @@ typedef struct {
     WLX_WIDGET_STATE_FIELDS;
     WLX_TEXT_TYPOGRAPHY_FIELDS;
     WLX_TEXT_WRAP_FIELDS;
-    WLX_Color front_color;   // the label; {0} -> theme foreground
+    WLX_Color front_color;   // [Z] the label; {0} -> theme foreground
 
-    WLX_Color track_color;
-    WLX_Color track_active_color;
-    WLX_Color thumb_color;
-    float     hover_brightness;
+    WLX_Color track_color;  // [Z]
+    WLX_Color track_active_color;  // [Z]
+    WLX_Color thumb_color;  // [Z]
+    float     hover_brightness;  // [U signed]
     // The track's border and corners; the thumb takes the same roundness.
     // An unset roundness is 1.0 (a pill), not the theme's.
     WLX_STROKE_FIELDS;
@@ -2531,7 +2535,7 @@ typedef struct {
     // `.content_padding = WLX_PADDING_USE_THEME` for the theme value.
     WLX_CONTENT_PADDING_FIELDS;
 
-    const char *id;
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Toggle_Opt;
 
@@ -2562,12 +2566,12 @@ typedef struct {
     WLX_WIDGET_STATE_FIELDS;
     WLX_TEXT_TYPOGRAPHY_FIELDS;
     WLX_TEXT_WRAP_FIELDS;
-    WLX_Color front_color;   // the label; {0} -> the theme's radio label colour
+    WLX_Color front_color;   // [Z] the label; {0} -> the theme's radio label colour
 
-    WLX_Color ring_color;
-    WLX_Color fill_color;
-    float     ring_border_width;
-    float     hover_brightness;
+    WLX_Color ring_color;  // [Z]
+    WLX_Color fill_color;  // [Z]
+    float     ring_border_width;  // [U]
+    float     hover_brightness;  // [U signed]
 
     // Content padding: inset around the compound content (ring + label).
     // Chrome and the click/hover hit rect stay at the full widget rect.
@@ -2575,7 +2579,7 @@ typedef struct {
     // `.content_padding = WLX_PADDING_USE_THEME` for the theme value.
     WLX_CONTENT_PADDING_FIELDS;
 
-    const char *id;
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Radio_Opt;
 
@@ -2614,23 +2618,23 @@ typedef struct {
     // Show the numeric value readout next to the track (renamed from
     // `.show_label` in the v0.6 group: it never controlled the label text,
     // only the value readout; the deprecated alias was removed in v0.7).
-    bool show_value;
+    bool show_value;  // [literal]
 
     // Styles
-    WLX_Color track_color;
-    WLX_Color thumb_color;
-    WLX_Color label_color;
-    float track_height;   // height of the track bar
-    float thumb_width;    // width of the thumb handle; also its default visual height
-    float hover_brightness;
-    float thumb_hover_brightness;
-    float fill_inactive_brightness;
-    float min_value;
-    float max_value;
+    WLX_Color track_color;  // [Z]
+    WLX_Color thumb_color;  // [Z]
+    WLX_Color label_color;  // [Z]
+    float track_height;   // [Z] height of the track bar
+    float thumb_width;    // [Z] width of the thumb handle; also its default visual height
+    float hover_brightness;  // [U signed]
+    float thumb_hover_brightness;  // [U signed]
+    float fill_inactive_brightness;  // [literal]
+    float min_value;  // [literal]
+    float max_value;  // [literal]
     // The keys' step while the slider holds the focus ring (arrows move one
     // step, PageUp/PageDown ten). <= 0 -> (max_value - min_value) / 100.
     // Dragging stays continuous.
-    float step;
+    float step;  // [Z]
 
     // The track's border and corners
     WLX_STROKE_FIELDS;
@@ -2643,7 +2647,7 @@ typedef struct {
     WLX_CONTENT_PADDING_FIELDS;
 
     // Explicit string ID (NULL = auto from call-site)
-    const char *id;
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Slider_Opt;
 
@@ -2684,11 +2688,11 @@ typedef struct {
     WLX_LAYOUT_SLOT_FIELDS;
     WLX_WIDGET_SIZING_FIELDS;
 
-    WLX_Color track_color;
-    WLX_Color fill_color;
-    float     track_height;       // 0 -> the content rect's height; clamped to it
-    int       segments;           // 0 -> continuous (current behavior); > 0 -> discrete cells
-    float     segment_gap;        // px gap between cells; <= 0 -> theme default
+    WLX_Color track_color;  // [Z]
+    WLX_Color fill_color;  // [Z]
+    float     track_height;       // [Z] 0 -> the content rect's height; clamped to it
+    int       segments;           // [literal] 0 -> continuous (current behavior); > 0 -> discrete cells
+    float     segment_gap;        // [Z] px gap between cells; <= 0 -> theme default
     WLX_BORDER_FIELDS;
 
     // Content padding: inset around the track. Slot contribution stays
@@ -2696,7 +2700,7 @@ typedef struct {
     // `.content_padding = WLX_PADDING_USE_THEME` for the theme value.
     WLX_CONTENT_PADDING_FIELDS;
 
-    const char *id;
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Progress_Opt;
 
@@ -2723,9 +2727,9 @@ typedef struct {
     WLX_WIDGET_SIZING_FIELDS;
     // Line color (renamed from `.color` in the v0.6 group; the deprecated
     // alias was removed in v0.7).
-    WLX_Color back_color;
-    float     thickness;
-    const char *id;
+    WLX_Color back_color;  // [Z]
+    float     thickness;  // [literal]
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Separator_Opt;
 
@@ -2745,13 +2749,13 @@ typedef struct {
     WLX_LAYOUT_SLOT_FIELDS;
     WLX_WIDGET_SIZING_FIELDS;
 
-    WLX_Image_Scale scale;   // default WLX_IMAGE_SCALE_STRETCH
+    WLX_Image_Scale scale;   // [literal] default WLX_IMAGE_SCALE_STRETCH
     // Positions/crops the image inside the widget rect; default WLX_CENTER.
-    WLX_Align content_align;
-    WLX_Color       tint;    // {0} -> WLX_WHITE
-    WLX_Rect        src;     // src.w <= 0 -> full texture
+    WLX_Align content_align;  // [literal]
+    WLX_Color       tint;    // [Z] {0} -> WLX_WHITE
+    WLX_Rect        src;     // [Z] src.w <= 0 -> full texture
 
-    const char *id;
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Image_Opt;
 
@@ -2787,14 +2791,14 @@ typedef struct {
     // wlx_textarea presets both on.
     WLX_TEXT_TYPOGRAPHY_FIELDS;
     WLX_TEXT_WRAP_FIELDS;
-    bool label_wrap;
+    bool label_wrap;  // [literal]
 
     // Styles
     WLX_TEXT_COLOR_FIELDS;
     WLX_BORDER_FIELDS;
-    WLX_Color border_focus_color;
-    WLX_Color cursor_color;
-    WLX_Color selection_color;   // {0} -> theme->input.selection
+    WLX_Color border_focus_color;  // [Z]
+    WLX_Color cursor_color;  // [Z]
+    WLX_Color selection_color;   // [Z] {0} -> theme->input.selection
 
     // Optional icon rendered INSIDE the field frame, on the leading or
     // trailing interior edge. .texture = {0} means text-only (inert; existing
@@ -2807,45 +2811,45 @@ typedef struct {
     //                             field has no vertical band).
     //   image_size    <= 0     -> auto from font_size, clamped to field interior
     //   image_text_gap < 0     -> font-derived (font_size * 0.5)
-    WLX_Texture         texture;
-    WLX_Rect            texture_src;
-    WLX_Color           texture_tint;
-    WLX_Image_Placement image_placement;
-    float               image_size;
-    float               image_text_gap;
+    WLX_Texture         texture;  // [Z]
+    WLX_Rect            texture_src;  // [Z]
+    WLX_Color           texture_tint;  // [Z]
+    WLX_Image_Placement image_placement;  // [literal]
+    float               image_size;  // [Z]
+    float               image_text_gap;  // [U]
 
     // Optional out-param: receives this frame's focus state (the pre-v0.6
     // return value). NULL = not reported.
-    bool *out_focused;
+    bool *out_focused;  // [Z]
 
     // Password mode: renders one mask character per text unit (grapheme
     // cluster) while the buffer keeps the plaintext. Forces single-line (wrap off) and
     // suppresses copy/cut so the plaintext cannot leave the field.
-    bool password;
+    bool password;  // [literal]
 
     // Read-only mode: the field stays focusable, selectable, and copyable,
     // but every mutation (typing, delete, cut, paste) is rejected. Distinct
     // from .disabled: no interaction lockout and no dimmed rendering.
-    bool read_only;
+    bool read_only;  // [literal]
 
     // Multiline mode: Enter inserts a newline at the caret and keeps focus;
     // Escape or a click elsewhere blurs. Excluded by .password (masked
     // fields are always single-line). Composes with .read_only: the field
     // keeps focus on Enter but the insert is rejected.
-    bool multiline;
+    bool multiline;  // [literal]
 
     // Multiline scrollbar: draw a draggable vertical scrollbar while the
     // content overflows the field (multiline only; inert otherwise).
     // false keeps wheel and caret-follow scrolling without the affordance.
-    bool show_scrollbar;
+    bool show_scrollbar;  // [literal]
 
     // External-mutation guard: bump after mutating the buffer outside the
     // widget (same length included); the widget drops its undo history when
     // the revision or the buffer length changes.
-    uint32_t revision;
+    uint32_t revision;  // [literal]
 
     // Explicit string ID (NULL = auto from call-site)
-    const char *id;
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Inputbox_Opt;
 
@@ -2904,19 +2908,19 @@ typedef struct {
     WLX_WIDGET_SIZING_FIELDS;
 
     // Styles
-    WLX_Color back_color;
-    bool transparent_background; // true -> draw no panel fill; let the container show through
-    WLX_Color scrollbar_color;
-    float scrollbar_hover_brightness;
-    float scrollbar_width;
-    float wheel_scroll_speed;
-    bool show_scrollbar;
+    WLX_Color back_color;  // [Z]
+    bool transparent_background; // [literal] true -> draw no panel fill; let the container show through
+    WLX_Color scrollbar_color;  // [Z]
+    float scrollbar_hover_brightness;  // [U signed]
+    float scrollbar_width;  // [U]
+    float wheel_scroll_speed;  // [0 unset]
+    bool show_scrollbar;  // [literal]
 
     // Border
     WLX_BORDER_FIELDS;
 
     // Explicit string ID (NULL = auto from call-site)
-    const char *id;
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Scroll_Panel_Opt;
 
@@ -2981,21 +2985,21 @@ typedef struct {
     WLX_BORDER_FIELDS;
 
     // Hover override (inert by default), face and rows
-    float     hover_brightness;
-    WLX_Color hover_back_color;
+    float     hover_brightness;  // [U signed]
+    WLX_Color hover_back_color;  // [Z]
 
     // Content padding (face text inset; rows inherit)
     WLX_CONTENT_PADDING_FIELDS;
 
     // List
-    float row_height;             // <= 0 -> font_size + 12
-    float max_list_height;        // <= 0 -> WLX_DROPDOWN_MAX_LIST_HEIGHT
-    WLX_Color list_back_color;    // {0} -> theme background
-    WLX_Color list_border_color;  // {0} -> face border color
-    float list_border_width;      // < 0 -> face border width
+    float row_height;             // [Z] <= 0 -> font_size + 12
+    float max_list_height;        // [Z] <= 0 -> WLX_DROPDOWN_MAX_LIST_HEIGHT
+    WLX_Color list_back_color;    // [Z] {0} -> theme background
+    WLX_Color list_border_color;  // [Z] {0} -> face border color
+    float list_border_width;      // [U] < 0 -> face border width
 
     // Explicit string ID (NULL = auto from call-site)
-    const char *id;
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Dropdown_Opt;
 
@@ -3042,9 +3046,9 @@ WLXDEF bool wlx_dropdown_impl(WLX_Context *ctx, const char *label,
 // Options for wlx_tooltip_for. The tip is a single-line label on the next
 // layer; it draws only and never takes part in input.
 typedef struct {
-    float delay;      // seconds of hover before showing; WLX_UNSET -> 0.5
-    float offset_x;   // tip origin relative to the pointer
-    float offset_y;
+    float delay;      // [U] seconds of hover before showing; WLX_UNSET -> 0.5
+    float offset_x;   // [literal] tip origin relative to the pointer
+    float offset_y;  // [literal]
 
     // Content padding around the tip text. Unset resolves to
     // WLX_TOOLTIP_CONTENT_PADDING.
@@ -3052,20 +3056,20 @@ typedef struct {
 
     // Typography (the tip text is laid out by the tooltip itself, so it
     // takes no alignment)
-    WLX_Font font;           // 0 -> theme font
-    int font_size;           // 0 -> theme font size
-    int spacing;             // extra tracking; 0 -> the font's own
+    WLX_Font font;           // [Z] 0 -> theme font
+    int font_size;           // [Z] 0 -> theme font size
+    int spacing;             // [literal] extra tracking; 0 -> the font's own
 
     // Styles
-    WLX_Color front_color;   // {0} -> theme foreground
-    WLX_Color back_color;    // {0} -> theme background
-    WLX_Color border_color;  // {0} -> theme border
-    float border_width;      // < 0 -> theme border width
-    float roundness;         // < 0 -> theme roundness
-    int rounded_segments;
+    WLX_Color front_color;   // [Z] {0} -> theme foreground
+    WLX_Color back_color;    // [Z] {0} -> theme background
+    WLX_Color border_color;  // [Z] {0} -> theme border
+    float border_width;      // [U] < 0 -> theme border width
+    float roundness;         // [U] < 0 -> theme roundness
+    int rounded_segments;  // [0 unset]
 
     // Explicit string ID (NULL = auto from call-site)
-    const char *id;
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Tooltip_Opt;
 
@@ -3100,27 +3104,27 @@ WLXDEF bool wlx_tooltip_for_impl(WLX_Context *ctx, WLX_Rect anchor,
 // Options for wlx_menu_begin. Rows style like flat buttons on the menu's
 // back_color; the menu panel chrome takes the border fields.
 typedef struct {
-    float width;         // WLX_UNSET -> 180
-    float row_height;    // <= 0 -> font_size + 12
-    float item_padding;  // left/right text inset on rows; < 0 -> 8
+    float width;         // [U] WLX_UNSET -> 180
+    float row_height;    // [Z] <= 0 -> font_size + 12
+    float item_padding;  // [U] left/right text inset on rows; < 0 -> 8
 
     // Typography (rows never wrap)
     WLX_TEXT_TYPOGRAPHY_FIELDS;
 
     // Styles
-    WLX_Color front_color;   // {0} -> theme foreground
-    WLX_Color back_color;    // {0} -> theme background
-    WLX_Color border_color;  // {0} -> theme border
-    float border_width;      // < 0 -> theme border width
-    float roundness;         // < 0 -> theme roundness
-    int rounded_segments;
+    WLX_Color front_color;   // [Z] {0} -> theme foreground
+    WLX_Color back_color;    // [Z] {0} -> theme background
+    WLX_Color border_color;  // [Z] {0} -> theme border
+    float border_width;      // [U] < 0 -> theme border width
+    float roundness;         // [U] < 0 -> theme roundness
+    int rounded_segments;  // [0 unset]
 
     // Hover override for rows (inert by default)
-    float     hover_brightness;
-    WLX_Color hover_back_color;
+    float     hover_brightness;  // [U signed]
+    WLX_Color hover_back_color;  // [Z]
 
     // Explicit string ID (NULL = auto from call-site)
-    const char *id;
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Menu_Opt;
 
@@ -3144,8 +3148,8 @@ typedef struct {
 // Options for wlx_menu_item.
 typedef struct {
     WLX_WIDGET_STATE_FIELDS;
-    WLX_Color front_color;   // {0} -> menu front_color
-    bool keep_open;          // clicking does not close the menu (submenu triggers, checkable items)
+    WLX_Color front_color;   // [Z] {0} -> menu front_color
+    bool keep_open;          // [literal] clicking does not close the menu (submenu triggers, checkable items)
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Menu_Item_Opt;
 
@@ -3213,22 +3217,22 @@ typedef struct {
     WLX_BORDER_FIELDS;
 
     // Hover override (inert by default), face and items
-    float     hover_brightness;
-    WLX_Color hover_back_color;
+    float     hover_brightness;  // [U signed]
+    WLX_Color hover_back_color;  // [Z]
 
     // Content padding (face text inset)
     WLX_CONTENT_PADDING_FIELDS;
 
     // List
-    float list_width;             // < 0 (WLX_UNSET) -> face width
-    float row_height;             // <= 0 -> font_size + 12
-    float item_padding;           // item text left/right inset; < 0 -> 8
-    WLX_Color list_back_color;    // {0} -> theme background
-    WLX_Color list_border_color;  // {0} -> face border color
-    float list_border_width;      // < 0 -> face border width
+    float list_width;             // [U] < 0 (WLX_UNSET) -> face width
+    float row_height;             // [Z] <= 0 -> font_size + 12
+    float item_padding;           // [U] item text left/right inset; < 0 -> 8
+    WLX_Color list_back_color;    // [Z] {0} -> theme background
+    WLX_Color list_border_color;  // [Z] {0} -> face border color
+    float list_border_width;      // [U] < 0 -> face border width
 
     // Explicit string ID (NULL = auto from call-site)
-    const char *id;
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Menu_Button_Opt;
 
@@ -3322,10 +3326,10 @@ WLXDEF bool wlx_submenu_begin_impl(WLX_Context *ctx, bool *open,
 //   wlx_scroll_panel_end(ctx);
 
 typedef struct {
-    const char  *id;            // stable id for the content layout (NULL = call-site)
-    const float *item_offsets;  // variable height: prefix sums, length item_count+1,
+    const char  *id;            // [Z] stable id for the content layout (NULL = call-site)
+    const float *item_offsets;  // [Z] variable height: prefix sums, length item_count+1,
                                 // monotonic with [0]==0. NULL selects fixed pitch.
-    float        overscan;      // extra pixels built above/below the viewport
+    float        overscan;      // [literal] extra pixels built above/below the viewport
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_List_Clipper_Opt;
 
@@ -3363,15 +3367,15 @@ WLXDEF void wlx_list_clipper_end(WLX_Context *ctx, WLX_List_Clipper *clip);
 WLXDEF float wlx_list_clipper_item_height(const WLX_List_Clipper *clip, size_t i);
 
 typedef struct {
-    WLX_Slot_Size first_size;       // default: WLX_SLOT_PX(280)
-    WLX_Slot_Size second_size;      // default: WLX_SLOT_FLEX(1)
-    WLX_Slot_Size fill_size;        // default: WLX_SLOT_FLEX(1) (fills parent slot)
+    WLX_Slot_Size first_size;       // [literal] default: WLX_SLOT_PX(280)
+    WLX_Slot_Size second_size;      // [literal] default: WLX_SLOT_FLEX(1)
+    WLX_Slot_Size fill_size;        // [literal] default: WLX_SLOT_FLEX(1) (fills parent slot)
     WLX_CONTENT_PADDING_FIELDS;     // inner padding around panes (default: 4)
-    float gap;                      // inter-pane spacing (literal, default 0)
-    WLX_Color first_back_color;     // first pane scroll panel bg (default: theme); the
+    float gap;                      // [gap] inter-pane spacing (literal, default 0)
+    WLX_Color first_back_color;     // [Z] first pane scroll panel bg (default: theme); the
                                     // second pane takes wlx_split_next(.back_color)
     // Scope ID: when non-NULL, scopes all descendants for the split body.
-    const char *id;
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Split_Opt;
 
@@ -3387,7 +3391,7 @@ typedef struct {
     }
 
 typedef struct {
-    WLX_Color back_color;  // override second pane bg color
+    WLX_Color back_color;  // [Z] override second pane bg color
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Split_Next_Opt;
 
@@ -3408,13 +3412,13 @@ WLXDEF void wlx_split_end(WLX_Context *ctx);
 
 typedef struct {
     // Title text. NULL = emit no heading, skip title slot.
-    const char *title;
+    const char *title;  // [Z]
 
     // Title styling (resolved to defaults if 0/{0})
-    int       title_font_size;       // default: WLX_PANEL_DEFAULT_TITLE_FONT_SIZE (18)
-    float     title_height;          // default: WLX_PANEL_DEFAULT_TITLE_HEIGHT (32)
-    WLX_Align title_align;           // default: WLX_CENTER
-    WLX_Color title_back_color;      // default: {0} (theme surface)
+    int       title_font_size;       // [Z] default: WLX_PANEL_DEFAULT_TITLE_FONT_SIZE (18)
+    float     title_height;          // [Z] default: WLX_PANEL_DEFAULT_TITLE_HEIGHT (32)
+    WLX_Align title_align;           // [literal] default: WLX_CENTER
+    WLX_Color title_back_color;      // [Z] default: {0} (theme surface)
 
     // Body decor: the shared container decor set (background, uniform and
     // per-side border, roundness/segments, gap, shadow/glow/gradient) plus
@@ -3426,14 +3430,14 @@ typedef struct {
     // with a non-zero border width.
     WLX_CONTAINER_DECOR_FIELDS;
     WLX_SLOT_DECOR_FIELDS;
-    bool clip;                       // clip body content and pointer hit zones to panel bounds. false = no clip
+    bool clip;                       // [literal] clip body content and pointer hit zones to panel bounds. false = no clip
 
     // Layout options
     WLX_CONTENT_PADDING_FIELDS;      // inner padding around panel body (default: 2)
-    int   capacity;                  // max child count (default: WLX_PANEL_DEFAULT_CAPACITY, 32)
+    int   capacity;                  // [Z] max child count (default: WLX_PANEL_DEFAULT_CAPACITY, 32)
 
     // Scope ID: when non-NULL, scopes all descendants for the panel body.
-    const char *id;
+    const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Panel_Opt;
 
