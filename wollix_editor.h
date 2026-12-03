@@ -2651,6 +2651,176 @@ static void wlx_editor_draw_carets_and_bars(const WLX_Editor_Call *f,
 // wlx_editor_impl, which runs the stages above, and the defaults function.
 // ----------------------------------------------------------------------------
 
+// The editor's frame once its options, state, interaction and edit are
+// fixed: band and geometry environment, the call record, scroll, caret
+// input and follow, the window build, and the draw.
+static void wlx_editor_run(WLX_Context *ctx, const WLX_Editor_Opt *opt,
+    WLX_Editor_State *state, WLX_Interaction inter, WLX_Line_Index *idx,
+    const WLX_Editor_Edit *ed, WLX_Text_Style ts, WLX_Rect input_rect, float border_inset)
+{
+    const char *doc = ed->doc;
+    size_t doc_len = ed->doc_len;
+
+    float ref_w = 0.0f;
+    float line_h = wlx_text_line_height(ctx, ts, &ref_w);
+
+    // Next-tab-stop advance: tab_columns times the space advance.
+    float tab_advance = ref_w > 0.0f
+        ? (float)opt->tab_columns * ref_w
+        : (float)opt->tab_columns * (float)opt->font_size * 0.5f;
+
+
+    // Line index guard: patch, rescan or nothing (wlx_editor_index_sync).
+    WLX_Text_Geom_Store *geom = idx != NULL ? &idx->geom : NULL;
+    bool doc_rebuilt = wlx_editor_index_sync(ctx, inter.id, state, idx, ed);
+    size_t line_count = idx != NULL ? idx->count : 0;
+    float content_h = (float)line_count * line_h;
+
+    // The layout mode, decided once: every phase below reads it
+    // instead of the wrap option and the row prerequisites.
+    WLX_Editor_Mode mode = !opt->wrap ? WLX_EDITOR_MODE_LINEAR
+        : (idx != NULL && line_count > 0 && line_h > 0.0f) ? WLX_EDITOR_MODE_WRAPPED
+        : WLX_EDITOR_MODE_NONE;
+    WLX_Editor_Band eb = wlx_editor_resolve_band(ctx, opt, state, idx, doc, doc_len,
+        ts, line_h, tab_advance, input_rect, border_inset, line_count, content_h, mode);
+    WLX_Rect band = eb.band;
+    float gutter_w = eb.gutter_w;
+    float win_band_h = eb.win_band_h;
+
+    // The retained geometry's environment, at the final band
+    // (wlx_editor_geom_env_sync).
+    if (geom != NULL) {
+        WLX_Text_Geom_Env genv;
+        memset(&genv, 0, sizeof(genv));
+        genv.font = ts.font;
+        genv.font_size = ts.font_size;
+        genv.spacing = ts.spacing;
+        genv.tab_advance = tab_advance;
+        genv.band_w = band.w;
+        genv.line_h = line_h;
+        genv.wrap = mode != WLX_EDITOR_MODE_LINEAR;
+        genv.env_generation = ctx->text_env_generation;
+        wlx_editor_geom_env_sync(state, geom, &genv, win_band_h);
+    }
+
+    // Wrapped geometry inputs at the final band width, with the anchor
+    // clamped against the current index and the anchor line's current
+    // row count - both may have changed since the anchor was written.
+    // The row memo lives on this frame's stack: the strips above fixed
+    // the band width and the edits ran before any geometry, so every
+    // row count below sees one immutable (document, width, style).
+    WLX_Wrap_Row_Memo row_memo = {0};
+    WLX_Text_Build_Inputs wrap_inputs = {0};
+    size_t anchor_rows = 1;
+    if (mode == WLX_EDITOR_MODE_WRAPPED) {
+        wrap_inputs = wlx_editor_wrap_build_inputs(ctx, doc, doc_len, ts, band.w,
+            line_h, tab_advance);
+        wrap_inputs.row_memo = &row_memo;
+        wrap_inputs.geom = geom;
+        if (state->first_line >= line_count) {
+            state->first_line = line_count - 1;
+            state->first_row = 0;
+            state->y_frac = 0.0f;
+        }
+        anchor_rows = wlx_editor_wrap_line_rows(&wrap_inputs, idx, state->first_line);
+        if (state->first_row >= anchor_rows) state->first_row = anchor_rows - 1;
+    }
+
+    // The frame: every input above is now fixed for the rest of the
+    // widget, so the downstream phases read one struct. The scroll
+    // transition rides beside it, phase by phase.
+    WLX_Editor_Call f = {
+        .ctx = ctx, .opt = opt, .state = state, .idx = idx, .geom = geom,
+        .doc = doc, .doc_len = doc_len, .ts = ts, .line_h = line_h,
+        .tab_advance = tab_advance, .input_rect = input_rect, .inter = inter,
+        .eb = eb, .wrap_inputs = &wrap_inputs, .mode = mode,
+        .line_count = line_count, .content_h = content_h,
+        .margs = { ctx, doc, doc_len, ts, tab_advance, 0.0f },
+    };
+    WLX_Editor_Scroll scr = {0};
+    scr.anchor_rows = anchor_rows;
+
+    wlx_editor_scroll_limits(&f, &scr);
+
+    wlx_editor_scroll_resolve(&f, &scr);
+
+    // Caret and selection input. Seeded with the shared key handler's
+    // caret changes so they reach caret-follow even when only the
+    // anchor moved.
+    bool caret_moved = ed->caret_changed;
+    if (wlx_editor_caret_input(&f, &scr)) {
+        caret_moved = true;
+    }
+
+    // Caret-follow, both axes: a caret change drags the view the minimal
+    // distance that puts the caret back inside the band. It never
+    // mutates the caret or the selection; wheel scrolling may park the
+    // caret outside the window, and the next caret change snaps back.
+    // A gesture that moves the view owns it for the frame: either
+    // thumb held, or a drag-select that is auto-scrolling
+    // (wlx_text_edit_view_held, plus the horizontal thumb here).
+    bool follow = idx != NULL && idx->count > 0 && !state->hbar.active
+        && wlx_text_edit_follow_due(&state->caret, inter.focused, ed->changed, caret_moved);
+    if (follow && mode == WLX_EDITOR_MODE_WRAPPED) {
+        wlx_editor_caret_follow_wrapped(&f);
+    } else if (follow && mode == WLX_EDITOR_MODE_LINEAR) {
+        wlx_editor_caret_follow_linear(&f, &scr);
+    }
+    wlx_text_edit_caret_latch(&state->caret, inter.focused);
+    if (caret_moved || ed->changed) state->caret.cursor_blink_time = 0.0f;
+
+    // The document changed this frame: release the sticky width reach
+    // so a deleted widest line stops holding the horizontal bar open.
+    // The release sits after the scroll clamps and gestures, which run
+    // against the previous reach one final time - released any earlier,
+    // the clamp would see a zeroed reach, force scroll_x to zero, and
+    // snap an h-scrolled view left mid-edit while the bar blinks off
+    // for the frame. The window build below re-grows the reach from the
+    // visible lines immediately, so the next frame's clamp and bar
+    // visibility work from re-measured widths. scroll_x itself is left
+    // alone: caret-follow has already re-exposed a caret deep in a long
+    // line, and re-measurement decides whether the scroll still holds.
+    if (doc_rebuilt) {
+        state->max_line_w = 0.0f;
+        state->h_reach_open = false;
+    }
+
+    // Window build: only the visible lines (plus overscan) become line
+    // records, re-anchored to the band. Frame cost is O(viewport)
+    // whatever the document size.
+    size_t win_count = 0;
+    WLX_Text_Line_Record *lines = NULL;
+    if (mode == WLX_EDITOR_MODE_WRAPPED && band.w > 0.0f && band.h > 0.0f) {
+        win_count = wlx_editor_window_build_wrapped(&f, &scr, &lines);
+    } else if (mode == WLX_EDITOR_MODE_LINEAR && idx != NULL && doc_len > 0
+        && line_count > 0 && band.w > 0.0f && band.h > 0.0f
+        && state->first_line < line_count) {
+        win_count = wlx_editor_window_build_linear(&f, &lines);
+    }
+
+    // Selection highlight under the text, drawn for the visible window
+    // records only (their visible ranges bound every measure).
+    if (win_count > 0 && inter.focused
+        && wlx_text_edit_has_selection(&state->caret)) {
+        size_t sel_min = wlx_text_edit_selection_min(&state->caret);
+        size_t sel_max = wlx_text_edit_selection_max(&state->caret);
+        wlx_text_draw_range(band, &f.margs, idx, geom, lines, win_count,
+            sel_min, sel_max, opt->selection_color, WLX_TEXT_MARK_BAND);
+    }
+
+    wlx_editor_draw_preedit(&f, lines, win_count);
+
+    if (win_count > 0) {
+        wlx_editor_draw_window(&f, lines, win_count);
+    }
+
+    if (gutter_w > 0.0f) {
+        wlx_editor_draw_gutter(&f, lines, win_count);
+    }
+
+    wlx_editor_draw_carets_and_bars(&f, lines, win_count, &scr);
+}
+
 WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, size_t buffer_cap,
     size_t *length, WLX_Editor_Opt opt, const char *file, int line)
 {
@@ -2733,168 +2903,8 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
     WLX_Rect input_rect = field.input_rect;
 
     if (opt.font_size > 0) {
-        const char *doc = ed.doc;
-        size_t doc_len = ed.doc_len;
-
-        float ref_w = 0.0f;
-        float line_h = wlx_text_line_height(ctx, ts, &ref_w);
-
-        // Next-tab-stop advance: tab_columns times the space advance.
-        float tab_advance = ref_w > 0.0f
-            ? (float)opt.tab_columns * ref_w
-            : (float)opt.tab_columns * (float)opt.font_size * 0.5f;
-
-        float border_inset = field.border_inset;
-
-        // Line index guard: patch, rescan or nothing (wlx_editor_index_sync).
-        WLX_Text_Geom_Store *geom = idx != NULL ? &idx->geom : NULL;
-        bool doc_rebuilt = wlx_editor_index_sync(ctx, inter.id, state, idx, &ed);
-        size_t line_count = idx != NULL ? idx->count : 0;
-        float content_h = (float)line_count * line_h;
-
-        // The layout mode, decided once: every phase below reads it
-        // instead of the wrap option and the row prerequisites.
-        WLX_Editor_Mode mode = !opt.wrap ? WLX_EDITOR_MODE_LINEAR
-            : (idx != NULL && line_count > 0 && line_h > 0.0f) ? WLX_EDITOR_MODE_WRAPPED
-            : WLX_EDITOR_MODE_NONE;
-        WLX_Editor_Band eb = wlx_editor_resolve_band(ctx, &opt, state, idx, doc, doc_len,
-            ts, line_h, tab_advance, input_rect, border_inset, line_count, content_h, mode);
-        WLX_Rect band = eb.band;
-        float gutter_w = eb.gutter_w;
-        float win_band_h = eb.win_band_h;
-
-        // The retained geometry's environment, at the final band
-        // (wlx_editor_geom_env_sync).
-        if (geom != NULL) {
-            WLX_Text_Geom_Env genv;
-            memset(&genv, 0, sizeof(genv));
-            genv.font = ts.font;
-            genv.font_size = ts.font_size;
-            genv.spacing = ts.spacing;
-            genv.tab_advance = tab_advance;
-            genv.band_w = band.w;
-            genv.line_h = line_h;
-            genv.wrap = mode != WLX_EDITOR_MODE_LINEAR;
-            genv.env_generation = ctx->text_env_generation;
-            wlx_editor_geom_env_sync(state, geom, &genv, win_band_h);
-        }
-
-        // Wrapped geometry inputs at the final band width, with the anchor
-        // clamped against the current index and the anchor line's current
-        // row count - both may have changed since the anchor was written.
-        // The row memo lives on this frame's stack: the strips above fixed
-        // the band width and the edits ran before any geometry, so every
-        // row count below sees one immutable (document, width, style).
-        WLX_Wrap_Row_Memo row_memo = {0};
-        WLX_Text_Build_Inputs wrap_inputs = {0};
-        size_t anchor_rows = 1;
-        if (mode == WLX_EDITOR_MODE_WRAPPED) {
-            wrap_inputs = wlx_editor_wrap_build_inputs(ctx, doc, doc_len, ts, band.w,
-                line_h, tab_advance);
-            wrap_inputs.row_memo = &row_memo;
-            wrap_inputs.geom = geom;
-            if (state->first_line >= line_count) {
-                state->first_line = line_count - 1;
-                state->first_row = 0;
-                state->y_frac = 0.0f;
-            }
-            anchor_rows = wlx_editor_wrap_line_rows(&wrap_inputs, idx, state->first_line);
-            if (state->first_row >= anchor_rows) state->first_row = anchor_rows - 1;
-        }
-
-        // The frame: every input above is now fixed for the rest of the
-        // widget, so the downstream phases read one struct. The scroll
-        // transition rides beside it, phase by phase.
-        WLX_Editor_Call f = {
-            .ctx = ctx, .opt = &opt, .state = state, .idx = idx, .geom = geom,
-            .doc = doc, .doc_len = doc_len, .ts = ts, .line_h = line_h,
-            .tab_advance = tab_advance, .input_rect = input_rect, .inter = inter,
-            .eb = eb, .wrap_inputs = &wrap_inputs, .mode = mode,
-            .line_count = line_count, .content_h = content_h,
-            .margs = { ctx, doc, doc_len, ts, tab_advance, 0.0f },
-        };
-        WLX_Editor_Scroll scr = {0};
-        scr.anchor_rows = anchor_rows;
-
-        wlx_editor_scroll_limits(&f, &scr);
-
-        wlx_editor_scroll_resolve(&f, &scr);
-
-        // Caret and selection input. Seeded with the shared key handler's
-        // caret changes so they reach caret-follow even when only the
-        // anchor moved.
-        bool caret_moved = ed.caret_changed;
-        if (wlx_editor_caret_input(&f, &scr)) {
-            caret_moved = true;
-        }
-
-        // Caret-follow, both axes: a caret change drags the view the minimal
-        // distance that puts the caret back inside the band. It never
-        // mutates the caret or the selection; wheel scrolling may park the
-        // caret outside the window, and the next caret change snaps back.
-        // A gesture that moves the view owns it for the frame: either
-        // thumb held, or a drag-select that is auto-scrolling
-        // (wlx_text_edit_view_held, plus the horizontal thumb here).
-        bool follow = idx != NULL && idx->count > 0 && !state->hbar.active
-            && wlx_text_edit_follow_due(&state->caret, inter.focused, changed, caret_moved);
-        if (follow && mode == WLX_EDITOR_MODE_WRAPPED) {
-            wlx_editor_caret_follow_wrapped(&f);
-        } else if (follow && mode == WLX_EDITOR_MODE_LINEAR) {
-            wlx_editor_caret_follow_linear(&f, &scr);
-        }
-        wlx_text_edit_caret_latch(&state->caret, inter.focused);
-        if (caret_moved || changed) state->caret.cursor_blink_time = 0.0f;
-
-        // The document changed this frame: release the sticky width reach
-        // so a deleted widest line stops holding the horizontal bar open.
-        // The release sits after the scroll clamps and gestures, which run
-        // against the previous reach one final time - released any earlier,
-        // the clamp would see a zeroed reach, force scroll_x to zero, and
-        // snap an h-scrolled view left mid-edit while the bar blinks off
-        // for the frame. The window build below re-grows the reach from the
-        // visible lines immediately, so the next frame's clamp and bar
-        // visibility work from re-measured widths. scroll_x itself is left
-        // alone: caret-follow has already re-exposed a caret deep in a long
-        // line, and re-measurement decides whether the scroll still holds.
-        if (doc_rebuilt) {
-            state->max_line_w = 0.0f;
-            state->h_reach_open = false;
-        }
-
-        // Window build: only the visible lines (plus overscan) become line
-        // records, re-anchored to the band. Frame cost is O(viewport)
-        // whatever the document size.
-        size_t win_count = 0;
-        WLX_Text_Line_Record *lines = NULL;
-        if (mode == WLX_EDITOR_MODE_WRAPPED && band.w > 0.0f && band.h > 0.0f) {
-            win_count = wlx_editor_window_build_wrapped(&f, &scr, &lines);
-        } else if (mode == WLX_EDITOR_MODE_LINEAR && idx != NULL && doc_len > 0
-            && line_count > 0 && band.w > 0.0f && band.h > 0.0f
-            && state->first_line < line_count) {
-            win_count = wlx_editor_window_build_linear(&f, &lines);
-        }
-
-        // Selection highlight under the text, drawn for the visible window
-        // records only (their visible ranges bound every measure).
-        if (win_count > 0 && inter.focused
-            && wlx_text_edit_has_selection(&state->caret)) {
-            size_t sel_min = wlx_text_edit_selection_min(&state->caret);
-            size_t sel_max = wlx_text_edit_selection_max(&state->caret);
-            wlx_text_draw_range(band, &f.margs, idx, geom, lines, win_count,
-                sel_min, sel_max, opt.selection_color, WLX_TEXT_MARK_BAND);
-        }
-
-        wlx_editor_draw_preedit(&f, lines, win_count);
-
-        if (win_count > 0) {
-            wlx_editor_draw_window(&f, lines, win_count);
-        }
-
-        if (gutter_w > 0.0f) {
-            wlx_editor_draw_gutter(&f, lines, win_count);
-        }
-
-        wlx_editor_draw_carets_and_bars(&f, lines, win_count, &scr);
+        wlx_editor_run(ctx, &opt, state, inter, idx, &ed, ts, input_rect,
+            field.border_inset);
     }
 
     // Epilogue: close the widget call
