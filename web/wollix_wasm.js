@@ -1,4 +1,4 @@
-// wollix_wasm.js — JS host for the wollix bare-wasm32 backend.
+// wollix_wasm.js - JS host for the wollix bare-wasm32 backend.
 // Loads a .wasm module, provides Canvas 2D rendering imports, handles input,
 // and drives the frame loop with requestAnimationFrame. An application that
 // schedules its frames (wlx_wasm_schedule_frame) gets one only when it asked
@@ -691,8 +691,10 @@ function probeCtxFilterSupported() {
     let scissorActive = false;
 
     // ========================================================================
-    // "wlx" module imports — rendering callbacks, texture registry,
-    // scissor stack, and frame-time accessor.
+    // "wlx" module imports - the backend's callbacks: drawing, text
+    // measure and fonts, textures, the one active clip (begin_scissor /
+    // end_scissor), content scale, the frame clock and scheduling, the
+    // clipboard, the cursor, URLs and the text-input (IME) anchor.
     // ========================================================================
     const wlxImports = {
         draw_rect(x, y, w, h, rgba) {
@@ -1131,7 +1133,7 @@ function probeCtxFilterSupported() {
     };
 
     // ========================================================================
-    // "env" module imports — bare-wasm specific
+    // "env" module imports - bare-wasm specific
     // ========================================================================
     const envImports = {
         abort() {

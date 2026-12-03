@@ -1593,11 +1593,11 @@ static void wlx_editor_scroll_limits(WLX_Editor_Call *f, WLX_Editor_Scroll *scr)
     // this value. The range ends at the bottom anchor's pseudo scroll,
     // not at line_count * line_h - band.h: a band of wrapped rows holds
     // fewer hard lines than a band of unwrapped ones, so that arithmetic
-    // end sits lines above the real one - the thumb reached the track
-    // end early and stuck there while the view scrolled back up through
-    // those lines. Ending at the anchor, the thumb hits the track end
-    // exactly at the document end and leaves it on the first row back
-    // up; the thumb's content height follows as range plus band.
+    // end sits lines above the real one, and a thumb ending there would
+    // reach the track end with lines still below the view. Ending at the
+    // anchor, the thumb hits the track end exactly at the document end
+    // and leaves it on the first row back up; the thumb's content height
+    // follows as range plus band.
     if (mode == WLX_EDITOR_MODE_WRAPPED) {
         *max_scroll_y = wlx_editor_wrap_bottom_pseudo(f);
         *content_h = *max_scroll_y + band.h;
@@ -1924,12 +1924,12 @@ static bool wlx_editor_caret_input(const WLX_Editor_Call *f, WLX_Editor_Scroll *
 // the far-jump re-anchor (Ctrl+End) - the line-distance early-out keeps
 // the walk O(viewport). The anchor row itself counts as above while
 // y_frac hides part of it: the bottom anchor of a document a fraction of
-// a row taller than the band is (0, 0, y_frac), and a Ctrl+Home onto
-// that row left the first line cut off for good. A band shorter than a
+// a row taller than the band is (0, 0, y_frac), and a Ctrl+Home onto that
+// row would otherwise leave the first line cut off. A band shorter than a
 // row skips that: it can show no row whole, so it shows the top of the
-// caret's row. Revealing the top and bottom-aligning undid each other
-// there on every caret move. (A drag that is auto-scrolling skips this
-// follow at the call site.)
+// caret's row, where revealing the top and bottom-aligning would undo
+// each other on every caret move. (A drag that is auto-scrolling skips
+// this follow at the call site.)
 static void wlx_editor_caret_follow_wrapped(const WLX_Editor_Call *f)
 {
     const WLX_Text_Build_Inputs *wrap_inputs = f->wrap_inputs;

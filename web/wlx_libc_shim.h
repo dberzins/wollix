@@ -1,4 +1,4 @@
-// wlx_libc_shim.h — minimal libc for wollix bare-wasm32 builds
+// wlx_libc_shim.h - minimal libc for wollix bare-wasm32 builds
 // Provides the ~21 libc symbols wollix.h requires, without WASI or Emscripten.
 // Only used when compiling with --target=wasm32-unknown-unknown -nostdlib.
 
@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 // ============================================================================
-// stdlib.h — memory allocation + abort
+// stdlib.h - memory allocation + abort
 // ============================================================================
 
 void *malloc(size_t size);
@@ -26,7 +26,7 @@ _Noreturn static inline void abort(void) {
 }
 
 // ============================================================================
-// string.h — memory and string operations
+// string.h - memory and string operations
 // ============================================================================
 
 void  *memset(void *s, int c, size_t n);
@@ -36,7 +36,7 @@ size_t strlen(const char *s);
 char  *strncpy(char *dest, const char *src, size_t n);
 
 // ============================================================================
-// math.h — float functions (wasm f32 intrinsics)
+// math.h - float functions (wasm f32 intrinsics)
 // ============================================================================
 
 float floorf(float x);
@@ -47,7 +47,7 @@ float sqrtf(float x);
 float fmodf(float x, float y);
 
 // ============================================================================
-// stdio.h — minimal snprintf + stubs
+// stdio.h - minimal snprintf + stubs
 // ============================================================================
 
 typedef struct { int _fd; } FILE;
@@ -67,7 +67,7 @@ int puts(const char *s);
 #endif
 
 // fprintf/printf: no-ops in bare-wasm builds (no fd_write).
-// WLX_TODO/WLX_UNREACHABLE call fprintf then abort — abort still works.
+// WLX_TODO/WLX_UNREACHABLE call fprintf then abort - abort still works.
 static inline int fprintf(FILE *stream, const char *fmt, ...) {
     (void)stream; (void)fmt;
     return 0;

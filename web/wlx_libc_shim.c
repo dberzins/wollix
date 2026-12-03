@@ -1,4 +1,4 @@
-// wlx_libc_shim.c — implementations for the bare-wasm32 libc shim
+// wlx_libc_shim.c - implementations for the bare-wasm32 libc shim
 // Compiled alongside wollix when targeting wasm32-unknown-unknown -nostdlib.
 
 #include "wlx_libc_shim.h"
@@ -98,7 +98,7 @@ void *realloc(void *ptr, size_t new_size) {
 }
 
 void free(void *ptr) {
-    (void)ptr; // bump allocator — no-op
+    (void)ptr; // bump allocator - no-op
 }
 
 // ============================================================================
@@ -178,7 +178,7 @@ float fmodf(float x, float y) {
 }
 
 // ============================================================================
-// stdio.h — minimal snprintf / vsnprintf
+// stdio.h - minimal snprintf / vsnprintf
 // ============================================================================
 //
 // Supports: %s, %d, %i, %u, %f, %.Nf, %%, %c, %p, %x, %X, %ld, %li, %lu, %zu

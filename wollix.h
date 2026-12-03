@@ -659,14 +659,10 @@ typedef struct {
 // Backend contract version. A table must carry WLX_BACKEND_CONTRACT_VERSION
 // in `contract_version`; wlx_begin refuses any other value in every build,
 // since calling a table of the wrong shape through these signatures is
-// memory-unsafe. Version 2 (v0.9): every callback takes a trailing
-// `void *user`, the table's own `user` member, so an adapter can reach
-// per-instance state instead of file-scope globals. Version 3: one text
-// pair, draw_text / measure_text, taking (text, len) byte spans; the
-// NUL-terminated pair is gone. A version 2 table renames its
-// draw_text_slice / measure_text_slice to draw_text / measure_text (or
-// wraps a NUL-terminated pair through WLX_CStr_Tmp) and sets
-// `contract_version`.
+// memory-unsafe. In version 3, every callback takes a trailing
+// `void *user`, the table's own `user` member, so an adapter reaches
+// per-instance state instead of file-scope globals, and the one text
+// pair, draw_text / measure_text, takes (text, len) byte spans.
 #define WLX_BACKEND_CONTRACT_VERSION 3u
 
 typedef struct {
@@ -1692,8 +1688,8 @@ WLXDEF void wlx_cmd_record_gradient_v(WLX_Context *ctx, WLX_Rect rect,
 
 // Corner selection mask for per-corner rounding. The radius comes from
 // corner_radius / roundness; this mask selects which corners use it. A zero
-// (unset) mask is treated as WLX_CORNERS_ALL, so existing call sites round all
-// four corners exactly as before. Corners absent from the mask are squared off.
+// (unset) mask is treated as WLX_CORNERS_ALL, so a zero-initialised option
+// rounds all four corners. Corners absent from the mask are squared off.
 typedef enum {
     WLX_CORNER_TOP_LEFT     = 1 << 0,
     WLX_CORNER_TOP_RIGHT    = 1 << 1,
@@ -2190,8 +2186,7 @@ typedef struct {
     // Sizing
     WLX_WIDGET_SIZING_FIELDS;
 
-    // Fill (renamed from `.color` in the v0.6 group for cross-widget
-    // consistency; the deprecated alias was removed in v0.7).
+    // Fill
     WLX_Color back_color;  // [Z]
 
     // Border
@@ -2291,8 +2286,8 @@ typedef struct {
     // the individual font / font_size / front_color / spacing fields.
     WLX_Text_Style       style;  // [Z]
 
-    // Vertical centering basis for the text block. Default LINE_HEIGHT
-    // reproduces existing behavior; FONT_SIZE pins centering to the
+    // Vertical centering basis for the text block. LINE_HEIGHT (the
+    // default) centres the line box; FONT_SIZE pins centering to the
     // typographic em size for cross-backend cap-height parity.
     WLX_Vertical_Metric  vertical_metric;  // [literal]
 
@@ -2305,7 +2300,7 @@ typedef struct {
 
     // Content padding: inset around text + image only. Chrome (background,
     // border) and the hit rect stay at the full widget rect. Defaults
-    // resolve to 0 for back-compat; pass
+    // resolve to 0 (no inset); pass
     // `.content_padding = WLX_PADDING_USE_THEME` to opt into the theme's
     // `padding` value.
     WLX_CONTENT_PADDING_FIELDS;
@@ -2378,7 +2373,7 @@ typedef struct {
 
     // Content padding: inset around text + image only. Chrome (background,
     // border) and the hit rect stay at the full widget rect. Defaults
-    // resolve to 0 for back-compat; pass
+    // resolve to 0 (no inset); pass
     // `.content_padding = WLX_PADDING_USE_THEME` to opt into the theme's
     // `padding` value.
     WLX_CONTENT_PADDING_FIELDS;
@@ -2615,9 +2610,8 @@ typedef struct {
 
     // Typography (no wrap: slider renders single-line label + value text)
     WLX_TEXT_TYPOGRAPHY_FIELDS;
-    // Show the numeric value readout next to the track (renamed from
-    // `.show_label` in the v0.6 group: it never controlled the label text,
-    // only the value readout; the deprecated alias was removed in v0.7).
+    // Show the numeric value readout next to the track (the label text
+    // always shows).
     bool show_value;  // [literal]
 
     // Styles
@@ -2691,7 +2685,7 @@ typedef struct {
     WLX_Color track_color;  // [Z]
     WLX_Color fill_color;  // [Z]
     float     track_height;       // [Z] 0 -> the content rect's height; clamped to it
-    int       segments;           // [literal] 0 -> continuous (current behavior); > 0 -> discrete cells
+    int       segments;           // [literal] 0 -> one continuous bar; > 0 -> discrete cells
     float     segment_gap;        // [Z] px gap between cells; <= 0 -> theme default
     WLX_BORDER_FIELDS;
 
@@ -2725,8 +2719,7 @@ WLXDEF void wlx_progress_impl(WLX_Context *ctx, float value, WLX_Progress_Opt op
 typedef struct {
     WLX_LAYOUT_SLOT_FIELDS;
     WLX_WIDGET_SIZING_FIELDS;
-    // Line color (renamed from `.color` in the v0.6 group; the deprecated
-    // alias was removed in v0.7).
+    // Line color
     WLX_Color back_color;  // [Z]
     float     thickness;  // [literal]
     const char *id;  // [Z]
@@ -2818,8 +2811,8 @@ typedef struct {
     float               image_size;  // [Z]
     float               image_text_gap;  // [U]
 
-    // Optional out-param: receives this frame's focus state (the pre-v0.6
-    // return value). NULL = not reported.
+    // Optional out-param: receives this frame's focus state. NULL = not
+    // reported.
     bool *out_focused;  // [Z]
 
     // Password mode: renders one mask character per text unit (grapheme
@@ -3422,9 +3415,9 @@ typedef struct {
 
     // Body decor: the shared container decor set (background, uniform and
     // per-side border, roundness/segments, gap, shadow/glow/gradient) plus
-    // per-slot decor, forwarded to the panel's body layout. Defaults keep
-    // the previous rendering: everything off. border_width uses the -1
-    // unset sentinel (v0.6): unset inherits theme->border_width and a {0}
+    // per-slot decor, forwarded to the panel's body layout. By default the
+    // body draws no fill, shadow, glow or gradient. border_width and
+    // roundness follow Rule U: unset inherits the theme's, and a {0}
     // border_color inherits theme->border, matching every widget; pass an
     // explicit `.border_width = 0` for a borderless panel under a theme
     // with a non-zero border width.
@@ -3858,8 +3851,9 @@ typedef struct WLX_Layout {
     };
 } WLX_Layout;
 
-// Generic growable arena for future frame-pool migration. Count/capacity are
-// in elements, except when item_size == 1 and alloc_bytes is used.
+// A growable array, one per frame pool (layouts, commands, ranges, the byte
+// scratch). Count/capacity are in elements, except when item_size == 1 and
+// alloc_bytes is used.
 typedef struct {
     void *items;
     size_t count;
@@ -4918,8 +4912,9 @@ static inline WLX_Id wlx_combine_id_hash(WLX_Id base, WLX_Id stack) {
 // ============================================================================
 
 // The innermost open layout record, and the one enclosing it; NULL when the
-// stack holds fewer layouts. Records live in the frame's layout pool and stay
-// put until the frame ends.
+// stack holds fewer layouts. Records live in the frame's layout pool, which
+// grows by reallocation: a pointer from here is valid until the next layout
+// push.
 static inline WLX_Layout *wlx_layout_top(const WLX_Context *ctx) {
     size_t n = ctx->arena.layouts.count;
     return n > 0 ? &wlx_pool_layouts(ctx)[n - 1] : NULL;
@@ -5120,8 +5115,6 @@ static void wlx_error_report(WLX_Context *ctx, WLX_Error_Code code, const char *
     }
 }
 
-// Create a layout and allocate its offsets from the context slot sizes buffer.
-// The offsets are filled with equal-division values by default.
 // A slot, row or column count is at least 1 and at most WLX_MAX_SLOT_COUNT
 // (a negative int arrives here as a huge size_t). A bad count is reported
 // and clamped to 1, the smallest shape every downstream path accepts.
@@ -5718,9 +5711,6 @@ static size_t wlx_state_map_sweep(WLX_State_Map *map, uint32_t frame_index, uint
     return evicted;
 }
 
-// The sweep plus what follows it: the trigger re-armed to twice the
-// survivors (never below the threshold), so a live set above the threshold
-// does not sweep every frame and each sweep is paid for by as many inserts.
 // Retire every editor line index and undo journal whose widget no longer
 // has a state entry: the buffers are freed and the item zeroed in place
 // (id 0 marks it free for the next widget), so nothing moves and no pointer
@@ -5741,6 +5731,9 @@ static void wlx_state_caches_retire(WLX_Context *ctx) {
     WLX_DBG(companions_retire, ctx);
 }
 
+// The sweep plus what follows it: the trigger re-armed to twice the
+// survivors (never below the threshold), so a live set above the threshold
+// does not sweep every frame and each sweep is paid for by as many inserts.
 static size_t wlx_state_reclaim(WLX_Context *ctx, uint32_t min_age) {
     size_t evicted = wlx_state_map_sweep(&ctx->states, ctx->frame_index, min_age);
     size_t twice = ctx->states.count * 2;
@@ -5893,8 +5886,6 @@ WLXDEF bool wlx_rect_contains(WLX_Rect r, float px, float py) {
     return px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h;
 }
 
-// Replay one recorded command through the backend, translated by the
-// accumulated (dx, dy) offsets of its innermost range.
 // A recorded rect moved by the replay offset of its range.
 static inline WLX_Rect wlx_rect_offset(WLX_Rect r, float dx, float dy) {
     return (WLX_Rect){ r.x + dx, r.y + dy, r.w, r.h };
@@ -8941,13 +8932,6 @@ WLXDEF void wlx_layout_begin_impl(WLX_Context *ctx, size_t count, WLX_Orient ori
 
     l.pushed_scope = call.pushed_scope;
     wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
-    // layout_begin(ctx, vb_force, sizes, count, orient, file, line)
-    //   vb_force=-1: auto-detect vert_bounded from parent chain (the class of
-    //     the slot this layout took)
-    //   sizes: original slot sizes array (for FLEX/FILL warning + child vert_bounded checks)
-    //   count: number of slots
-    //   orient: WLX_VERT/WLX_HORZ (only VERT triggers FLEX/FILL warnings)
-    //   file/line: caller location for warning deduplication
     WLX_DBG(layout_begin, ctx, -1, opt.sizes, count, (int)orient, file, line);
 
     // Opt-in clip on the pushed layout (see wlx_layout_clip_begin).
@@ -9365,8 +9349,8 @@ static void wlx_layout_close(WLX_Context *ctx) {
 #endif
                         if (h > track || kind == WLX_GRID_ROW_PX) h = track;
                     } else if (own_report && kind == WLX_GRID_ROW_PX && h < track) {
-                        // The row total no longer counts this row's track,
-                        // which it draws whole.
+                        // A pixel row draws its whole track, so the row
+                        // total counts the track, not the shorter cell.
                         h = track;
                     }
                 }
@@ -9967,9 +9951,6 @@ static inline WLX_Widget_Call wlx_widget_open(
     WLX_Context *ctx, const char *id, WLX_Widget_Layout ly,
     const char *file, int line)
 {
-    WLX_UNUSED(file);
-    WLX_UNUSED(line);
-
     bool pushed = wlx_scope_push(ctx, id);
     WLX_Widget_Rect wg = wlx_widget_begin(ctx, ly, file, line);
     WLX_DBG(widget_begin, ctx, wg.slot_rect, ly.height, ly.overflow, file, line);
@@ -12279,8 +12260,6 @@ static size_t wlx_text_geom_unit_index(const WLX_Text_Geom_Entry *e, size_t rel)
     return SIZE_MAX;
 }
 
-// Find the live entry whose line span contains offset, validating against
-// the caller-known next line start (wrapped rows re-enter mid-line).
 // Find the live entry of the hard line containing offset, keyed by the
 // line's end (line_next), and refresh its LRU stamp; NULL on a miss.
 // Wrapped rows and mid-line records locate their line's entry this way
@@ -15904,8 +15883,8 @@ static bool wlx_text_edit_handle_mouse(WLX_Context *ctx, WLX_Text_Edit_State *st
 // ----------------------------------------------------------------------------
 
 // Shared default for disabled-state alpha multiplier across built-in presets.
-// Custom themes that omit `disabled_opacity` get the back-compat fall-back
-// (no multiply); the built-in presets opt into this dim treatment.
+// A custom theme that leaves `disabled_opacity` at 0 gets no multiply; the
+// built-in presets opt into this dim treatment.
 #define WLX_DEFAULT_DISABLED_OPACITY 0.55f
 
 const WLX_Theme wlx_theme_dark = {
@@ -16034,8 +16013,6 @@ const WLX_Theme wlx_theme_glass = {
     .padding          = 0,
     .roundness        = 0,
     .rounded_segments = 0,
-    // .roundness        = 0.35f,
-    // .rounded_segments = 6,
     .min_rounded_segments = 16,
     .hover_brightness = 0.05f,
     .disabled_brightness = -0.25f,
@@ -20227,7 +20204,7 @@ WLXDEF void wlx_panel_begin_impl(WLX_Context *ctx, WLX_Panel_Opt opt,
 WLXDEF void wlx_panel_end(WLX_Context *ctx) {
     // The panel body is a clip-capable layout: wlx_panel_begin sets clip_active
     // when opt.clip is requested, and wlx_layout_end is the single owner of the
-    // scissor release. The panel no longer ends the scissor itself.
+    // scissor release.
     wlx_layout_end(ctx);
 }
 
@@ -20877,6 +20854,14 @@ static inline bool wlx_innermost_panel_auto_height(const WLX_Context *ctx) {
     return top != NULL && top->auto_height;
 }
 
+// The debug shadow of a layout just pushed:
+//   vb_force: -1 detects vert_bounded from the parent chain (the class of
+//     the slot this layout took); 0 or 1 sets it;
+//   sizes: the caller's slot sizes (the FLEX/FILL warning and the
+//     children's vert_bounded checks);
+//   count, orient: the slot count, and WLX_VERT/WLX_HORZ (only VERT
+//     raises the FLEX/FILL warning);
+//   file, line: the caller's site, which deduplicates warnings.
 static inline void wlx_dbg_layout_begin(WLX_Context *ctx, int vb_force,
     const WLX_Slot_Size *sizes, size_t count, int orient, const char *file, int line) {
     if (!ctx->dbg) return;
