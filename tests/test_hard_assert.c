@@ -209,7 +209,7 @@ TEST(hard_assert_fires_on_sub_arena_reserve_overflow) {
 // to 0 and spun, so the child arms an alarm to fail rather than hang.
 static void trigger_editor_index_reserve_overflow(void) {
     alarm(5);
-    WLX_Editor_Line_Index idx;
+    WLX_Line_Index idx;
     memset(&idx, 0, sizeof(idx));
     (void)wlx_editor_index_reserve(&idx, SIZE_MAX);
 }

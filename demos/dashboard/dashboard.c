@@ -1027,7 +1027,7 @@ static void dashboard_terminal_logs(WLX_Context *ctx, const Dashboard_Tokens *tk
         .back_color = light ? tk->ramp.low : tk->ramp.lowest,
         .corner_radius = (float)tk->radius.lg, .rounded_segments = 8,
         .border_color = dash_a(tk->color.outline_variant, 120), .border_width = 1.0f);
-        WLX_Rect r = wlx_get_parent_rect(ctx);
+        WLX_Rect r = wlx_parent_rect(ctx);
         Dashboard_Type_Role hr = tk->type.label;
         hr.size = 11;
         WLX_Color head_fg = light ? WLX_RGBA(240, 240, 240, 255) : tk->color.on_surface_muted;

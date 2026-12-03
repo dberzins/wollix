@@ -346,7 +346,7 @@ TEST(editor_truncate_continue_multibyte_boundary) {
 
 // ============================================================================
 // Per-record unit budget: each record measures up to
-// WLX_EDITOR_MAX_LINE_UNITS units, then freezes; the budget resets for the
+// WLX_TEXT_LINE_MAX_UNITS units, then freezes; the budget resets for the
 // next record instead of draining a shared build-wide cap.
 // ============================================================================
 
@@ -356,7 +356,7 @@ TEST(editor_truncate_continue_per_record_budget_resets) {
 
     // Two lines, each longer than the per-record cap, in one buffer:
     // "aaaa...\nbbbb..." with 'a'/'b' runs of cap + 76 units.
-    enum { EP_LONG_ = WLX_EDITOR_MAX_LINE_UNITS + 76 };
+    enum { EP_LONG_ = WLX_TEXT_LINE_MAX_UNITS + 76 };
     static char text[2 * EP_LONG_ + 2];
     memset(text, 'a', EP_LONG_);
     text[EP_LONG_] = '\n';
@@ -373,10 +373,10 @@ TEST(editor_truncate_continue_per_record_budget_resets) {
 
     // Both records freeze at exactly the cap: the second record got a
     // fresh budget rather than the remainder of a shared one.
-    ASSERT_EQ_INT(WLX_EDITOR_MAX_LINE_UNITS, (long)(lines[0].visible_end - lines[0].visible_start));
-    ASSERT_EQ_INT(WLX_EDITOR_MAX_LINE_UNITS, (long)(lines[1].visible_end - lines[1].visible_start));
-    ASSERT_EQ_F(lines[0].measured_w, (float)WLX_EDITOR_MAX_LINE_UNITS * 5.0f, 0.5f);
-    ASSERT_EQ_F(lines[1].measured_w, (float)WLX_EDITOR_MAX_LINE_UNITS * 5.0f, 0.5f);
+    ASSERT_EQ_INT(WLX_TEXT_LINE_MAX_UNITS, (long)(lines[0].visible_end - lines[0].visible_start));
+    ASSERT_EQ_INT(WLX_TEXT_LINE_MAX_UNITS, (long)(lines[1].visible_end - lines[1].visible_start));
+    ASSERT_EQ_F(lines[0].measured_w, (float)WLX_TEXT_LINE_MAX_UNITS * 5.0f, 0.5f);
+    ASSERT_EQ_F(lines[1].measured_w, (float)WLX_TEXT_LINE_MAX_UNITS * 5.0f, 0.5f);
 
     // Tiling still holds across the skipped tails.
     ASSERT_EQ_INT(0, (long)lines[0].source_start);
@@ -516,7 +516,7 @@ TEST(editor_wrap_line_budget_freezes_tail_and_continues) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 400);
 
-    enum { EP_WLONG_ = WLX_EDITOR_MAX_LINE_UNITS + 76 };
+    enum { EP_WLONG_ = WLX_TEXT_LINE_MAX_UNITS + 76 };
     static char text[EP_WLONG_ + 3 + 1];
     memset(text, 'a', EP_WLONG_);
     text[EP_WLONG_] = '\n';
@@ -533,7 +533,7 @@ TEST(editor_wrap_line_budget_freezes_tail_and_continues) {
     size_t count = ep_build_wrap_from(&ctx, text, length, 1e9f, true, 0, lines, EP_MAX_LINES_);
     ASSERT_EQ_INT(2, (long)count);
 
-    ASSERT_EQ_INT(WLX_EDITOR_MAX_LINE_UNITS,
+    ASSERT_EQ_INT(WLX_TEXT_LINE_MAX_UNITS,
         (long)(lines[0].visible_end - lines[0].visible_start));
     ASSERT_EQ_INT((long)EP_WLONG_, (long)lines[0].separator_start);
     ASSERT_EQ_INT((long)(EP_WLONG_ + 1), (long)lines[0].separator_end);
@@ -553,12 +553,12 @@ TEST(editor_wrap_line_budget_exhausts_across_rows) {
     test_ctx_init(&ctx, 400, 400);
 
     // Narrow rect (4 units per row): the long line spends its budget over
-    // WLX_EDITOR_MAX_LINE_UNITS / 4 rows, the budget runs out exactly at a
+    // WLX_TEXT_LINE_MAX_UNITS / 4 rows, the budget runs out exactly at a
     // row boundary, so the last in-budget row carries the tail skip and
     // the next hard line still gets a fresh budget.
     enum { EP_WROWU_ = 4, EP_WTAIL_ = 30 };
-    enum { EP_WROWS_ = WLX_EDITOR_MAX_LINE_UNITS / EP_WROWU_ };
-    enum { EP_WLEN_ = WLX_EDITOR_MAX_LINE_UNITS + EP_WTAIL_ };
+    enum { EP_WROWS_ = WLX_TEXT_LINE_MAX_UNITS / EP_WROWU_ };
+    enum { EP_WLEN_ = WLX_TEXT_LINE_MAX_UNITS + EP_WTAIL_ };
     static char text[EP_WLEN_ + 3 + 1];
     memset(text, 'a', EP_WLEN_);
     text[EP_WLEN_] = '\n';

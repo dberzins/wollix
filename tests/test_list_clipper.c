@@ -46,8 +46,8 @@ TEST(clipper_range_top) {
 
     test_frame_begin(&ctx, 0, 0, false, false);
     lc_open(&ctx, wlx_list_clipper_height(100, 20.0f, NULL));
-    WLX_Rect vp = wlx_get_scroll_panel_viewport(&ctx);
-    float off = wlx_get_scroll_panel_offset(&ctx);
+    WLX_Rect vp = wlx_scroll_panel_viewport(&ctx);
+    float off = wlx_scroll_panel_offset(&ctx);
     ASSERT_EQ_F(off, 0.0f, 0.5f);
 
     WLX_List_Clipper c = wlx_list_clipper_begin(&ctx, 100, 20.0f, .id = "rows");
@@ -80,8 +80,8 @@ TEST(clipper_range_scrolled_and_position) {
     // Frame 2: offset is now 500; check range and first-row placement.
     test_frame_begin(&ctx, 0, 0, false, false);
     lc_open(&ctx, total);
-    WLX_Rect vp = wlx_get_scroll_panel_viewport(&ctx);
-    float off = wlx_get_scroll_panel_offset(&ctx);
+    WLX_Rect vp = wlx_scroll_panel_viewport(&ctx);
+    float off = wlx_scroll_panel_offset(&ctx);
     ASSERT_EQ_F(off, 500.0f, 1.0f);
 
     WLX_List_Clipper c = wlx_list_clipper_begin(&ctx, 100, 20.0f, .id = "rows");
@@ -214,7 +214,7 @@ TEST(clipper_variable_range_scrolled) {
     // Frame 2: offset 150, bottom ~250 -> items 2,3 visible.
     test_frame_begin(&ctx, 0, 0, false, false);
     lc_open(&ctx, total);
-    float off = wlx_get_scroll_panel_offset(&ctx);
+    float off = wlx_scroll_panel_offset(&ctx);
     ASSERT_EQ_F(off, 150.0f, 1.0f);
     WLX_List_Clipper c = wlx_list_clipper_begin(&ctx, 5, 20.0f,
         .id = "rows", .item_offsets = offs);

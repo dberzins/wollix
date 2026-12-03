@@ -306,7 +306,7 @@ TEST(fuzz_offsets_nonnegative_sizes) {
 }
 
 // ============================================================================
-// Fuzz: wlx_get_align_rect invariants
+// Fuzz: wlx_align_rect invariants
 // ============================================================================
 
 static void fuzz_align_rect_contained_round(unsigned int seed) {
@@ -331,7 +331,7 @@ static void fuzz_align_rect_contained_round(unsigned int seed) {
 
         WLX_Align align = aligns[fuzz_randi(0, num_aligns - 1)];
 
-        WLX_Rect r = wlx_get_align_rect(parent, (float)cw, (float)ch, align);
+        WLX_Rect r = wlx_align_rect(parent, (float)cw, (float)ch, align);
 
         // Result x >= parent.x
         if (r.x < parent.x - 0.01f) {

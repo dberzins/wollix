@@ -49,7 +49,7 @@ TEST(layout_clip_emits_scissor_on_content_rect) {
     crec_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin(&ctx, 1, WLX_VERT, .clip = true, .padding = 10);
         // The top layout rect is the post-padding content rect = scissor rect.
-        WLX_Rect content = wlx_get_parent_rect(&ctx);
+        WLX_Rect content = wlx_parent_rect(&ctx);
         crec_marker(&ctx, MARK_A, 40);
     wlx_layout_end(&ctx);
     wlx_end(&ctx);
@@ -120,7 +120,7 @@ TEST(panel_clip_parity_after_refactor) {
     wlx_layout_begin(&ctx, 1, WLX_VERT);
         wlx_panel_begin(&ctx, .clip = true);
             // No title -> the top layout rect is the panel content rect.
-            WLX_Rect content = wlx_get_parent_rect(&ctx);
+            WLX_Rect content = wlx_parent_rect(&ctx);
             crec_marker(&ctx, MARK_A, 40);
         wlx_panel_end(&ctx);
     wlx_layout_end(&ctx);
@@ -401,7 +401,7 @@ TEST(layout_auto_clip_emits_scissor_on_content_rect) {
 
     crec_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin_auto(&ctx, WLX_VERT, 40, .clip = true, .padding = 10);
-        WLX_Rect content = wlx_get_parent_rect(&ctx);
+        WLX_Rect content = wlx_parent_rect(&ctx);
         crec_marker(&ctx, MARK_A, 40);
     wlx_layout_end(&ctx);
     wlx_end(&ctx);

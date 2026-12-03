@@ -123,7 +123,7 @@ static WLX_Inputbox_State *hs_state(WLX_Context *ctx) {
 // the field inset on the left, caret room on the right.
 static WLX_Rect hs_band(void) {
     WLX_Rect input_rect = { 4.0f, 4.0f, 112.0f, 32.0f };
-    float w = input_rect.w - WLX_TEXT_FIELD_INSET - WLX_TEXT_CARET_WIDTH - WLX_TEXT_CARET_PADDING;
+    float w = input_rect.w - WLX_TEXT_FIELD_INSET - WLX_TEXT_CARET_ROOM;
     return (WLX_Rect){ input_rect.x + WLX_TEXT_FIELD_INSET, input_rect.y, w, input_rect.h };
 }
 
@@ -181,7 +181,7 @@ TEST(hscroll_multiline_wraps_only_when_asked) {
 // Overflow: one row, horizontal scroll, caret-follow
 // ============================================================================
 
-static float hs_caret_margin(void) { return WLX_TEXT_CARET_WIDTH + WLX_TEXT_CARET_PADDING; }
+static float hs_caret_margin(void) { return WLX_TEXT_CARET_ROOM; }
 
 // The frame drew exactly one caret, inside the band.
 static bool hs_caret_inside(void) {
@@ -658,7 +658,7 @@ TEST(hscroll_wheel_focused_overflow_consumes) {
     // A positive delta scrolls the offset back toward the start.
     hs_frame_wheel_x(&ctx, buf, sizeof(buf), o, 60, 20, 1.0f);
     ASSERT_EQ_F(0.0f, ctx.input.wheel_delta_x, 0.0001f);
-    ASSERT_EQ_F(max_scroll - WLX_SCROLL_PANEL_DEFAULT_WHEEL_SCROLL_SPEED, st->scroll_x, 0.01f);
+    ASSERT_EQ_F(max_scroll - WLX_WHEEL_SCROLL_SPEED, st->scroll_x, 0.01f);
     ASSERT_EQ_INT(40, (int)st->caret.cursor_pos);
     ASSERT_EQ_INT(0, hs_caret_draws);
 
@@ -818,8 +818,8 @@ TEST(hscroll_wheel_out_left_hides_caret) {
 
     // A negative delta scrolls the view on toward the row end.
     hs_frame_wheel_x(&ctx, buf, sizeof(buf), o, 60, 20, -1.0f);
-    ASSERT_EQ_F(WLX_SCROLL_PANEL_DEFAULT_WHEEL_SCROLL_SPEED, st->scroll_x, 0.01f);
-    ASSERT_EQ_F(hs_band().x - WLX_SCROLL_PANEL_DEFAULT_WHEEL_SCROLL_SPEED, hs_text_x0, 0.01f);
+    ASSERT_EQ_F(WLX_WHEEL_SCROLL_SPEED, st->scroll_x, 0.01f);
+    ASSERT_EQ_F(hs_band().x - WLX_WHEEL_SCROLL_SPEED, hs_text_x0, 0.01f);
     ASSERT_EQ_INT(0, (int)st->caret.cursor_pos);
     ASSERT_EQ_INT(0, hs_caret_draws);
 

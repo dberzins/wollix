@@ -433,7 +433,7 @@ static void preview_card(WLX_Context *ctx, const char *name, const char *tag,
 }
 
 static int responsive_columns(WLX_Context *ctx, int max_columns, float min_cell_width) {
-    float available = wlx_get_parent_rect(ctx).w;
+    float available = wlx_parent_rect(ctx).w;
     int columns = (int)(available / min_cell_width);
     if (columns < 1) columns = 1;
     if (columns > max_columns) columns = max_columns;

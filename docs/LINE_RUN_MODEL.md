@@ -399,14 +399,14 @@ width-truncated. What happens next depends on the flavor:
   truncated record keeps its full source range, the invisible tail is
   skipped to the next hard line start **without measuring a single
   byte**, and the build proceeds with the next line. The per-record unit
-  budget resets each line (`WLX_EDITOR_MAX_LINE_UNITS`). This is what
+  budget resets each line (`WLX_TEXT_LINE_MAX_UNITS`). This is what
   lets the editor render a file where one line is a megabyte long: the
   visible prefix is measured, the tail costs a byte scan, and every other
   line is unaffected.
 
 Setting `truncate_continue` **together with** `wrap` (the wrapped editor)
 refines the wrap budget instead: the unit budget is **per hard line** —
-one `WLX_EDITOR_MAX_LINE_UNITS` budget shared by a line's wrapped rows,
+one `WLX_TEXT_LINE_MAX_UNITS` budget shared by a line's wrapped rows,
 refreshed at every hard line start via a build-cursor counter. A line
 that exhausts it freezes: its final row skips the unmeasured tail exactly
 like a truncated record, and the next line starts with a fresh budget.
@@ -513,7 +513,7 @@ are expressed in text units and visual lines:
 | `WLX_TEXT_RUN_MAX_LINES` | 128 | Line records per build on the same paths. |
 | `WLX_INPUTBOX_MULTILINE_MAX_UNITS` | 4096 | Units per build for multiline inputbox / textarea geometry. |
 | `WLX_INPUTBOX_MULTILINE_MAX_LINES` | 512 | Line records for the same path. |
-| `WLX_EDITOR_MAX_LINE_UNITS` | 1024 | Safety cap on the units any single editor window record measures from its origin (resets every record) — not a horizontal reach limit. |
+| `WLX_TEXT_LINE_MAX_UNITS` | 1024 | Safety cap on the units any single editor window record measures from its origin (resets every record) — not a horizontal reach limit. |
 
 All are overridable before including `wollix.h`.
 
@@ -793,7 +793,7 @@ All caps are compile-time macros, overridable before including
 #define WLX_TEXT_RUN_MAX_LINES          128   // lines per ordinary fitted build
 #define WLX_INPUTBOX_MULTILINE_MAX_UNITS 4096 // multiline inputbox geometry budget
 #define WLX_INPUTBOX_MULTILINE_MAX_LINES 512
-#define WLX_EDITOR_MAX_LINE_UNITS       1024  // units per editor window record (safety cap)
+#define WLX_TEXT_LINE_MAX_UNITS       1024  // units per editor window record (safety cap)
 #define WLX_EDITOR_ORIGIN_BACKSCAN      64    // bytes scanned back for a space-edge origin
 #define WLX_TEXT_ADVANCES_CHUNK         256   // units per measure_text_advances call
 #define WLX_TEXT_UNDO_ENTRIES           512   // undo journal entries per text widget and direction

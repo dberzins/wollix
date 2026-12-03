@@ -77,7 +77,7 @@ static bool tl_calc_cursor_at(WLX_Context *ctx, WLX_Rect rect, const char *text,
     cursor_offset = wlx_text_normalize_cursor_offset(text, p.result.text_length, cursor_offset);
 
     if (p.result.text_length == 0) {
-        WLX_Rect aligned = wlx_get_align_rect(rect, 0.0f, p.result.line_h, align);
+        WLX_Rect aligned = wlx_align_rect(rect, 0.0f, p.result.line_h, align);
         if (cursor_x) *cursor_x = aligned.x;
         if (cursor_y) *cursor_y = aligned.y;
         return true;

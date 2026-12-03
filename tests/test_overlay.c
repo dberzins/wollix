@@ -353,7 +353,7 @@ static float _ov_base_panel_frame(WLX_Context *ctx, bool with_overlay,
     wlx_layout_begin(ctx, 1, WLX_VERT);
     wlx_scroll_panel_begin(ctx, 900);              // scrollable in 300px viewport
     wlx_button(ctx, "row");
-    float off = wlx_get_scroll_panel_offset(ctx);
+    float off = wlx_scroll_panel_offset(ctx);
     wlx_scroll_panel_end(ctx);
     if (with_overlay) {
         wlx_overlay_begin(ctx, 1, ((WLX_Rect){ 20, 0, 100, 40 }));
@@ -396,7 +396,7 @@ static float _ov_overlay_panel_frame(WLX_Context *ctx, int mx, int my,
     wlx_overlay_begin(ctx, 1, ((WLX_Rect){ 20, 20, 200, 120 }));
     wlx_scroll_panel_begin(ctx, 900);              // scrollable in 120px viewport
     wlx_button(ctx, "item");
-    float off = wlx_get_scroll_panel_offset(ctx);
+    float off = wlx_scroll_panel_offset(ctx);
     wlx_scroll_panel_end(ctx);
     wlx_overlay_end(ctx);
     wlx_layout_end(ctx);
@@ -640,7 +640,7 @@ static float _ov_fill_child_h(WLX_Context *ctx, bool in_panel) {
     wlx_layout_begin(ctx, 1, WLX_VERT);
     wlx_layout_begin_s(ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_FILL));
     wlx_layout_begin(ctx, 1, WLX_VERT);
-    float h = wlx_get_parent_rect(ctx).h;
+    float h = wlx_parent_rect(ctx).h;
     wlx_layout_end(ctx);
     wlx_layout_end(ctx);
     wlx_layout_end(ctx);
@@ -671,25 +671,25 @@ TEST(overlay_viewport_getters_layer_scoped) {
     wlx_scroll_panel_begin(&ctx, 500, .height = 120, .padding = 0);
     // A scrolled base panel, so a leaked offset shows.
     wlx_pool_scroll_panels(&ctx)[ctx.arena.scroll_panels.count - 1]->scroll_offset = 37.0f;
-    WLX_Rect base_vp = wlx_get_scroll_panel_viewport(&ctx);
-    ASSERT_EQ_F(wlx_get_scroll_panel_offset(&ctx), 37.0f, 0.001f);
+    WLX_Rect base_vp = wlx_scroll_panel_viewport(&ctx);
+    ASSERT_EQ_F(wlx_scroll_panel_offset(&ctx), 37.0f, 0.001f);
 
     wlx_overlay_begin(&ctx, 1, ((WLX_Rect){ 10, 10, 150, 200 }));
-    WLX_Rect vp = wlx_get_scroll_panel_viewport(&ctx);
+    WLX_Rect vp = wlx_scroll_panel_viewport(&ctx);
     ASSERT_TRUE(vp.x == 0.0f && vp.y == 0.0f && vp.w == 0.0f && vp.h == 0.0f);
-    ASSERT_EQ_F(wlx_get_scroll_panel_offset(&ctx), 0.0f, 0.001f);
+    ASSERT_EQ_F(wlx_scroll_panel_offset(&ctx), 0.0f, 0.001f);
     wlx_scroll_panel_begin(&ctx, 900, .padding = 0);
-    WLX_Rect own_vp = wlx_get_scroll_panel_viewport(&ctx);
+    WLX_Rect own_vp = wlx_scroll_panel_viewport(&ctx);
     ASSERT_EQ_F(own_vp.h, 200.0f, 0.001f);
     wlx_scroll_panel_end(&ctx);
-    vp = wlx_get_scroll_panel_viewport(&ctx);
+    vp = wlx_scroll_panel_viewport(&ctx);
     ASSERT_TRUE(vp.w == 0.0f && vp.h == 0.0f);
     wlx_overlay_end(&ctx);
 
-    WLX_Rect back = wlx_get_scroll_panel_viewport(&ctx);
+    WLX_Rect back = wlx_scroll_panel_viewport(&ctx);
     ASSERT_TRUE(back.x == base_vp.x && back.y == base_vp.y
         && back.w == base_vp.w && back.h == base_vp.h);
-    ASSERT_EQ_F(wlx_get_scroll_panel_offset(&ctx), 37.0f, 0.001f);
+    ASSERT_EQ_F(wlx_scroll_panel_offset(&ctx), 37.0f, 0.001f);
     wlx_scroll_panel_end(&ctx);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);

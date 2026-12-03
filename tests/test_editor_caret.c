@@ -541,7 +541,7 @@ TEST(caret_cluster_click_and_vertical_motion_land_on_boundaries) {
     ev_frame(&ctx, buf, sizeof(buf), &len, 0);
     ev_frame(&ctx, buf, sizeof(buf), &len, 0);
     WLX_Editor_State *st = ev_state(&ctx);
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(st != NULL && idx != NULL);
 
     // The hit test a click resolves through, swept across the family and

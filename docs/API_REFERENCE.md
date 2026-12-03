@@ -1853,7 +1853,7 @@ wlx_layout_end(ctx);
 Contract and boundary rules:
 
 - **Boundary.** The clip rect is the layout's post-padding content rect — the
-  value returned by `wlx_get_parent_rect()` immediately after the begin.
+  value returned by `wlx_parent_rect()` immediately after the begin.
 - **Effect cropping.** The container's own chrome (background, border, glow,
   shadow) is recorded *before* the scissor begins, so a clipped container is
   never cropped by its own clip. A *child's* glow/shadow *is* inside the clip
@@ -2472,17 +2472,17 @@ for (int i = 0; i < count; i++) {
 }
 ```
 
-### `wlx_push_opacity` / `wlx_pop_opacity` / `wlx_get_opacity`
+### `wlx_push_opacity` / `wlx_pop_opacity` / `wlx_opacity`
 
 ```c
 void  wlx_push_opacity(WLX_Context *ctx, float opacity);
 void  wlx_pop_opacity(WLX_Context *ctx);
-float wlx_get_opacity(const WLX_Context *ctx);
+float wlx_opacity(const WLX_Context *ctx);
 ```
 
 Region-level opacity stack. `wlx_push_opacity` multiplies `opacity` with the
 current stack top and pushes the product. `wlx_pop_opacity` restores the
-previous level. `wlx_get_opacity` returns the current effective opacity from
+previous level. `wlx_opacity` returns the current effective opacity from
 the stack (independent of `theme->opacity`).
 
 The effective opacity applied to a draw command is the product of
@@ -2651,10 +2651,10 @@ WLX_Rect wlx_rect_intersect(WLX_Rect a, WLX_Rect b);
 Return the intersection of two rects. Result may have zero or negative
 dimensions if they don't overlap.
 
-### `wlx_get_align_rect`
+### `wlx_align_rect`
 
 ```c
-WLX_Rect wlx_get_align_rect(WLX_Rect parent_rect, float width, float height, WLX_Align align);
+WLX_Rect wlx_align_rect(WLX_Rect parent_rect, float width, float height, WLX_Align align);
 ```
 
 Compute a sub-rect of `parent_rect` positioned according to `align`. Used
@@ -2669,10 +2669,10 @@ static inline bool wlx_color_is_zero(WLX_Color c);
 Returns `true` if all four color components are zero (the sentinel meaning
 "use theme default").
 
-### `wlx_get_parent_rect`
+### `wlx_parent_rect`
 
 ```c
-WLX_Rect wlx_get_parent_rect(WLX_Context *ctx);
+WLX_Rect wlx_parent_rect(WLX_Context *ctx);
 ```
 
 Return the full rect of the innermost layout on the stack. If no layout is
@@ -2683,15 +2683,15 @@ Use this to size a child relative to its container without hardcoding pixel
 values:
 
 ```c
-float h = wlx_get_parent_rect(ctx).h;
+float h = wlx_parent_rect(ctx).h;
 wlx_layout_begin(ctx, 1, WLX_VERT,
     .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(h) });
 ```
 
-### `wlx_get_scroll_panel_viewport`
+### `wlx_scroll_panel_viewport`
 
 ```c
-WLX_Rect wlx_get_scroll_panel_viewport(WLX_Context *ctx);
+WLX_Rect wlx_scroll_panel_viewport(WLX_Context *ctx);
 ```
 
 Return the viewport rect of the innermost scroll panel of the current layer.
@@ -2700,15 +2700,15 @@ of the base layer the overlay floats over does not count. Useful for sizing
 children to the visible area rather than the (potentially larger) scrollable
 content area.
 
-### `wlx_get_scroll_panel_offset`
+### `wlx_scroll_panel_offset`
 
 ```c
-float wlx_get_scroll_panel_offset(WLX_Context *ctx);
+float wlx_scroll_panel_offset(WLX_Context *ctx);
 ```
 
 Return the current vertical scroll offset (units) of the innermost scroll
 panel of the current layer, or `0` when none is active there. Pairs with
-`wlx_get_scroll_panel_viewport`
+`wlx_scroll_panel_viewport`
 to compute which rows of a long list are on screen; the list clipper uses both
 internally.
 
@@ -3289,7 +3289,7 @@ The editor lives in the companion header `wollix_editor.h`, included
 after `wollix.h` (and any backend adapter) in every translation unit
 that uses it; exactly one TU defines `WOLLIX_IMPLEMENTATION` and
 includes both, as with the core alone. The compile-time knobs
-(`WLX_EDITOR_MAX_LINE_UNITS`, `WLX_EDITOR_ORIGIN_BACKSCAN`) remain
+(`WLX_TEXT_LINE_MAX_UNITS`, `WLX_EDITOR_ORIGIN_BACKSCAN`) remain
 defined by the core, as do the undo journal caps (`WLX_TEXT_UNDO_ENTRIES`,
 `WLX_TEXT_UNDO_BYTES`). The editor's windowed-text model — line index,
 retained geometry, windowed origin, wrapped rows — is documented in
@@ -3333,7 +3333,7 @@ auto-scrolls on both axes; caret-follow keeps the caret visible after every
 caret change or edit). The vertical scrollbar thumb is exact from the line
 count (never drawn shorter than 20px); the horizontal range approximates from the widest line seen so far
 and stays open while a visible line remains width-truncated. Per-line
-geometry is budgeted by `WLX_EDITOR_MAX_LINE_UNITS` (default 1024,
+geometry is budgeted by `WLX_TEXT_LINE_MAX_UNITS` (default 1024,
 `#ifndef`-overridable): longer lines freeze their measured geometry at the
 cap.
 
@@ -4109,7 +4109,7 @@ Injected fields: `content_padding`, `content_padding_top`, `_right`,
 
 | Constant | Value | Widgets |
 |----------|-------|---------|
-| `WLX_INPUTBOX_CONTENT_PADDING` | `10.0f` | `wlx_inputbox`, `wlx_editor` |
+| `WLX_TEXT_FIELD_CONTENT_PADDING` | `10.0f` | `wlx_inputbox`, `wlx_editor` |
 | `WLX_SPLIT_CONTENT_PADDING` | `4.0f` | `wlx_split_begin` |
 | `WLX_PANEL_CONTENT_PADDING` | `2.0f` | `wlx_panel_begin` |
 | `WLX_TOOLTIP_CONTENT_PADDING` | `6.0f` | `wlx_tooltip_for` |

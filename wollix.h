@@ -161,19 +161,19 @@
  * WLX_TEXT_RUN_MAX_LINES  (default 128)
  *     Maximum visual lines produced by a single text-layout run.
  *
- * WLX_INPUTBOX_MULTILINE_MAX_UNITS  (default 4096)
- * WLX_INPUTBOX_MULTILINE_MAX_LINES  (default 512)
- *     Text-run budget for multiline inputbox geometry (caret, hit-test,
- *     selection, scroll, draw). Content beyond the budget stays in the
- *     buffer but drops out of geometry.
- *
- * WLX_EDITOR_MAX_LINE_UNITS  (default 1024)
+ * WLX_TEXT_LINE_MAX_UNITS  (default 1024)
  *     Per-record text-unit budget for truncate-and-continue line builds.
  *     A safety cap on the units any single window record measures, not a
  *     horizontal reach limit: the editor's no-wrap geometry re-enters a
  *     line longer than the budget at a measure origin near the view, so
  *     caret, view, and edits reach every byte of every line. Wrapped
  *     lines share one budget across their rows and freeze past it.
+ *
+ * WLX_INPUTBOX_MULTILINE_MAX_UNITS  (default 4096)
+ * WLX_INPUTBOX_MULTILINE_MAX_LINES  (default 512)
+ *     Text-run budget for multiline inputbox geometry (caret, hit-test,
+ *     selection, scroll, draw). Content beyond the budget stays in the
+ *     buffer but drops out of geometry.
  *
  * WLX_EDITOR_ORIGIN_BACKSCAN  (default 64)
  *     How far (bytes) a no-wrap re-entry origin scans backward to prefer
@@ -1493,7 +1493,7 @@ WLXDEF void wlx_pop_id(WLX_Context *ctx);
 // The effective opacity is: widget.opacity * theme.opacity * ctx_stack_opacity.
 WLXDEF void  wlx_push_opacity(WLX_Context *ctx, float opacity);
 WLXDEF void  wlx_pop_opacity(WLX_Context *ctx);
-WLXDEF float wlx_get_opacity(const WLX_Context *ctx);
+WLXDEF float wlx_opacity(const WLX_Context *ctx);
 
 // Unified interaction handler - replaces get_widget_state/get_input_state/inline state
 // Use `WLX_Interact_Flags` to specify desired behavior. Only use ONE of CLICK/FOCUS/DRAG.
@@ -1542,15 +1542,15 @@ WLXDEF size_t wlx_state_prune(WLX_Context *ctx, uint32_t max_age);
 WLXDEF WLX_Rect wlx_rect(float x, float y, float w, float h);
 WLXDEF WLX_Rect wlx_rect_intersect(WLX_Rect a, WLX_Rect b);
 
-WLXDEF WLX_Rect wlx_get_align_rect(WLX_Rect parent_rect, float width, float height, WLX_Align align);
+WLXDEF WLX_Rect wlx_align_rect(WLX_Rect parent_rect, float width, float height, WLX_Align align);
 
 // Parent rect queries - non-consuming peeks at the current layout container.
-WLXDEF WLX_Rect wlx_get_parent_rect(WLX_Context *ctx);
-WLXDEF WLX_Rect wlx_get_scroll_panel_viewport(WLX_Context *ctx);
+WLXDEF WLX_Rect wlx_parent_rect(WLX_Context *ctx);
+WLXDEF WLX_Rect wlx_scroll_panel_viewport(WLX_Context *ctx);
 // Current vertical scroll offset of the innermost active scroll panel, in
-// pixels (0 when no panel is active). Pairs with wlx_get_scroll_panel_viewport
+// pixels (0 when no panel is active). Pairs with wlx_scroll_panel_viewport
 // so callers can compute which rows of a long list are on screen.
-WLXDEF float wlx_get_scroll_panel_offset(WLX_Context *ctx);
+WLXDEF float wlx_scroll_panel_offset(WLX_Context *ctx);
 // Rect of the most recent widget placed this frame - the natural
 // wlx_tooltip_for anchor right after a widget call. {0} before the first
 // widget of a frame; a dropdown and a menu_button block report their face,
@@ -1805,9 +1805,9 @@ typedef enum {
 // clamps the resolved inset proportionally so the content rect never has
 // negative dimensions.
 // The text fields' default inset, shared by wlx_inputbox and wlx_editor.
-#define WLX_INPUTBOX_CONTENT_PADDING 10.0f
-#define WLX_SPLIT_CONTENT_PADDING     4.0f
-#define WLX_PANEL_CONTENT_PADDING     2.0f
+#define WLX_TEXT_FIELD_CONTENT_PADDING 10.0f
+#define WLX_SPLIT_CONTENT_PADDING       4.0f
+#define WLX_PANEL_CONTENT_PADDING       2.0f
 #define WLX_TOOLTIP_CONTENT_PADDING   6.0f
 #define WLX_CONTENT_PADDING_FIELDS \
     float content_padding; \
@@ -2923,7 +2923,7 @@ typedef struct {
 // Wheel-scroll units per delta unit: the scroll panel's default
 // .wheel_scroll_speed, and the speed the multiline inputbox and the editor
 // use, so all three feel identical under the same wheel.
-#define WLX_SCROLL_PANEL_DEFAULT_WHEEL_SCROLL_SPEED 20.0f
+#define WLX_WHEEL_SCROLL_SPEED 20.0f
 
 #define wlx_default_scroll_panel_opt(...) \
     (WLX_Scroll_Panel_Opt) { .from_defaults = true, \
@@ -2937,7 +2937,7 @@ typedef struct {
         .scrollbar_color = {0}, \
         .scrollbar_hover_brightness = WLX_UNSET, \
         .scrollbar_width = WLX_UNSET, \
-        .wheel_scroll_speed = WLX_SCROLL_PANEL_DEFAULT_WHEEL_SCROLL_SPEED, \
+        .wheel_scroll_speed = WLX_WHEEL_SCROLL_SPEED, \
         .show_scrollbar = true, \
         /* Border */ \
         WLX_BORDER_DEFAULTS, \
@@ -4130,7 +4130,7 @@ typedef struct {
     float avg_advance;
 } WLX_Text_Geom_Store;
 
-// Editor line index: byte offsets of every hard line start of one editor's
+// Line index: byte offsets of every hard line start of one editor's
 // document, keyed by widget id. offsets[0] is always 0; a document ending in
 // a newline separator owns a trailing empty line starting at the document
 // length; count is the document line count (an empty document is one empty
@@ -4148,10 +4148,10 @@ typedef struct {
     uint32_t rebuilds; // full newline-scan rebuilds (guard/idle instrumentation)
     uint32_t patches;  // widget edits applied by span patch (edit-frame instrumentation)
     WLX_Text_Geom_Store geom;
-} WLX_Editor_Line_Index;
+} WLX_Line_Index;
 
 typedef struct {
-    WLX_Editor_Line_Index *items;
+    WLX_Line_Index *items;
     size_t count;
     size_t capacity;
 } WLX_Editor_Line_Index_Cache;
@@ -5464,7 +5464,7 @@ WLXDEF void wlx_pop_id(WLX_Context *ctx) {
 }
 
 WLXDEF void wlx_push_opacity(WLX_Context *ctx, float opacity) {
-    float parent = wlx_get_opacity(ctx);
+    float parent = wlx_opacity(ctx);
     wlx_pool_push(&ctx->arena.opacity_stack, float, parent * opacity);
 }
 
@@ -5475,7 +5475,7 @@ WLXDEF void wlx_pop_opacity(WLX_Context *ctx) {
     ctx->arena.opacity_stack.count--;
 }
 
-WLXDEF float wlx_get_opacity(const WLX_Context *ctx) {
+WLXDEF float wlx_opacity(const WLX_Context *ctx) {
     if (ctx->arena.opacity_stack.count == 0) return 1.0f;
     return wlx_pool_opacity_stack(ctx)[ctx->arena.opacity_stack.count - 1];
 }
@@ -5524,7 +5524,7 @@ static void wlx_text_undo_stack_free(WLX_Text_Undo_Stack *s);
 // Release an editor line index's buffers and zero the item in place: id 0
 // marks it free for the next widget. An item keeps its index in the cache
 // (the array itself moves when it grows).
-static void wlx_editor_index_release(WLX_Editor_Line_Index *idx) {
+static void wlx_editor_index_release(WLX_Line_Index *idx) {
     wlx_free(idx->offsets);
     wlx_text_geom_store_free(&idx->geom);
     wlx_zero_struct(*idx);
@@ -5723,7 +5723,7 @@ static size_t wlx_state_map_sweep(WLX_State_Map *map, uint32_t frame_index, uint
 // its entry only through the sweep, so this runs only after one that evicted.
 static void wlx_state_caches_retire(WLX_Context *ctx) {
     for (size_t i = 0; i < ctx->editor_indices.count; i++) {
-        WLX_Editor_Line_Index *idx = &ctx->editor_indices.items[i];
+        WLX_Line_Index *idx = &ctx->editor_indices.items[i];
         if (idx->id != 0 && wlx_state_map_lookup(&ctx->states, idx->id) == NULL)
             wlx_editor_index_release(idx);
     }
@@ -5894,7 +5894,7 @@ static inline WLX_Rect wlx_rect_offset(WLX_Rect r, float dx, float dy) {
     return (WLX_Rect){ r.x + dx, r.y + dy, r.w, r.h };
 }
 
-WLXDEF WLX_Rect wlx_get_align_rect(WLX_Rect parent_rect, float width, float height, WLX_Align align) {
+WLXDEF WLX_Rect wlx_align_rect(WLX_Rect parent_rect, float width, float height, WLX_Align align) {
     if (wlx_is_negative_unset(width) && wlx_is_negative_unset(height))
         return parent_rect;
 
@@ -9588,19 +9588,19 @@ WLXDEF void wlx_layout_end(WLX_Context *ctx) {
     wlx_layout_close(ctx);
 }
 
-WLXDEF WLX_Rect wlx_get_parent_rect(WLX_Context *ctx) {
+WLXDEF WLX_Rect wlx_parent_rect(WLX_Context *ctx) {
     if (ctx->arena.layouts.count > 0) {
         return wlx_layout_top(ctx)->rect;
     }
     return ctx->rect;
 }
 
-WLXDEF WLX_Rect wlx_get_scroll_panel_viewport(WLX_Context *ctx) {
+WLXDEF WLX_Rect wlx_scroll_panel_viewport(WLX_Context *ctx) {
     const WLX_Scroll_Panel_State *sp = wlx_layer_scroll_panel(ctx);
     return sp != NULL ? sp->panel_rect : (WLX_Rect){0};
 }
 
-WLXDEF float wlx_get_scroll_panel_offset(WLX_Context *ctx) {
+WLXDEF float wlx_scroll_panel_offset(WLX_Context *ctx) {
     const WLX_Scroll_Panel_State *sp = wlx_layer_scroll_panel(ctx);
     return sp != NULL ? sp->scroll_offset : 0.0f;
 }
@@ -9784,8 +9784,8 @@ static inline WLX_Rect wlx_resolve_widget_rect(WLX_Rect cell_rect, float width, 
         };
     }
 
-    WLX_Rect r = wlx_get_align_rect(cell_rect, w, h, align);
-    // wlx_get_align_rect won't grow beyond parent - enforce min constraints
+    WLX_Rect r = wlx_align_rect(cell_rect, w, h, align);
+    // wlx_align_rect won't grow beyond parent - enforce min constraints
     if (min_w > 0 && r.w < w) r.w = w;
     if (min_h > 0 && r.h < h) r.h = h;
     return r;
@@ -11419,19 +11419,6 @@ static inline bool wlx_text_hard_line_start_at(const char *text, size_t length, 
 #define WLX_TEXT_RUN_MAX_LINES 128
 #endif
 
-// Multiline inputbox text-run budget. The multiline geometry build (caret,
-// hit-test, selection, scroll, draw) uses these caps instead of the global
-// text-run caps, so a tall note field can hold a few kilobytes of prose
-// without raising the per-run budget of every other text widget. Content
-// beyond the caps stays in the buffer but drops out of geometry: the caret
-// pins to the end of the last built line and the view cannot scroll past it.
-#ifndef WLX_INPUTBOX_MULTILINE_MAX_UNITS
-#define WLX_INPUTBOX_MULTILINE_MAX_UNITS 4096
-#endif
-#ifndef WLX_INPUTBOX_MULTILINE_MAX_LINES
-#define WLX_INPUTBOX_MULTILINE_MAX_LINES 512
-#endif
-
 // Per-record unit budget for truncate-and-continue line builds. Each
 // non-wrap record measures at most this many text units (grapheme
 // clusters; a malformed byte is its own unit); in wrap mode the budget is
@@ -11439,8 +11426,8 @@ static inline bool wlx_text_hard_line_start_at(const char *text, size_t length, 
 // across its wrapped rows. Geometry past the cap freezes per line and
 // the invisible tail is skipped to the next hard line start without
 // measuring.
-#ifndef WLX_EDITOR_MAX_LINE_UNITS
-#define WLX_EDITOR_MAX_LINE_UNITS 1024
+#ifndef WLX_TEXT_LINE_MAX_UNITS
+#define WLX_TEXT_LINE_MAX_UNITS 1024
 #endif
 
 // A no-wrap re-entry origin snaps to a text-unit boundary, preferring the
@@ -11524,9 +11511,9 @@ typedef struct {
 //                does not end the build; its invisible tail is skipped to
 //                the next hard line start without measuring, and the unit
 //                budget resets per record (capped at
-//                WLX_EDITOR_MAX_LINE_UNITS instead of text_unit_cap).
+//                WLX_TEXT_LINE_MAX_UNITS instead of text_unit_cap).
 //   EDITOR_WRAP  the editor wrapped, strict: the unit budget is per hard
-//                line, one WLX_EDITOR_MAX_LINE_UNITS budget shared by the
+//                line, one WLX_TEXT_LINE_MAX_UNITS budget shared by the
 //                line's rows and refreshed at hard line starts; a line
 //                exhausting it freezes, and its final record skips the
 //                unmeasured tail to the next hard line start.
@@ -12582,7 +12569,7 @@ static bool wlx_text_geom_extend(const WLX_Text_Measure_Args *args,
 {
     const char *text = args->text;
     size_t length = args->length;
-    if (e->complete || e->units >= (size_t)WLX_EDITOR_MAX_LINE_UNITS) return false;
+    if (e->complete || e->units >= (size_t)WLX_TEXT_LINE_MAX_UNITS) return false;
     size_t line_start = e->line_start;
     size_t scan_pos = line_start + e->scan_rel;
     if (scan_pos >= length || wlx_text_at_line_break(text, length, scan_pos)) {
@@ -12595,7 +12582,7 @@ static bool wlx_text_geom_extend(const WLX_Text_Measure_Args *args,
     size_t first_tab = wlx_text_geom_first_tab_abs(e);
     float base_x = e->units > 0 ? e->advances[e->units - 1] : 0.0f;
     size_t n = wlx_text_unit_fetch(args, scan_pos, line_start + e->origin_rel,
-        base_x, (size_t)WLX_EDITOR_MAX_LINE_UNITS - e->units, true,
+        base_x, (size_t)WLX_TEXT_LINE_MAX_UNITS - e->units, true,
         ends, advs, heights, &first_tab);
     if (n == 0) {
         n = wlx_text_unit_fetch(args, scan_pos, line_start + e->origin_rel,
@@ -12863,7 +12850,7 @@ static void wlx_text_geom_window_linear(const WLX_Text_Build_Inputs *inputs,
                 wlx_text_geom_set_origin(&margs, e, 0, 0.0f, false);
             } else if (snapped < line_start + e->origin_rel) {
                 wlx_text_geom_set_origin(&margs, e, snapped - line_start, est,
-                    steps <= (size_t)WLX_EDITOR_MAX_LINE_UNITS);
+                    steps <= (size_t)WLX_TEXT_LINE_MAX_UNITS);
             }
         }
     }
@@ -12871,13 +12858,13 @@ static void wlx_text_geom_window_linear(const WLX_Text_Build_Inputs *inputs,
     wlx_text_geom_ensure_width(&margs, e, inputs->rect.w - e->origin_x);
 
     if (view_w > 0.0f && !e->complete
-        && e->units >= (size_t)WLX_EDITOR_MAX_LINE_UNITS
+        && e->units >= (size_t)WLX_TEXT_LINE_MAX_UNITS
         && e->origin_x + e->advances[e->units - 1] < view_x + view_w) {
         // Advance: the budget ran out short of the view. Anchor half a
         // view behind the view's left edge - except when that anchor is
         // at or behind the current origin, which means a budget's units
         // do not span the view (a very wide band, a tiny font, or a
-        // narrowed WLX_EDITOR_MAX_LINE_UNITS): the back margin is then
+        // narrowed WLX_TEXT_LINE_MAX_UNITS): the back margin is then
         // unaffordable, and the origin aims at the view's left edge so
         // the whole budget lands inside the view.
         float cov_right = e->origin_x + e->advances[e->units - 1];
@@ -12925,7 +12912,7 @@ static void wlx_text_geom_window_linear(const WLX_Text_Build_Inputs *inputs,
             if (steps < gap_n) {
                 // The line ended inside the gap: anchor a budget's worth
                 // of units before its end so the tail stays measurable.
-                size_t back_n = (size_t)WLX_EDITOR_MAX_LINE_UNITS
+                size_t back_n = (size_t)WLX_TEXT_LINE_MAX_UNITS
                     / WLX_TEXT_GEOM_ANCHOR_HEADROOM_DIV;
                 size_t back_steps = 0;
                 cand = wlx_text_geom_units_back(text, length, cand,
@@ -12978,7 +12965,7 @@ static WLX_EXTENSION_USED void wlx_text_geom_ensure_caret(const WLX_Text_Measure
     size_t length = args->length;
     float line_h = args->line_h;
     size_t line_start = e->line_start;
-    size_t budget = (size_t)WLX_EDITOR_MAX_LINE_UNITS;
+    size_t budget = (size_t)WLX_TEXT_LINE_MAX_UNITS;
 
     if (offset_rel < e->origin_rel) {
         // Retreat: the offset is behind the origin.
@@ -13072,7 +13059,7 @@ static WLX_EXTENSION_USED bool wlx_text_geom_x_at(const WLX_Text_Measure_Args *a
         return true;
     } else if (e->units == 0
         || rel - (size_t)e->origin_rel
-            <= WLX_TEXT_GEOM_FAR_GAP_BUDGETS * (size_t)WLX_EDITOR_MAX_LINE_UNITS) {
+            <= WLX_TEXT_GEOM_FAR_GAP_BUDGETS * (size_t)WLX_TEXT_LINE_MAX_UNITS) {
         // Extend within the current origin's budget only; a caret it
         // cannot reach (a byte gap no budget of units covers) pins to
         // the coverage edge below without measuring. An empty entry
@@ -13083,7 +13070,7 @@ static WLX_EXTENSION_USED bool wlx_text_geom_x_at(const WLX_Text_Measure_Args *a
     if (rel == (size_t)e->origin_rel) { *out_x = e->origin_x; return true; }
     if (rel > (size_t)e->origin_rel && e->units > 0) {
         bool covered = (size_t)e->unit_ends[e->units - 1] >= rel;
-        if (!covered && (!anchor || e->units >= (size_t)WLX_EDITOR_MAX_LINE_UNITS)) {
+        if (!covered && (!anchor || e->units >= (size_t)WLX_TEXT_LINE_MAX_UNITS)) {
             // Beyond coverage: at the per-record budget the origin
             // policy already re-anchored, so this is one window's
             // worth past the origin; a passive consumer pins here
@@ -13128,7 +13115,7 @@ static bool wlx_text_geom_replay_linear(const WLX_Text_Build_Inputs *inputs,
     float fit_w = inputs->rect.w - e->origin_x;
     size_t fit = 0;
     while (fit < e->units) {
-        if (fit >= (size_t)WLX_EDITOR_MAX_LINE_UNITS) break;
+        if (fit >= (size_t)WLX_TEXT_LINE_MAX_UNITS) break;
         WLX_Text_Fit verdict = wlx_text_fit_step(e->advances[fit], fit_w, fit);
         if (verdict == WLX_TEXT_FIT_REJECT) break;
         fit++;
@@ -13139,7 +13126,7 @@ static bool wlx_text_geom_replay_linear(const WLX_Text_Build_Inputs *inputs,
     // way legitimately, anything else is an under-measured entry (a
     // mid-extension allocation failure) the measuring scan must redo.
     if (fit == e->units && !e->complete
-        && e->units < (size_t)WLX_EDITOR_MAX_LINE_UNITS
+        && e->units < (size_t)WLX_TEXT_LINE_MAX_UNITS
         && e->advances[e->units - 1] <= fit_w) {
         return false;
     }
@@ -13201,7 +13188,7 @@ static bool wlx_text_geom_ensure_wrap(const WLX_Text_Build_Inputs *inputs,
     size_t line_units = 0;
     size_t row_start = line_start;
     for (;;) {
-        if (row_start >= length || line_units >= (size_t)WLX_EDITOR_MAX_LINE_UNITS
+        if (row_start >= length || line_units >= (size_t)WLX_TEXT_LINE_MAX_UNITS
             || wlx_text_at_line_break(text, length, row_start)) {
             break;
         }
@@ -13232,12 +13219,12 @@ static bool wlx_text_geom_ensure_wrap(const WLX_Text_Build_Inputs *inputs,
                 row_start = length; // line text exhausted; outer loop ends
                 break;
             }
-            if (line_units >= (size_t)WLX_EDITOR_MAX_LINE_UNITS) {
+            if (line_units >= (size_t)WLX_TEXT_LINE_MAX_UNITS) {
                 row_start = length; // per-line budget spent; final row freezes
                 break;
             }
             size_t n = wlx_text_unit_fetch(&margs, pos, row_start, row_x,
-                (size_t)WLX_EDITOR_MAX_LINE_UNITS - line_units, batch_row, ends,
+                (size_t)WLX_TEXT_LINE_MAX_UNITS - line_units, batch_row, ends,
                 advs, heights, &first_tab);
             if (n == 0) {
                 if (!batch_row) return false; // abort to the measuring build
@@ -13409,7 +13396,7 @@ static bool wlx_text_scan_walk(const WLX_Text_Build_Inputs *inputs,
     size_t *budget_counter = line_budget ? &cursor->line_unit_count
         : truncate_continue ? NULL : &cursor->text_unit_count;
     size_t budget_cap = (truncate_continue || line_budget)
-        ? (size_t)WLX_EDITOR_MAX_LINE_UNITS : inputs->text_unit_cap;
+        ? (size_t)WLX_TEXT_LINE_MAX_UNITS : inputs->text_unit_cap;
     bool batch_rec = wlx_text_mode_editor(inputs->mode) && inputs->ctx != NULL
         && inputs->ctx->backend.measure_text_advances != NULL;
     size_t scan_pos = source_offset;
@@ -13832,7 +13819,7 @@ static WLX_Text_Build_Step wlx_text_build_step(const WLX_Text_Build_Inputs *inpu
     // A hard line that exhausted its per-line budget freezes: its final
     // wrapped row skips the unmeasured tail like a truncated record.
     bool line_budget_spent = line_budget
-        && cursor->line_unit_count + scan.units >= (size_t)WLX_EDITOR_MAX_LINE_UNITS;
+        && cursor->line_unit_count + scan.units >= (size_t)WLX_TEXT_LINE_MAX_UNITS;
     WLX_Text_Record_Tail tail = wlx_text_record_tail(inputs, visible_end,
         truncate_continue || line_budget_spent);
 
@@ -14059,7 +14046,7 @@ static void wlx_text_word_bounds(const char *text, size_t length, size_t offset,
 // Document line holding a byte offset: binary search over the hard line
 // starts. An offset inside a separator belongs to the line the separator
 // ends.
-static size_t wlx_editor_index_line_of(const WLX_Editor_Line_Index *idx, size_t offset) {
+static size_t wlx_line_index_line_of(const WLX_Line_Index *idx, size_t offset) {
     if (idx->count == 0) return 0;
     size_t lo = 0, hi = idx->count - 1;
     while (lo < hi) {
@@ -14072,7 +14059,7 @@ static size_t wlx_editor_index_line_of(const WLX_Editor_Line_Index *idx, size_t 
 // One past a line's text and separator: the next hard line start, or the
 // document end for the last line. The line-next key every retained-entry
 // lookup and record build derives from the index.
-static inline size_t wlx_editor_line_next(const WLX_Editor_Line_Index *idx,
+static inline size_t wlx_line_index_next(const WLX_Line_Index *idx,
     size_t line, size_t len)
 {
     return line + 1 < idx->count ? idx->offsets[line + 1] : len;
@@ -14085,15 +14072,15 @@ static inline size_t wlx_editor_line_next(const WLX_Editor_Line_Index *idx,
 // the inputbox, which passes NULL for both) the prefixes measure. Returns
 // false when the range has no width on this record or cannot be measured.
 static bool wlx_text_range_extents(const WLX_Text_Measure_Args *m,
-    const WLX_Editor_Line_Index *idx, WLX_Text_Geom_Store *geom,
+    const WLX_Line_Index *idx, WLX_Text_Geom_Store *geom,
     const WLX_Text_Line_Record *line, size_t lo, size_t hi,
     float *out_x0, float *out_x1)
 {
     float lead_w = 0.0f, hi_w = 0.0f;
     bool replayed = false;
     if (geom != NULL && idx != NULL && idx->count > 0 && !line->empty_visual) {
-        size_t li = wlx_editor_index_line_of(idx, line->visible_start);
-        size_t lnext = wlx_editor_line_next(idx, li, m->length);
+        size_t li = wlx_line_index_line_of(idx, line->visible_start);
+        size_t lnext = wlx_line_index_next(idx, li, m->length);
         WLX_Text_Geom_Entry *e = lnext > line->visible_start
             ? wlx_text_geom_find_containing(geom, line->visible_start, lnext)
             : NULL;
@@ -14137,12 +14124,12 @@ static void wlx_text_align_lines(WLX_Rect rect, WLX_Align align, float line_h,
         : line_h;
 
     float total_h = (float)line_count * vmetric_h;
-    WLX_Rect vert = wlx_get_align_rect(rect, -1, total_h, align);
+    WLX_Rect vert = wlx_align_rect(rect, -1, total_h, align);
     float line_y = vert.y;
 
     for (size_t line_index = 0; line_index < line_count; line_index++) {
         WLX_Rect line_rect = { rect.x, line_y, rect.w, vmetric_h };
-        WLX_Rect aligned = wlx_get_align_rect(line_rect, lines[line_index].advance_w, vmetric_h, align);
+        WLX_Rect aligned = wlx_align_rect(line_rect, lines[line_index].advance_w, vmetric_h, align);
         lines[line_index].origin_x = aligned.x;
         lines[line_index].origin_y = line_y;
         line_y += vmetric_h;
@@ -14375,6 +14362,7 @@ static inline bool wlx_text_drag_scroll_room(float scroll, float max_scroll, flo
 // a caret at the line end stays inside wrap widths and scroll extents.
 static const float WLX_TEXT_CARET_WIDTH = 2.0f;
 static const float WLX_TEXT_CARET_PADDING = 2.0f;
+#define WLX_TEXT_CARET_ROOM (WLX_TEXT_CARET_WIDTH + WLX_TEXT_CARET_PADDING)
 static const float WLX_TEXT_CARET_BLINK_PERIOD = 1.0f;
 // Alpha of the selection highlight's fallback (the theme accent) when a
 // theme leaves the selection colour unset; shared by the inputbox and the
@@ -14498,7 +14486,7 @@ typedef enum {
 // wide lines cannot spill over the field chrome. See wlx_text_range_extents
 // for the idx / geom hooks.
 static void wlx_text_draw_range(WLX_Rect band, const WLX_Text_Measure_Args *m,
-    const WLX_Editor_Line_Index *idx, WLX_Text_Geom_Store *geom,
+    const WLX_Line_Index *idx, WLX_Text_Geom_Store *geom,
     const WLX_Text_Line_Record *lines, size_t count,
     size_t lo_byte, size_t hi_byte, WLX_Color color, WLX_Text_Mark mark)
 {
@@ -16208,7 +16196,7 @@ static inline float wlx_resolve_opacity(float opt_opacity, float theme_opacity, 
 
 // Convenience wrapper: reads theme->opacity and context opacity stack automatically.
 static inline float wlx_resolve_opacity_for(const WLX_Context *ctx, float opt_opacity) {
-    return wlx_resolve_opacity(opt_opacity, ctx->theme->opacity, wlx_get_opacity(ctx));
+    return wlx_resolve_opacity(opt_opacity, ctx->theme->opacity, wlx_opacity(ctx));
 }
 
 // Apply a resolved opacity value to a variadic list of WLX_Color pointers.
@@ -16363,14 +16351,14 @@ static void wlx_resolve_image_fit(
             break;
 
         case WLX_IMAGE_SCALE_NONE:
-            dst = wlx_get_align_rect(target, s.w, s.h, align);
+            dst = wlx_align_rect(target, s.w, s.h, align);
             break;
 
         case WLX_IMAGE_SCALE_FIT: {
             float sx = target.w / s.w;
             float sy = target.h / s.h;
             float k  = sx < sy ? sx : sy;
-            dst = wlx_get_align_rect(target, s.w * k, s.h * k, align);
+            dst = wlx_align_rect(target, s.w * k, s.h * k, align);
             break;
         }
 
@@ -16519,7 +16507,7 @@ static inline void wlx_widget_layout_image_text(
     if (block_w < 0) block_w = 0;
     if (block_h < 0) block_h = 0;
 
-    WLX_Rect block = wlx_get_align_rect(widget_rect, block_w, block_h, align);
+    WLX_Rect block = wlx_align_rect(widget_rect, block_w, block_h, align);
 
     WLX_Rect img, txt;
     if (horizontal) {
@@ -16620,11 +16608,11 @@ static void wlx_draw_widget_content(WLX_Context *ctx, WLX_Rect content_rect,
         wlx_draw_text_fitted_slice(ctx, text_rect, text, text_len, ts,
             (WLX_Text_Prepare_Opt){ .align = c.align, .wrap = c.wrap, .vmetric = c.vmetric });
     } else if (has_image) {
-        // image-only sizes its target through wlx_get_align_rect, which already
+        // image-only sizes its target through wlx_align_rect, which already
         // clamps to content_rect, so the draw cannot overflow the widget and
         // needs no extra crop.
         WLX_Rect target = (c.image_size > 0)
-            ? wlx_get_align_rect(content_rect, c.image_size, c.image_size, c.align)
+            ? wlx_align_rect(content_rect, c.image_size, c.image_size, c.align)
             : content_rect;
         WLX_Rect src = wlx_widget_image_src(c.texture, c.texture_src);
         WLX_Rect tex_src, tex_dst;
@@ -16966,7 +16954,7 @@ static WLX_Glyph_Row wlx_layout_glyph_row(WLX_Context *ctx, WLX_Rect content_rec
 
     float block_w = wlx_glyph_row_block_w(glyph_w, row.label_w, padding, reserve_empty_label);
     float block_h = glyph_h > row.label_h ? glyph_h : row.label_h;
-    row.block = wlx_get_align_rect(content_rect, block_w, block_h, align);
+    row.block = wlx_align_rect(content_rect, block_w, block_h, align);
 
     row.glyph = (WLX_Rect){
         row.block.x,
@@ -18156,6 +18144,19 @@ static const float WLX_INPUTBOX_ROW_FIT_W = 1.0e9f;
 // the mouse context, the scroll band, line building, the caret and the draw.
 // ----------------------------------------------------------------------------
 
+// Multiline inputbox text-run budget. The multiline geometry build (caret,
+// hit-test, selection, scroll, draw) uses these caps instead of the global
+// text-run caps, so a tall note field can hold a few kilobytes of prose
+// without raising the per-run budget of every other text widget. Content
+// beyond the caps stays in the buffer but drops out of geometry: the caret
+// pins to the end of the last built line and the view cannot scroll past it.
+#ifndef WLX_INPUTBOX_MULTILINE_MAX_UNITS
+#define WLX_INPUTBOX_MULTILINE_MAX_UNITS 4096
+#endif
+#ifndef WLX_INPUTBOX_MULTILINE_MAX_LINES
+#define WLX_INPUTBOX_MULTILINE_MAX_LINES 512
+#endif
+
 static void wlx_resolve_opt_inputbox(const WLX_Context *ctx, WLX_Inputbox_Opt *opt) {
     const WLX_Theme *theme = ctx->theme;
 
@@ -18396,8 +18397,7 @@ static WLX_Inputbox_Band wlx_inputbox_resolve_band(WLX_Context *ctx,
     // the width is clamped so a narrow field can't produce a negative
     // width or push the caret clamp out of bounds.
     float text_lead_inset = WLX_TEXT_FIELD_INSET + (icon_leading ? icon_band : 0.0f);
-    float text_w = input_rect.w - WLX_TEXT_FIELD_INSET - WLX_TEXT_CARET_WIDTH
-                   - WLX_TEXT_CARET_PADDING - icon_band;
+    float text_w = input_rect.w - WLX_TEXT_FIELD_INSET - WLX_TEXT_CARET_ROOM - icon_band;
     if (text_w < 0.0f) text_w = 0.0f;
 
     WLX_Rect text_rect = {
@@ -18538,7 +18538,7 @@ static WLX_Inputbox_Lines wlx_inputbox_build_lines(WLX_Context *ctx,
     // when nothing can move.
     if (inter.hover && !inter.disabled) {
         wlx_wheel_consume(ctx, &state->scroll_y, max_scroll,
-            WLX_SCROLL_PANEL_DEFAULT_WHEEL_SCROLL_SPEED);
+            WLX_WHEEL_SCROLL_SPEED);
     }
 
     // Scrollbar thumb drag on raw mouse primitives. Runs before the
@@ -18571,7 +18571,7 @@ static WLX_Inputbox_Lines wlx_inputbox_build_lines(WLX_Context *ctx,
     // field shows the start of its text.
     float max_scroll_x = 0.0f;
     if (!opt->multiline) {
-        float caret_margin = WLX_TEXT_CARET_WIDTH + WLX_TEXT_CARET_PADDING;
+        float caret_margin = WLX_TEXT_CARET_ROOM;
         float content_w = (line_count > 0 ? lines[0].measured_w : 0.0f) + caret_margin;
         if (content_w > text_rect.w) max_scroll_x = content_w - text_rect.w;
         if (!inter.focused) state->scroll_x = 0.0f;
@@ -18581,7 +18581,7 @@ static WLX_Inputbox_Lines wlx_inputbox_build_lines(WLX_Context *ctx,
         // helper does whenever nothing can move).
         if (inter.hover && inter.focused && !inter.disabled) {
             wlx_wheel_consume_x(ctx, &state->scroll_x, max_scroll_x,
-                WLX_SCROLL_PANEL_DEFAULT_WHEEL_SCROLL_SPEED);
+                WLX_WHEEL_SCROLL_SPEED);
         }
         state->scroll_x = wlx_clampf(state->scroll_x, 0.0f, max_scroll_x);
         WLX_Rect row_rect = text_rect;
@@ -18763,7 +18763,7 @@ static void wlx_inputbox_caret_resolve(WLX_Context *ctx, const WLX_Inputbox_Opt 
     // empty run would start under this alignment.
     if (inter.focused) {
         if (disp_len == 0) {
-            WLX_Rect aligned = wlx_get_align_rect(text_rect, 0.0f, il->line_array.line_h, opt->content_align);
+            WLX_Rect aligned = wlx_align_rect(text_rect, 0.0f, il->line_array.line_h, opt->content_align);
             cursor_x = aligned.x;
             cursor_y = aligned.y;
         } else {
@@ -18790,7 +18790,7 @@ static void wlx_inputbox_caret_resolve(WLX_Context *ctx, const WLX_Inputbox_Opt 
             false, il->lines, il->line_count);
     }
     if (follow_due && il->max_scroll_x > 0.0f) {
-        float caret_margin = WLX_TEXT_CARET_WIDTH + WLX_TEXT_CARET_PADDING;
+        float caret_margin = WLX_TEXT_CARET_ROOM;
         float follow = 0.0f;
         if (cursor_x < text_rect.x) {
             follow = cursor_x - text_rect.x;
@@ -18931,7 +18931,7 @@ WLXDEF bool wlx_inputbox_impl(WLX_Context *ctx, const char *label, char *buffer,
     }
     wlx_resolve_opt_inputbox(ctx, &opt);
 
-    WLX_Resolved_Padding rp = WLX_RESOLVE_CONTENT_PADDING_EX(ctx, opt, WLX_INPUTBOX_CONTENT_PADDING);
+    WLX_Resolved_Padding rp = WLX_RESOLVE_CONTENT_PADDING_EX(ctx, opt, WLX_TEXT_FIELD_CONTENT_PADDING);
 
     // Ensure height can fit the font plus content padding on both sides.
     float min_h = (float)opt.font_size + rp.top + rp.bottom + WLX_TEXT_FIELD_MIN_HEIGHT_SLACK;
@@ -19271,7 +19271,7 @@ static void wlx_scroll_panel_close(WLX_Context *ctx) {
     if (state_sp->hovered) {
         float max_scroll = state_sp->content_height - state_sp->panel_rect.h;
         float scroll_speed = state_sp->wheel_scroll_speed;
-        if (scroll_speed <= 0.0f) scroll_speed = WLX_SCROLL_PANEL_DEFAULT_WHEEL_SCROLL_SPEED;
+        if (scroll_speed <= 0.0f) scroll_speed = WLX_WHEEL_SCROLL_SPEED;
         wlx_wheel_consume(ctx, &state_sp->scroll_offset, max_scroll, scroll_speed);
     }
 
@@ -19991,10 +19991,10 @@ WLXDEF WLX_List_Clipper wlx_list_clipper_begin_impl(WLX_Context *ctx, int item_c
     if (WLX_CONTRACT_AT(ctx, wlx_layer_scroll_panel(ctx) != NULL, WLX_ERR_BAD_ARGUMENT,
             "wlx_list_clipper_begin outside a scroll panel; the rows that fit the parent are built",
             file, line)) {
-        vp = wlx_get_scroll_panel_viewport(ctx);
-        off = wlx_get_scroll_panel_offset(ctx);
+        vp = wlx_scroll_panel_viewport(ctx);
+        off = wlx_scroll_panel_offset(ctx);
     } else {
-        vp = wlx_get_parent_rect(ctx);
+        vp = wlx_parent_rect(ctx);
         off = 0.0f;
     }
     float top = off - opt.overscan;

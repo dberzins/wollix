@@ -339,7 +339,7 @@ static int sev_live_journals(const WLX_Context *ctx) {
     return n;
 }
 
-static const WLX_Editor_Line_Index *sev_first_live_index(const WLX_Context *ctx) {
+static const WLX_Line_Index *sev_first_live_index(const WLX_Context *ctx) {
     for (size_t i = 0; i < ctx->editor_indices.count; i++)
         if (ctx->editor_indices.items[i].id != 0) return &ctx->editor_indices.items[i];
     return NULL;
@@ -403,7 +403,7 @@ TEST(cascade_keeps_live) {
     sev_editor_frame(&ctx, b, sizeof(b), &blen, 2);
 
     ASSERT_EQ_INT(sev_live_indices(&ctx), 1);
-    const WLX_Editor_Line_Index *live = sev_first_live_index(&ctx);
+    const WLX_Line_Index *live = sev_first_live_index(&ctx);
     ASSERT_TRUE(live != NULL);
     ASSERT_EQ_INT((int)live->count, 3);      // editor 2's three lines
     ASSERT_EQ_INT((int)live->rebuilds, 1);   // never rebuilt: the index survived intact

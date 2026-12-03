@@ -300,7 +300,7 @@ measured from mid-line origins.
   replay retained geometry without measuring.
 - **Views wider than a budget.** A band wider than a budget's worth of
   units (a very wide editor, a tiny font, or a lowered
-  `WLX_EDITOR_MAX_LINE_UNITS`) cannot be covered from any origin, and
+  `WLX_TEXT_LINE_MAX_UNITS`) cannot be covered from any origin, and
   the half-band back margin is then unaffordable. The origin aims at
   the view's left edge instead, so the whole budget lands inside the
   view, and it never advances past that edge — an origin the view
@@ -338,7 +338,7 @@ Spatially, with the view deep inside a giant line:
     byte-walked  |  (half a  | scroll_x+band w  |               |
     only)        |   band)   |                  |               |
                  |<-- measured coverage: origin + at most ------>|
-                 |    WLX_EDITOR_MAX_LINE_UNITS units            |
+                 |    WLX_TEXT_LINE_MAX_UNITS units            |
 
    origin_x: 0 at the line start, stitched exactly across moves
    over measured units, estimated (average advance) only after a
@@ -529,7 +529,7 @@ including `wollix_editor.h`:
 #include "wollix_editor.h"
 ```
 
-The other editor-relevant caps — `WLX_EDITOR_MAX_LINE_UNITS`,
+The other editor-relevant caps — `WLX_TEXT_LINE_MAX_UNITS`,
 `WLX_EDITOR_ORIGIN_BACKSCAN`, `WLX_TEXT_ADVANCES_CHUNK` — are defined
 by the core (the geometry machinery consuming them lives there) and are
 documented with the shared budgets in

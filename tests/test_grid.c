@@ -1576,7 +1576,7 @@ TEST(auto_grid_gap_any_placement_order) {
     for (int i = 0; i < 3; i++) {
         wlx_grid_cell(&ctx, cells[i][0], cells[i][1]);
         wlx_layout_begin(&ctx, 1, WLX_VERT);
-        r[i] = wlx_get_parent_rect(&ctx);
+        r[i] = wlx_parent_rect(&ctx);
         wlx_layout_end(&ctx);
     }
     wlx_grid_end(&ctx);

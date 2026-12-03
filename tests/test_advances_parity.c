@@ -76,7 +76,7 @@ static void ap_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
     test_frame_end(ctx);
 }
 
-static WLX_Editor_Line_Index *ap_index(WLX_Context *ctx) {
+static WLX_Line_Index *ap_index(WLX_Context *ctx) {
     return ctx->editor_indices.count > 0 ? &ctx->editor_indices.items[0] : NULL;
 }
 
@@ -263,7 +263,7 @@ static void ap_assert_records_equal(const WLX_Text_Line_Record *a,
 
 // Stream one hard line's records (one record unwrapped, all rows wrapped).
 static size_t ap_stream_line(const WLX_Text_Build_Inputs *in_base,
-    const WLX_Editor_Line_Index *idx, size_t line,
+    const WLX_Line_Index *idx, size_t line,
     WLX_Text_Line_Record *recs, size_t cap)
 {
     WLX_Text_Build_Inputs in = *in_base;
@@ -293,8 +293,8 @@ static size_t ap_stream_line(const WLX_Text_Build_Inputs *in_base,
 static void ap_assert_streams_equal(AP_Pair *p, const char *doc_a,
     const char *doc_b, size_t len, bool wrap, float w)
 {
-    WLX_Editor_Line_Index *ia = ap_index(&p->fallback);
-    WLX_Editor_Line_Index *ib = ap_index(&p->advances);
+    WLX_Line_Index *ia = ap_index(&p->fallback);
+    WLX_Line_Index *ib = ap_index(&p->advances);
     ASSERT_TRUE(ia != NULL && ib != NULL);
     ASSERT_EQ_INT((long)ia->count, (long)ib->count);
     WLX_Text_Style ts = { .font = 0, .font_size = 10,
@@ -304,7 +304,7 @@ static void ap_assert_streams_equal(AP_Pair *p, const char *doc_a,
         .rect = { 0, 0, w, 1000 },
         .mode = wrap ? WLX_TEXT_BUILD_EDITOR_WRAP : WLX_TEXT_BUILD_EDITOR_LINE,
         .line_h = ia->geom.env.line_h,
-        .text_unit_cap = WLX_EDITOR_MAX_LINE_UNITS,
+        .text_unit_cap = WLX_TEXT_LINE_MAX_UNITS,
         .tab_advance = ia->geom.env.tab_advance,
     };
     WLX_Text_Build_Inputs base_b = base_a;
@@ -372,7 +372,7 @@ TEST(advances_wrap_rows_match_fallback) {
     ap_step(&p, buf_a, buf_b, sizeof(buf_a), &len_a, &len_b, true,
         0, 0, false, 0.0f, 0, NULL, NULL);
 
-    WLX_Editor_Line_Index *ia = ap_index(&p.fallback);
+    WLX_Line_Index *ia = ap_index(&p.fallback);
     ASSERT_TRUE(ia != NULL);
     ap_assert_streams_equal(&p, buf_a, buf_b, len_a, true, ia->geom.env.band_w);
     ASSERT_TRUE(ap_adv_calls > 0);
@@ -391,8 +391,8 @@ TEST(advances_caret_x_and_hit_tests_match_fallback) {
     ap_step(&p, buf_a, buf_b, sizeof(buf_a), &len_a, &len_b, false,
         0, 0, false, 0.0f, 0, NULL, NULL);
 
-    WLX_Editor_Line_Index *ia = ap_index(&p.fallback);
-    WLX_Editor_Line_Index *ib = ap_index(&p.advances);
+    WLX_Line_Index *ia = ap_index(&p.fallback);
+    WLX_Line_Index *ib = ap_index(&p.advances);
     ASSERT_TRUE(ia != NULL && ib != NULL);
     WLX_Text_Style ts = { .font = 0, .font_size = 10,
         .color = {255, 255, 255, 255}, .spacing = 0 };
@@ -413,7 +413,7 @@ TEST(advances_caret_x_and_hit_tests_match_fallback) {
             float xa = wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &p.fallback, buf_a, len_a, ts, tab_advance, 0.0f }, &ia->geom, next, start, caret, WLX_TEXT_X_ANCHORED);
             float xb = wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &p.advances, buf_b, len_b, ts, tab_advance, 0.0f }, &ib->geom, next, start, caret, WLX_TEXT_X_ANCHORED);
             ASSERT_EQ_F(xa, xb, 0.0f);
-            if (caret - start <= (size_t)WLX_EDITOR_MAX_LINE_UNITS) {
+            if (caret - start <= (size_t)WLX_TEXT_LINE_MAX_UNITS) {
                 float xt = wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &p.fallback, buf_a, len_a, ts, tab_advance, 0.0f }, NULL, next, start, caret, WLX_TEXT_X_ANCHORED);
                 ASSERT_EQ_F(xt, xb, 0.0f);
             }
@@ -533,8 +533,8 @@ TEST(advances_cluster_units_never_split_at_chunk) {
     ap_step(&p, buf_a, buf_b, sizeof(buf_a), &len_a, &len_b, true,
         0, 0, false, 0.0f, 0, NULL, NULL);
 
-    WLX_Editor_Line_Index *ia = ap_index(&p.fallback);
-    WLX_Editor_Line_Index *ib = ap_index(&p.advances);
+    WLX_Line_Index *ia = ap_index(&p.fallback);
+    WLX_Line_Index *ib = ap_index(&p.advances);
     ASSERT_TRUE(ia != NULL && ib != NULL);
     ASSERT_EQ_INT(3, (long)ib->count);
     size_t start = ib->offsets[1];
@@ -543,7 +543,7 @@ TEST(advances_cluster_units_never_split_at_chunk) {
     ASSERT_EQ_INT(5 + 5400 + 1, (long)next);
 
     for (int which = 0; which < 2; which++) {
-        WLX_Editor_Line_Index *idx = which == 0 ? ia : ib;
+        WLX_Line_Index *idx = which == 0 ? ia : ib;
         WLX_Text_Geom_Entry *e = NULL;
         for (size_t i = 0; i < idx->geom.count; i++) {
             if (idx->geom.entries[i].used && idx->geom.entries[i].line_start == start)
@@ -636,7 +636,7 @@ TEST(advances_decreasing_backend_is_clamped_and_reported) {
     // Clamped: the retained entry holds a non-decreasing array. The mock's
     // 5px units reversed are 30,25,...,5, so the clamp flattens the run to
     // its first value at every unit.
-    WLX_Editor_Line_Index *idx = ap_index(&ctx);
+    WLX_Line_Index *idx = ap_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     WLX_Text_Geom_Entry *e = wlx_text_geom_find(&idx->geom, 0, len);
     ASSERT_TRUE(e != NULL);

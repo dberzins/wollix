@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed (Breaking)
 
+- **Getters drop `get_`, and shared constants drop a widget's name.**
+  A call that only reads current state is named for what it returns
+  (`wlx_last_rect`, `wlx_frame_time`); one that creates or claims
+  something keeps its verb (`wlx_get_state`, `wlx_get_interaction`). A
+  constant read by more than one widget is not named after one of them.
+
+  | Before | After |
+  |---|---|
+  | `wlx_get_parent_rect` | `wlx_parent_rect` |
+  | `wlx_get_scroll_panel_viewport` | `wlx_scroll_panel_viewport` |
+  | `wlx_get_scroll_panel_offset` | `wlx_scroll_panel_offset` |
+  | `wlx_get_opacity` | `wlx_opacity` |
+  | `wlx_get_align_rect` | `wlx_align_rect` |
+  | `WLX_INPUTBOX_CONTENT_PADDING` | `WLX_TEXT_FIELD_CONTENT_PADDING` |
+  | `WLX_SCROLL_PANEL_DEFAULT_WHEEL_SCROLL_SPEED` | `WLX_WHEEL_SCROLL_SPEED` |
+  | `WLX_EDITOR_MAX_LINE_UNITS` | `WLX_TEXT_LINE_MAX_UNITS` |
+  | `WLX_Editor_Line_Index` (inside `WLX_Context`) | `WLX_Line_Index` |
+
+  - **Migration:** rename the calls and constants as in the table. A
+    build that defines `WLX_EDITOR_MAX_LINE_UNITS` to change the
+    budget defines `WLX_TEXT_LINE_MAX_UNITS` instead: the old name is
+    no longer read, and nothing reports it.
 - **Five widget states are internal.** `WLX_Inputbox_State`,
   `WLX_Scroll_Panel_State`, `WLX_Dropdown_State`, `WLX_Menu_State` and
   `WLX_Tooltip_State` are defined only in the implementation now. No
@@ -221,7 +243,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   Migration: rename `wlx_get_frame_time` to `wlx_frame_time`.
 - **`wlx_get_available_width` and `wlx_get_available_height` are
   removed.** They returned the size of the innermost layout's rect.
-  Migration: `wlx_get_parent_rect(ctx).w` and `.h`.
+  Migration: `wlx_parent_rect(ctx).w` and `.h`.
 - **`wlx_calc_cursor_position` is removed.** It returned where a caret
   would sit after the last byte of a text laid out like a label, and no
   widget used it. Migration: for one line, measure the text with

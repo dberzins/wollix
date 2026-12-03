@@ -916,7 +916,7 @@ TEST(input_cursor_position_uses_full_buffer_layout) {
     WLX_Rect text_rect = {
         .x = input_rect.x + WLX_TEXT_FIELD_INSET,
         .y = input_rect.y,
-        .w = input_rect.w - WLX_TEXT_FIELD_INSET - WLX_TEXT_CARET_WIDTH - WLX_TEXT_CARET_PADDING,
+        .w = input_rect.w - WLX_TEXT_FIELD_INSET - WLX_TEXT_CARET_ROOM,
         .h = input_rect.h,
     };
     float expected_x = text_rect.x;

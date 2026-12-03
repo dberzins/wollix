@@ -78,7 +78,7 @@ static unsigned long long gc_frame_key(WLX_Context *ctx, char *buf, size_t cap,
     return gc_frame_opt(ctx, buf, cap, len, rev, wrap, 10, 0, 0, false, 0.0f, mods, keys, NULL);
 }
 
-static WLX_Editor_Line_Index *gc_index(WLX_Context *ctx) {
+static WLX_Line_Index *gc_index(WLX_Context *ctx) {
     return ctx->editor_indices.count > 0 ? &ctx->editor_indices.items[0] : NULL;
 }
 
@@ -95,13 +95,13 @@ static WLX_Editor_State *gc_state(WLX_Context *ctx) {
 // indexed hard line start and line_next that line's following offset. This
 // is the store's core safety invariant after any invalidation path.
 static void gc_assert_store_keys_valid(WLX_Context *ctx, size_t doc_len) {
-    WLX_Editor_Line_Index *idx = gc_index(ctx);
+    WLX_Line_Index *idx = gc_index(ctx);
     ASSERT_TRUE(idx != NULL);
     WLX_Text_Geom_Store *s = &idx->geom;
     for (size_t i = 0; i < s->count; i++) {
         WLX_Text_Geom_Entry *e = &s->entries[i];
         if (!e->used) continue;
-        size_t line = wlx_editor_index_line_of(idx, e->line_start);
+        size_t line = wlx_line_index_line_of(idx, e->line_start);
         ASSERT_EQ_INT((long)idx->offsets[line], (long)e->line_start);
         size_t next = line + 1 < idx->count ? idx->offsets[line + 1] : doc_len;
         ASSERT_EQ_INT((long)next, (long)e->line_next);
@@ -157,7 +157,7 @@ static void gc_assert_records_equal(const WLX_Text_Line_Record *a,
 
 // Stream one hard line's records (one record unwrapped, all rows wrapped).
 static size_t gc_stream_line(const WLX_Text_Build_Inputs *in_base,
-    const WLX_Editor_Line_Index *idx, size_t line,
+    const WLX_Line_Index *idx, size_t line,
     WLX_Text_Line_Record *recs, size_t cap)
 {
     WLX_Text_Build_Inputs in = *in_base;
@@ -185,14 +185,14 @@ static size_t gc_stream_line(const WLX_Text_Build_Inputs *in_base,
 static void gc_assert_linear_equivalence(WLX_Context *ctx, const char *doc,
     size_t len, float w)
 {
-    WLX_Editor_Line_Index *idx = gc_index(ctx);
+    WLX_Line_Index *idx = gc_index(ctx);
     ASSERT_TRUE(idx != NULL);
     WLX_Text_Style ts = { .font = 0, .font_size = 10, .color = {255,255,255,255}, .spacing = 0 };
     WLX_Text_Build_Inputs base = {
         .ctx = ctx, .text = doc, .length = len, .style = ts,
         .rect = { 0, 0, w, 1000 }, .mode = WLX_TEXT_BUILD_EDITOR_LINE,
         .line_h = idx->geom.env.line_h,
-        .text_unit_cap = WLX_EDITOR_MAX_LINE_UNITS,
+        .text_unit_cap = WLX_TEXT_LINE_MAX_UNITS,
         .tab_advance = idx->geom.env.tab_advance,
     };
     WLX_Text_Build_Inputs with_geom = base;
@@ -245,10 +245,10 @@ TEST(geom_linear_budget_cap_matches_measuring_build) {
     gc_assert_linear_equivalence(&ctx, buf, len, 150.0f);
 
     // The giant line's entry froze at the unit budget.
-    WLX_Editor_Line_Index *idx = gc_index(&ctx);
+    WLX_Line_Index *idx = gc_index(&ctx);
     WLX_Text_Geom_Entry *e = wlx_text_geom_find(&idx->geom, 0, 3001);
     ASSERT_TRUE(e != NULL);
-    ASSERT_EQ_INT((long)WLX_EDITOR_MAX_LINE_UNITS, (long)e->units);
+    ASSERT_EQ_INT((long)WLX_TEXT_LINE_MAX_UNITS, (long)e->units);
     wlx_context_destroy(&ctx);
 }
 
@@ -270,7 +270,7 @@ TEST(geom_wrap_rows_match_measuring_build) {
     gc_frame(&ctx, buf, sizeof(buf), &len, 1, true);
     gc_frame(&ctx, buf, sizeof(buf), &len, 1, true);
 
-    WLX_Editor_Line_Index *idx = gc_index(&ctx);
+    WLX_Line_Index *idx = gc_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     WLX_Text_Style ts = { .font = 0, .font_size = 10, .color = {255,255,255,255}, .spacing = 0 };
     WLX_Text_Build_Inputs base = wlx_editor_wrap_build_inputs(&ctx, buf, len, ts,
@@ -340,7 +340,7 @@ TEST(geom_wrap_rows_match_measuring_build_on_prose) {
     gc_frame(&ctx, buf, sizeof(buf), &len, 1, true);
     gc_frame(&ctx, buf, sizeof(buf), &len, 1, true);
 
-    WLX_Editor_Line_Index *idx = gc_index(&ctx);
+    WLX_Line_Index *idx = gc_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     ASSERT_EQ_INT(9, (long)idx->count);
     WLX_Text_Style ts = { .font = 0, .font_size = 10, .color = {255,255,255,255}, .spacing = 0 };
@@ -478,7 +478,7 @@ TEST(geom_typing_remeasures_only_edited_line_and_shifts_keys) {
     size_t len = gc_fill_lines(buf, sizeof(buf), 9);
 
     gc_frame(&ctx, buf, sizeof(buf), &len, 1, false);
-    WLX_Editor_Line_Index *idx = gc_index(&ctx);
+    WLX_Line_Index *idx = gc_index(&ctx);
     size_t l5 = idx->offsets[5], l5n = idx->offsets[6];
     ASSERT_TRUE(wlx_text_geom_find(&idx->geom, l5, l5n) != NULL);
 
@@ -504,7 +504,7 @@ TEST(geom_enter_splits_line_and_keeps_following_entries) {
     size_t len = gc_fill_lines(buf, sizeof(buf), 9);
 
     gc_frame(&ctx, buf, sizeof(buf), &len, 1, false);
-    WLX_Editor_Line_Index *idx = gc_index(&ctx);
+    WLX_Line_Index *idx = gc_index(&ctx);
     size_t l6 = idx->offsets[6], l6n = idx->offsets[7];
 
     gc_frame_click(&ctx, buf, sizeof(buf), &len, 1, false, 15, 25); // mid line 2
@@ -523,7 +523,7 @@ TEST(geom_backspace_join_drops_both_lines_and_shifts_rest) {
     size_t len = gc_fill_lines(buf, sizeof(buf), 9);
 
     gc_frame(&ctx, buf, sizeof(buf), &len, 1, false);
-    WLX_Editor_Line_Index *idx = gc_index(&ctx);
+    WLX_Line_Index *idx = gc_index(&ctx);
     size_t l7 = idx->offsets[7], l7n = idx->offsets[8];
 
     // Caret at the start of line 3 (x at the band edge), then Backspace
@@ -574,7 +574,7 @@ TEST(geom_external_mutation_revision_clears_store) {
     gc_assert_store_keys_valid(&ctx, len);
 
     // The rebuilt geometry reflects the new content exactly.
-    WLX_Editor_Line_Index *idx = gc_index(&ctx);
+    WLX_Line_Index *idx = gc_index(&ctx);
     float x = wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &ctx, buf, len, (WLX_Text_Style){ .font_size = 10 }, 20.0f, 0.0f }, &idx->geom, idx->offsets[1], idx->offsets[0], 3, WLX_TEXT_X_ANCHORED);
     ASSERT_EQ_F(15.0f, x, 0.0001f);
     ASSERT_TRUE(gc_frame(&ctx, buf, sizeof(buf), &len, 2, false) <= 2);
@@ -608,7 +608,7 @@ TEST(geom_font_change_rebuilds_geometry) {
     ASSERT_TRUE(changed > 10);
     gc_assert_store_keys_valid(&ctx, len);
 
-    WLX_Editor_Line_Index *idx = gc_index(&ctx);
+    WLX_Line_Index *idx = gc_index(&ctx);
     float x = wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &ctx, buf, len, (WLX_Text_Style){ .font_size = 12 }, 24.0f, 0.0f }, &idx->geom, idx->offsets[1], idx->offsets[0], 3, WLX_TEXT_X_ANCHORED);
     ASSERT_EQ_F(18.0f, x, 0.0001f); // 3 chars at 6 px
     ASSERT_TRUE(gc_frame_opt(&ctx, buf, sizeof(buf), &len, 1, false, 12,
@@ -629,7 +629,7 @@ TEST(geom_wrap_toggle_clears_and_rebuilds_row_tables) {
     size_t len = off;
 
     gc_frame(&ctx, buf, sizeof(buf), &len, 1, false);
-    WLX_Editor_Line_Index *idx = gc_index(&ctx);
+    WLX_Line_Index *idx = gc_index(&ctx);
     WLX_Text_Geom_Entry *e = wlx_text_geom_find(&idx->geom, 0, 151);
     ASSERT_TRUE(e != NULL);
     ASSERT_EQ_INT(0, (long)e->rows); // no-wrap entries carry no row table
@@ -661,7 +661,7 @@ TEST(geom_wrap_typing_touches_only_edited_line) {
     size_t len = off;
 
     gc_frame(&ctx, buf, sizeof(buf), &len, 1, true);
-    WLX_Editor_Line_Index *idx = gc_index(&ctx);
+    WLX_Line_Index *idx = gc_index(&ctx);
     size_t l3 = idx->offsets[3], l3n = idx->offsets[4];
 
     gc_frame_click(&ctx, buf, sizeof(buf), &len, 1, true, 30, 15);
@@ -686,7 +686,7 @@ TEST(geom_caret_roundtrip_warm_matches_analytic) {
     size_t len = gc_fill_lines(buf, sizeof(buf), 9);
 
     for (int i = 0; i < 3; i++) gc_frame(&ctx, buf, sizeof(buf), &len, 1, false);
-    WLX_Editor_Line_Index *idx = gc_index(&ctx);
+    WLX_Line_Index *idx = gc_index(&ctx);
     WLX_Text_Style ts = { .font_size = 10 };
 
     for (size_t line = 0; line < 8; line++) {
@@ -755,7 +755,7 @@ static size_t gc_fill_clusters(char *buf, size_t cap) {
 // Every stored unit end of every used entry is a unit boundary of the
 // document: the store never keys geometry inside a cluster.
 static void gc_assert_unit_ends_are_boundaries(WLX_Context *ctx, const char *doc, size_t len) {
-    WLX_Editor_Line_Index *idx = gc_index(ctx);
+    WLX_Line_Index *idx = gc_index(ctx);
     ASSERT_TRUE(idx != NULL);
     size_t checked = 0;
     for (size_t i = 0; i < idx->geom.count; i++) {
@@ -781,7 +781,7 @@ TEST(geom_cluster_units_match_measuring_build_both_modes) {
     // 360 px) per row inside the 383 px band.
     gc_frame(&ctx, buf, sizeof(buf), &len, 1, true);
     gc_frame(&ctx, buf, sizeof(buf), &len, 1, true);
-    WLX_Editor_Line_Index *idx = gc_index(&ctx);
+    WLX_Line_Index *idx = gc_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     ASSERT_EQ_INT(5, (long)idx->count);
     WLX_Text_Style ts = { .font = 0, .font_size = 10, .color = {255,255,255,255}, .spacing = 0 };

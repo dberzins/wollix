@@ -865,7 +865,7 @@ TEST(editor_wrap_enter_splits_wrapped_line) {
     size_t len = ew_fill_long_first(buf, sizeof(buf), 200, 20);
     ew_frame(&ctx, buf, sizeof(buf), &len, 0);
     WLX_Editor_State *state = ev_state(&ctx);
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(state != NULL && idx != NULL);
     size_t lines_before = idx->count;
 
@@ -891,7 +891,7 @@ TEST(editor_wrap_frozen_tail_caret_pins_and_appends) {
     // One hard line longer than the per-line budget: its tail is frozen
     // out of geometry, but the caret can still reach the document end and
     // edits there work.
-    enum { EW_FROZEN_ = WLX_EDITOR_MAX_LINE_UNITS + 50 };
+    enum { EW_FROZEN_ = WLX_TEXT_LINE_MAX_UNITS + 50 };
     static char buf[EW_FROZEN_ + 64];
     memset(buf, 'a', EW_FROZEN_);
     buf[EW_FROZEN_] = '\0';
@@ -928,7 +928,7 @@ TEST(editor_wrap_select_all_replace_clamps_anchor) {
     size_t len = ev_fill_lines(buf, sizeof(buf), 30);
     ew_frame(&ctx, buf, sizeof(buf), &len, 0);
     WLX_Editor_State *state = ev_state(&ctx);
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(state != NULL && idx != NULL);
 
     // Scroll to the bottom, then select-all and type: the document
@@ -1125,7 +1125,7 @@ TEST(editor_wrap_row_counts_agree_with_and_without_store_on_prose) {
     ew_frame(&ctx, buf, sizeof(buf), &len, 0);
     ew_frame(&ctx, buf, sizeof(buf), &len, 0);
     WLX_Editor_State *state = ev_state(&ctx);
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(state != NULL && idx != NULL);
 
     WLX_Text_Style ts = { .font = 0, .font_size = 10, .color = {255,255,255,255}, .spacing = 0 };

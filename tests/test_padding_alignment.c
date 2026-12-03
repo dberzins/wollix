@@ -54,7 +54,7 @@ TEST(padding_alignment_inputbox_default_uniform_10) {
     WLX_Inputbox_Opt opt = wlx_default_inputbox_opt();
     ASSERT_EQ_F(-1.0f, opt.content_padding, 0.001f);
     WLX_Resolved_Padding rp = wlx_resolve_content_padding_ex(&wlx_theme_dark,
-        WLX_INPUTBOX_CONTENT_PADDING, opt.content_padding, opt.content_padding_top,
+        WLX_TEXT_FIELD_CONTENT_PADDING, opt.content_padding, opt.content_padding_top,
         opt.content_padding_right, opt.content_padding_bottom, opt.content_padding_left);
     ASSERT_EQ_F(10.0f, rp.bottom, 0.001f);
     ASSERT_EQ_F(-1.0f, opt.content_padding_top, 0.001f);
@@ -63,7 +63,7 @@ TEST(padding_alignment_inputbox_default_uniform_10) {
     ASSERT_EQ_F(-1.0f, opt.content_padding_left, 0.001f);
 }
 
-// The editor takes the inputbox's default inset (WLX_INPUTBOX_CONTENT_PADDING
+// The editor takes the inputbox's default inset (WLX_TEXT_FIELD_CONTENT_PADDING
 // is the text fields' shared constant): with default options both draw the
 // same box and start their text at the same x. Text y differs by design (the
 // inputbox centres a single line, the editor is top-aligned).

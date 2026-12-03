@@ -1,4 +1,4 @@
-// test_layout_math.c - tests for wlx_compute_offsets, wlx_get_align_rect,
+// test_layout_math.c - tests for wlx_compute_offsets, wlx_align_rect,
 // wlx_rect_intersect, wlx_rect_inset, wlx_rect_contains, wlx_resolve_widget_rect.
 // Included from test_main.c (single TU build).
 
@@ -291,12 +291,12 @@ TEST(offsets_fill_no_scroll_panel) {
 }
 
 // ============================================================================
-// wlx_get_align_rect
+// wlx_align_rect
 // ============================================================================
 
 TEST(align_none) {
     WLX_Rect parent = {10, 20, 200, 100};
-    WLX_Rect r = wlx_get_align_rect(parent, 50, 30, WLX_ALIGN_NONE);
+    WLX_Rect r = wlx_align_rect(parent, 50, 30, WLX_ALIGN_NONE);
     // ALIGN_NONE -> top-left, sized down
     ASSERT_EQ_F(r.x, 10.0f, EPS);
     ASSERT_EQ_F(r.y, 20.0f, EPS);
@@ -306,7 +306,7 @@ TEST(align_none) {
 
 TEST(align_top_left) {
     WLX_Rect parent = {0, 0, 400, 300};
-    WLX_Rect r = wlx_get_align_rect(parent, 100, 50, WLX_TOP_LEFT);
+    WLX_Rect r = wlx_align_rect(parent, 100, 50, WLX_TOP_LEFT);
     ASSERT_EQ_F(r.x,   0.0f, EPS);
     ASSERT_EQ_F(r.y,   0.0f, EPS);
     ASSERT_EQ_F(r.w, 100.0f, EPS);
@@ -315,7 +315,7 @@ TEST(align_top_left) {
 
 TEST(align_top_right) {
     WLX_Rect parent = {0, 0, 400, 300};
-    WLX_Rect r = wlx_get_align_rect(parent, 100, 50, WLX_TOP_RIGHT);
+    WLX_Rect r = wlx_align_rect(parent, 100, 50, WLX_TOP_RIGHT);
     ASSERT_EQ_F(r.x, 300.0f, EPS);
     ASSERT_EQ_F(r.y,   0.0f, EPS);
     ASSERT_EQ_F(r.w, 100.0f, EPS);
@@ -324,7 +324,7 @@ TEST(align_top_right) {
 
 TEST(align_top_center) {
     WLX_Rect parent = {0, 0, 400, 300};
-    WLX_Rect r = wlx_get_align_rect(parent, 100, 50, WLX_TOP_CENTER);
+    WLX_Rect r = wlx_align_rect(parent, 100, 50, WLX_TOP_CENTER);
     ASSERT_EQ_F(r.x, 150.0f, EPS);
     ASSERT_EQ_F(r.y,   0.0f, EPS);
     ASSERT_EQ_F(r.w, 100.0f, EPS);
@@ -333,7 +333,7 @@ TEST(align_top_center) {
 
 TEST(align_bottom_left) {
     WLX_Rect parent = {0, 0, 400, 300};
-    WLX_Rect r = wlx_get_align_rect(parent, 100, 50, WLX_BOTTOM_LEFT);
+    WLX_Rect r = wlx_align_rect(parent, 100, 50, WLX_BOTTOM_LEFT);
     ASSERT_EQ_F(r.x,   0.0f, EPS);
     ASSERT_EQ_F(r.y, 250.0f, EPS);
     ASSERT_EQ_F(r.w, 100.0f, EPS);
@@ -342,7 +342,7 @@ TEST(align_bottom_left) {
 
 TEST(align_bottom_right) {
     WLX_Rect parent = {0, 0, 400, 300};
-    WLX_Rect r = wlx_get_align_rect(parent, 100, 50, WLX_BOTTOM_RIGHT);
+    WLX_Rect r = wlx_align_rect(parent, 100, 50, WLX_BOTTOM_RIGHT);
     ASSERT_EQ_F(r.x, 300.0f, EPS);
     ASSERT_EQ_F(r.y, 250.0f, EPS);
     ASSERT_EQ_F(r.w, 100.0f, EPS);
@@ -351,7 +351,7 @@ TEST(align_bottom_right) {
 
 TEST(align_bottom_center) {
     WLX_Rect parent = {0, 0, 400, 300};
-    WLX_Rect r = wlx_get_align_rect(parent, 100, 50, WLX_BOTTOM_CENTER);
+    WLX_Rect r = wlx_align_rect(parent, 100, 50, WLX_BOTTOM_CENTER);
     ASSERT_EQ_F(r.x, 150.0f, EPS);
     ASSERT_EQ_F(r.y, 250.0f, EPS);
     ASSERT_EQ_F(r.w, 100.0f, EPS);
@@ -360,7 +360,7 @@ TEST(align_bottom_center) {
 
 TEST(align_center) {
     WLX_Rect parent = {0, 0, 400, 300};
-    WLX_Rect r = wlx_get_align_rect(parent, 100, 50, WLX_CENTER);
+    WLX_Rect r = wlx_align_rect(parent, 100, 50, WLX_CENTER);
     ASSERT_EQ_F(r.x, 150.0f, EPS);
     ASSERT_EQ_F(r.y, 125.0f, EPS);
     ASSERT_EQ_F(r.w, 100.0f, EPS);
@@ -369,7 +369,7 @@ TEST(align_center) {
 
 TEST(align_left) {
     WLX_Rect parent = {0, 0, 400, 300};
-    WLX_Rect r = wlx_get_align_rect(parent, 100, 50, WLX_LEFT);
+    WLX_Rect r = wlx_align_rect(parent, 100, 50, WLX_LEFT);
     ASSERT_EQ_F(r.x,   0.0f, EPS);
     ASSERT_EQ_F(r.y, 125.0f, EPS);  // vertically centered
     ASSERT_EQ_F(r.w, 100.0f, EPS);
@@ -378,7 +378,7 @@ TEST(align_left) {
 
 TEST(align_right) {
     WLX_Rect parent = {0, 0, 400, 300};
-    WLX_Rect r = wlx_get_align_rect(parent, 100, 50, WLX_RIGHT);
+    WLX_Rect r = wlx_align_rect(parent, 100, 50, WLX_RIGHT);
     ASSERT_EQ_F(r.x, 300.0f, EPS);
     ASSERT_EQ_F(r.y, 125.0f, EPS);  // vertically centered
     ASSERT_EQ_F(r.w, 100.0f, EPS);
@@ -387,7 +387,7 @@ TEST(align_right) {
 
 TEST(align_top) {
     WLX_Rect parent = {0, 0, 400, 300};
-    WLX_Rect r = wlx_get_align_rect(parent, 100, 50, WLX_TOP);
+    WLX_Rect r = wlx_align_rect(parent, 100, 50, WLX_TOP);
     ASSERT_EQ_F(r.x, 150.0f, EPS);  // horizontally centered
     ASSERT_EQ_F(r.y,   0.0f, EPS);
     ASSERT_EQ_F(r.w, 100.0f, EPS);
@@ -396,7 +396,7 @@ TEST(align_top) {
 
 TEST(align_bottom) {
     WLX_Rect parent = {0, 0, 400, 300};
-    WLX_Rect r = wlx_get_align_rect(parent, 100, 50, WLX_BOTTOM);
+    WLX_Rect r = wlx_align_rect(parent, 100, 50, WLX_BOTTOM);
     ASSERT_EQ_F(r.x, 150.0f, EPS);  // horizontally centered
     ASSERT_EQ_F(r.y, 250.0f, EPS);
     ASSERT_EQ_F(r.w, 100.0f, EPS);
@@ -406,14 +406,14 @@ TEST(align_bottom) {
 TEST(align_negative_dims) {
     // width=-1, height=-1 -> returns parent rect unchanged
     WLX_Rect parent = {10, 20, 200, 100};
-    WLX_Rect r = wlx_get_align_rect(parent, -1, -1, WLX_CENTER);
+    WLX_Rect r = wlx_align_rect(parent, -1, -1, WLX_CENTER);
     ASSERT_EQ_RECT(r, parent, EPS);
 }
 
 TEST(align_larger_than_parent) {
     // Child wider/taller than parent -> w/h stays at parent size
     WLX_Rect parent = {0, 0, 100, 80};
-    WLX_Rect r = wlx_get_align_rect(parent, 200, 150, WLX_CENTER);
+    WLX_Rect r = wlx_align_rect(parent, 200, 150, WLX_CENTER);
     ASSERT_EQ_F(r.w, 100.0f, EPS);  // clamped to parent
     ASSERT_EQ_F(r.h,  80.0f, EPS);
 }
@@ -421,7 +421,7 @@ TEST(align_larger_than_parent) {
 TEST(align_with_offset_parent) {
     // Parent not at origin
     WLX_Rect parent = {50, 100, 400, 300};
-    WLX_Rect r = wlx_get_align_rect(parent, 100, 50, WLX_CENTER);
+    WLX_Rect r = wlx_align_rect(parent, 100, 50, WLX_CENTER);
     ASSERT_EQ_F(r.x, 200.0f, EPS);  // 50 + (400-100)/2
     ASSERT_EQ_F(r.y, 225.0f, EPS);  // 100 + (300-50)/2
 }
@@ -624,7 +624,7 @@ TEST(resolve_widget_overflow) {
 }
 
 // ============================================================================
-// wlx_get_parent_rect
+// wlx_parent_rect
 // ============================================================================
 
 TEST(parent_rect_no_layout_returns_root) {
@@ -633,7 +633,7 @@ TEST(parent_rect_no_layout_returns_root) {
     test_frame_begin(&ctx, 0, 0, false, false);
 
     // No layouts pushed - should return root rect
-    WLX_Rect r = wlx_get_parent_rect(&ctx);
+    WLX_Rect r = wlx_parent_rect(&ctx);
     ASSERT_EQ_F(r.x, 0.0f, EPS);
     ASSERT_EQ_F(r.y, 0.0f, EPS);
     ASSERT_EQ_F(r.w, 800.0f, EPS);
@@ -650,7 +650,7 @@ TEST(parent_rect_single_layout) {
 
     // Push a 3-slot VERT layout - parent rect should be the root rect
     wlx_layout_begin(&ctx, 3, WLX_VERT);
-    WLX_Rect r = wlx_get_parent_rect(&ctx);
+    WLX_Rect r = wlx_parent_rect(&ctx);
     ASSERT_EQ_F(r.w, 800.0f, EPS);
     ASSERT_EQ_F(r.h, 600.0f, EPS);
 
@@ -670,14 +670,14 @@ TEST(parent_rect_nested_layout) {
 
     // Consume slot 0 with a nested layout
     wlx_layout_begin(&ctx, 1, WLX_VERT);
-    WLX_Rect r0 = wlx_get_parent_rect(&ctx);
+    WLX_Rect r0 = wlx_parent_rect(&ctx);
     ASSERT_EQ_F(r0.w, 200.0f, EPS);
     ASSERT_EQ_F(r0.h, 600.0f, EPS);
     wlx_layout_end(&ctx);
 
     // Consume slot 1 with a nested layout - gets remaining 600px
     wlx_layout_begin(&ctx, 1, WLX_VERT);
-    WLX_Rect r1 = wlx_get_parent_rect(&ctx);
+    WLX_Rect r1 = wlx_parent_rect(&ctx);
     ASSERT_EQ_F(r1.w, 600.0f, EPS);
     ASSERT_EQ_F(r1.h, 600.0f, EPS);
     wlx_layout_end(&ctx);
@@ -692,23 +692,23 @@ TEST(parent_rect_size_through_nested_slots) {
     test_ctx_init(&ctx, 1024, 768);
     test_frame_begin(&ctx, 0, 0, false, false);
 
-    ASSERT_EQ_F(wlx_get_parent_rect(&ctx).w, 1024.0f, EPS);
-    ASSERT_EQ_F(wlx_get_parent_rect(&ctx).h, 768.0f, EPS);
+    ASSERT_EQ_F(wlx_parent_rect(&ctx).w, 1024.0f, EPS);
+    ASSERT_EQ_F(wlx_parent_rect(&ctx).h, 768.0f, EPS);
 
     wlx_layout_begin(&ctx, 2, WLX_VERT,
         .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(100), WLX_SLOT_FLEX(1) });
     // Inside the outer layout, parent rect is still 1024x768
-    ASSERT_EQ_F(wlx_get_parent_rect(&ctx).h, 768.0f, EPS);
+    ASSERT_EQ_F(wlx_parent_rect(&ctx).h, 768.0f, EPS);
 
     // Nest into slot 0 (100px tall)
     wlx_layout_begin(&ctx, 1, WLX_VERT);
-    ASSERT_EQ_F(wlx_get_parent_rect(&ctx).h, 100.0f, EPS);
-    ASSERT_EQ_F(wlx_get_parent_rect(&ctx).w, 1024.0f, EPS);
+    ASSERT_EQ_F(wlx_parent_rect(&ctx).h, 100.0f, EPS);
+    ASSERT_EQ_F(wlx_parent_rect(&ctx).w, 1024.0f, EPS);
     wlx_layout_end(&ctx);
 
     // Nest into slot 1 (668px tall)
     wlx_layout_begin(&ctx, 1, WLX_VERT);
-    ASSERT_EQ_F(wlx_get_parent_rect(&ctx).h, 668.0f, EPS);
+    ASSERT_EQ_F(wlx_parent_rect(&ctx).h, 668.0f, EPS);
     wlx_layout_end(&ctx);
 
     wlx_layout_end(&ctx);
@@ -722,7 +722,7 @@ TEST(scroll_panel_viewport_none) {
     test_frame_begin(&ctx, 0, 0, false, false);
 
     // No scroll panel - returns zero rect
-    WLX_Rect vp = wlx_get_scroll_panel_viewport(&ctx);
+    WLX_Rect vp = wlx_scroll_panel_viewport(&ctx);
     ASSERT_EQ_F(vp.w, 0.0f, EPS);
     ASSERT_EQ_F(vp.h, 0.0f, EPS);
 
@@ -737,7 +737,7 @@ TEST(scroll_panel_viewport_active) {
 
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     wlx_scroll_panel_begin(&ctx, 1000);  // 1000px content in 600px viewport
-    WLX_Rect vp = wlx_get_scroll_panel_viewport(&ctx);
+    WLX_Rect vp = wlx_scroll_panel_viewport(&ctx);
     ASSERT_EQ_F(vp.w, 800.0f, EPS);
     ASSERT_EQ_F(vp.h, 600.0f, EPS);
     wlx_scroll_panel_end(&ctx);
@@ -757,7 +757,7 @@ TEST(scroll_panel_viewport_nested) {
     wlx_scroll_panel_begin(&ctx, 2000);  // outer: 2000px content
 
         // Check viewport is the outer panel
-        WLX_Rect outer_vp = wlx_get_scroll_panel_viewport(&ctx);
+        WLX_Rect outer_vp = wlx_scroll_panel_viewport(&ctx);
         ASSERT_EQ_F(outer_vp.w, 800.0f, EPS);
         ASSERT_EQ_F(outer_vp.h, 600.0f, EPS);
 
@@ -766,7 +766,7 @@ TEST(scroll_panel_viewport_nested) {
         wlx_scroll_panel_begin(&ctx, 500, .height = 200);  // inner: 200px viewport
 
             // Viewport should now be the inner panel's rect
-            WLX_Rect inner_vp = wlx_get_scroll_panel_viewport(&ctx);
+            WLX_Rect inner_vp = wlx_scroll_panel_viewport(&ctx);
             ASSERT_EQ_F(inner_vp.h, 200.0f, EPS);
             // Inner width inherits from the outer content area (minus scrollbar)
             ASSERT_TRUE(inner_vp.w > 0.0f);
@@ -776,7 +776,7 @@ TEST(scroll_panel_viewport_nested) {
         wlx_layout_end(&ctx);
 
         // After closing the inner panel, viewport should revert to outer
-        WLX_Rect restored_vp = wlx_get_scroll_panel_viewport(&ctx);
+        WLX_Rect restored_vp = wlx_scroll_panel_viewport(&ctx);
         ASSERT_EQ_F(restored_vp.w, 800.0f, EPS);
         ASSERT_EQ_F(restored_vp.h, 600.0f, EPS);
 
@@ -818,19 +818,19 @@ TEST(layout_begin_s_basic) {
 
     // Slot 0: 100px
     wlx_layout_begin(&ctx, 1, WLX_VERT);
-    WLX_Rect r0 = wlx_get_parent_rect(&ctx);
+    WLX_Rect r0 = wlx_parent_rect(&ctx);
     ASSERT_EQ_F(r0.h, 100.0f, EPS);
     wlx_layout_end(&ctx);
 
     // Slot 1: 600 - 100 - 50 = 450px
     wlx_layout_begin(&ctx, 1, WLX_VERT);
-    WLX_Rect r1 = wlx_get_parent_rect(&ctx);
+    WLX_Rect r1 = wlx_parent_rect(&ctx);
     ASSERT_EQ_F(r1.h, 450.0f, EPS);
     wlx_layout_end(&ctx);
 
     // Slot 2: 50px
     wlx_layout_begin(&ctx, 1, WLX_VERT);
-    WLX_Rect r2 = wlx_get_parent_rect(&ctx);
+    WLX_Rect r2 = wlx_parent_rect(&ctx);
     ASSERT_EQ_F(r2.h, 50.0f, EPS);
     wlx_layout_end(&ctx);
 
@@ -850,7 +850,7 @@ TEST(layout_begin_s_with_options) {
         .padding = 10);
 
     // Layout rect should be inset by padding
-    WLX_Rect parent = wlx_get_parent_rect(&ctx);
+    WLX_Rect parent = wlx_parent_rect(&ctx);
     ASSERT_EQ_F(parent.x, 10.0f, EPS);
     ASSERT_EQ_F(parent.w, 380.0f, EPS);  // 400 - 2*10
 
@@ -869,7 +869,7 @@ TEST(layout_begin_s_single_slot) {
         WLX_SIZES(WLX_SLOT_PX(500)));
 
     wlx_layout_begin(&ctx, 1, WLX_VERT);
-    WLX_Rect r = wlx_get_parent_rect(&ctx);
+    WLX_Rect r = wlx_parent_rect(&ctx);
     ASSERT_EQ_F(r.h, 500.0f, EPS);
     wlx_layout_end(&ctx);
 
@@ -889,7 +889,7 @@ TEST(layout_perside_uniform_regression) {
     test_frame_begin(&ctx, 0, 0, false, false);
 
     wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 10);
-    WLX_Rect r = wlx_get_parent_rect(&ctx);
+    WLX_Rect r = wlx_parent_rect(&ctx);
     ASSERT_EQ_F(r.x, 10.0f, EPS);
     ASSERT_EQ_F(r.y, 10.0f, EPS);
     ASSERT_EQ_F(r.w, 380.0f, EPS);
@@ -907,7 +907,7 @@ TEST(layout_perside_top_override) {
     test_frame_begin(&ctx, 0, 0, false, false);
 
     wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 10, .padding_top = 0);
-    WLX_Rect r = wlx_get_parent_rect(&ctx);
+    WLX_Rect r = wlx_parent_rect(&ctx);
     ASSERT_EQ_F(r.x, 10.0f, EPS);
     ASSERT_EQ_F(r.y, 0.0f, EPS);
     ASSERT_EQ_F(r.w, 380.0f, EPS);
@@ -925,7 +925,7 @@ TEST(layout_perside_left_only) {
     test_frame_begin(&ctx, 0, 0, false, false);
 
     wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .padding_left = 20);
-    WLX_Rect r = wlx_get_parent_rect(&ctx);
+    WLX_Rect r = wlx_parent_rect(&ctx);
     ASSERT_EQ_F(r.x, 20.0f, EPS);
     ASSERT_EQ_F(r.y, 0.0f, EPS);
     ASSERT_EQ_F(r.w, 380.0f, EPS);  // 400 - 20 - 0
@@ -944,7 +944,7 @@ TEST(layout_perside_all_independent) {
 
     wlx_layout_begin(&ctx, 1, WLX_VERT,
         .padding_top = 5, .padding_right = 10, .padding_bottom = 15, .padding_left = 20);
-    WLX_Rect r = wlx_get_parent_rect(&ctx);
+    WLX_Rect r = wlx_parent_rect(&ctx);
     ASSERT_EQ_F(r.x, 20.0f, EPS);
     ASSERT_EQ_F(r.y, 5.0f, EPS);
     ASSERT_EQ_F(r.w, 370.0f, EPS);  // 400 - 20 - 10
@@ -1191,7 +1191,7 @@ SUITE(layout_math) {
     RUN_TEST(offsets_fill_multiple);
     RUN_TEST(offsets_fill_no_scroll_panel);
 
-    // wlx_get_align_rect
+    // wlx_align_rect
     RUN_TEST(align_none);
     RUN_TEST(align_top_left);
     RUN_TEST(align_top_right);
@@ -1234,13 +1234,13 @@ SUITE(layout_math) {
     RUN_TEST(resolve_widget_max_clamp);
     RUN_TEST(resolve_widget_overflow);
 
-    // wlx_get_parent_rect
+    // wlx_parent_rect
     RUN_TEST(parent_rect_no_layout_returns_root);
     RUN_TEST(parent_rect_single_layout);
     RUN_TEST(parent_rect_nested_layout);
     RUN_TEST(parent_rect_size_through_nested_slots);
 
-    // wlx_get_scroll_panel_viewport
+    // wlx_scroll_panel_viewport
     RUN_TEST(scroll_panel_viewport_none);
     RUN_TEST(scroll_panel_viewport_active);
     RUN_TEST(scroll_panel_viewport_nested);

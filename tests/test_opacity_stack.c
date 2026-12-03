@@ -1,5 +1,5 @@
 // test_opacity_stack.c - tests for wlx_push_opacity / wlx_pop_opacity /
-// wlx_get_opacity and the three-layer opacity resolution. Popups resolve
+// wlx_opacity and the three-layer opacity resolution. Popups resolve
 // their rows' and the tooltip's text once, as a plain button does: row
 // text at the face's alpha under a theme opacity, an item with its own
 // colour at its neighbours' alpha, rows fading with the popup's own
@@ -7,14 +7,14 @@
 // Included from test_main.c (single TU build).
 
 // ============================================================================
-// wlx_get_opacity - empty stack returns 1.0
+// wlx_opacity - empty stack returns 1.0
 // ============================================================================
 
 TEST(opacity_stack_empty) {
     WLX_Context ctx = {0};
     ctx.backend = mock_backend();
     test_frame_begin(&ctx, 0, 0, false, false);
-    ASSERT_EQ_F(wlx_get_opacity(&ctx), 1.0f, 0.001f);
+    ASSERT_EQ_F(wlx_opacity(&ctx), 1.0f, 0.001f);
     test_frame_end(&ctx);
     wlx_context_destroy(&ctx);
 }
@@ -28,9 +28,9 @@ TEST(opacity_stack_push_single) {
     ctx.backend = mock_backend();
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_push_opacity(&ctx, 0.5f);
-    ASSERT_EQ_F(wlx_get_opacity(&ctx), 0.5f, 0.001f);
+    ASSERT_EQ_F(wlx_opacity(&ctx), 0.5f, 0.001f);
     wlx_pop_opacity(&ctx);
-    ASSERT_EQ_F(wlx_get_opacity(&ctx), 1.0f, 0.001f);
+    ASSERT_EQ_F(wlx_opacity(&ctx), 1.0f, 0.001f);
     test_frame_end(&ctx);
     wlx_context_destroy(&ctx);
 }
@@ -42,11 +42,11 @@ TEST(opacity_stack_nested) {
     wlx_push_opacity(&ctx, 0.5f);
     wlx_push_opacity(&ctx, 0.5f);
     // 0.5 * 0.5 = 0.25
-    ASSERT_EQ_F(wlx_get_opacity(&ctx), 0.25f, 0.001f);
+    ASSERT_EQ_F(wlx_opacity(&ctx), 0.25f, 0.001f);
     wlx_pop_opacity(&ctx);
-    ASSERT_EQ_F(wlx_get_opacity(&ctx), 0.5f, 0.001f);
+    ASSERT_EQ_F(wlx_opacity(&ctx), 0.5f, 0.001f);
     wlx_pop_opacity(&ctx);
-    ASSERT_EQ_F(wlx_get_opacity(&ctx), 1.0f, 0.001f);
+    ASSERT_EQ_F(wlx_opacity(&ctx), 1.0f, 0.001f);
     test_frame_end(&ctx);
     wlx_context_destroy(&ctx);
 }
@@ -57,11 +57,11 @@ TEST(opacity_stack_resets_each_frame) {
     // Frame 1: push opacity
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_push_opacity(&ctx, 0.3f);
-    ASSERT_EQ_F(wlx_get_opacity(&ctx), 0.3f, 0.001f);
+    ASSERT_EQ_F(wlx_opacity(&ctx), 0.3f, 0.001f);
     test_frame_end(&ctx);
     // Frame 2: stack should be reset
     test_frame_begin(&ctx, 0, 0, false, false);
-    ASSERT_EQ_F(wlx_get_opacity(&ctx), 1.0f, 0.001f);
+    ASSERT_EQ_F(wlx_opacity(&ctx), 1.0f, 0.001f);
     test_frame_end(&ctx);
     wlx_context_destroy(&ctx);
 }

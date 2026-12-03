@@ -25,7 +25,7 @@ static WLX_Editor_State *ev_state(WLX_Context *ctx) {
     return NULL;
 }
 
-static WLX_Editor_Line_Index *ev_index(WLX_Context *ctx) {
+static WLX_Line_Index *ev_index(WLX_Context *ctx) {
     return ctx->editor_indices.count > 0 ? &ctx->editor_indices.items[0] : NULL;
 }
 
@@ -165,7 +165,7 @@ TEST(editor_index_matches_build_ground_truth) {
 
         ev_frame(&ctx, buf, sizeof(buf), &len, 0);
 
-        WLX_Editor_Line_Index *idx = ev_index(&ctx);
+        WLX_Line_Index *idx = ev_index(&ctx);
         ASSERT_TRUE(idx != NULL);
 
         // Ground truth: a full wide-rect build of the same text; each record
@@ -197,7 +197,7 @@ TEST(editor_index_matches_build_ground_truth) {
     char buf[8] = "";
     size_t len = 0;
     ev_frame(&ctx, buf, sizeof(buf), &len, 0);
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     ASSERT_EQ_INT(1, (long)idx->count);
     ASSERT_EQ_INT(0, (long)idx->offsets[0]);
@@ -213,7 +213,7 @@ TEST(editor_index_idle_frames_never_rebuild) {
 
     for (int i = 0; i < 6; i++) ev_frame(&ctx, buf, sizeof(buf), &len, 0);
 
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     ASSERT_EQ_INT(1, (long)idx->rebuilds);
     ASSERT_EQ_INT(21, (long)idx->count); // 20 lines + trailing empty line
@@ -231,7 +231,7 @@ TEST(editor_index_guard_length_change) {
     buf[len++] = 'x'; // same revision, longer document
     ev_frame(&ctx, buf, sizeof(buf), &len, 0);
 
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     ASSERT_EQ_INT(2, (long)idx->rebuilds);
     // The trailing empty line became a one-char line: still 6 entries.
@@ -248,7 +248,7 @@ TEST(editor_index_guard_revision_bump) {
     ev_frame(&ctx, buf, sizeof(buf), &len, 0);
     ev_frame(&ctx, buf, sizeof(buf), &len, 0);
 
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     ASSERT_EQ_INT(1, (long)idx->rebuilds);
 
@@ -266,7 +266,7 @@ TEST(editor_index_guard_boundary_probe) {
     size_t len = 15;
     ev_frame(&ctx, buf, sizeof(buf), &len, 0);
 
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     ASSERT_EQ_INT(4, (long)idx->count); // offsets 0, 4, 8, 12
 
@@ -994,7 +994,7 @@ TEST(editor_click_under_hbar_strip_is_not_a_text_click) {
     ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, 200, 85, true, true,
                   0.0f, 0, NULL);
     ev_frame(&ctx, buf, sizeof(buf), &len, 0);
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(idx != NULL && idx->count >= 10);
     ASSERT_TRUE(st->caret.cursor_pos >= idx->offsets[8]);
     ASSERT_TRUE(st->caret.cursor_pos < idx->offsets[9]);

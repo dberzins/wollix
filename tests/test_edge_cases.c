@@ -234,12 +234,12 @@ TEST(edge_intersect_negative_coords) {
 }
 
 // ============================================================================
-// wlx_get_align_rect edge cases
+// wlx_align_rect edge cases
 // ============================================================================
 
 TEST(edge_align_zero_size_parent) {
     WLX_Rect parent = wlx_rect(50, 50, 0, 0);
-    WLX_Rect r = wlx_get_align_rect(parent, 100, 100, WLX_CENTER);
+    WLX_Rect r = wlx_align_rect(parent, 100, 100, WLX_CENTER);
     // Parent is 0x0 -> child can't be bigger, w/h clamped to parent (0)
     ASSERT_EQ_F(r.w, 0.0f, EDGE_EPS);
     ASSERT_EQ_F(r.h, 0.0f, EDGE_EPS);
@@ -247,7 +247,7 @@ TEST(edge_align_zero_size_parent) {
 
 TEST(edge_align_zero_size_child) {
     WLX_Rect parent = wlx_rect(0, 0, 400, 300);
-    WLX_Rect r = wlx_get_align_rect(parent, 0, 0, WLX_CENTER);
+    WLX_Rect r = wlx_align_rect(parent, 0, 0, WLX_CENTER);
     // 0-size child -> w/h set to 0 (width >= 0 && parent.w > width is true)
     ASSERT_EQ_F(r.w, 0.0f, EDGE_EPS);
     ASSERT_EQ_F(r.h, 0.0f, EDGE_EPS);
@@ -260,7 +260,7 @@ TEST(edge_align_zero_size_child) {
 TEST(edge_align_child_equals_parent) {
     // Child exactly matches parent -> no movement needed
     WLX_Rect parent = wlx_rect(10, 20, 300, 200);
-    WLX_Rect r = wlx_get_align_rect(parent, 300, 200, WLX_CENTER);
+    WLX_Rect r = wlx_align_rect(parent, 300, 200, WLX_CENTER);
     // width > 0 but parent.w > width is false (300 > 300 is false)
     // So no centering applied, x stays at parent.x, w stays at parent.w
     ASSERT_EQ_F(r.x, 10.0f, EDGE_EPS);
@@ -272,7 +272,7 @@ TEST(edge_align_child_equals_parent) {
 TEST(edge_align_negative_dims) {
     // Both width and height < 0 -> returns parent rect unchanged
     WLX_Rect parent = wlx_rect(10, 20, 300, 200);
-    WLX_Rect r = wlx_get_align_rect(parent, -1, -1, WLX_CENTER);
+    WLX_Rect r = wlx_align_rect(parent, -1, -1, WLX_CENTER);
     ASSERT_EQ_RECT(r, parent, EDGE_EPS);
 }
 
@@ -458,7 +458,7 @@ SUITE(edge_cases) {
     RUN_TEST(edge_intersect_adjacent);
     RUN_TEST(edge_intersect_negative_coords);
 
-    // wlx_get_align_rect
+    // wlx_align_rect
     RUN_TEST(edge_align_zero_size_parent);
     RUN_TEST(edge_align_zero_size_child);
     RUN_TEST(edge_align_child_equals_parent);

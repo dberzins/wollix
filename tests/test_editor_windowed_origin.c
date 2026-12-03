@@ -129,12 +129,12 @@ static WLX_Editor_State *wo_state(WLX_Context *ctx) {
     return NULL;
 }
 
-static WLX_Editor_Line_Index *wo_index(WLX_Context *ctx) {
+static WLX_Line_Index *wo_index(WLX_Context *ctx) {
     return ctx->editor_indices.count > 0 ? &ctx->editor_indices.items[0] : NULL;
 }
 
 static WLX_Text_Geom_Entry *wo_entry(WLX_Context *ctx, size_t line_start) {
-    WLX_Editor_Line_Index *idx = wo_index(ctx);
+    WLX_Line_Index *idx = wo_index(ctx);
     if (idx == NULL) return NULL;
     for (size_t i = 0; i < idx->geom.count; i++) {
         WLX_Text_Geom_Entry *e = &idx->geom.entries[i];
@@ -144,7 +144,7 @@ static WLX_Text_Geom_Entry *wo_entry(WLX_Context *ctx, size_t line_start) {
 }
 
 static float wo_caret_x(WLX_Context *ctx, char *buf, size_t len, size_t caret) {
-    WLX_Editor_Line_Index *idx = wo_index(ctx);
+    WLX_Line_Index *idx = wo_index(ctx);
     WLX_Text_Style ts = { .font_size = 10 };
     return wlx_editor_caret_x(&(WLX_Text_Measure_Args){ ctx, buf, len, ts, 20.0f, 0.0f }, &idx->geom, len, 0, caret, WLX_TEXT_X_ANCHORED);
 }
@@ -152,7 +152,7 @@ static float wo_caret_x(WLX_Context *ctx, char *buf, size_t len, size_t caret) {
 static size_t wo_offset_at_x(WLX_Context *ctx, char *buf, size_t len,
     float scroll_x, float content_x)
 {
-    WLX_Editor_Line_Index *idx = wo_index(ctx);
+    WLX_Line_Index *idx = wo_index(ctx);
     WLX_Text_Style ts = { .font_size = 10 };
     return wlx_editor_offset_at_x(&(WLX_Text_Measure_Args){ ctx, buf, len, ts, 20.0f, 0.0f }, 10.0f, idx,
         &idx->geom, 0, scroll_x + (float)WO_BAND_W_, (float)WO_BAND_W_, content_x);
@@ -344,7 +344,7 @@ TEST(origin_held_view_and_small_wheel_never_reanchor) {
 }
 
 // A view wider than a budget's worth of units (a very wide band, a tiny
-// font, or a narrowed WLX_EDITOR_MAX_LINE_UNITS) cannot be covered from
+// font, or a narrowed WLX_TEXT_LINE_MAX_UNITS) cannot be covered from
 // any origin: the half-view back margin the advance rule wants is then
 // unaffordable. The policy must still settle - aim at the view's left
 // edge so the whole budget lands inside the view, and hold there. Before
@@ -663,7 +663,7 @@ TEST(origin_near_content_keeps_line_start_origins) {
     wo_frame(&ctx, buf, sizeof(buf), &len);
     wo_frame(&ctx, buf, sizeof(buf), &len);
 
-    WLX_Editor_Line_Index *idx = wo_index(&ctx);
+    WLX_Line_Index *idx = wo_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     size_t used = 0;
     for (size_t i = 0; i < idx->geom.count; i++) {

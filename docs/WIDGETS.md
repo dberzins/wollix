@@ -313,7 +313,7 @@ Per-widget uniform defaults:
 | `wlx_tooltip_for` | `WLX_UNSET` | `6 px` all sides (`WLX_TOOLTIP_CONTENT_PADDING`) |
 | `wlx_split_begin` | `WLX_UNSET` | `4 px` all sides (`WLX_SPLIT_CONTENT_PADDING`) |
 | `wlx_panel_begin` | `WLX_UNSET` | `2 px` all sides (`WLX_PANEL_CONTENT_PADDING`) |
-| `wlx_inputbox`, `wlx_editor` | `WLX_UNSET` | `10 px` outer gutter (all sides, `WLX_INPUTBOX_CONTENT_PADDING`) |
+| `wlx_inputbox`, `wlx_editor` | `WLX_UNSET` | `10 px` outer gutter (all sides, `WLX_TEXT_FIELD_CONTENT_PADDING`) |
 
 Resolution rules (same for every consumer):
 - A per-side value `>= 0` wins unconditionally.
@@ -1758,7 +1758,7 @@ break (after the last word, where the row keeps its space).
   line's geometry fills in a few batched calls instead of one backend
   measure per character. These are asserted bounds in
   `make perf-editor`, not tendencies.
-- `WLX_EDITOR_MAX_LINE_UNITS` (`#ifndef`-overridable, default 1024
+- `WLX_TEXT_LINE_MAX_UNITS` (`#ifndef`-overridable, default 1024
   text units, i.e. grapheme clusters) is a **per-record safety cap, not
   a reach limit**.
   Unwrapped, a line longer than the budget is measured from a window

@@ -421,7 +421,7 @@ static int al_gap_children(bool grid, bool fill, WLX_Rect out[4]) {
         wlx_push_id(&ctx, (size_t)i);
         if (fill) {
             wlx_layout_begin(&ctx, 1, WLX_VERT);
-            out[i] = wlx_get_parent_rect(&ctx);
+            out[i] = wlx_parent_rect(&ctx);
             wlx_layout_end(&ctx);
         } else {
             wlx_label(&ctx, "x", .height = 30, .show_background = true,
@@ -465,7 +465,7 @@ TEST(auto_layout_flex_remainder_counts_gap) {
         wlx_layout_auto_slot(&ctx, i == 0 ? WLX_SLOT_PX(30) : WLX_SLOT_FLEX(1));
         wlx_push_id(&ctx, (size_t)i);
         wlx_layout_begin(&ctx, 1, WLX_VERT);
-        r[i] = wlx_get_parent_rect(&ctx);
+        r[i] = wlx_parent_rect(&ctx);
         wlx_layout_end(&ctx);
         wlx_pop_id(&ctx);
     }
@@ -500,7 +500,7 @@ TEST(auto_layout_matches_fixed_layout) {
                 if (!fixed) wlx_layout_auto_slot_px(&ctx, sizes[i]);
                 wlx_push_id(&ctx, (size_t)i);
                 wlx_layout_begin(&ctx, 1, WLX_VERT);
-                got[fixed][i] = wlx_get_parent_rect(&ctx);
+                got[fixed][i] = wlx_parent_rect(&ctx);
                 wlx_layout_end(&ctx);
                 wlx_pop_id(&ctx);
             }

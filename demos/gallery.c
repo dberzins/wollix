@@ -1778,8 +1778,8 @@ static void section_scroll_panel(WLX_Context *ctx, Gallery_State *st) {
             .scrollbar_width = st->scroll_sb_width,
             .wheel_scroll_speed = st->scroll_wheel_speed,
             .show_scrollbar = st->scroll_show_scrollbar);
-            // Demonstrate wlx_get_scroll_panel_viewport - show viewport dims
-            WLX_Rect sp_vp = wlx_get_scroll_panel_viewport(ctx);
+            // Demonstrate wlx_scroll_panel_viewport - show viewport dims
+            WLX_Rect sp_vp = wlx_scroll_panel_viewport(ctx);
             char vp_buf[64];
             snprintf(vp_buf, sizeof(vp_buf), "  Viewport: %.0f x %.0f", sp_vp.w, sp_vp.h);
 
@@ -2631,7 +2631,7 @@ static void theme_lab_token_swatches(WLX_Context *ctx, const Gallery_Semantic_Th
         light.color_success, light.color_warning, light.color_danger,
     };
 
-    int column_count = theme_lab_token_columns(wlx_get_parent_rect(ctx).w);
+    int column_count = theme_lab_token_columns(wlx_parent_rect(ctx).w);
     wlx_grid_begin_auto(ctx, column_count, theme_lab_token_row_height(spacing),
         .padding = spacing->space_preview, .gap = spacing->gap_dense,
         .back_color = semantic->color_surface_2,
@@ -2708,7 +2708,7 @@ static void section_tokens(WLX_Context *ctx, Gallery_State *st) {
 
     SECTION_NEXT(ctx);
 
-        float token_width = wlx_get_parent_rect(ctx).w;
+        float token_width = wlx_parent_rect(ctx).w;
         float token_height = theme_lab_token_grid_height(theme_lab_token_columns(token_width), &spacing);
 
         wlx_layout_begin_s(ctx, WLX_VERT,
@@ -2985,7 +2985,7 @@ static void section_theme_lab(WLX_Context *ctx, Gallery_State *st) {
         gallery_update_custom_theme(st, custom_font);
         semantic = gallery_semantic_theme(ctx->theme);
         spacing = gallery_semantic_spacing(ctx->theme);
-        float theme_lab_width = wlx_get_parent_rect(ctx).w;
+        float theme_lab_width = wlx_parent_rect(ctx).w;
         int token_columns = theme_lab_token_columns(theme_lab_width);
         int preset_columns = theme_lab_preset_columns(theme_lab_width);
         float token_height = theme_lab_token_grid_height(token_columns, &spacing);
