@@ -19544,6 +19544,27 @@ static void wlx_resolve_opt_dropdown(const WLX_Context *ctx, WLX_Dropdown_Opt *o
         &opt->front_color, &opt->back_color, WLX_BORDER_VISUAL_COLORS(opt));
 }
 
+// The open dropdown's rows, stacked in their own layout over the list's
+// one content slot (count slots over count * row_height). A clicked row
+// becomes the selection; returns true when one was.
+static bool wlx_dropdown_rows(WLX_Context *ctx, const char **options, size_t count,
+    WLX_Button_Opt ropt, int *selected, const char *file, int line)
+{
+    bool clicked = false;
+    wlx_layout_begin_impl(ctx, count, WLX_VERT, wlx_default_layout_opt(), file, line);
+    for (size_t i = 0; i < count; i++) {
+        wlx_push_id(ctx, i + 1);
+        bool row_clicked = wlx_button_impl(ctx, options[i], ropt, file, line);
+        wlx_pop_id(ctx);
+        if (row_clicked) {
+            *selected = (int)i;
+            clicked = true;
+        }
+    }
+    wlx_layout_end(ctx);
+    return clicked;
+}
+
 // The widest option (or the label) decides the dropdown's intrinsic face
 // width, so the face does not resize when the selection changes.
 static float wlx_dropdown_intrinsic_w(WLX_Context *ctx, const WLX_Dropdown_Opt *opt,
@@ -19637,20 +19658,10 @@ WLXDEF bool wlx_dropdown_impl(WLX_Context *ctx, const char *label,
         wlx_push_id(ctx, WLX_DROPDOWN_LIST_SALT);
         wlx_overlay_begin_impl(ctx, 1, list_rect, lopt, file, line);
         wlx_scroll_panel_begin_impl(ctx, opt.row_height * (float)count, popt, file, line);
-        // The scroll panel exposes a single content slot; the rows stack in
-        // their own layout filling it (count slots over count * row_height).
-        wlx_layout_begin_impl(ctx, count, WLX_VERT, wlx_default_layout_opt(), file, line);
-        for (size_t i = 0; i < count; i++) {
-            wlx_push_id(ctx, i + 1);
-            bool row_clicked = wlx_button_impl(ctx, options[i], ropt, file, line);
-            wlx_pop_id(ctx);
-            if (row_clicked) {
-                *selected = (int)i;
-                changed = true;
-                state->open = false;
-            }
+        if (wlx_dropdown_rows(ctx, options, count, ropt, selected, file, line)) {
+            changed = true;
+            state->open = false;
         }
-        wlx_layout_end(ctx);
         wlx_scroll_panel_end(ctx);
         wlx_overlay_end(ctx);
         wlx_pop_id(ctx);
