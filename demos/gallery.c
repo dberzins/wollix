@@ -4597,7 +4597,7 @@ static bool gallery_platform_init(Gallery_State *gs) {
         .contiguous = NULL,
         .general    = &g_wasm_alloc,
     };
-    wlx_context_init_ex(g_wasm_ctx, &cfg);
+    wlx_context_set_allocators(g_wasm_ctx, &cfg);
     wlx_context_init_wasm(g_wasm_ctx);
 
     gallery_icon_atlas_create(g_wasm_ctx);

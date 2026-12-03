@@ -5,15 +5,15 @@
 // each "widget" has its own stable source location.
 
 static WLX_Interaction interact_widget_A(WLX_Context *ctx, WLX_Rect r, uint32_t flags) {
-    return wlx_get_interaction(ctx, r, flags, __FILE__, __LINE__);
+    return wlx_get_interaction(ctx, r, flags);
 }
 
 static WLX_Interaction interact_widget_B(WLX_Context *ctx, WLX_Rect r, uint32_t flags) {
-    return wlx_get_interaction(ctx, r, flags, __FILE__, __LINE__);
+    return wlx_get_interaction(ctx, r, flags);
 }
 
 static WLX_Interaction interact_widget_C(WLX_Context *ctx, WLX_Rect r, uint32_t flags) {
-    return wlx_get_interaction(ctx, r, flags, __FILE__, __LINE__);
+    return wlx_get_interaction(ctx, r, flags);
 }
 
 // ============================================================================

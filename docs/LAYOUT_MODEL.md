@@ -80,18 +80,14 @@ The backend init helpers (`wlx_context_init_raylib`, `wlx_context_init_sdl3`,
 enough for default arena settings: `wlx_begin` lazily initializes the arena pool
 on the first frame.
 
-If you want to pre-initialize the arenas or pass a custom
-`WLX_Arena_Pool_Config`, call the core init function before attaching the
-backend, because `wlx_context_init` and `wlx_context_init_ex` zero the context:
+To give the arenas a custom allocator (`WLX_Arena_Pool_Config`), set it
+before the first frame. It does not zero the context, so the order with the
+adapter's init does not matter:
 
 ```c
-// Optional default pre-init:
-wlx_context_init(&ctx);
+WLX_Context ctx = {0};
 wlx_context_init_raylib(&ctx);
-
-// Or, for custom arena/pool sizing:
-wlx_context_init_ex(&ctx, &cfg);
-wlx_context_init_raylib(&ctx);
+wlx_context_set_allocators(&ctx, &cfg);   // before the first wlx_begin
 ```
 
 When the context is no longer needed, free its buffers:

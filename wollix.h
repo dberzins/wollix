@@ -2497,7 +2497,7 @@ typedef struct WLX_Context {
     // NDEBUG, aborts; under NDEBUG it returns and the call degrades.
     WLX_Error_Fn error_handler;
     void        *error_user;
-    int          error_count;                       // reports since wlx_context_init
+    int          error_count;                       // reports since the context was zeroed
     WLX_Id       error_sites[WLX_ERROR_SITES_MAX];  // sites the default sink has printed
     int          error_sites_count;
     bool         error_sites_full;                  // the suppression line went out
@@ -2757,12 +2757,19 @@ WLXDEF bool wlx_mod_command_down(WLX_Context *ctx);
 // drag / typing focus): a Tab-focused inputbox is both focused and active; a
 // Tab-focused button is focused only and activates on Enter/Space.
 WLXDEF WLX_Id wlx_focused_id(WLX_Context *ctx);
-// Right/middle mouse button state. The *_clicked variants are one-frame
-// press edges, set by the backend on the frame the button goes down.
-WLXDEF bool wlx_is_mouse_right_down(WLX_Context *ctx);
-WLXDEF bool wlx_is_mouse_right_clicked(WLX_Context *ctx);
-WLXDEF bool wlx_is_mouse_middle_down(WLX_Context *ctx);
-WLXDEF bool wlx_is_mouse_middle_clicked(WLX_Context *ctx);
+// The mouse buttons the input state carries.
+typedef enum {
+    WLX_MOUSE_LEFT,
+    WLX_MOUSE_RIGHT,
+    WLX_MOUSE_MIDDLE,
+} WLX_Mouse_Button;
+// A button's state this frame (down) and its one-frame press edge
+// (pressed), set by the backend on the frame the button goes down; they
+// mirror wlx_is_key_down / wlx_is_key_pressed. WLX_Interaction.clicked is
+// another event: a completed click on a widget, press and release. Any
+// other button value reads false.
+WLXDEF bool wlx_is_mouse_down(WLX_Context *ctx, WLX_Mouse_Button button);
+WLXDEF bool wlx_is_mouse_pressed(WLX_Context *ctx, WLX_Mouse_Button button);
 // Set the system clipboard to a UTF-8 byte span. No-op when the backend
 // installs no clipboard_set hook. The hook copies the bytes; it never retains
 // the caller's pointer.
@@ -2823,7 +2830,11 @@ WLXDEF float wlx_get_opacity(const WLX_Context *ctx);
 // Widget IDs are mix(hash(file, line) ^ id_stack_hash).  The id stack is modified
 // automatically by container `.id` (Scope ID) and manually by wlx_push_id()/wlx_pop_id()
 // when the same source line is reached multiple times (loops, reusable widget functions).
-WLXDEF WLX_Interaction wlx_get_interaction(WLX_Context *ctx, WLX_Rect rect, uint32_t flags, const char *file, int line);
+// The macro supplies the call site; the _impl form takes one explicitly (a
+// custom widget passes its own caller's site, as the built-in widgets do).
+WLXDEF WLX_Interaction wlx_get_interaction_impl(WLX_Context *ctx, WLX_Rect rect, uint32_t flags, const char *file, int line);
+#define wlx_get_interaction(ctx, rect, flags) \
+    wlx_get_interaction_impl((ctx), (rect), (flags), __FILE__, __LINE__)
 
 // Generic persistent state - returns a handle with the state's ID and a pointer
 // to zero-initialized persistent data. The pointer is valid through this
@@ -2894,8 +2905,12 @@ WLXDEF WLX_Text_Input_Area wlx_text_input_area(const WLX_Context *ctx);
 // in its buffer (this frame, once the widget ran). Callers that mirror a
 // buffer on every change can wait for the commit instead.
 WLXDEF bool wlx_text_composing(const WLX_Context *ctx);
-WLXDEF void wlx_context_init(WLX_Context *ctx);
-WLXDEF void wlx_context_init_ex(WLX_Context *ctx, const WLX_Arena_Pool_Config *cfg);
+// Set the frame arenas' allocators (a NULL cfg, or a NULL member, takes the
+// wlx_realloc / wlx_free macros). A context starts zeroed; this does not
+// zero it, so it runs before or after a backend's init. Once the arenas hold
+// memory (after the first frame) a change would strand it: the call is
+// reported (WLX_ERR_BAD_ARGUMENT) and ignored.
+WLXDEF void wlx_context_set_allocators(WLX_Context *ctx, const WLX_Arena_Pool_Config *cfg);
 WLXDEF void wlx_context_destroy(WLX_Context *ctx);
 
 // Opt-in (default off): when enabled, the deferred recorder skips rect-bounded
@@ -2918,7 +2933,7 @@ WLXDEF void wlx_set_style_transform(WLX_Context *ctx, WLX_Style_Transform_Fn fn,
 // build with it, so release builds degrade as each entry documents.
 WLXDEF void wlx_set_error_handler(WLX_Context *ctx, WLX_Error_Fn fn, void *user);
 
-// Contract errors reported on this context since wlx_context_init, in every
+// Contract errors reported on this context since it was zeroed, in every
 // build, with or without a handler, never throttled.
 WLXDEF int wlx_error_count(const WLX_Context *ctx);
 
@@ -7761,20 +7776,22 @@ WLXDEF bool wlx_mod_command_down(WLX_Context *ctx) {
 #endif
 }
 
-WLXDEF bool wlx_is_mouse_right_down(WLX_Context *ctx) {
-    return ctx->input.mouse_right_down;
+WLXDEF bool wlx_is_mouse_down(WLX_Context *ctx, WLX_Mouse_Button button) {
+    switch (button) {
+        case WLX_MOUSE_LEFT:   return ctx->input.mouse_down;
+        case WLX_MOUSE_RIGHT:  return ctx->input.mouse_right_down;
+        case WLX_MOUSE_MIDDLE: return ctx->input.mouse_middle_down;
+    }
+    return false;
 }
 
-WLXDEF bool wlx_is_mouse_right_clicked(WLX_Context *ctx) {
-    return ctx->input.mouse_right_clicked;
-}
-
-WLXDEF bool wlx_is_mouse_middle_down(WLX_Context *ctx) {
-    return ctx->input.mouse_middle_down;
-}
-
-WLXDEF bool wlx_is_mouse_middle_clicked(WLX_Context *ctx) {
-    return ctx->input.mouse_middle_clicked;
+WLXDEF bool wlx_is_mouse_pressed(WLX_Context *ctx, WLX_Mouse_Button button) {
+    switch (button) {
+        case WLX_MOUSE_LEFT:   return ctx->input.mouse_clicked;
+        case WLX_MOUSE_RIGHT:  return ctx->input.mouse_right_clicked;
+        case WLX_MOUSE_MIDDLE: return ctx->input.mouse_middle_clicked;
+    }
+    return false;
 }
 
 WLXDEF void wlx_clipboard_set_text(WLX_Context *ctx, const char *text, size_t len) {
@@ -7816,14 +7833,15 @@ WLXDEF bool wlx_rect_contains(WLX_Rect r, float px, float py) {
     return px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h;
 }
 
-WLXDEF void wlx_context_init(WLX_Context *ctx) {
-    wlx_context_init_ex(ctx, NULL);
-}
-
-WLXDEF void wlx_context_init_ex(WLX_Context *ctx, const WLX_Arena_Pool_Config *cfg) {
-    wlx_zero_struct(*ctx);
+WLXDEF void wlx_context_set_allocators(WLX_Context *ctx, const WLX_Arena_Pool_Config *cfg) {
+    bool holds = false;
+#define WLX_ARENA_HOLDS(name, group, item_size, alloc_group) holds = holds || ctx->arena.name.items != NULL;
+    WLX_ARENA_POOL_FIELDS(WLX_ARENA_HOLDS)
+#undef WLX_ARENA_HOLDS
+    if (!WLX_CONTRACT(ctx, !holds, WLX_ERR_BAD_ARGUMENT,
+            "wlx_context_set_allocators after the first frame: the arenas already hold memory; ignored"))
+        return;
     wlx_arena_pool_init(&ctx->arena, cfg);
-    ctx->current_range_idx = -1;
 }
 
 // The Tab ring's next stop. Focusable candidates on the highest layer that
@@ -8125,8 +8143,8 @@ WLXDEF void wlx_begin(WLX_Context *ctx, WLX_Rect r, WLX_Input_Handler input_hand
     // The frame starts from an empty pool, before anything here can
     // report: a layout, scope id or scroll panel the previous frame left
     // open (its wlx_end reported it) must not be named as this frame's
-    // site. Lazy pool init: callers that zero-init WLX_Context and skip
-    // wlx_context_init still get the default macro-backed allocators.
+    // site. Lazy pool init: a zeroed context that set no allocators gets the
+    // default macro-backed ones.
     if (ctx->arena.layouts.item_size == 0) {
         wlx_arena_pool_init(&ctx->arena, NULL);
     }
@@ -10837,7 +10855,7 @@ WLXDEF WLX_Id wlx_focused_id(WLX_Context *ctx) {
     return ctx->interaction.focus_id;
 }
 
-WLXDEF WLX_Interaction wlx_get_interaction(WLX_Context *ctx, WLX_Rect rect, uint32_t flags, const char *file, int line) {
+WLXDEF WLX_Interaction wlx_get_interaction_impl(WLX_Context *ctx, WLX_Rect rect, uint32_t flags, const char *file, int line) {
     // ID = mix(hash(file, line) ^ id_stack_hash).
     // Use wlx_push_id()/wlx_pop_id() for loop disambiguation.
     return wlx_get_interaction_for(ctx, rect, flags, false, file, line);
@@ -18680,7 +18698,7 @@ WLXDEF void wlx_scroll_panel_begin_impl(WLX_Context *ctx, float content_height, 
     // arbitrates the press, records the bar as a candidate (hover, cursor),
     // and holds active_id for the drag, so nothing else hovers meanwhile.
     if (sb_visible) {
-        WLX_Interaction sb_inter = wlx_get_interaction(
+        WLX_Interaction sb_inter = wlx_get_interaction_impl(
             ctx, sb_rect, WLX_INTERACT_HOVER | WLX_INTERACT_DRAG, file, line);
         frame.state->scroll_offset = wlx_thumb_drag_step(ctx, frame.rect, sb_rect, true,
             frame.max_scroll, frame.state->scroll_offset,

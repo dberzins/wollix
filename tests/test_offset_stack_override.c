@@ -101,8 +101,8 @@ int main(void) {
         .alloc = moving_alloc, .realloc = moving_realloc, .free = moving_free,
     };
     WLX_Arena_Pool_Config cfg = { .general = &moving };
-    WLX_Context ctx;
-    wlx_context_init_ex(&ctx, &cfg);
+    WLX_Context ctx = {0};
+    wlx_context_set_allocators(&ctx, &cfg);
     ctx.backend = mock_backend();
     ctx.rect = wlx_rect(0, 0, 400, 300);
 

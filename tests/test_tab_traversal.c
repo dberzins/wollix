@@ -38,14 +38,14 @@ static TT_Result tt_frame(WLX_Context *ctx, int mx, int my, bool down, bool clic
     test_frame_begin_full(ctx, mx, my, down, clicked, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, mods, NULL);
     TT_Result r;
-    r.b1 = wlx_get_interaction(ctx, tt_b1_rect,
+    r.b1 = wlx_get_interaction_impl(ctx, tt_b1_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "tt_b1", 1);
-    r.field = wlx_get_interaction(ctx, tt_field_rect,
+    r.field = wlx_get_interaction_impl(ctx, tt_field_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS, "tt_field", 1);
-    (void)wlx_get_interaction(ctx, ((WLX_Rect){ 200, 0, 100, 40 }),
+    (void)wlx_get_interaction_impl(ctx, ((WLX_Rect){ 200, 0, 100, 40 }),
         WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD
             | WLX_INTERACT_TAB_SKIP, "tt_label", 1);
-    r.slider = wlx_get_interaction(ctx, tt_slider_rect,
+    r.slider = wlx_get_interaction_impl(ctx, tt_slider_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_DRAG, "tt_slider", 1);
     r.b2 = wlx_get_interaction_for(ctx, tt_b2_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD,
@@ -135,7 +135,7 @@ TEST(held_tab_repeats_walk_the_ring) {
     rep[WLX_KEY_TAB] = true;
     // An OS auto-repeat tick (no fresh press) still advances.
     test_frame_begin_full(&ctx, 300, 300, false, false, 0.0f, NULL, NULL, rep, 0, NULL);
-    WLX_Interaction b1 = wlx_get_interaction(&ctx, tt_b1_rect,
+    WLX_Interaction b1 = wlx_get_interaction_impl(&ctx, tt_b1_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "tt_b1", 1);
     test_frame_end(&ctx);
     ASSERT_EQ_ID(b1.id, wlx_focused_id(&ctx));
@@ -236,7 +236,7 @@ TEST(focused_widget_disappearing_is_collected) {
 
     // A frame that declares only the field: b1 was not seen, focus drops.
     test_frame_begin(&ctx, 300, 300, false, false);
-    (void)wlx_get_interaction(&ctx, tt_field_rect,
+    (void)wlx_get_interaction_impl(&ctx, tt_field_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS, "tt_field", 1);
     test_frame_end(&ctx);
     ASSERT_EQ_ID(0, wlx_focused_id(&ctx));
@@ -258,12 +258,12 @@ TEST(overlay_open_ring_cycles_top_layer_only) {
         test_frame_begin_ex(&ctx, 300, 300, false, false, 0.0f,
             NULL, frame >= 1 ? keys_pressed : NULL, NULL);
         wlx_layout_begin(&ctx, 1, WLX_VERT);
-        WLX_Interaction base = wlx_get_interaction(&ctx, tt_b1_rect,
+        WLX_Interaction base = wlx_get_interaction_impl(&ctx, tt_b1_rect,
             WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "ov_base", 1);
         wlx_overlay_begin(&ctx, 1, ((WLX_Rect){ 150, 0, 100, 100 }));
-        WLX_Interaction a = wlx_get_interaction(&ctx, ((WLX_Rect){ 150, 0, 100, 40 }),
+        WLX_Interaction a = wlx_get_interaction_impl(&ctx, ((WLX_Rect){ 150, 0, 100, 40 }),
             WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "ov_a", 1);
-        WLX_Interaction b = wlx_get_interaction(&ctx, ((WLX_Rect){ 150, 50, 100, 40 }),
+        WLX_Interaction b = wlx_get_interaction_impl(&ctx, ((WLX_Rect){ 150, 50, 100, 40 }),
             WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "ov_b", 1);
         wlx_overlay_end(&ctx);
         wlx_layout_end(&ctx);
@@ -301,7 +301,7 @@ static bool tt_editor_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *len
     if (key != WLX_KEY_NONE) keys_pressed[key] = true;
     test_frame_begin_full(ctx, mx, my, down, clicked, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, 0, NULL);
-    WLX_Interaction b = wlx_get_interaction(ctx, tt_b1_rect,
+    WLX_Interaction b = wlx_get_interaction_impl(ctx, tt_b1_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "tt_ed_btn", 1);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 40, .gap = 0);
     bool focused = false;
@@ -625,7 +625,7 @@ TEST(focus_ring_wraps_editor_including_gutter) {
     // tt_editor_frame's body would drift, so drive the editor directly.
     for (int warm = 0; warm < 2; warm++) {
         test_frame_begin(&ctx, 300, 290, false, false);
-        (void)wlx_get_interaction(&ctx, tt_b1_rect,
+        (void)wlx_get_interaction_impl(&ctx, tt_b1_rect,
             WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "tt_rg_btn", 1);
         wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 40, .gap = 0);
         (void)wlx_editor_impl(&ctx, NULL, buf, sizeof(buf), &len,
@@ -641,7 +641,7 @@ TEST(focus_ring_wraps_editor_including_gutter) {
     for (int tab = 0; tab < 2; tab++) {                 // button, then editor
         _tt_line_count = 0;
         test_frame_begin_ex(&ctx, 300, 290, false, false, 0.0f, NULL, keys, NULL);
-        (void)wlx_get_interaction(&ctx, tt_b1_rect,
+        (void)wlx_get_interaction_impl(&ctx, tt_b1_rect,
             WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "tt_rg_btn", 1);
         wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 40, .gap = 0);
         (void)wlx_editor_impl(&ctx, NULL, buf, sizeof(buf), &len,
@@ -680,12 +680,12 @@ static TC_Result tc_frame(WLX_Context *ctx, WLX_Key_Code key, uint32_t mods, WLX
     wlx_layout_begin_s(ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(40), WLX_SLOT_PX(200)),
                        .padding = 0, .gap = 0);
         wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .clip = true);         // clip 0..40
-            r.b1 = wlx_get_interaction(ctx, ((WLX_Rect){ 0, 0, 100, 30 }),
+            r.b1 = wlx_get_interaction_impl(ctx, ((WLX_Rect){ 0, 0, 100, 30 }),
                 WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "tc_b1", 1);
-            r.field = wlx_get_interaction(ctx, field_rect,
+            r.field = wlx_get_interaction_impl(ctx, field_rect,
                 WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS, "tc_field", 1);
         wlx_layout_end(ctx);
-        r.b2 = wlx_get_interaction(ctx, ((WLX_Rect){ 0, 100, 100, 40 }),
+        r.b2 = wlx_get_interaction_impl(ctx, ((WLX_Rect){ 0, 100, 100, 40 }),
             WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "tc_b2", 1);
     wlx_layout_end(ctx);
     test_frame_end(ctx);
@@ -767,9 +767,9 @@ static TT_Pair tt_pair_frame(WLX_Context *ctx, int mx, int my, bool clicked,
     test_frame_begin_full(ctx, mx, my, clicked, clicked, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, mods, NULL);
     TT_Pair r;
-    r.f1 = wlx_get_interaction(ctx, tt_f1_rect,
+    r.f1 = wlx_get_interaction_impl(ctx, tt_f1_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS, "tt_f1", 1);
-    r.f2 = wlx_get_interaction(ctx, tt_f2_rect,
+    r.f2 = wlx_get_interaction_impl(ctx, tt_f2_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS, "tt_f2", 1);
     test_frame_end(ctx);
     return r;

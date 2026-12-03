@@ -389,7 +389,7 @@ void wlx_wasm_init(void) {
     memset(&g_pool, 0, sizeof g_pool);
     g_alloc = wlx_wasm_allocator(&g_pool);
     WLX_Arena_Pool_Config cfg = { .contiguous = NULL, .general = &g_alloc };
-    wlx_context_init_ex(&g_ctx, &cfg);
+    wlx_context_set_allocators(&g_ctx, &cfg);
     wlx_context_init_wasm(&g_ctx);
     for (uint32_t i = 0; i < CHECK_FACES; i++) g_faces[i] = WLX_FONT_DEFAULT;
     if (g_scenario == CHECK_FONTS) {

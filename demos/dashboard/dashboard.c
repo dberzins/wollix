@@ -3262,7 +3262,7 @@ static bool dashboard_platform_init(void) {
     memset(&g_dashboard_pool, 0, sizeof(g_dashboard_pool));
     g_dashboard_alloc = wlx_wasm_allocator(&g_dashboard_pool);
     WLX_Arena_Pool_Config cfg = { .contiguous = NULL, .general = &g_dashboard_alloc };
-    wlx_context_init_ex(g_dashboard_ctx, &cfg);
+    wlx_context_set_allocators(g_dashboard_ctx, &cfg);
     wlx_context_init_wasm(g_dashboard_ctx);
 
     dashboard_icon_atlas_create(g_dashboard_ctx);

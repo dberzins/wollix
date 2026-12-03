@@ -96,7 +96,6 @@ static Child_Result run_in_child(void (*fn)(void)) {
 
 static void trigger_state_size_mismatch(void) {
     WLX_Context ctx = {0};
-    wlx_context_init(&ctx);
     // Same file/line + empty id stack -> same state id, different sizes.
     (void)wlx_get_state_impl(&ctx, 4, "collide", 1);
     (void)wlx_get_state_impl(&ctx, 8, "collide", 1);
@@ -104,7 +103,7 @@ static void trigger_state_size_mismatch(void) {
 
 static void trigger_scissor_stack_overflow(void) {
     WLX_Context ctx = {0};
-    wlx_context_init(&ctx);
+    wlx_context_set_allocators(&ctx, NULL);   // the pools the scissors record into
     for (int i = 0; i <= WLX_SCISSOR_STACK_MAX; i++) {
         (void)wlx_scissor_scope_begin(&ctx, (WLX_Rect){ 0, 0, 10, 10 });
     }
@@ -127,7 +126,6 @@ static void content_slots_over_max_frame(void) {
 
 static void trigger_overlay_end_without_begin(void) {
     WLX_Context ctx = {0};
-    wlx_context_init(&ctx);
     wlx_overlay_end(&ctx);   // empty layout stack: count - 1 would wrap
 }
 
@@ -469,7 +467,6 @@ static void probe_orphan_widget(void) {
 // channel (the default handler returns under NDEBUG), then fatal.
 static void trigger_backend_not_ready(void) {
     WLX_Context ctx = {0};
-    wlx_context_init(&ctx);
     ctx.backend.contract_version = WLX_BACKEND_CONTRACT_VERSION;
     test_sink_reset();
     test_sink_exit_on_fatal = 43;
@@ -487,7 +484,6 @@ TEST(backend_not_ready_reports_then_aborts) {
 // learns what is missing.
 static void trigger_backend_zeroed(void) {
     WLX_Context ctx = {0};
-    wlx_context_init(&ctx);
     test_sink_reset();
     test_sink_exit_on_fatal = 43;
     wlx_begin(&ctx, wlx_rect(0, 0, 10, 10), _test_input_handler);

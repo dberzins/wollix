@@ -85,30 +85,108 @@ TEST(fkeys_and_insert_roundtrip) {
 }
 
 // ============================================================================
-// Mouse buttons (right/middle)
+// Mouse buttons
 // ============================================================================
 
 TEST(mouse_button_helpers_read_contract_fields) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 100, 100);
-    ASSERT_FALSE(wlx_is_mouse_right_down(&ctx));
-    ASSERT_FALSE(wlx_is_mouse_right_clicked(&ctx));
-    ASSERT_FALSE(wlx_is_mouse_middle_down(&ctx));
-    ASSERT_FALSE(wlx_is_mouse_middle_clicked(&ctx));
+    ASSERT_FALSE(wlx_is_mouse_down(&ctx, WLX_MOUSE_RIGHT));
+    ASSERT_FALSE(wlx_is_mouse_pressed(&ctx, WLX_MOUSE_RIGHT));
+    ASSERT_FALSE(wlx_is_mouse_down(&ctx, WLX_MOUSE_MIDDLE));
+    ASSERT_FALSE(wlx_is_mouse_pressed(&ctx, WLX_MOUSE_MIDDLE));
 
     ctx.input.mouse_right_down = true;
     ctx.input.mouse_right_clicked = true;
-    ASSERT_TRUE(wlx_is_mouse_right_down(&ctx));
-    ASSERT_TRUE(wlx_is_mouse_right_clicked(&ctx));
-    ASSERT_FALSE(wlx_is_mouse_middle_down(&ctx));
+    ASSERT_TRUE(wlx_is_mouse_down(&ctx, WLX_MOUSE_RIGHT));
+    ASSERT_TRUE(wlx_is_mouse_pressed(&ctx, WLX_MOUSE_RIGHT));
+    ASSERT_FALSE(wlx_is_mouse_down(&ctx, WLX_MOUSE_MIDDLE));
 
     ctx.input.mouse_right_clicked = false;   // held past the press edge
     ctx.input.mouse_middle_down = true;
     ctx.input.mouse_middle_clicked = true;
-    ASSERT_TRUE(wlx_is_mouse_right_down(&ctx));
-    ASSERT_FALSE(wlx_is_mouse_right_clicked(&ctx));
-    ASSERT_TRUE(wlx_is_mouse_middle_down(&ctx));
-    ASSERT_TRUE(wlx_is_mouse_middle_clicked(&ctx));
+    ASSERT_TRUE(wlx_is_mouse_down(&ctx, WLX_MOUSE_RIGHT));
+    ASSERT_FALSE(wlx_is_mouse_pressed(&ctx, WLX_MOUSE_RIGHT));
+    ASSERT_TRUE(wlx_is_mouse_down(&ctx, WLX_MOUSE_MIDDLE));
+    ASSERT_TRUE(wlx_is_mouse_pressed(&ctx, WLX_MOUSE_MIDDLE));
+    wlx_context_destroy(&ctx);
+}
+
+// The left button reads its own pair of fields (mouse_down, and the press
+// edge mouse_clicked); a value outside WLX_Mouse_Button reads false.
+TEST(mouse_left_button_and_unknown_button) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 100, 100);
+    ctx.input.mouse_down = true;
+    ASSERT_TRUE(wlx_is_mouse_down(&ctx, WLX_MOUSE_LEFT));
+    ASSERT_FALSE(wlx_is_mouse_pressed(&ctx, WLX_MOUSE_LEFT));
+    ctx.input.mouse_clicked = true;
+    ASSERT_TRUE(wlx_is_mouse_pressed(&ctx, WLX_MOUSE_LEFT));
+    ASSERT_FALSE(wlx_is_mouse_down(&ctx, WLX_MOUSE_RIGHT));
+    ctx.input.mouse_right_down = ctx.input.mouse_middle_down = true;
+    ASSERT_FALSE(wlx_is_mouse_down(&ctx, (WLX_Mouse_Button)7));
+    ASSERT_FALSE(wlx_is_mouse_pressed(&ctx, (WLX_Mouse_Button)7));
+    wlx_context_destroy(&ctx);
+}
+
+// ============================================================================
+// Context setup and the interaction query
+// ============================================================================
+
+static int ic_allocs, ic_reports;
+static void *ic_alloc(size_t size, void *user) { (void)user; ic_allocs++; return malloc(size); }
+static void *ic_realloc(void *p, size_t old_size, size_t new_size, void *user) {
+    (void)old_size; (void)user; ic_allocs++; return realloc(p, new_size);
+}
+static void ic_free(void *p, size_t size, void *user) { (void)size; (void)user; free(p); }
+static void ic_report(const WLX_Error *e, void *user) { (void)e; (void)user; ic_reports++; }
+
+// wlx_context_set_allocators does not zero the context: set after a backend
+// was installed, the backend stays and the frame runs on the allocator. Once
+// the arenas hold memory, another call is reported and ignored.
+TEST(context_set_allocators_keeps_the_context_and_refuses_late) {
+    WLX_Allocator counting = { .alloc = ic_alloc, .realloc = ic_realloc, .free = ic_free };
+    WLX_Arena_Pool_Config cfg = { .contiguous = &counting, .general = &counting };
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 200, 100);                 // the backend first
+    wlx_set_error_handler(&ctx, ic_report, NULL);
+    ic_allocs = ic_reports = 0;
+    wlx_context_set_allocators(&ctx, &cfg);
+    ASSERT_TRUE(wlx_backend_is_ready(&ctx));
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 1, WLX_VERT);
+    wlx_label(&ctx, "on the allocator");
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    ASSERT_TRUE(ic_allocs > 0);
+    ASSERT_EQ_INT(0, ic_reports);
+
+    WLX_Arena_Pool_Config none = { NULL, NULL };
+    wlx_context_set_allocators(&ctx, &none);       // after the first frame
+    ASSERT_EQ_INT(1, ic_reports);
+    ASSERT_TRUE(ctx.arena.layouts.allocator == &counting);
+    wlx_context_destroy(&ctx);
+}
+
+// The macro supplies the call site: two calls on different lines are two
+// widgets, and each equals the _impl form given that line.
+TEST(get_interaction_macro_takes_the_call_site) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 200, 100);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    WLX_Rect r = wlx_rect(0, 0, 50, 20);
+    int l1 = __LINE__ + 1;
+    WLX_Interaction a = wlx_get_interaction(&ctx, r, WLX_INTERACT_HOVER);
+    int l2 = __LINE__ + 1;
+    WLX_Interaction b = wlx_get_interaction(&ctx, r, WLX_INTERACT_HOVER);
+    test_frame_end(&ctx);
+    test_frame_begin(&ctx, 0, 0, false, false);       // the _impl forms, a frame later
+    WLX_Interaction a2 = wlx_get_interaction_impl(&ctx, r, WLX_INTERACT_HOVER, __FILE__, l1);
+    WLX_Interaction b2 = wlx_get_interaction_impl(&ctx, r, WLX_INTERACT_HOVER, __FILE__, l2);
+    test_frame_end(&ctx);
+    ASSERT_TRUE(a.id != b.id);
+    ASSERT_EQ_ID(a.id, a2.id);
+    ASSERT_EQ_ID(b.id, b2.id);
     wlx_context_destroy(&ctx);
 }
 
@@ -136,10 +214,10 @@ TEST(whole_struct_staging_reaches_every_field) {
     ASSERT_EQ_INT(24, ctx.input.mouse_y);
     ASSERT_EQ_F(ctx.input.wheel_delta, 0.25f, 0.0001f);
     ASSERT_EQ_F(ctx.input.wheel_delta_x, -1.5f, 0.0001f);
-    ASSERT_TRUE(wlx_is_mouse_right_down(&ctx));
-    ASSERT_TRUE(wlx_is_mouse_right_clicked(&ctx));
-    ASSERT_TRUE(wlx_is_mouse_middle_down(&ctx));
-    ASSERT_FALSE(wlx_is_mouse_middle_clicked(&ctx));
+    ASSERT_TRUE(wlx_is_mouse_down(&ctx, WLX_MOUSE_RIGHT));
+    ASSERT_TRUE(wlx_is_mouse_pressed(&ctx, WLX_MOUSE_RIGHT));
+    ASSERT_TRUE(wlx_is_mouse_down(&ctx, WLX_MOUSE_MIDDLE));
+    ASSERT_FALSE(wlx_is_mouse_pressed(&ctx, WLX_MOUSE_MIDDLE));
     ASSERT_TRUE(wlx_is_key_pressed(&ctx, WLX_KEY_F12));
     ASSERT_TRUE(wlx_mod_down(&ctx, WLX_MOD_ALT));
     ASSERT_EQ_STR(ctx.input.text_input, "typed");
@@ -195,9 +273,9 @@ TEST(right_click_bootstrap_uses_containment) {
     in.mouse_right_down = true;
     in.mouse_right_clicked = true;
     test_frame_begin_input(&ctx, &in);
-    WLX_Interaction hit = wlx_get_interaction(&ctx, ((WLX_Rect){0, 0, 100, 40}),
+    WLX_Interaction hit = wlx_get_interaction_impl(&ctx, ((WLX_Rect){0, 0, 100, 40}),
         WLX_INTERACT_HOVER | WLX_INTERACT_CLICK, "rc_hit", 1);
-    WLX_Interaction miss = wlx_get_interaction(&ctx, ((WLX_Rect){0, 60, 100, 40}),
+    WLX_Interaction miss = wlx_get_interaction_impl(&ctx, ((WLX_Rect){0, 60, 100, 40}),
         WLX_INTERACT_HOVER | WLX_INTERACT_CLICK, "rc_miss", 1);
     test_frame_end(&ctx);
 
@@ -222,10 +300,10 @@ TEST(right_click_topmost_wins_under_overlap) {
         }
         test_frame_begin_input(&ctx, &in);
         wlx_layout_begin(&ctx, 1, WLX_VERT);
-        WLX_Interaction base = wlx_get_interaction(&ctx, ((WLX_Rect){0, 0, 200, 100}),
+        WLX_Interaction base = wlx_get_interaction_impl(&ctx, ((WLX_Rect){0, 0, 200, 100}),
             WLX_INTERACT_HOVER | WLX_INTERACT_CLICK, "rc_base", 1);
         wlx_overlay_begin(&ctx, 1, ((WLX_Rect){20, 0, 100, 40}));
-        WLX_Interaction over = wlx_get_interaction(&ctx, ((WLX_Rect){20, 0, 100, 40}),
+        WLX_Interaction over = wlx_get_interaction_impl(&ctx, ((WLX_Rect){20, 0, 100, 40}),
             WLX_INTERACT_HOVER | WLX_INTERACT_CLICK, "rc_over", 1);
         wlx_overlay_end(&ctx);
         wlx_layout_end(&ctx);
@@ -262,9 +340,9 @@ TEST(right_press_does_not_blur_focus) {
             in.mouse_x = 50; in.mouse_y = (frame < 2) ? 20 : 80;
         }
         test_frame_begin_input(&ctx, &in);
-        field = wlx_get_interaction(&ctx, field_rect,
+        field = wlx_get_interaction_impl(&ctx, field_rect,
             WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS, "rc_field", 1);
-        below = wlx_get_interaction(&ctx, below_rect,
+        below = wlx_get_interaction_impl(&ctx, below_rect,
             WLX_INTERACT_HOVER | WLX_INTERACT_CLICK, "rc_below", 1);
         test_frame_end(&ctx);
     }
@@ -428,6 +506,9 @@ SUITE(input_contract) {
     RUN_TEST(key_enum_growth_appended);
     RUN_TEST(fkeys_and_insert_roundtrip);
     RUN_TEST(mouse_button_helpers_read_contract_fields);
+    RUN_TEST(mouse_left_button_and_unknown_button);
+    RUN_TEST(context_set_allocators_keeps_the_context_and_refuses_late);
+    RUN_TEST(get_interaction_macro_takes_the_call_site);
     RUN_TEST(whole_struct_staging_reaches_every_field);
     RUN_TEST(input_text_and_preedit_caps_are_the_constants);
     RUN_TEST(right_click_bootstrap_uses_containment);

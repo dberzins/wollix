@@ -930,9 +930,10 @@ axis. Scroll panels consume the vertical axis; the editor consumes both.
 
 **Buttons.** The unprefixed `mouse_*` fields are the left button. Right and
 middle carry a down state and a one-frame press edge; they have no drag
-semantics and never affect focus or the left-press ownership. Query with
-`wlx_is_mouse_right_down()` and friends, or read `right_clicked` on a
-`WLX_Interaction` for the topmost-wins widget resolution.
+semantics and never affect focus or the left-press ownership. Query any
+button with `wlx_is_mouse_down()` / `wlx_is_mouse_pressed()`, or read
+`right_clicked` on a `WLX_Interaction` for the topmost-wins widget
+resolution.
 
 **Text channels.** `text_input` is a *stream*: the backend accumulates the
 frame's committed text into it (NUL terminated, whole UTF-8 sequences
@@ -1296,20 +1297,23 @@ compile-time `wlx_realloc` / `wlx_free` macros, preserving zero behavior
 change on desktop.
 
 Pool operations are internal; callers configure the pool via
-`wlx_context_init_ex`.
+`wlx_context_set_allocators`.
 
-### `wlx_context_init` and `wlx_context_init_ex`
+### `wlx_context_set_allocators`
 
 ```c
-void wlx_context_init(WLX_Context *ctx);
-void wlx_context_init_ex(WLX_Context *ctx, const WLX_Arena_Pool_Config *cfg);
+void wlx_context_set_allocators(WLX_Context *ctx, const WLX_Arena_Pool_Config *cfg);
 ```
 
-`wlx_context_init` is unchanged and equivalent to
-`wlx_context_init_ex(ctx, NULL)`. Pass a non-`NULL` config to attach a
-runtime allocator to either arena group. A zero-initialized `WLX_Context`
-that skips both still works: `wlx_begin` lazily initializes the pool with
-NULL allocators on first use.
+A context starts zeroed (`WLX_Context ctx = {0};`, or `memset`); the
+adapter's init then attaches the backend, and `wlx_begin` initialises the
+arena pool with the default allocators on the first frame. To attach a
+runtime allocator to either arena group, call this before the first frame.
+It does not zero the context, so it works before or after the adapter's
+init. A `NULL` config, or a `NULL` member, takes the `wlx_realloc` /
+`wlx_free` macros. Called after the first frame, once the arenas hold
+memory, it is reported (`WLX_ERR_BAD_ARGUMENT`) and ignored: a change would
+strand that memory.
 
 ### WASM page-pool: `WLX_Wasm_Pool` and `wlx_wasm_allocator`
 
@@ -1343,7 +1347,7 @@ static WLX_Allocator g_alloc;
 
 g_alloc = wlx_wasm_allocator(&g_pool);
 WLX_Arena_Pool_Config cfg = { .contiguous = NULL, .general = &g_alloc };
-wlx_context_init_ex(ctx, &cfg);
+wlx_context_set_allocators(ctx, &cfg);
 wlx_context_init_wasm(ctx);
 ```
 
@@ -1603,7 +1607,7 @@ because the layout stack and the command ranges would be left open.
 int wlx_error_count(const WLX_Context *ctx);
 ```
 
-Reports since `wlx_context_init`, in every build, with or without a
+Reports since the context was zeroed, in every build, with or without a
 handler, never throttled. Cheap to show in a status bar.
 
 ### `wlx_set_debug_warn_handler`
@@ -2464,7 +2468,8 @@ wlx_panel_end(&ctx);
 ### `wlx_get_interaction`
 
 ```c
-WLX_Interaction wlx_get_interaction(
+#define wlx_get_interaction(ctx, rect, flags)
+WLX_Interaction wlx_get_interaction_impl(
     WLX_Context *ctx, WLX_Rect rect, uint32_t flags,
     const char *file, int line
 );
@@ -2473,8 +2478,10 @@ WLX_Interaction wlx_get_interaction(
 Unified interaction handler. Returns a `WLX_Interaction` struct describing the
 current hover/press/click/focus/drag state for the given rect.
 
-Interaction IDs are derived from the call-site `file`/`line` and the ID
-stack, the same derivation as state IDs. A source line reached more than once
+Interaction IDs are derived from the call site and the ID stack, the same
+derivation as state IDs. The macro supplies its own `__FILE__` / `__LINE__`;
+`wlx_get_interaction_impl` takes a site explicitly, as a custom widget
+passes its caller's. A source line reached more than once
 in a frame yields one id, so wrap each repetition in `wlx_push_id` /
 `wlx_pop_id`; `WLX_DEBUG` builds warn once per such site.
 
@@ -2658,17 +2665,20 @@ around the focused widget's rect (`WLX_FOCUS_RING_THICKNESS` /
 Independent of `WLX_Interaction.focused`, which keeps its typing-focus
 meaning.
 
-### `wlx_is_mouse_right_down` / `wlx_is_mouse_right_clicked` / `wlx_is_mouse_middle_down` / `wlx_is_mouse_middle_clicked`
+### `wlx_is_mouse_down` / `wlx_is_mouse_pressed`
 
 ```c
-bool wlx_is_mouse_right_down(WLX_Context *ctx);
-bool wlx_is_mouse_right_clicked(WLX_Context *ctx);
-bool wlx_is_mouse_middle_down(WLX_Context *ctx);
-bool wlx_is_mouse_middle_clicked(WLX_Context *ctx);
+typedef enum { WLX_MOUSE_LEFT, WLX_MOUSE_RIGHT, WLX_MOUSE_MIDDLE } WLX_Mouse_Button;
+
+bool wlx_is_mouse_down(WLX_Context *ctx, WLX_Mouse_Button button);
+bool wlx_is_mouse_pressed(WLX_Context *ctx, WLX_Mouse_Button button);
 ```
 
-Raw right/middle button state from `ctx->input`. The `_clicked` variants are
-one-frame press edges. For "did the right press land on *this* widget" use
+Raw button state from `ctx->input`, mirroring `wlx_is_key_down` /
+`wlx_is_key_pressed`: `_down` is the button's state this frame, `_pressed`
+its one-frame press edge. A value outside `WLX_Mouse_Button` reads false.
+`WLX_Interaction.clicked` is another event, a completed click on a widget.
+For "did the right press land on *this* widget" use
 `WLX_Interaction.right_clicked`, which goes through the topmost-wins
 arbitration; these helpers are for context-free checks.
 

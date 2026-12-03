@@ -206,7 +206,7 @@ static WLX_Interaction _lc_probe(WLX_Context *ctx, int mx, int my, bool down, ui
                        .padding = 0, .gap = 0);
     if (auto_begin) wlx_layout_begin_auto(ctx, WLX_VERT, 30, .padding = 0, .clip = true); // clip 0..40
     else            wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .clip = true);       // clip 0..40
-    WLX_Interaction s = wlx_get_interaction(ctx, wlx_rect(0, 0, 100, 100), flags, "lc_probe", 1);
+    WLX_Interaction s = wlx_get_interaction_impl(ctx, wlx_rect(0, 0, 100, 100), flags, "lc_probe", 1);
     wlx_layout_end(ctx);
     wlx_layout_end(ctx);
     test_frame_end(ctx);

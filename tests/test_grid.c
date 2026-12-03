@@ -1650,8 +1650,8 @@ TEST(grid_begin_on_offsets_growth_frame) {
         .alloc = tg_moving_alloc, .realloc = tg_moving_realloc, .free = tg_moving_free,
     };
     WLX_Arena_Pool_Config cfg = { .contiguous = &moving };
-    WLX_Context ctx;
-    wlx_context_init_ex(&ctx, &cfg);
+    WLX_Context ctx = {0};
+    wlx_context_set_allocators(&ctx, &cfg);
     ctx.backend = mock_backend();
     ctx.rect = wlx_rect(0, 0, 1280, 1270);   // 10 x 10 cells
     tg_moves = 0;

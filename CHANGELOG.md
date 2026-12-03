@@ -9,6 +9,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed (Breaking)
 
+- **One mouse-button pair; `wlx_get_interaction` takes its call site;
+  context setup without the wiping init.**
+  - **Mouse buttons:** `WLX_Mouse_Button` (`WLX_MOUSE_LEFT`, `_RIGHT`,
+    `_MIDDLE`) with `wlx_is_mouse_down(ctx, button)` and
+    `wlx_is_mouse_pressed(ctx, button)` replace
+    `wlx_is_mouse_right_down`, `_right_clicked`, `_middle_down` and
+    `_middle_clicked`. They mirror the key queries, and the left button
+    has them too.
+  - **The interaction query:** `wlx_get_interaction(ctx, rect, flags)` is
+    a macro that supplies `__FILE__` / `__LINE__`. The function is
+    `wlx_get_interaction_impl`, for a custom widget that passes its
+    caller's site.
+  - **Context setup:** `wlx_context_init` is removed: a zeroed context is
+    the starting point. `wlx_context_init_ex` becomes
+    `wlx_context_set_allocators(ctx, cfg)`. It no longer zeroes the
+    context, so calling it after the adapter's init no longer wipes the
+    backend. After the first frame it is reported and ignored.
+  - **Migration:**
+    - `wlx_is_mouse_right_down(ctx)` becomes
+      `wlx_is_mouse_down(ctx, WLX_MOUSE_RIGHT)`, and each `_clicked` form
+      becomes `wlx_is_mouse_pressed`;
+    - drop the `__FILE__, __LINE__` arguments of `wlx_get_interaction`,
+      or call `wlx_get_interaction_impl` with a site of your own;
+    - replace `wlx_context_init(&ctx)` with zeroing the context, and
+      `wlx_context_init_ex(&ctx, &cfg)` with zeroing plus
+      `wlx_context_set_allocators(&ctx, &cfg)` before the first frame.
 - **The layout constructors are internal; one slot-style call; a plain
   `wlx_split_end`.**
   - **Internal now:** `wlx_create_layout`, `wlx_create_layout_auto`,

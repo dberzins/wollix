@@ -111,11 +111,11 @@ static const WLX_Rect ab_a_rect = { 0, 0, 100, 40 };     // base, earlier
 static const WLX_Rect ab_b_rect = { 50, 0, 100, 40 };    // base, later, overlaps A
 static const WLX_Rect ab_x_rect = { 0, 100, 100, 40 };   // appears mid-test
 
-#define AB_A(ctx) wlx_get_interaction((ctx), ab_a_rect, \
+#define AB_A(ctx) wlx_get_interaction_impl((ctx), ab_a_rect, \
     WLX_INTERACT_CLICK | WLX_INTERACT_HOVER, "ab_a", 1)
-#define AB_B(ctx) wlx_get_interaction((ctx), ab_b_rect, \
+#define AB_B(ctx) wlx_get_interaction_impl((ctx), ab_b_rect, \
     WLX_INTERACT_CLICK | WLX_INTERACT_HOVER, "ab_b", 1)
-#define AB_X(ctx) wlx_get_interaction((ctx), ab_x_rect, \
+#define AB_X(ctx) wlx_get_interaction_impl((ctx), ab_x_rect, \
     WLX_INTERACT_CLICK | WLX_INTERACT_HOVER, "ab_x", 1)
 
 // The review probe, inverted: with two overlapping CLICK widgets, the later

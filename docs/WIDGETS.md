@@ -558,8 +558,7 @@ static void flash(WLX_Context *ctx) {
     WLX_Color color = st->lit > 0.0f ? (WLX_Color){ 255, 200, 60, 255 }
                                      : (WLX_Color){ 70, 70, 70, 255 };
     wlx_widget(ctx, .height = 32, .back_color = color);
-    WLX_Interaction it = wlx_get_interaction(ctx, wlx_last_rect(ctx),
-        WLX_INTERACT_CLICK, __FILE__, __LINE__);
+    WLX_Interaction it = wlx_get_interaction(ctx, wlx_last_rect(ctx), WLX_INTERACT_CLICK);
     if (it.clicked) st->lit = 0.5f;
 
     // The picture changes when the time runs out, and nothing else brings
@@ -2936,7 +2935,7 @@ wlx_rect_divide(strip, WLX_HORZ, 4, NULL, 4.0f, cells);
 for (int i = 0; i < 4; i++) {
     wlx_push_id(ctx, (WLX_Id)i + 1);
     WLX_Interaction it = wlx_get_interaction(ctx, cells[i],
-        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK, __FILE__, __LINE__);
+        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK);
     wlx_pop_id(ctx);
     if (it.clicked) picked = i;
     wlx_draw_text(ctx, names[i], cells[i].x + 4.0f, cells[i].y + 4.0f,
