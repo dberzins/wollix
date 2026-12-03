@@ -317,6 +317,19 @@ typedef struct {
     float    win_band_h;
 } WLX_Editor_Band;
 
+// How the editor lays its lines out this frame, decided once from the
+// wrap option and whether rows can be built:
+//   LINEAR  - no wrap: one row per hard line, scrolled horizontally;
+//   WRAPPED - wrap, with a line index, lines and a line height to build
+//             rows from;
+//   NONE    - wrap was asked for, with nothing to build rows from: no
+//             rows and no horizontal scroll.
+typedef enum {
+    WLX_EDITOR_MODE_NONE,
+    WLX_EDITOR_MODE_LINEAR,
+    WLX_EDITOR_MODE_WRAPPED,
+} WLX_Editor_Mode;
+
 // The editor frame: the read-mostly per-frame values every downstream
 // phase consumes, built once the edit, index-rebuild, and band-resolve
 // stages have fixed them (edits mutate the buffer before any geometry,
@@ -343,8 +356,8 @@ typedef struct WLX_Editor_Call {
     WLX_Rect input_rect;
     WLX_Interaction inter;
     WLX_Editor_Band eb;
-    WLX_Text_Build_Inputs *wrap_inputs; // frame-stack wrap inputs; meaningful with wrap_geom
-    bool wrap_geom;
+    WLX_Text_Build_Inputs *wrap_inputs; // frame-stack wrap inputs; meaningful when WRAPPED
+    WLX_Editor_Mode mode;
     size_t line_count;
     float content_h;
 } WLX_Editor_Call;
@@ -1051,7 +1064,7 @@ static void wlx_editor_anchor_set_scroll_y(const WLX_Editor_Call *f, float scrol
         state->first_line = f->line_count - 1;
         line_frac = 0.0f;
     }
-    if (f->wrap_geom) {
+    if (f->mode == WLX_EDITOR_MODE_WRAPPED) {
         size_t rows = wlx_editor_wrap_line_rows(f->wrap_inputs, f->idx,
             state->first_line);
         float row_pos = line_frac * (float)rows;
@@ -1176,7 +1189,8 @@ static bool wlx_editor_handle_motion_keys(const WLX_Editor_Call *f,
     size_t len = f->doc_len;
     float line_h = f->line_h;
     float view_w = f->eb.band.w;
-    const WLX_Text_Build_Inputs *wrap_inputs = f->wrap_geom ? f->wrap_inputs : NULL;
+    const WLX_Text_Build_Inputs *wrap_inputs =
+        f->mode == WLX_EDITOR_MODE_WRAPPED ? f->wrap_inputs : NULL;
     bool shift = wlx_mod_down(ctx, WLX_MOD_SHIFT);
     bool moved = false;
 
@@ -1406,7 +1420,7 @@ static bool wlx_editor_index_sync(WLX_Context *ctx, WLX_Id id, WLX_Editor_State 
 static WLX_Editor_Band wlx_editor_resolve_band(WLX_Context *ctx, const WLX_Editor_Opt *opt,
     WLX_Editor_State *state, const WLX_Line_Index *idx, const char *doc, size_t doc_len,
     WLX_Text_Style ts, float line_h, float tab_advance, WLX_Rect input_rect,
-    float border_inset, size_t line_count, float content_h)
+    float border_inset, size_t line_count, float content_h, WLX_Editor_Mode mode)
 {
     // Text band: the interior window the document scrolls behind. Always
     // top-left anchored; a partially visible line at each edge is normal.
@@ -1461,7 +1475,7 @@ static WLX_Editor_Band wlx_editor_resolve_band(WLX_Context *ctx, const WLX_Edito
     // stripping the bar only adds rows, so the decision cannot
     // oscillate.
     bool wrap_overflow = false;
-    if (opt->wrap && idx != NULL && line_count > 0 && line_h > 0.0f && band.w > 0.0f) {
+    if (mode == WLX_EDITOR_MODE_WRAPPED && band.w > 0.0f) {
         size_t band_rows = (size_t)(band.h / line_h);
         if (line_count > band_rows
             || state->first_line > 0 || state->first_row > 0 || state->y_frac > 0.0f) {
@@ -1480,12 +1494,12 @@ static WLX_Editor_Band wlx_editor_resolve_band(WLX_Context *ctx, const WLX_Edito
         }
     }
     bool sb_visible = opt->show_scrollbar
-        && (opt->wrap ? wrap_overflow : content_h > band.h);
+        && (mode != WLX_EDITOR_MODE_LINEAR ? wrap_overflow : content_h > band.h);
     if (sb_visible) {
         band.w -= sb_w;
         if (band.w < 0.0f) band.w = 0.0f;
     }
-    bool hb_visible = !opt->wrap && opt->show_scrollbar
+    bool hb_visible = mode == WLX_EDITOR_MODE_LINEAR && opt->show_scrollbar
         && (state->max_line_w > band.w || state->h_reach_open);
     // The window build sizes itself from the pre-strip height: the strip's
     // visibility follows the window's reach flag, so a window sized by the
@@ -1560,10 +1574,9 @@ static void wlx_editor_geom_env_sync(WLX_Editor_State *state, WLX_Text_Geom_Stor
 // See docs/EDITOR_MODEL.md section 5 for why the split exists.
 static void wlx_editor_scroll_limits(WLX_Editor_Call *f, WLX_Editor_Scroll *scr)
 {
-    const WLX_Editor_Opt *opt = f->opt;
     WLX_Editor_State *state = f->state;
     const WLX_Editor_Band *eb = &f->eb;
-    bool wrap_geom = f->wrap_geom;
+    WLX_Editor_Mode mode = f->mode;
     size_t anchor_rows = scr->anchor_rows;
     float line_h = f->line_h;
     float *content_h = &f->content_h;
@@ -1585,7 +1598,7 @@ static void wlx_editor_scroll_limits(WLX_Editor_Call *f, WLX_Editor_Scroll *scr)
     // those lines. Ending at the anchor, the thumb hits the track end
     // exactly at the document end and leaves it on the first row back
     // up; the thumb's content height follows as range plus band.
-    if (wrap_geom) {
+    if (mode == WLX_EDITOR_MODE_WRAPPED) {
         *max_scroll_y = wlx_editor_wrap_bottom_pseudo(f);
         *content_h = *max_scroll_y + band.h;
     } else {
@@ -1595,10 +1608,10 @@ static void wlx_editor_scroll_limits(WLX_Editor_Call *f, WLX_Editor_Scroll *scr)
     // Pixel scroll from the anchor, clamped to the exact content height
     // (wrapped: the pseudo scroll is a view of the anchor and clamps at
     // draw time instead, so the anchor round-trips exactly).
-    *scroll_y = wrap_geom
+    *scroll_y = mode == WLX_EDITOR_MODE_WRAPPED
         ? wlx_editor_pseudo_scroll_y(state, anchor_rows, line_h)
         : ((float)state->first_line + state->y_frac) * line_h;
-    if (!opt->wrap) {
+    if (mode == WLX_EDITOR_MODE_LINEAR) {
         float clamped = wlx_clampf(*scroll_y, 0.0f, *max_scroll_y);
         if (clamped != *scroll_y) {
             // The anchor lay outside the scrollable range (document
@@ -1614,11 +1627,12 @@ static void wlx_editor_scroll_limits(WLX_Editor_Call *f, WLX_Editor_Scroll *scr)
     // still width-truncated (its true width is unknown until scrolled to).
     // Wrapped rows never overflow sideways: horizontal scroll is pinned
     // while the mode is on (the fields stay for toggling back).
-    if (opt->wrap) state->scroll_x = 0.0f;
+    if (mode != WLX_EDITOR_MODE_LINEAR) state->scroll_x = 0.0f;
     float h_limit_w = wlx_editor_h_extent(state);
     if (state->h_reach_open && h_limit_w < state->scroll_x + band.w * WLX_EDITOR_MEASURE_LOOKAHEAD_BANDS)
         h_limit_w = state->scroll_x + band.w * WLX_EDITOR_MEASURE_LOOKAHEAD_BANDS;
-    *max_scroll_x = (!opt->wrap && h_limit_w > band.w) ? h_limit_w - band.w : 0.0f;
+    *max_scroll_x = (mode == WLX_EDITOR_MODE_LINEAR && h_limit_w > band.w)
+        ? h_limit_w - band.w : 0.0f;
     state->scroll_x = wlx_clampf(state->scroll_x, 0.0f, *max_scroll_x);
     // Thumb range: only the content measured so far, never the open
     // extension. A reach-dependent range snaps when the flag flips at a
@@ -1640,13 +1654,12 @@ static void wlx_editor_scroll_limits(WLX_Editor_Call *f, WLX_Editor_Scroll *scr)
 static void wlx_editor_scroll_resolve(const WLX_Editor_Call *f, WLX_Editor_Scroll *scr)
 {
     WLX_Context *ctx = f->ctx;
-    const WLX_Editor_Opt *opt = f->opt;
     WLX_Editor_State *state = f->state;
     WLX_Interaction inter = f->inter;
     const WLX_Line_Index *idx = f->idx;
     const WLX_Editor_Band *eb = &f->eb;
     const WLX_Text_Build_Inputs *wrap_inputs = f->wrap_inputs;
-    bool wrap_geom = f->wrap_geom;
+    WLX_Editor_Mode mode = f->mode;
     float line_h = f->line_h;
     float content_h = f->content_h;
     float max_scroll_y = scr->max_scroll_y;
@@ -1663,8 +1676,8 @@ static void wlx_editor_scroll_resolve(const WLX_Editor_Call *f, WLX_Editor_Scrol
         if (wlx_mod_down(ctx, WLX_MOD_SHIFT)) {
             wlx_wheel_consume(ctx, &state->scroll_x, max_scroll_x,
                 WLX_WHEEL_SCROLL_SPEED);
-        } else if (opt->wrap) {
-            if (wrap_geom && eb->wrap_overflow) {
+        } else if (mode != WLX_EDITOR_MODE_LINEAR) {
+            if (mode == WLX_EDITOR_MODE_WRAPPED && eb->wrap_overflow) {
                 // Row-space scrolling: the wheel moves visual rows, not
                 // hard lines, so heavily wrapped regions scroll evenly.
                 // Overshoot past the last row is left for the window
@@ -1706,7 +1719,7 @@ static void wlx_editor_scroll_resolve(const WLX_Editor_Call *f, WLX_Editor_Scrol
         *scroll_y = wlx_thumb_drag_update(ctx, eb->sb_track, sb_rect, true,
             max_scroll_y, *scroll_y, &state->caret.vbar, &drag_pos);
         if (drag_pos >= 0.0f) {
-            if (wrap_geom
+            if (mode == WLX_EDITOR_MODE_WRAPPED
                 && drag_pos >= (eb->sb_track.h - sb_rect.h) - WLX_EDITOR_ROW_EPSILON) {
                 // Track end always means the document end: anchor past
                 // the last row and let the window build's structural
@@ -1715,7 +1728,7 @@ static void wlx_editor_scroll_resolve(const WLX_Editor_Call *f, WLX_Editor_Scrol
                 state->first_row = wlx_editor_wrap_line_rows(wrap_inputs, idx,
                     f->line_count - 1) - 1;
                 state->y_frac = WLX_EDITOR_BOTTOM_ANCHOR_ROW_FRAC;
-            } else if (!opt->wrap || wrap_geom) {
+            } else if (mode != WLX_EDITOR_MODE_NONE) {
                 // The drag flows through the pixel (wrapped: pseudo)
                 // scroll and decomposes into the anchor here at the
                 // gesture.
@@ -1770,7 +1783,7 @@ static size_t wlx_editor_mouse_hit(void *user, float x, float y) {
     WLX_Editor_Mouse_User *u = (WLX_Editor_Mouse_User *)user;
     const WLX_Editor_Call *f = u->f;
     WLX_Rect band = f->eb.band;
-    if (f->wrap_geom) {
+    if (f->mode == WLX_EDITOR_MODE_WRAPPED) {
         return wlx_editor_wrap_hit(f->wrap_inputs, f->idx, f->state->first_line,
             f->state->first_row, f->state->y_frac, band, f->line_h, x, y);
     }
@@ -1794,7 +1807,7 @@ static bool wlx_editor_mouse_auto_scroll(void *user, float over_x, float over_y,
     const WLX_Editor_Call *f = u->f;
     WLX_Editor_State *state = f->state;
     bool room = false;
-    if (f->wrap_geom) {
+    if (f->mode == WLX_EDITOR_MODE_WRAPPED) {
         // Row-space auto-scroll: the overshoot accumulates through the
         // anchor fraction exactly like the wheel; overshoot past the end
         // is left for the bottom clamp. Room is judged on the pseudo
@@ -2489,7 +2502,7 @@ static void wlx_editor_draw_gutter(const WLX_Editor_Call *f,
 {
     WLX_Context *ctx = f->ctx;
     const WLX_Editor_State *state = f->state;
-    bool wrap = f->opt->wrap;
+    bool wrap = f->mode != WLX_EDITOR_MODE_LINEAR;
     const char *doc = f->doc;
     size_t doc_len = f->doc_len;
     WLX_Rect gutter_rect = f->eb.gutter_rect;
@@ -2548,10 +2561,10 @@ static void wlx_editor_caret_place(const WLX_Editor_Call *f,
     float line_h = f->line_h;
     WLX_Rect band = f->eb.band;
     size_t caret = state->caret.cursor_pos;
-    if (f->opt->wrap) {
+    if (f->mode != WLX_EDITOR_MODE_LINEAR) {
         *out_x = band.x;
         *out_top = band.y;
-        if (!f->wrap_geom || win_count == 0 || lines == NULL) return;
+        if (f->mode != WLX_EDITOR_MODE_WRAPPED || win_count == 0 || lines == NULL) return;
         for (size_t i = 0; i < win_count; i++) {
             if (!wlx_text_caret_on_row(&lines[i], caret, doc_len)) continue;
             size_t caret_line = wlx_line_index_line_of(idx, lines[i].visible_start);
@@ -2739,8 +2752,13 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
         size_t line_count = idx != NULL ? idx->count : 0;
         float content_h = (float)line_count * line_h;
 
+        // The layout mode, decided once: every phase below reads it
+        // instead of the wrap option and the row prerequisites.
+        WLX_Editor_Mode mode = !opt.wrap ? WLX_EDITOR_MODE_LINEAR
+            : (idx != NULL && line_count > 0 && line_h > 0.0f) ? WLX_EDITOR_MODE_WRAPPED
+            : WLX_EDITOR_MODE_NONE;
         WLX_Editor_Band eb = wlx_editor_resolve_band(ctx, &opt, state, idx, doc, doc_len,
-            ts, line_h, tab_advance, input_rect, border_inset, line_count, content_h);
+            ts, line_h, tab_advance, input_rect, border_inset, line_count, content_h, mode);
         WLX_Rect band = eb.band;
         float gutter_w = eb.gutter_w;
         float win_band_h = eb.win_band_h;
@@ -2756,7 +2774,7 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
             genv.tab_advance = tab_advance;
             genv.band_w = band.w;
             genv.line_h = line_h;
-            genv.wrap = opt.wrap;
+            genv.wrap = mode != WLX_EDITOR_MODE_LINEAR;
             genv.env_generation = ctx->text_env_generation;
             wlx_editor_geom_env_sync(state, geom, &genv, win_band_h);
         }
@@ -2770,8 +2788,7 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
         WLX_Wrap_Row_Memo row_memo = {0};
         WLX_Text_Build_Inputs wrap_inputs = {0};
         size_t anchor_rows = 1;
-        bool wrap_geom = opt.wrap && idx != NULL && line_count > 0 && line_h > 0.0f;
-        if (wrap_geom) {
+        if (mode == WLX_EDITOR_MODE_WRAPPED) {
             wrap_inputs = wlx_editor_wrap_build_inputs(ctx, doc, doc_len, ts, band.w,
                 line_h, tab_advance);
             wrap_inputs.row_memo = &row_memo;
@@ -2792,7 +2809,7 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
             .ctx = ctx, .opt = &opt, .state = state, .idx = idx, .geom = geom,
             .doc = doc, .doc_len = doc_len, .ts = ts, .line_h = line_h,
             .tab_advance = tab_advance, .input_rect = input_rect, .inter = inter,
-            .eb = eb, .wrap_inputs = &wrap_inputs, .wrap_geom = wrap_geom,
+            .eb = eb, .wrap_inputs = &wrap_inputs, .mode = mode,
             .line_count = line_count, .content_h = content_h,
             .margs = { ctx, doc, doc_len, ts, tab_advance, 0.0f },
         };
@@ -2820,9 +2837,9 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
         // (wlx_text_edit_view_held, plus the horizontal thumb here).
         bool follow = idx != NULL && idx->count > 0 && !state->hbar.active
             && wlx_text_edit_follow_due(&state->caret, inter.focused, changed, caret_moved);
-        if (follow && wrap_geom) {
+        if (follow && mode == WLX_EDITOR_MODE_WRAPPED) {
             wlx_editor_caret_follow_wrapped(&f);
-        } else if (follow && !opt.wrap) {
+        } else if (follow && mode == WLX_EDITOR_MODE_LINEAR) {
             wlx_editor_caret_follow_linear(&f, &scr);
         }
         wlx_text_edit_caret_latch(&state->caret, inter.focused);
@@ -2849,10 +2866,10 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
         // whatever the document size.
         size_t win_count = 0;
         WLX_Text_Line_Record *lines = NULL;
-        if (wrap_geom && band.w > 0.0f && band.h > 0.0f) {
+        if (mode == WLX_EDITOR_MODE_WRAPPED && band.w > 0.0f && band.h > 0.0f) {
             win_count = wlx_editor_window_build_wrapped(&f, &scr, &lines);
-        } else if (!opt.wrap && idx != NULL && doc_len > 0 && line_count > 0
-            && band.w > 0.0f && band.h > 0.0f
+        } else if (mode == WLX_EDITOR_MODE_LINEAR && idx != NULL && doc_len > 0
+            && line_count > 0 && band.w > 0.0f && band.h > 0.0f
             && state->first_line < line_count) {
             win_count = wlx_editor_window_build_linear(&f, &lines);
         }
