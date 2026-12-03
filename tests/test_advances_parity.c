@@ -858,6 +858,32 @@ TEST(advances_refused_cluster_wrap_rows_are_retained) {
     ap_pair_destroy(&p);
 }
 
+// The unit fetch's per-unit arm never refuses: at every unit start before
+// the text's end it yields exactly one unit, ending at the next unit
+// boundary. The wrapped store relies on it - a refused batch falls to this
+// arm and the row goes on - and asserts it rather than handle a refusal
+// here.
+TEST(advances_per_unit_fetch_always_yields_one_unit) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 800, 600);
+    static const char text[] = "ab\tc \xC3\xA9 \xE2\x82\xAC x\xFFy//z->w e\xCC\x81 end";
+    size_t len = sizeof text - 1;
+    for (int c = 0; c < 4; c++) {
+        WLX_Text_Style st = { .font_size = c % 2 ? 16 : 10, .spacing = c / 2 };
+        WLX_Text_Measure_Args m = { &ctx, text, len, st, c % 2 ? 32.0f : 0.0f, 10.0f };
+        size_t ends[WLX_TEXT_ADVANCES_CHUNK];
+        float advs[WLX_TEXT_ADVANCES_CHUNK], heights[WLX_TEXT_ADVANCES_CHUNK];
+        size_t first_tab = SIZE_MAX;
+        for (size_t pos = 0; pos < len; pos = wlx_text_unit_next(text, len, pos)) {
+            size_t n = wlx_text_unit_fetch(&m, pos, 0, 0.0f, 64, false, ends, advs,
+                heights, &first_tab);
+            ASSERT_EQ_INT(1, (long)n);
+            ASSERT_EQ_INT((long)wlx_text_unit_next(text, len, pos), (long)ends[0]);
+        }
+    }
+    wlx_context_destroy(&ctx);
+}
+
 SUITE(advances_parity) {
     RUN_TEST(advances_cluster_units_never_split_at_chunk);
     RUN_TEST(advances_records_match_fallback_across_widths);
@@ -866,6 +892,7 @@ SUITE(advances_parity) {
     RUN_TEST(advances_scenario_no_wrap_draws_identically);
     RUN_TEST(advances_scenario_wrap_draws_identically);
     RUN_TEST(advances_refused_cluster_wrap_rows_are_retained);
+    RUN_TEST(advances_per_unit_fetch_always_yields_one_unit);
     RUN_TEST(advances_cold_build_batches_measure_traffic);
     RUN_TEST(advances_decreasing_backend_is_clamped_and_reported);
     RUN_TEST(advances_negative_tracking_arms_agree);

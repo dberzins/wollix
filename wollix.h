@@ -13278,7 +13278,9 @@ static bool wlx_text_geom_ensure_wrap(const WLX_Text_Build_Inputs *inputs,
                 (size_t)WLX_TEXT_LINE_MAX_UNITS - line_units, batch_row, ends,
                 advs, heights, &first_tab);
             if (n == 0) {
-                if (!batch_row) return false; // abort to the measuring build
+                // Only a batch refuses: the per-unit arm always yields one
+                // unit, so the row goes on per unit from here.
+                assert(batch_row && "unit fetch: the per-unit arm refused a unit");
                 batch_row = false;
                 continue;
             }
