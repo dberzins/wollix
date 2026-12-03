@@ -2651,6 +2651,58 @@ static void wlx_editor_draw_carets_and_bars(const WLX_Editor_Call *f,
 // wlx_editor_impl, which runs the stages above, and the defaults function.
 // ----------------------------------------------------------------------------
 
+// The window build and the draw: only the visible lines (plus overscan)
+// become line records, then the selection, the composition, the text,
+// the gutter, the carets and the scrollbars draw from them.
+static void wlx_editor_build_and_draw(const WLX_Editor_Call *f, WLX_Editor_Scroll *scr)
+{
+    const WLX_Editor_Opt *opt = f->opt;
+    WLX_Editor_State *state = f->state;
+    const WLX_Line_Index *idx = f->idx;
+    WLX_Text_Geom_Store *geom = f->geom;
+    WLX_Interaction inter = f->inter;
+    WLX_Editor_Mode mode = f->mode;
+    size_t doc_len = f->doc_len;
+    size_t line_count = f->line_count;
+    WLX_Rect band = f->eb.band;
+    float gutter_w = f->eb.gutter_w;
+
+    // Window build: only the visible lines (plus overscan) become line
+    // records, re-anchored to the band. Frame cost is O(viewport)
+    // whatever the document size.
+    size_t win_count = 0;
+    WLX_Text_Line_Record *lines = NULL;
+    if (mode == WLX_EDITOR_MODE_WRAPPED && band.w > 0.0f && band.h > 0.0f) {
+        win_count = wlx_editor_window_build_wrapped(f, scr, &lines);
+    } else if (mode == WLX_EDITOR_MODE_LINEAR && idx != NULL && doc_len > 0
+        && line_count > 0 && band.w > 0.0f && band.h > 0.0f
+        && state->first_line < line_count) {
+        win_count = wlx_editor_window_build_linear(f, &lines);
+    }
+
+    // Selection highlight under the text, drawn for the visible window
+    // records only (their visible ranges bound every measure).
+    if (win_count > 0 && inter.focused
+        && wlx_text_edit_has_selection(&state->caret)) {
+        size_t sel_min = wlx_text_edit_selection_min(&state->caret);
+        size_t sel_max = wlx_text_edit_selection_max(&state->caret);
+        wlx_text_draw_range(band, &f->margs, idx, geom, lines, win_count,
+            sel_min, sel_max, opt->selection_color, WLX_TEXT_MARK_BAND);
+    }
+
+    wlx_editor_draw_preedit(f, lines, win_count);
+
+    if (win_count > 0) {
+        wlx_editor_draw_window(f, lines, win_count);
+    }
+
+    if (gutter_w > 0.0f) {
+        wlx_editor_draw_gutter(f, lines, win_count);
+    }
+
+    wlx_editor_draw_carets_and_bars(f, lines, win_count, scr);
+}
+
 // The editor's frame once its options, state, interaction and edit are
 // fixed: band and geometry environment, the call record, scroll, caret
 // input and follow, the window build, and the draw.
@@ -2684,7 +2736,6 @@ static void wlx_editor_run(WLX_Context *ctx, const WLX_Editor_Opt *opt,
     WLX_Editor_Band eb = wlx_editor_resolve_band(ctx, opt, state, idx, doc, doc_len,
         ts, line_h, tab_advance, input_rect, border_inset, line_count, content_h, mode);
     WLX_Rect band = eb.band;
-    float gutter_w = eb.gutter_w;
     float win_band_h = eb.win_band_h;
 
     // The retained geometry's environment, at the final band
@@ -2785,40 +2836,7 @@ static void wlx_editor_run(WLX_Context *ctx, const WLX_Editor_Opt *opt,
         state->h_reach_open = false;
     }
 
-    // Window build: only the visible lines (plus overscan) become line
-    // records, re-anchored to the band. Frame cost is O(viewport)
-    // whatever the document size.
-    size_t win_count = 0;
-    WLX_Text_Line_Record *lines = NULL;
-    if (mode == WLX_EDITOR_MODE_WRAPPED && band.w > 0.0f && band.h > 0.0f) {
-        win_count = wlx_editor_window_build_wrapped(&f, &scr, &lines);
-    } else if (mode == WLX_EDITOR_MODE_LINEAR && idx != NULL && doc_len > 0
-        && line_count > 0 && band.w > 0.0f && band.h > 0.0f
-        && state->first_line < line_count) {
-        win_count = wlx_editor_window_build_linear(&f, &lines);
-    }
-
-    // Selection highlight under the text, drawn for the visible window
-    // records only (their visible ranges bound every measure).
-    if (win_count > 0 && inter.focused
-        && wlx_text_edit_has_selection(&state->caret)) {
-        size_t sel_min = wlx_text_edit_selection_min(&state->caret);
-        size_t sel_max = wlx_text_edit_selection_max(&state->caret);
-        wlx_text_draw_range(band, &f.margs, idx, geom, lines, win_count,
-            sel_min, sel_max, opt->selection_color, WLX_TEXT_MARK_BAND);
-    }
-
-    wlx_editor_draw_preedit(&f, lines, win_count);
-
-    if (win_count > 0) {
-        wlx_editor_draw_window(&f, lines, win_count);
-    }
-
-    if (gutter_w > 0.0f) {
-        wlx_editor_draw_gutter(&f, lines, win_count);
-    }
-
-    wlx_editor_draw_carets_and_bars(&f, lines, win_count, &scr);
+    wlx_editor_build_and_draw(&f, &scr);
 }
 
 WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, size_t buffer_cap,
