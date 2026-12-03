@@ -99,10 +99,6 @@
  *     to make all functions file-local for single translation-unit builds:
  *       #define WLXDEF static
  *
- * WLX_SHORT_NAMES
- *     Provides un-prefixed aliases (e.g. layout_begin, button, slider)
- *     for the wlx_* API.  Convenient for terse code; optional.
- *
  * WLX_SLOT_SINGLE_PASS_CLAMP
  *     Opt out of iterative freeze-and-redistribute and use the simpler O(n)
  *     single-pass clamp for slot min/max constraints. When defined, surplus
@@ -4824,54 +4820,6 @@ WLXDEF WLX_List_Clipper_Opt wlx_list_clipper_opt_defaults(void);
 WLXDEF WLX_Split_Opt        wlx_split_opt_defaults(void);
 WLXDEF WLX_Split_Next_Opt   wlx_split_next_opt_defaults(void);
 WLXDEF WLX_Panel_Opt        wlx_panel_opt_defaults(void);
-
-#ifdef WLX_SHORT_NAMES
-#define layout_begin(ctx, count, orient, ...) wlx_layout_begin((ctx), (count), (orient), __VA_ARGS__)
-#define layout_begin_s(ctx, orient, ...) wlx_layout_begin_s((ctx), (orient), __VA_ARGS__)
-#define layout_begin_auto(ctx, orient, slot_px, ...) wlx_layout_begin_auto((ctx), (orient), (slot_px), __VA_ARGS__)
-#define layout_auto_slot(ctx, size) wlx_layout_auto_slot((ctx), (size))
-#define layout_auto_slot_px(ctx, px) wlx_layout_auto_slot_px((ctx), (px))
-#define layout_end(ctx) wlx_layout_end((ctx))
-#define grid_cell(ctx, row, col, ...) wlx_grid_cell((ctx), (row), (col), __VA_ARGS__)
-#define grid_begin(ctx, rows, cols, ...) wlx_grid_begin((ctx), (rows), (cols), __VA_ARGS__)
-#define grid_begin_auto(ctx, cols, row_px, ...) wlx_grid_begin_auto((ctx), (cols), (row_px), __VA_ARGS__)
-#define grid_begin_auto_tile(ctx, tile_w, tile_h, ...) wlx_grid_begin_auto_tile((ctx), (tile_w), (tile_h), __VA_ARGS__)
-#define grid_end(ctx) wlx_grid_end((ctx))
-#define label(ctx, text, ...) wlx_label((ctx), (text), __VA_ARGS__)
-#define button(ctx, text, ...) wlx_button((ctx), (text), __VA_ARGS__)
-#define checkbox(ctx, text, checked, ...) wlx_checkbox((ctx), (text), (checked), __VA_ARGS__)
-#define inputbox(ctx, label, buffer, buffer_size, ...) wlx_inputbox((ctx), (label), (buffer), (buffer_size), __VA_ARGS__)
-#define textarea(ctx, label, buffer, buffer_size, ...) wlx_textarea((ctx), (label), (buffer), (buffer_size), __VA_ARGS__)
-#define slider(ctx, label, value, ...) wlx_slider((ctx), (label), (value), __VA_ARGS__)
-#define separator(ctx, ...) wlx_separator((ctx), __VA_ARGS__)
-#define progress(ctx, value, ...) wlx_progress((ctx), (value), __VA_ARGS__)
-#define toggle(ctx, label, value, ...) wlx_toggle((ctx), (label), (value), __VA_ARGS__)
-#define radio(ctx, label, active, index, ...) wlx_radio((ctx), (label), (active), (index), __VA_ARGS__)
-#define scroll_panel_begin(ctx, content_height, ...) wlx_scroll_panel_begin((ctx), (content_height), __VA_ARGS__)
-#define scroll_panel_end(ctx) wlx_scroll_panel_end((ctx))
-#define overlay_begin(ctx, count, rect, ...) wlx_overlay_begin((ctx), (count), (rect), __VA_ARGS__)
-#define overlay_end(ctx) wlx_overlay_end((ctx))
-#define dropdown(ctx, label, selected, options, count, ...) wlx_dropdown((ctx), (label), (selected), (options), (count), __VA_ARGS__)
-#define tooltip_for(ctx, anchor, text, ...) wlx_tooltip_for((ctx), (anchor), (text), __VA_ARGS__)
-#define menu_begin(ctx, open, x, y, ...) wlx_menu_begin((ctx), (open), (x), (y), __VA_ARGS__)
-#define menu_button_begin(ctx, label, open, ...) wlx_menu_button_begin((ctx), (label), (open), __VA_ARGS__)
-#define submenu_begin(ctx, open, ...) wlx_submenu_begin((ctx), (open), __VA_ARGS__)
-#define menu_item(ctx, text, ...) wlx_menu_item((ctx), (text), __VA_ARGS__)
-#define menu_end(ctx) wlx_menu_end((ctx))
-#define split_begin(ctx, ...) wlx_split_begin((ctx), __VA_ARGS__)
-#define split_next(ctx, ...) wlx_split_next((ctx), __VA_ARGS__)
-#define split_end(ctx) wlx_split_end((ctx))
-#define panel_begin(ctx, ...) wlx_panel_begin((ctx), __VA_ARGS__)
-#define panel_end(ctx) wlx_panel_end((ctx))
-#define widget(ctx, ...) wlx_widget((ctx), __VA_ARGS__)
-#define image(ctx, texture, ...) wlx_image((ctx), (texture), __VA_ARGS__)
-#define slot_style(ctx, ...) wlx_slot_style((ctx), __VA_ARGS__)
-#define last_rect(ctx) wlx_last_rect((ctx))
-#define push_id(ctx, id) wlx_push_id((ctx), (id))
-#define pop_id(ctx) wlx_pop_id((ctx))
-#define push_opacity(ctx, opacity) wlx_push_opacity((ctx), (opacity))
-#define pop_opacity(ctx) wlx_pop_opacity((ctx))
-#endif // WLX_SHORT_NAMES
 
 #ifdef __cplusplus
 } // extern "C"

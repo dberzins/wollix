@@ -12,8 +12,8 @@ when any check finds a problem.
               headers when the block names it) comes first, then the block,
               wrapped in a function when it is statements. A block that
               includes wollix.h itself keeps its lines up to that #include
-              ahead of the prelude (its #define WLX_SHORT_NAMES must come
-              first), and a doc listed in IMPLEMENTATION_DOCS compiles with
+              ahead of the prelude (a #define there must come first), and a
+              doc listed in IMPLEMENTATION_DOCS compiles with
               WOLLIX_IMPLEMENTATION, since its examples call internals. The reader's own variables
               stay undeclared, so only two kinds of diagnostic fail: the
               API-shape classes (an unknown field or member, an undeclared
@@ -37,9 +37,7 @@ when any check finds a problem.
               plan decision id: those records are not published, so a public
               file states its rule or links a public doc instead.
   registries  The default-option macros, the defaults functions and the
-              rows of tests/option_structs.h are one set; so are the
-              WLX_SHORT_NAMES aliases and the calls between the
-              short-names markers of tests/test_config_override.c.
+              rows of tests/option_structs.h are one set.
   options     Every option table (a table of README.md or docs/*.md whose
               first column is Field or Option and which has a Default
               column) resolves to its structs by its intro (the paragraph
@@ -481,16 +479,8 @@ def check_registries():
                       ("option_structs.h rows", rows)):
         for stem in sorted((macros | funcs | rows) - got):
             report("registries", "%s: no entry for %s" % (name, stem))
-    h = read("wollix.h")
-    block = h[h.index("#ifdef WLX_SHORT_NAMES"):h.index("#endif // WLX_SHORT_NAMES")]
-    aliases = set(re.findall(r"#define (\w+)\(", block))
-    t = read("tests/test_config_override.c")
-    body = t[t.index("// short-names:begin"):t.index("// short-names:end")]
-    called = set(re.findall(r"\b(\w+)\s*\(", body))
-    for a in sorted(aliases - called):
-        report("registries", "WLX_SHORT_NAMES alias %s is not expanded in tests/test_config_override.c" % a)
-    print("registries: %d option structs (macros %d, functions %d, rows %d), %d aliases, %d problems"
-          % (len(macros | funcs | rows), len(macros), len(funcs), len(rows), len(aliases),
+    print("registries: %d option structs (macros %d, functions %d, rows %d), %d problems"
+          % (len(macros | funcs | rows), len(macros), len(funcs), len(rows),
              len(failures.get("registries", []))))
 
 

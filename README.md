@@ -248,20 +248,6 @@ C++11 caller linked against the implementation compiled as C11). See
 [docs/API_REFERENCE.md](docs/API_REFERENCE.md#calling-from-c) for the
 list of `_impl` entries.
 
-## Optional short aliases
-
-The canonical API uses `wlx_` prefixes. If you prefer terser names, define
-`WLX_SHORT_NAMES` before including [wollix.h](wollix.h):
-
-```c
-#define WLX_SHORT_NAMES
-#include "wollix.h"
-
-layout_begin(&ctx, 2, WLX_VERT);
-button(&ctx, "OK");
-layout_end(&ctx);
-```
-
 ## Project Structure
 
 | Path | Contents |

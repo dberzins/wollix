@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed (Breaking)
 
+- **`WLX_SHORT_NAMES` is removed.** The opt-in un-prefixed aliases
+  (`layout_begin`, `button`, `slider` and the rest) doubled the names to
+  document and test for a few saved characters. Defining the flag now
+  does nothing.
+  - **Migration:** spell the `wlx_` names (`layout_begin` becomes
+    `wlx_layout_begin`), or keep the aliases you use as your own
+    `#define`s.
 - **Dead knobs, types and a debug flag removed.**
   - **Style constants:** `WLX_STYLE_ROW_HEIGHT`, `_BUTTON_HEIGHT`,
     `_INPUT_HEIGHT`, `_BORDER_WIDTH` and `_ROUNDNESS` had no reader.

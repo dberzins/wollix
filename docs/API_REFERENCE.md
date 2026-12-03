@@ -78,65 +78,6 @@ text editor, with backends for Raylib, SDL3 and the web.
 
 ## Feature Flags
 
-### `WLX_SHORT_NAMES`
-
-```c
-// #define WLX_SHORT_NAMES   // define before including wollix.h
-```
-
-Exposes un-prefixed convenience aliases for the `wlx_*` API. Optional and
-off by default. All public `wlx_*` functions remain available regardless.
-
-| Short alias | Full name |
-|---|---|
-| `layout_begin(...)` | `wlx_layout_begin(...)` |
-| `layout_begin_s(...)` | `wlx_layout_begin_s(...)` |
-| `layout_begin_auto(...)` | `wlx_layout_begin_auto(...)` |
-| `layout_auto_slot(...)` | `wlx_layout_auto_slot(...)` |
-| `layout_auto_slot_px(...)` | `wlx_layout_auto_slot_px(...)` |
-| `layout_end(ctx)` | `wlx_layout_end(ctx)` |
-| `grid_cell(...)` | `wlx_grid_cell(...)` |
-| `grid_begin(...)` | `wlx_grid_begin(...)` |
-| `grid_begin_auto(...)` | `wlx_grid_begin_auto(...)` |
-| `grid_begin_auto_tile(...)` | `wlx_grid_begin_auto_tile(...)` |
-| `grid_end(ctx)` | `wlx_grid_end(ctx)` |
-| `label(...)` | `wlx_label(...)` |
-| `button(...)` | `wlx_button(...)` |
-| `checkbox(...)` | `wlx_checkbox(...)` |
-| `inputbox(...)` | `wlx_inputbox(...)` |
-| `textarea(...)` | `wlx_textarea(...)` |
-| `slider(...)` | `wlx_slider(...)` |
-| `separator(...)` | `wlx_separator(...)` |
-| `progress(ctx, value, ...)` | `wlx_progress(ctx, value, ...)` |
-| `toggle(ctx, label, value, ...)` | `wlx_toggle(ctx, label, value, ...)` |
-| `radio(ctx, label, active, index, ...)` | `wlx_radio(ctx, label, active, index, ...)` |
-| `scroll_panel_begin(...)` | `wlx_scroll_panel_begin(...)` |
-| `scroll_panel_end(ctx)` | `wlx_scroll_panel_end(ctx)` |
-| `overlay_begin(...)` | `wlx_overlay_begin(...)` |
-| `overlay_end(ctx)` | `wlx_overlay_end(ctx)` |
-| `dropdown(...)` | `wlx_dropdown(...)` |
-| `tooltip_for(...)` | `wlx_tooltip_for(...)` |
-| `menu_begin(...)` | `wlx_menu_begin(...)` |
-| `menu_button_begin(...)` | `wlx_menu_button_begin(...)` |
-| `submenu_begin(...)` | `wlx_submenu_begin(...)` |
-| `menu_item(...)` | `wlx_menu_item(...)` |
-| `menu_end(ctx)` | `wlx_menu_end(ctx)` |
-| `split_begin(...)` | `wlx_split_begin(...)` |
-| `split_next(...)` | `wlx_split_next(...)` |
-| `split_end(ctx)` | `wlx_split_end(ctx)` |
-| `panel_begin(...)` | `wlx_panel_begin(...)` |
-| `panel_end(ctx)` | `wlx_panel_end(ctx)` |
-| `widget(...)` | `wlx_widget(...)` |
-| `image(...)` | `wlx_image(...)` |
-| `slot_style(...)` | `wlx_slot_style(...)` |
-| `last_rect(ctx)` | `wlx_last_rect(ctx)` |
-| `push_id(ctx, id)` | `wlx_push_id(ctx, id)` |
-| `pop_id(ctx)` | `wlx_pop_id(ctx)` |
-| `push_opacity(ctx, opacity)` | `wlx_push_opacity(ctx, opacity)` |
-| `pop_opacity(ctx)` | `wlx_pop_opacity(ctx)` |
-
----
-
 ### `WLX_SLOT_SINGLE_PASS_CLAMP`
 
 ```c
