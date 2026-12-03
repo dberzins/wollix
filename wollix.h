@@ -13184,6 +13184,22 @@ static bool wlx_text_geom_replay_linear(const WLX_Text_Build_Inputs *inputs,
     return true;
 }
 
+// Cuts a wrapped row at its latest break opportunity: the units stored
+// past the memo are dropped and the next row opens at the memo, where they
+// are re-measured. Returns the next row's start.
+static size_t wlx_text_geom_cut_row(WLX_Text_Geom_Entry *e, const WLX_Text_Wrap_Break *wb,
+    size_t row_first_unit, size_t line_start, size_t *line_units)
+{
+    size_t keep = row_first_unit + wb->memo_units;
+    *line_units -= e->units - keep;
+    e->units = keep;
+    size_t row_start = line_start + e->unit_ends[keep - 1];
+#ifdef WLX_DEBUG
+    assert(row_start == wb->memo_end && "wrap cut: row start off the memo");
+#endif
+    return row_start;
+}
+
 // Opens the entry's next wrapped row at its current unit count, growing
 // the row table as needed; false on allocation failure.
 static bool wlx_text_geom_open_row(WLX_Text_Geom_Entry *e)
@@ -13289,16 +13305,8 @@ static bool wlx_text_geom_ensure_wrap(const WLX_Text_Build_Inputs *inputs,
                     wlx_text_wrap_ws_at(text, length, pos), ends[i], advs[i],
                     heights[i], inputs->rect.w, row_units_count);
                 if (fit == WLX_TEXT_FIT_CUT) {
-                    // Cut at the latest break opportunity: the units stored
-                    // past the memo are dropped and the next row opens at
-                    // the memo, where they are re-measured.
-                    size_t keep = row_first_unit + wb.memo_units;
-                    line_units -= e->units - keep;
-                    e->units = keep;
-                    row_start = line_start + e->unit_ends[keep - 1];
-#ifdef WLX_DEBUG
-                    assert(row_start == wb.memo_end && "wrap cut: row start off the memo");
-#endif
+                    row_start = wlx_text_geom_cut_row(e, &wb, row_first_unit, line_start,
+                        &line_units);
                     row_done = true;
                     break;
                 }
