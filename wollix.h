@@ -348,8 +348,20 @@
  *   Frame lifecycle
  *   Adapter toolkit
  *
- * Then the text pipeline, the widgets, and the WLX_PERF, WLX_DEBUG and
- * WLX_FRAME_CHECK implementations.
+ * Then Text, the text pipeline, in nine sub-sections:
+ *
+ *   T1 UTF-8
+ *   T2 Units and line grammar
+ *   T3 Records and build types
+ *   T4 Measurement
+ *   T5 Retained geometry
+ *   T6 Build kernel
+ *   T7 Record consumers
+ *   T8 Emission
+ *   T9 Text editing
+ *
+ * Then the widgets, and the WLX_PERF, WLX_DEBUG and WLX_FRAME_CHECK
+ * implementations.
  */
 
 #ifndef WOLLIX_H_
@@ -4740,6 +4752,10 @@ static inline WLX_Color wlx_color_hover_tint(
     WLX_Color c, bool hover, bool disabled, float brightness)
 {
     return (hover && !disabled) ? wlx_color_brightness(c, brightness) : c;
+}
+
+static inline float wlx_clampf(float v, float lo, float hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
 }
 
 // ============================================================================
@@ -11283,25 +11299,22 @@ static inline WLX_Color wlx_theme_input_selection(const WLX_Theme *t) {
 }
 
 // ============================================================================
-// Implementation: text layout and rendering helpers
-// ============================================================================
-// Text helpers in this section are implementation-owned helpers and use the
-// canonical `wlx_` prefix.
+// Text
 //
-// The machinery reads in six regions, in file order (see
-// docs/TEXT_PIPELINE_MAP.md for the function-by-function map and the
-// invariant registry that binds them):
-//   1. UTF-8 text units and newline policy - unit stepping, word and
-//      separator helpers.
-//   2. Budgets, policy constants, and the build types - including
-//      WLX_Text_Line_Record, the "layout line" every geometry consumer
-//      reads.
-//   3. Measurement primitives - tab-aware prefix measurement, the shared
-//      fit decision, and the batched cumulative-advance fill.
-//   4. Retained editor line geometry - the editor's shaped-line cache.
-//   5. The build kernel - a resumable greedy fitter over cumulative unit
-//      advances ("advance provider" sources).
-//   6. Alignment, emission, and the from-lines geometry consumers.
+// The text pipeline, from bytes to drawn and edited lines: T1 UTF-8, T2 units
+// and line grammar, T3 records and build types, T4 measurement, T5 retained
+// geometry, T6 build kernel, T7 record consumers, T8 emission, T9 text
+// editing. docs/TEXT_PIPELINE_MAP.md maps it function by function and lists
+// the invariants that bind the parts.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// T1 UTF-8
+//
+// Byte-level UTF-8 in two tiers: raw (decode, encode, counts, the word byte
+// class) and validating (codepoint steps and sequence checks, where a
+// malformed byte is one byte).
+// ----------------------------------------------------------------------------
 
 // The UTF-8 helpers come in two tiers; pick by whether the bytes have been
 // validated:
@@ -11468,240 +11481,6 @@ static inline bool wlx_utf8_is_word_separator(char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r';
 }
 
-#ifndef WLX_TEXT_RUN_MAX_UNITS
-#define WLX_TEXT_RUN_MAX_UNITS 512
-#endif
-#ifndef WLX_TEXT_RUN_MAX_LINES
-#define WLX_TEXT_RUN_MAX_LINES 128
-#endif
-
-// Multiline inputbox text-run budget. The multiline geometry build (caret,
-// hit-test, selection, scroll, draw) uses these caps instead of the global
-// text-run caps, so a tall note field can hold a few kilobytes of prose
-// without raising the per-run budget of every other text widget. Content
-// beyond the caps stays in the buffer but drops out of geometry: the caret
-// pins to the end of the last built line and the view cannot scroll past it.
-#ifndef WLX_INPUTBOX_MULTILINE_MAX_UNITS
-#define WLX_INPUTBOX_MULTILINE_MAX_UNITS 4096
-#endif
-#ifndef WLX_INPUTBOX_MULTILINE_MAX_LINES
-#define WLX_INPUTBOX_MULTILINE_MAX_LINES 512
-#endif
-
-// Per-record unit budget for truncate-and-continue line builds. Each
-// non-wrap record measures at most this many text units (grapheme
-// clusters; a malformed byte is its own unit); in wrap mode the budget is
-// shared per hard line
-// across its wrapped rows. Geometry past the cap freezes per line and
-// the invisible tail is skipped to the next hard line start without
-// measuring.
-#ifndef WLX_EDITOR_MAX_LINE_UNITS
-#define WLX_EDITOR_MAX_LINE_UNITS 1024
-#endif
-
-// A no-wrap re-entry origin snaps to a text-unit boundary, preferring the
-// edge just after a space within this many bytes behind the candidate:
-// word-shaped content then re-enters at a shaping-neutral edge.
-#ifndef WLX_EDITOR_ORIGIN_BACKSCAN
-#define WLX_EDITOR_ORIGIN_BACKSCAN 64
-#endif
-
-// Text undo journal bounds, per widget and per direction (undo, redo):
-// retained entries and bytes of removed text. Whole oldest undo steps are
-// evicted first; a single step larger than either cap is admitted and
-// evicts everything older. WLX_TEXT_UNDO_ENTRIES 0 compiles the journal
-// out (no history, the undo chords are no-ops).
-#ifndef WLX_TEXT_UNDO_ENTRIES
-#define WLX_TEXT_UNDO_ENTRIES 512
-#endif
-#ifndef WLX_TEXT_UNDO_BYTES
-#define WLX_TEXT_UNDO_BYTES 262144
-#endif
-#if WLX_TEXT_UNDO_ENTRIES != 0 && WLX_TEXT_UNDO_ENTRIES < 8
-#error "WLX_TEXT_UNDO_ENTRIES must be 0 (journal compiled out) or at least 8"
-#endif
-// A coalesced typing or delete run closes once it holds this many bytes,
-// so one undo step stays bounded and the run's in-place growth stays cheap.
-#define WLX_TEXT_UNDO_GROUP_BYTES 4096
-
-// Unit cap per measure_text_advances request. One backend call fills at
-// most this many cumulative advances; longer stretches issue consecutive
-// chunks spliced by adding the running base advance (the splice is a
-// shaping-context seam, same class as a tab stop). Also sizes the
-// stack-local batching buffers, so keep it a few hundred at most.
-#ifndef WLX_TEXT_ADVANCES_CHUNK
-#define WLX_TEXT_ADVANCES_CHUNK 256
-#endif
-
-// Retained-geometry (geom store) policy constants. Not tuning knobs: the
-// values pair with the origin policy's estimates and the suites that pin
-// them.
-#define WLX_TEXT_GEOM_ORIGIN_VIEW_SLACK 0.5f   // origin back margin, in view widths
-#define WLX_TEXT_GEOM_ANCHOR_HEADROOM_DIV 2    // anchor headroom: unit budget / this
-#define WLX_TEXT_GEOM_FAR_GAP_BUDGETS 4        // gap probes stop after this many budgets
-#define WLX_TEXT_GEOM_AVG_MIN_UNITS 64         // units before an entry seeds the avg advance
-#define WLX_TEXT_GEOM_FALLBACK_ADVANCE_EM 0.5f // avg-advance fallback, in line heights
-#define WLX_TEXT_GEOM_STORE_SLACK 2            // store sizing: viewports of entries retained
-#define WLX_TEXT_GEOM_STORE_MIN 16             // store sizing floor, in entries
-
-// One visual line of a build: four byte ranges over the source slice
-// (source / visible / separator / cursor - consecutive records tile
-// the covered text) plus measured geometry and the draw origin the
-// alignment pass fills. The record array is the pipeline's one
-// geometry source; the byte-range diagram is docs/LINE_RUN_MODEL.md
-// section 4.
-typedef struct WLX_Text_Line_Record {
-    size_t source_start;
-    size_t source_end;
-    size_t visible_start;
-    size_t visible_end;
-    size_t cursor_start;
-    size_t cursor_end;
-    size_t separator_start;
-    size_t separator_end;
-    float advance_w;
-    float measured_w;
-    float measured_h;
-    float origin_x;
-    float origin_y;
-    float line_h;
-    bool ended_by_newline;
-    bool empty_visual;
-} WLX_Text_Line_Record;
-
-// A record's ranges and its scan's measurement; an empty visible range
-// takes width 0 and the line height whatever it carries.
-typedef struct WLX_Text_Line_Record_Opt {
-    size_t source_start;
-    size_t visible_start;
-    size_t visible_end;
-    size_t separator_start;
-    size_t separator_end;
-    float measured_w;
-    float measured_h;
-    float line_h;
-    bool ended_by_newline;
-} WLX_Text_Line_Record_Opt;
-
-// Frame-local wrap row-count memo, direct-mapped by line index. rows == 0
-// marks an empty slot (a counted line always yields >= 1 row). Valid for
-// one frame at one band width/style: the editor widget zeroes it each
-// frame after the scrollbar strips fix the band, and edits run before
-// any geometry, so nothing invalidates mid-frame.
-#define WLX_WRAP_ROW_MEMO_SLOTS 8   // power of two; anchor + caret lines dominate
-typedef struct {
-    size_t line[WLX_WRAP_ROW_MEMO_SLOTS];
-    size_t rows[WLX_WRAP_ROW_MEMO_SLOTS];
-} WLX_Wrap_Row_Memo;
-
-// Everything one line build reads: the measurement environment, the
-// fit rect, the mode flags, and the editor-only extensions (retained
-// store, view geometry, tail-skip hint). Mode axes are
-// sentinel-encoded - 0 / NULL / negative mean disabled - and the field
-// comments below carry the legal combinations.
-typedef struct WLX_Text_Build_Inputs {
-    WLX_Context *ctx;
-    const char *text;
-    size_t length;
-    WLX_Text_Style style;
-    WLX_Rect rect;
-    bool wrap;
-    // Wrap only: how a space or tab that overflows the width is placed.
-    // false (display text: labels, captions) hangs it on the row it
-    // follows, measured past the width; true (editable text: editor,
-    // textarea, multiline inputbox) cuts the row at its latest break
-    // opportunity or opens the next row with it, so every row measures
-    // within the width and a caret in trailing whitespace stays inside.
-    bool wrap_strict_ws;
-    float line_h;
-    size_t text_unit_cap;
-    // Truncated-line continuation. Non-wrap: a width- or budget-truncated
-    // record does not end the build; its invisible tail is skipped to the
-    // next hard line start without measuring, and the unit budget resets
-    // per record (capped at WLX_EDITOR_MAX_LINE_UNITS instead of
-    // text_unit_cap). Wrap: the unit budget is per hard line - one
-    // WLX_EDITOR_MAX_LINE_UNITS budget shared by the line's wrapped rows,
-    // refreshed at hard line starts; a line exhausting it freezes and its
-    // final record skips the unmeasured tail to the next hard line start.
-    bool truncate_continue;
-    // Tab expansion: > 0 makes every '\t' advance the measured prefix to
-    // the next multiple of this many pixels (next-tab-stop policy);
-    // segments between tabs keep backend run metrics. 0 measures tabs as
-    // whatever glyph the backend gives them (passthrough).
-    float tab_advance;
-    // Known start of the hard line after the one being built (or the text
-    // length for the final line). When nonzero, the truncated-tail skip
-    // jumps straight to it instead of scanning the tail for the newline -
-    // the editor's line index already knows every line end, and the scan
-    // is O(line length) per frame on a pathological single-line document.
-    // 0 keeps the scan (a line's next start is never offset 0).
-    size_t known_line_next;
-    // Frame-local wrap row-count memo (editor wrap only); NULL disables
-    // memoization.
-    WLX_Wrap_Row_Memo *row_memo;
-    // Retained line-geometry store (editor only); NULL disables retention.
-    // Callers that set it must build at the store's environment (style,
-    // tab advance, wrap band width) and, per record, supply the true
-    // known_line_next - the store keys entries on that span.
-    WLX_Text_Geom_Store *geom;
-    // No-wrap windowed origin (editor only): the view in content space,
-    // [view_x, view_x + view_w]. A positive view_w lets a retained line
-    // re-enter at a measure origin near the view when the unit budget
-    // cannot reach it from the line start; 0 keeps every origin at the
-    // line start and reproduces the unwindowed records exactly.
-    float view_x;
-    float view_w;
-} WLX_Text_Build_Inputs;
-
-typedef struct WLX_Text_Build_Cursor {
-    size_t text_unit_count;
-    // Units consumed by the current hard line across its wrapped rows;
-    // maintained (and reset at hard line starts) only when the per-line
-    // budget mode is active (wrap + truncate_continue).
-    size_t line_unit_count;
-    // First '\t' at/after the current hard line's start; SIZE_MAX = none
-    // seen yet. Discovered as the scan walks the bytes and reset at hard
-    // line starts, so the growing-prefix measures answer their
-    // contains-a-tab precheck without rescanning [start, end) per call.
-    // A stale value from a mid-line entry only costs the fast path, never
-    // correctness (the segment walk measures a tab-free range exactly).
-    size_t line_first_tab;
-} WLX_Text_Build_Cursor;
-
-typedef struct {
-    WLX_Text_Line_Record line;
-    size_t next_offset;
-    bool   produced;
-    bool   stop_after_line;
-    bool   append_trailing_empty_line;
-} WLX_Text_Build_Step;
-
-// The fit outcome of one record, written whole by whichever producer
-// answers it - the no-wrap replay, the wrapped-row replay or the
-// measuring scan - so a replayed record and a scanned one agree field for
-// field (the replay-equals-scan invariant).
-typedef struct {
-    size_t visible_start;   // the record's first byte (a re-entered line's measure origin)
-    size_t visible_end;     // end of the last accepted unit
-    float  measured_w;      // cumulative advance at visible_end
-    float  measured_h;
-    size_t units;           // units accepted
-    float  ink_w;           // wrapped rows: extent without the trailing whitespace
-    bool   overflowed;      // wrapped rows: ended by overflow, a further row follows
-    bool   cut;             // wrapped rows: rewound to the latest break opportunity
-} WLX_Text_Scan;
-
-typedef struct WLX_Text_Line_Array_Result {
-    size_t text_length;
-    size_t line_count;
-    float line_h;
-} WLX_Text_Line_Array_Result;
-
-// Next tab stop after x.
-static inline float wlx_tab_stop_next(float x, float tab_advance) {
-    return (floorf(x / tab_advance) + 1.0f) * tab_advance;
-}
-
 // A valid split point must not fall inside a valid UTF-8 multibyte sequence.
 // Invalid bytes remain one-byte fallback units for layout progress.
 static inline bool wlx_text_utf8_boundary(const char *text, size_t length, size_t off) {
@@ -11724,9 +11503,14 @@ static inline bool wlx_text_range_is_utf8_safe(const char *text, size_t length, 
     return wlx_text_utf8_boundary(text, length, start) && wlx_text_utf8_boundary(text, length, end);
 }
 
-// ============================================================================
-// Text units: approximated grapheme clusters
-// ============================================================================
+// ----------------------------------------------------------------------------
+// T2 Units and line grammar
+//
+// Text units (grapheme clusters: the one boundary predicate and the steps
+// derived from it), word steps, and the separator grammar (LF, CRLF, lone CR)
+// forward and backward.
+// ----------------------------------------------------------------------------
+
 //
 // The text unit - the currency of caret motion, deletes, hit-tests, the
 // fit and wrap steps, the geometry store and the unit budgets - is the
@@ -11921,41 +11705,6 @@ static inline size_t wlx_text_word_next(const char *text, size_t length, size_t 
     return pos;
 }
 
-static inline bool wlx_measure_text_range(WLX_Context *ctx, const char *text, size_t length, size_t start, size_t end,
-    WLX_Text_Style style, float *out_w, float *out_h) {
-    if (out_w) *out_w = 0.0f;
-    if (out_h) *out_h = 0.0f;
-    if (ctx == NULL) return false;
-    if (text == NULL) {
-        text = "";
-        length = 0;
-        start = 0;
-        end = 0;
-    }
-    if (!wlx_text_range_is_utf8_safe(text, length, start, end)) return false;
-
-    wlx_measure_text_slice(ctx, text + start, end - start, style, out_w, out_h);
-    return true;
-}
-
-static inline bool wlx_draw_text_range(WLX_Context *ctx, const char *text, size_t length, size_t start, size_t end,
-    float x, float y, WLX_Text_Style style) {
-    if (ctx == NULL) return false;
-    if (text == NULL) {
-        text = "";
-        length = 0;
-        start = 0;
-        end = 0;
-    }
-    if (!wlx_text_range_is_utf8_safe(text, length, start, end)) return false;
-
-    size_t range_len = end - start;
-    if (range_len == 0) return true;
-
-    wlx_draw_text_slice(ctx, text + start, range_len, x, y, style);
-    return true;
-}
-
 // Floor a caret offset to the unit boundary at or below it (clamped to
 // the text end): an app-set or replayed offset inside a cluster snaps
 // to the cluster's start, never into it.
@@ -11965,42 +11714,6 @@ static inline size_t wlx_text_normalize_cursor_offset(const char *text, size_t l
     if (!wlx_text_unit_boundary(text, length, cursor_offset))
         cursor_offset = wlx_text_unit_prev(text, length, cursor_offset);
     return cursor_offset;
-}
-
-// The caret rule at a soft-wrap break, one rule for every wrapped text
-// widget: a break offset belongs to the row it starts, so a caret sent to a
-// row's start is drawn on that row (the other way round, a caret at column
-// 0 could never move down past a break). A row ended by a newline owns the
-// caret up to, not past, its separator; the text's last row also owns the
-// end of the text. `length` is the text's length.
-static inline bool wlx_text_caret_on_row(const WLX_Text_Line_Record *rec, size_t caret, size_t length) {
-    if (caret < rec->source_start) return false;
-    if (rec->ended_by_newline) return caret < rec->separator_end;
-    if (rec->source_end >= length) return caret <= rec->source_end;
-    return caret < rec->visible_end;
-}
-
-// The last caret position on a row, where END and a click past its last
-// glyph land: its cursor end, or one text unit before it when that is a
-// soft break, which belongs to the next row.
-static inline size_t wlx_text_row_last_caret(const char *text, size_t length,
-    const WLX_Text_Line_Record *rec)
-{
-    size_t end = rec->cursor_end;
-    if (end > rec->cursor_start && !wlx_text_caret_on_row(rec, end, length))
-        end = wlx_text_unit_prev(text, length, end);
-    return end;
-}
-
-// An offset resolved on a row (a hit, a vertical-motion target) kept on that
-// row, so the caret is drawn where it was sent.
-static inline size_t wlx_text_row_caret_clamp(const char *text, size_t length,
-    const WLX_Text_Line_Record *rec, size_t off)
-{
-    size_t last = wlx_text_row_last_caret(text, length, rec);
-    if (off > last) off = last;
-    if (off < rec->cursor_start) off = rec->cursor_start;
-    return off;
 }
 
 static inline bool wlx_text_newline_at(const char *text, size_t length, size_t off, size_t *out_separator_end) {
@@ -12061,6 +11774,215 @@ static inline bool wlx_text_hard_line_start_at(const char *text, size_t length, 
     return wlx_text_separator_before(text, length, off, NULL);
 }
 
+// ----------------------------------------------------------------------------
+// T3 Records and build types
+//
+// The work budgets and policy constants, the line record every geometry
+// consumer reads, and the build's inputs, cursor, step and scan types.
+// ----------------------------------------------------------------------------
+
+#ifndef WLX_TEXT_RUN_MAX_UNITS
+#define WLX_TEXT_RUN_MAX_UNITS 512
+#endif
+#ifndef WLX_TEXT_RUN_MAX_LINES
+#define WLX_TEXT_RUN_MAX_LINES 128
+#endif
+
+// Multiline inputbox text-run budget. The multiline geometry build (caret,
+// hit-test, selection, scroll, draw) uses these caps instead of the global
+// text-run caps, so a tall note field can hold a few kilobytes of prose
+// without raising the per-run budget of every other text widget. Content
+// beyond the caps stays in the buffer but drops out of geometry: the caret
+// pins to the end of the last built line and the view cannot scroll past it.
+#ifndef WLX_INPUTBOX_MULTILINE_MAX_UNITS
+#define WLX_INPUTBOX_MULTILINE_MAX_UNITS 4096
+#endif
+#ifndef WLX_INPUTBOX_MULTILINE_MAX_LINES
+#define WLX_INPUTBOX_MULTILINE_MAX_LINES 512
+#endif
+
+// Per-record unit budget for truncate-and-continue line builds. Each
+// non-wrap record measures at most this many text units (grapheme
+// clusters; a malformed byte is its own unit); in wrap mode the budget is
+// shared per hard line
+// across its wrapped rows. Geometry past the cap freezes per line and
+// the invisible tail is skipped to the next hard line start without
+// measuring.
+#ifndef WLX_EDITOR_MAX_LINE_UNITS
+#define WLX_EDITOR_MAX_LINE_UNITS 1024
+#endif
+
+// A no-wrap re-entry origin snaps to a text-unit boundary, preferring the
+// edge just after a space within this many bytes behind the candidate:
+// word-shaped content then re-enters at a shaping-neutral edge.
+#ifndef WLX_EDITOR_ORIGIN_BACKSCAN
+#define WLX_EDITOR_ORIGIN_BACKSCAN 64
+#endif
+
+// Retained-geometry (geom store) policy constants. Not tuning knobs: the
+// values pair with the origin policy's estimates and the suites that pin
+// them.
+#define WLX_TEXT_GEOM_ORIGIN_VIEW_SLACK 0.5f   // origin back margin, in view widths
+#define WLX_TEXT_GEOM_ANCHOR_HEADROOM_DIV 2    // anchor headroom: unit budget / this
+#define WLX_TEXT_GEOM_FAR_GAP_BUDGETS 4        // gap probes stop after this many budgets
+#define WLX_TEXT_GEOM_AVG_MIN_UNITS 64         // units before an entry seeds the avg advance
+#define WLX_TEXT_GEOM_FALLBACK_ADVANCE_EM 0.5f // avg-advance fallback, in line heights
+#define WLX_TEXT_GEOM_STORE_SLACK 2            // store sizing: viewports of entries retained
+#define WLX_TEXT_GEOM_STORE_MIN 16             // store sizing floor, in entries
+
+// One visual line of a build: four byte ranges over the source slice
+// (source / visible / separator / cursor - consecutive records tile
+// the covered text) plus measured geometry and the draw origin the
+// alignment pass fills. The record array is the pipeline's one
+// geometry source; the byte-range diagram is docs/LINE_RUN_MODEL.md
+// section 4.
+typedef struct WLX_Text_Line_Record {
+    size_t source_start;
+    size_t source_end;
+    size_t visible_start;
+    size_t visible_end;
+    size_t cursor_start;
+    size_t cursor_end;
+    size_t separator_start;
+    size_t separator_end;
+    float advance_w;
+    float measured_w;
+    float measured_h;
+    float origin_x;
+    float origin_y;
+    float line_h;
+    bool ended_by_newline;
+    bool empty_visual;
+} WLX_Text_Line_Record;
+
+// A record's ranges and its scan's measurement; an empty visible range
+// takes width 0 and the line height whatever it carries.
+typedef struct WLX_Text_Line_Record_Opt {
+    size_t source_start;
+    size_t visible_start;
+    size_t visible_end;
+    size_t separator_start;
+    size_t separator_end;
+    float measured_w;
+    float measured_h;
+    float line_h;
+    bool ended_by_newline;
+} WLX_Text_Line_Record_Opt;
+
+// Frame-local wrap row-count memo, direct-mapped by line index. rows == 0
+// marks an empty slot (a counted line always yields >= 1 row). Valid for
+// one frame at one band width/style: the editor widget zeroes it each
+// frame after the scrollbar strips fix the band, and edits run before
+// any geometry, so nothing invalidates mid-frame.
+#define WLX_WRAP_ROW_MEMO_SLOTS 8   // power of two; anchor + caret lines dominate
+typedef struct {
+    size_t line[WLX_WRAP_ROW_MEMO_SLOTS];
+    size_t rows[WLX_WRAP_ROW_MEMO_SLOTS];
+} WLX_Wrap_Row_Memo;
+
+// Everything one line build reads: the measurement environment, the
+// fit rect, the mode flags, and the editor-only extensions (retained
+// store, view geometry, tail-skip hint). Mode axes are
+// sentinel-encoded - 0 / NULL / negative mean disabled - and the field
+// comments below carry the legal combinations.
+typedef struct WLX_Text_Build_Inputs {
+    WLX_Context *ctx;
+    const char *text;
+    size_t length;
+    WLX_Text_Style style;
+    WLX_Rect rect;
+    bool wrap;
+    // Wrap only: how a space or tab that overflows the width is placed.
+    // false (display text: labels, captions) hangs it on the row it
+    // follows, measured past the width; true (editable text: editor,
+    // textarea, multiline inputbox) cuts the row at its latest break
+    // opportunity or opens the next row with it, so every row measures
+    // within the width and a caret in trailing whitespace stays inside.
+    bool wrap_strict_ws;
+    float line_h;
+    size_t text_unit_cap;
+    // Truncated-line continuation. Non-wrap: a width- or budget-truncated
+    // record does not end the build; its invisible tail is skipped to the
+    // next hard line start without measuring, and the unit budget resets
+    // per record (capped at WLX_EDITOR_MAX_LINE_UNITS instead of
+    // text_unit_cap). Wrap: the unit budget is per hard line - one
+    // WLX_EDITOR_MAX_LINE_UNITS budget shared by the line's wrapped rows,
+    // refreshed at hard line starts; a line exhausting it freezes and its
+    // final record skips the unmeasured tail to the next hard line start.
+    bool truncate_continue;
+    // Tab expansion: > 0 makes every '\t' advance the measured prefix to
+    // the next multiple of this many pixels (next-tab-stop policy);
+    // segments between tabs keep backend run metrics. 0 measures tabs as
+    // whatever glyph the backend gives them (passthrough).
+    float tab_advance;
+    // Known start of the hard line after the one being built (or the text
+    // length for the final line). When nonzero, the truncated-tail skip
+    // jumps straight to it instead of scanning the tail for the newline -
+    // the editor's line index already knows every line end, and the scan
+    // is O(line length) per frame on a pathological single-line document.
+    // 0 keeps the scan (a line's next start is never offset 0).
+    size_t known_line_next;
+    // Frame-local wrap row-count memo (editor wrap only); NULL disables
+    // memoization.
+    WLX_Wrap_Row_Memo *row_memo;
+    // Retained line-geometry store (editor only); NULL disables retention.
+    // Callers that set it must build at the store's environment (style,
+    // tab advance, wrap band width) and, per record, supply the true
+    // known_line_next - the store keys entries on that span.
+    WLX_Text_Geom_Store *geom;
+    // No-wrap windowed origin (editor only): the view in content space,
+    // [view_x, view_x + view_w]. A positive view_w lets a retained line
+    // re-enter at a measure origin near the view when the unit budget
+    // cannot reach it from the line start; 0 keeps every origin at the
+    // line start and reproduces the unwindowed records exactly.
+    float view_x;
+    float view_w;
+} WLX_Text_Build_Inputs;
+
+typedef struct WLX_Text_Build_Cursor {
+    size_t text_unit_count;
+    // Units consumed by the current hard line across its wrapped rows;
+    // maintained (and reset at hard line starts) only when the per-line
+    // budget mode is active (wrap + truncate_continue).
+    size_t line_unit_count;
+    // First '\t' at/after the current hard line's start; SIZE_MAX = none
+    // seen yet. Discovered as the scan walks the bytes and reset at hard
+    // line starts, so the growing-prefix measures answer their
+    // contains-a-tab precheck without rescanning [start, end) per call.
+    // A stale value from a mid-line entry only costs the fast path, never
+    // correctness (the segment walk measures a tab-free range exactly).
+    size_t line_first_tab;
+} WLX_Text_Build_Cursor;
+
+typedef struct {
+    WLX_Text_Line_Record line;
+    size_t next_offset;
+    bool   produced;
+    bool   stop_after_line;
+    bool   append_trailing_empty_line;
+} WLX_Text_Build_Step;
+
+// The fit outcome of one record, written whole by whichever producer
+// answers it - the no-wrap replay, the wrapped-row replay or the
+// measuring scan - so a replayed record and a scanned one agree field for
+// field (the replay-equals-scan invariant).
+typedef struct {
+    size_t visible_start;   // the record's first byte (a re-entered line's measure origin)
+    size_t visible_end;     // end of the last accepted unit
+    float  measured_w;      // cumulative advance at visible_end
+    float  measured_h;
+    size_t units;           // units accepted
+    float  ink_w;           // wrapped rows: extent without the trailing whitespace
+    bool   overflowed;      // wrapped rows: ended by overflow, a further row follows
+    bool   cut;             // wrapped rows: rewound to the latest break opportunity
+} WLX_Text_Scan;
+
+typedef struct WLX_Text_Line_Array_Result {
+    size_t text_length;
+    size_t line_count;
+    float line_h;
+} WLX_Text_Line_Array_Result;
+
 static inline void wlx_text_line_record_from_range(WLX_Text_Line_Record *line,
     WLX_Text_Line_Record_Opt opt) {
     assert(line != NULL);
@@ -12089,6 +12011,63 @@ static inline void wlx_text_line_record_from_range(WLX_Text_Line_Record *line,
 
     if (line->measured_h <= 0.0f) line->measured_h = opt.line_h;
     line->advance_w = line->measured_w;
+}
+
+// ----------------------------------------------------------------------------
+// T4 Measurement
+//
+// Measuring and drawing a byte range, tab stops and tab-aware prefixes, the
+// shared fit decision and its wrap layer, the batched advances fill, and the
+// one unit fetch.
+// ----------------------------------------------------------------------------
+
+// Unit cap per measure_text_advances request. One backend call fills at
+// most this many cumulative advances; longer stretches issue consecutive
+// chunks spliced by adding the running base advance (the splice is a
+// shaping-context seam, same class as a tab stop). Also sizes the
+// stack-local batching buffers, so keep it a few hundred at most.
+#ifndef WLX_TEXT_ADVANCES_CHUNK
+#define WLX_TEXT_ADVANCES_CHUNK 256
+#endif
+
+// Next tab stop after x.
+static inline float wlx_tab_stop_next(float x, float tab_advance) {
+    return (floorf(x / tab_advance) + 1.0f) * tab_advance;
+}
+
+static inline bool wlx_measure_text_range(WLX_Context *ctx, const char *text, size_t length, size_t start, size_t end,
+    WLX_Text_Style style, float *out_w, float *out_h) {
+    if (out_w) *out_w = 0.0f;
+    if (out_h) *out_h = 0.0f;
+    if (ctx == NULL) return false;
+    if (text == NULL) {
+        text = "";
+        length = 0;
+        start = 0;
+        end = 0;
+    }
+    if (!wlx_text_range_is_utf8_safe(text, length, start, end)) return false;
+
+    wlx_measure_text_slice(ctx, text + start, end - start, style, out_w, out_h);
+    return true;
+}
+
+static inline bool wlx_draw_text_range(WLX_Context *ctx, const char *text, size_t length, size_t start, size_t end,
+    float x, float y, WLX_Text_Style style) {
+    if (ctx == NULL) return false;
+    if (text == NULL) {
+        text = "";
+        length = 0;
+        start = 0;
+        end = 0;
+    }
+    if (!wlx_text_range_is_utf8_safe(text, length, start, end)) return false;
+
+    size_t range_len = end - start;
+    if (range_len == 0) return true;
+
+    wlx_draw_text_slice(ctx, text + start, range_len, x, y, style);
+    return true;
 }
 
 // The measurement environment threaded through the prefix, advances, and
@@ -12490,9 +12469,14 @@ static size_t wlx_text_unit_fetch(const WLX_Text_Measure_Args *args,
     return 1;
 }
 
-// ============================================================================
-// Retained editor line geometry
+// ----------------------------------------------------------------------------
+// T5 Retained geometry
 //
+// The editor's per-line store of measured advances and row tables, in four
+// tiers (pure store, measurement driver, origin policy, consumer queries),
+// with the record x and hit-test walks that read it.
+// ----------------------------------------------------------------------------
+
 // The store keeps, per hard line, the growing-prefix measurements the line
 // build performs, so frames whose lines did not change replay records from
 // floats instead of re-asking the backend. Misses and reach extensions
@@ -12504,7 +12488,6 @@ static size_t wlx_text_unit_fetch(const WLX_Text_Measure_Args *args,
 // line, width-independent cumulative unit advances (plus a row table
 // under wrap), LRU-bounded, invalidated by measurement environment or
 // edit span.
-// ============================================================================
 
 // ----------------------------------------------------------------------------
 // The pure store tier: entry lifecycle, lookups, and field reads.
@@ -13035,7 +13018,6 @@ static void wlx_text_geom_note_avg(WLX_Text_Geom_Store *s,
         && e->advances[e->units - 1] > 0.0f)
         s->avg_advance = e->advances[e->units - 1] / (float)e->units;
 }
-
 
 // Walk up to n text units forward from off, stopping at the line's
 // separator or the text end. *out_steps receives the units consumed.
@@ -13728,6 +13710,13 @@ static bool wlx_text_geom_wrap_step(const WLX_Text_Build_Inputs *inputs,
     return true;
 }
 
+// ----------------------------------------------------------------------------
+// T6 Build kernel
+//
+// One line record per step by greedy fitting: the display-text probe and the
+// unit walk, the record tail, and the line array builds.
+// ----------------------------------------------------------------------------
+
 // The measuring walk: one fetch-and-fit loop over the unit fetch, the
 // producer of last resort. Batching is gated on editor-mode scans
 // (truncate_continue), never on backend capability alone, so non-editor
@@ -14271,6 +14260,210 @@ static size_t wlx_text_build_lines(const WLX_Text_Build_Inputs *inputs, WLX_Text
 }
 
 // ----------------------------------------------------------------------------
+// T7 Record consumers
+//
+// Answers read from built records: the caret's row and clamps, the cursor
+// position, the offset at a point, word bounds, the editor's line lookups and
+// a range's extents.
+// ----------------------------------------------------------------------------
+
+// The caret rule at a soft-wrap break, one rule for every wrapped text
+// widget: a break offset belongs to the row it starts, so a caret sent to a
+// row's start is drawn on that row (the other way round, a caret at column
+// 0 could never move down past a break). A row ended by a newline owns the
+// caret up to, not past, its separator; the text's last row also owns the
+// end of the text. `length` is the text's length.
+static inline bool wlx_text_caret_on_row(const WLX_Text_Line_Record *rec, size_t caret, size_t length) {
+    if (caret < rec->source_start) return false;
+    if (rec->ended_by_newline) return caret < rec->separator_end;
+    if (rec->source_end >= length) return caret <= rec->source_end;
+    return caret < rec->visible_end;
+}
+
+// The last caret position on a row, where END and a click past its last
+// glyph land: its cursor end, or one text unit before it when that is a
+// soft break, which belongs to the next row.
+static inline size_t wlx_text_row_last_caret(const char *text, size_t length,
+    const WLX_Text_Line_Record *rec)
+{
+    size_t end = rec->cursor_end;
+    if (end > rec->cursor_start && !wlx_text_caret_on_row(rec, end, length))
+        end = wlx_text_unit_prev(text, length, end);
+    return end;
+}
+
+// An offset resolved on a row (a hit, a vertical-motion target) kept on that
+// row, so the caret is drawn where it was sent.
+static inline size_t wlx_text_row_caret_clamp(const char *text, size_t length,
+    const WLX_Text_Line_Record *rec, size_t off)
+{
+    size_t last = wlx_text_row_last_caret(text, length, rec);
+    if (off > last) off = last;
+    if (off < rec->cursor_start) off = rec->cursor_start;
+    return off;
+}
+
+// Caret x,y for cursor_offset from prepared records: the record whose
+// cursor range owns the offset gives y, and a prefix measure
+// [visible_start, offset) gives x; offsets at or past visible_end (a
+// truncated tail) pin to the line's measured right edge. An offset no
+// record owns falls back to the last line's end; empty line_count
+// answers the rect corner. Returns false only on a NULL record array.
+static bool wlx_text_resolve_cursor_from_lines(WLX_Context *ctx, WLX_Rect rect, const char *text, size_t length,
+    WLX_Text_Style style, const WLX_Text_Line_Record *lines, size_t line_count, size_t cursor_offset,
+    float *out_x, float *out_y) {
+
+    if (lines == NULL && line_count > 0) return false;
+
+    if (line_count == 0) {
+        if (out_x) *out_x = rect.x;
+        if (out_y) *out_y = rect.y;
+        return true;
+    }
+
+    WLX_Text_Measure_Args m = { ctx, text, length, style, 0.0f, 0.0f };
+    for (size_t i = 0; i < line_count; i++) {
+        const WLX_Text_Line_Record *line = &lines[i];
+        if (wlx_text_caret_on_row(line, cursor_offset, length)) {
+            float prefix_w = 0.0f;
+            if (!line->empty_visual) {
+                if (cursor_offset >= line->visible_end) {
+                    prefix_w = line->measured_w;
+                } else if (!wlx_text_record_x_at(&m, NULL, line->visible_start, cursor_offset, &prefix_w)) {
+                    prefix_w = 0.0f;
+                }
+            }
+
+            if (out_x) *out_x = line->origin_x + prefix_w;
+            if (out_y) *out_y = line->origin_y;
+            return true;
+        }
+    }
+
+    const WLX_Text_Line_Record *last_line = &lines[line_count - 1];
+    if (out_x) *out_x = last_line->origin_x + last_line->measured_w;
+    if (out_y) *out_y = last_line->origin_y;
+    return true;
+}
+
+// Map a point to the nearest cursor offset in already-prepared lines: pick
+// the visual line whose vertical band contains py (clamped to the first/last
+// line), then walk its unit boundaries (wlx_text_record_offset_at_x) and
+// choose the boundary nearest px (midpoint rule). Inverse of
+// wlx_text_resolve_cursor_from_lines, built on the same line records.
+static size_t wlx_text_offset_at_point_from_lines(WLX_Context *ctx, const char *text, size_t length,
+    WLX_Text_Style style, const WLX_Text_Line_Record *lines, size_t line_count, float px, float py)
+{
+    if (text == NULL || length == 0 || lines == NULL || line_count == 0) return 0;
+
+    const WLX_Text_Line_Record *line = &lines[line_count - 1];
+    for (size_t i = 0; i < line_count; i++) {
+        if (py < lines[i].origin_y + lines[i].line_h) {
+            line = &lines[i];
+            break;
+        }
+    }
+
+    if (line->empty_visual) return line->cursor_start;
+
+    WLX_Text_Measure_Args m = { ctx, text, length, style, 0.0f, 0.0f };
+    return wlx_text_row_caret_clamp(text, length, line,
+        wlx_text_record_offset_at_x(&m, line, line->origin_x, px));
+}
+
+// Word range around a byte offset: the run of word bytes containing it, or
+// the run of separators when the offset sits between words (mirrors common
+// double-click behaviour). The byte runs are UTF-8 safe because the
+// separators are ASCII; each end is then rounded up to a unit boundary, so
+// a space carrying a combining mark goes with the separators and never
+// splits.
+static void wlx_text_word_bounds(const char *text, size_t length, size_t offset,
+    size_t *out_start, size_t *out_end)
+{
+    if (length == 0) {
+        if (out_start) *out_start = 0;
+        if (out_end) *out_end = 0;
+        return;
+    }
+    if (offset >= length) offset = length - 1;
+    // Back off continuation bytes so the class test reads a lead/ASCII byte.
+    offset = wlx_utf8_floor(text, offset);
+
+    bool sep_class = wlx_utf8_is_word_separator(text[offset]);
+    size_t start = offset;
+    size_t end = offset;
+    while (start > 0 && wlx_utf8_is_word_separator(text[start - 1]) == sep_class) start--;
+    while (end < length && wlx_utf8_is_word_separator(text[end]) == sep_class) end++;
+    start = wlx_text_unit_ceil(text, length, start);
+    end = wlx_text_unit_ceil(text, length, end);
+    if (out_start) *out_start = start;
+    if (out_end) *out_end = end;
+}
+
+// Document line holding a byte offset: binary search over the hard line
+// starts. An offset inside a separator belongs to the line the separator
+// ends.
+static size_t wlx_editor_index_line_of(const WLX_Editor_Line_Index *idx, size_t offset) {
+    if (idx->count == 0) return 0;
+    size_t lo = 0, hi = idx->count - 1;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo + 1) / 2;
+        if (idx->offsets[mid] <= offset) lo = mid; else hi = mid - 1;
+    }
+    return lo;
+}
+
+// One past a line's text and separator: the next hard line start, or the
+// document end for the last line. The line-next key every retained-entry
+// lookup and record build derives from the index.
+static inline size_t wlx_editor_line_next(const WLX_Editor_Line_Index *idx,
+    size_t line, size_t len)
+{
+    return line + 1 < idx->count ? idx->offsets[line + 1] : len;
+}
+
+// Resolve the byte range [lo, hi) of one visible record to x extents from
+// the record's origin. idx and geom are the editor's retained-geometry
+// hooks: with both present and a covering entry, edges on measured unit
+// boundaries resolve from the stored advances; otherwise (and always for
+// the inputbox, which passes NULL for both) the prefixes measure. Returns
+// false when the range has no width on this record or cannot be measured.
+static bool wlx_text_range_extents(const WLX_Text_Measure_Args *m,
+    const WLX_Editor_Line_Index *idx, WLX_Text_Geom_Store *geom,
+    const WLX_Text_Line_Record *line, size_t lo, size_t hi,
+    float *out_x0, float *out_x1)
+{
+    float lead_w = 0.0f, hi_w = 0.0f;
+    bool replayed = false;
+    if (geom != NULL && idx != NULL && idx->count > 0 && !line->empty_visual) {
+        size_t li = wlx_editor_index_line_of(idx, line->visible_start);
+        size_t lnext = wlx_editor_line_next(idx, li, m->length);
+        WLX_Text_Geom_Entry *e = lnext > line->visible_start
+            ? wlx_text_geom_find_containing(geom, line->visible_start, lnext)
+            : NULL;
+        // Both edges from the store, or both measured below.
+        replayed = e != NULL && e->units > 0
+            && wlx_text_record_x_at(NULL, e, line->visible_start, lo, &lead_w)
+            && wlx_text_record_x_at(NULL, e, line->visible_start, hi, &hi_w);
+    }
+    if (!replayed) {
+        if (!wlx_text_record_x_at(m, NULL, line->visible_start, lo, &lead_w)) lead_w = 0.0f;
+        if (!wlx_text_record_x_at(m, NULL, line->visible_start, hi, &hi_w)) return false;
+    }
+    if (hi_w - lead_w <= 0.0f) return false;
+    *out_x0 = lead_w;
+    *out_x1 = hi_w;
+    return true;
+}
+
+// ----------------------------------------------------------------------------
+// T8 Emission
+//
+// Aligning records in a rect, emitting their draw commands, the scissor
+// decision, and the prepare entry and fitted draws the widgets call.
+// ----------------------------------------------------------------------------
+
+// ----------------------------------------------------------------------------
 // Alignment, emission, and the from-lines geometry consumers. Everything
 // from here answers from the record arrays the build produced: caret
 // position, hit testing, selection spans, word bounds, and the one draw
@@ -14345,49 +14538,6 @@ static bool wlx_text_lines_need_scissor(WLX_Rect rect, const WLX_Text_Line_Recor
     }
 
     return false;
-}
-
-// Caret x,y for cursor_offset from prepared records: the record whose
-// cursor range owns the offset gives y, and a prefix measure
-// [visible_start, offset) gives x; offsets at or past visible_end (a
-// truncated tail) pin to the line's measured right edge. An offset no
-// record owns falls back to the last line's end; empty line_count
-// answers the rect corner. Returns false only on a NULL record array.
-static bool wlx_text_resolve_cursor_from_lines(WLX_Context *ctx, WLX_Rect rect, const char *text, size_t length,
-    WLX_Text_Style style, const WLX_Text_Line_Record *lines, size_t line_count, size_t cursor_offset,
-    float *out_x, float *out_y) {
-
-    if (lines == NULL && line_count > 0) return false;
-
-    if (line_count == 0) {
-        if (out_x) *out_x = rect.x;
-        if (out_y) *out_y = rect.y;
-        return true;
-    }
-
-    WLX_Text_Measure_Args m = { ctx, text, length, style, 0.0f, 0.0f };
-    for (size_t i = 0; i < line_count; i++) {
-        const WLX_Text_Line_Record *line = &lines[i];
-        if (wlx_text_caret_on_row(line, cursor_offset, length)) {
-            float prefix_w = 0.0f;
-            if (!line->empty_visual) {
-                if (cursor_offset >= line->visible_end) {
-                    prefix_w = line->measured_w;
-                } else if (!wlx_text_record_x_at(&m, NULL, line->visible_start, cursor_offset, &prefix_w)) {
-                    prefix_w = 0.0f;
-                }
-            }
-
-            if (out_x) *out_x = line->origin_x + prefix_w;
-            if (out_y) *out_y = line->origin_y;
-            return true;
-        }
-    }
-
-    const WLX_Text_Line_Record *last_line = &lines[line_count - 1];
-    if (out_x) *out_x = last_line->origin_x + last_line->measured_w;
-    if (out_y) *out_y = last_line->origin_y;
-    return true;
 }
 
 // Borrow the context's line-record scratch, growing it to hold at least
@@ -14472,31 +14622,6 @@ static bool wlx_text_prepare(WLX_Context *ctx, WLX_Rect rect, const char *text, 
         p->lines, WLX_TEXT_RUN_MAX_LINES, &p->result);
 }
 
-// Map a point to the nearest cursor offset in already-prepared lines: pick
-// the visual line whose vertical band contains py (clamped to the first/last
-// line), then walk its unit boundaries (wlx_text_record_offset_at_x) and
-// choose the boundary nearest px (midpoint rule). Inverse of
-// wlx_text_resolve_cursor_from_lines, built on the same line records.
-static size_t wlx_text_offset_at_point_from_lines(WLX_Context *ctx, const char *text, size_t length,
-    WLX_Text_Style style, const WLX_Text_Line_Record *lines, size_t line_count, float px, float py)
-{
-    if (text == NULL || length == 0 || lines == NULL || line_count == 0) return 0;
-
-    const WLX_Text_Line_Record *line = &lines[line_count - 1];
-    for (size_t i = 0; i < line_count; i++) {
-        if (py < lines[i].origin_y + lines[i].line_h) {
-            line = &lines[i];
-            break;
-        }
-    }
-
-    if (line->empty_visual) return line->cursor_start;
-
-    WLX_Text_Measure_Args m = { ctx, text, length, style, 0.0f, 0.0f };
-    return wlx_text_row_caret_clamp(text, length, line,
-        wlx_text_record_offset_at_x(&m, line, line->origin_x, px));
-}
-
 // Convenience wrapper over wlx_text_offset_at_point_from_lines that prepares
 // the line records itself. Test seam: the widgets hit-test through their
 // frame's shared records; the suites call this to probe the same geometry
@@ -14513,35 +14638,6 @@ static inline size_t wlx_text_offset_at_point(WLX_Context *ctx, WLX_Rect rect, c
     }
     return wlx_text_offset_at_point_from_lines(ctx, text, length, style,
         p.lines, p.result.line_count, px, py);
-}
-
-// Word range around a byte offset: the run of word bytes containing it, or
-// the run of separators when the offset sits between words (mirrors common
-// double-click behaviour). The byte runs are UTF-8 safe because the
-// separators are ASCII; each end is then rounded up to a unit boundary, so
-// a space carrying a combining mark goes with the separators and never
-// splits.
-static void wlx_text_word_bounds(const char *text, size_t length, size_t offset,
-    size_t *out_start, size_t *out_end)
-{
-    if (length == 0) {
-        if (out_start) *out_start = 0;
-        if (out_end) *out_end = 0;
-        return;
-    }
-    if (offset >= length) offset = length - 1;
-    // Back off continuation bytes so the class test reads a lead/ASCII byte.
-    offset = wlx_utf8_floor(text, offset);
-
-    bool sep_class = wlx_utf8_is_word_separator(text[offset]);
-    size_t start = offset;
-    size_t end = offset;
-    while (start > 0 && wlx_utf8_is_word_separator(text[start - 1]) == sep_class) start--;
-    while (end < length && wlx_utf8_is_word_separator(text[end]) == sep_class) end++;
-    start = wlx_text_unit_ceil(text, length, start);
-    end = wlx_text_unit_ceil(text, length, end);
-    if (out_start) *out_start = start;
-    if (out_end) *out_end = end;
 }
 
 // Emit already-prepared lines with overflow clipping against rect.
@@ -14593,162 +14689,14 @@ static bool wlx_draw_text_fitted(WLX_Context *ctx, WLX_Rect rect, const char *te
         (WLX_Text_Prepare_Opt){ .align = align, .wrap = wrap });
 }
 
-
-
-
-// ============================================================================
-// Implementation: widget rendering and widget interaction
-// ============================================================================
-
-// A glyph widget's glyph (checkbox box, toggle track, radio ring) is
-// font-sized; in a content rect shorter than the font it shrinks to this
-// fraction of the content height.
-static const float WLX_GLYPH_SIZE_RATIO = 0.8f;
-
-// Width of a glyph + label block: the glyph, then gap + label when the row
-// keeps label space (reserve_empty_label, or a label that measured wider
-// than zero).
-static inline float wlx_glyph_row_block_w(float glyph_w, float label_w, float padding, bool reserve_empty_label) {
-    bool has_label_space = reserve_empty_label || label_w > 0.0f;
-    return glyph_w + (has_label_space ? padding + label_w : 0.0f);
-}
-
-// Intrinsic width of a glyph+label row (checkbox/toggle/radio): glyph box,
-// label gap, single-line label measure - the same shape wlx_layout_glyph_row
-// produces at draw time. reserve_empty_label mirrors that helper's contract.
-// Callers add resolved padding.
-static inline float wlx_intrinsic_glyph_row_width(WLX_Context *ctx,
-    float glyph_w, const char *label, size_t label_len, WLX_Text_Style ts,
-    bool reserve_empty_label)
-{
-    float label_w = wlx_intrinsic_text_width_slice(ctx, label, label_len, ts);
-    float padding = (float)ts.font_size * WLX_LABEL_GAP_EM;
-    return wlx_glyph_row_block_w(glyph_w, label_w, padding, reserve_empty_label);
-}
-static const float WLX_CHECKBOX_CHECK_PADDING_RATIO = 0.2f;
-static const float WLX_CHECKBOX_CHECK_THICKNESS_RATIO = 0.12f;
-static const float WLX_CHECKBOX_CHECK_GLOW_RATIO = 0.2f;
-static const float WLX_CHECKBOX_CHECK_GLOW_ALPHA = 0.25f;
-
-// Shortest thumb a scrollbar draws. A proportional thumb over a long
-// document (30k lines in a 20-row band) is a fraction of a pixel: the
-// length floors here (or at the track, when the track is shorter) and
-// the position maps the scroll range onto the track left over, so the
-// thumb stays visible and draggable and the track end still means the
-// content end.
-static const float WLX_SCROLLBAR_MIN_THUMB = 20.0f;
-
-// Thumb span along one scrollbar axis: length the viewport's share of
-// the content (floored), position the scroll's share of the track left
-// over. The thumb gesture (wlx_thumb_drag_step) maps the pointer over
-// that same leftover length onto content minus viewport, so this is its
-// exact inverse at every thumb length - a held thumb never creeps.
-static inline void wlx_scrollbar_thumb_span(float track_l, float view_l,
-    float content_l, float scroll, float *out_pos, float *out_len)
-{
-    float len = content_l > 0.0f ? (view_l / content_l) * track_l : track_l;
-    float min_len = WLX_SCROLLBAR_MIN_THUMB < track_l ? WLX_SCROLLBAR_MIN_THUMB : track_l;
-    if (len < min_len) len = min_len;
-    if (len > track_l) len = track_l;
-    float max_scroll = content_l - view_l;
-    *out_pos = max_scroll > 0.0f ? (scroll / max_scroll) * (track_l - len) : 0.0f;
-    *out_len = len;
-}
-
-// Vertical thumb rect at the track's right edge; the track is the
-// viewport (both panel_rect.h tall). Shared by scroll panels and the
-// text widgets.
-static inline WLX_Rect wlx_scrollbar_rect(
-    WLX_Rect panel_rect, float content_height, float scroll_offset, float scrollbar_width)
-{
-    float bar_y, bar_h;
-    wlx_scrollbar_thumb_span(panel_rect.h, panel_rect.h, content_height, scroll_offset,
-        &bar_y, &bar_h);
-    return (WLX_Rect){
-        panel_rect.x + panel_rect.w - scrollbar_width,
-        panel_rect.y + bar_y,
-        scrollbar_width,
-        bar_h
-    };
-}
-
-// Horizontal thumb rect along a strip-tall track under a view_w-wide
-// band (the editor's horizontal bar).
-static inline WLX_Rect wlx_scrollbar_rect_h(
-    WLX_Rect track, float view_w, float content_width, float scroll_x)
-{
-    float bar_x, bar_w;
-    wlx_scrollbar_thumb_span(track.w, view_w, content_width, scroll_x, &bar_x, &bar_w);
-    return (WLX_Rect){ track.x + bar_x, track.y, bar_w, track.h };
-}
-
-static inline float wlx_clampf(float v, float lo, float hi) {
-    return v < lo ? lo : (v > hi ? hi : v);
-}
-
-// True when the pointer belongs to the caller's layer: its topmost
-// candidate (arbitrated at frame begin) sits on the layer currently being
-// built, so an overlay under the pointer keeps base-layer consumers (wheel,
-// tooltip, a scrollbar thumb's press) from reacting. Bootstrap frames have
-// no arbitration data and gate nothing.
-static inline bool wlx_pointer_on_current_layer(WLX_Context *ctx) {
-    return !ctx->interaction.arbitrate
-        || ctx->current_layer == ctx->interaction.pointer_layer;
-}
-
-// One scrollbar thumb gesture, either axis: a press on the thumb records
-// the pointer's offset from the thumb start, each held frame maps the
-// pointer over the track left over onto [0, max_scroll], and the end of
-// the hold zeroes the gesture. The owner decides the press and the hold
-// (wlx_thumb_drag_update below for a thumb on the raw mouse; a scroll
-// panel's interaction query). The thumb rect doubles as the press point
-// and the mapping length; a caller with a frozen drag range passes the
-// frozen thumb size and max_scroll while dragging (the press only ever
-// sees the live rect - the range is frozen at the press, when both
-// agree). When out_track_pos is non-NULL it receives the mapped thumb
-// position on a live drag frame and is left untouched otherwise. Returns
-// the updated scroll offset.
-static float wlx_thumb_drag_step(WLX_Context *ctx, WLX_Rect track, WLX_Rect thumb,
-    bool vertical, float max_scroll, float scroll, bool press, bool held,
-    WLX_Thumb_Drag *drag, float *out_track_pos)
-{
-    float mouse_p = vertical ? (float)ctx->input.mouse_y : (float)ctx->input.mouse_x;
-    float track_p = vertical ? track.y : track.x;
-    float track_l = vertical ? track.h - thumb.h : track.w - thumb.w;
-    if (press) {
-        drag->active = true;
-        drag->offset = mouse_p - (vertical ? thumb.y : thumb.x);
-    }
-    if (drag->active && held) {
-        if (track_l > 0.0f) {
-            float pos = wlx_clampf(mouse_p - track_p - drag->offset, 0.0f, track_l);
-            scroll = (pos / track_l) * max_scroll;
-            if (out_track_pos != NULL) *out_track_pos = pos;
-        }
-    } else if (!held) {
-        *drag = (WLX_Thumb_Drag){0};
-    }
-    return scroll;
-}
-
-// A text widget's thumb gesture, on the raw mouse rather than an
-// interaction query: a focused text field owns active_id, which would
-// starve a drag interaction of acquisition for as long as the field has
-// focus (and no id also means no call-site collision). Skipping the query
-// skips its arbitration too, so the press repeats it: the pointer must be
-// over the thumb inside the layer's container clips (a thumb scrolled or
-// clipped out of view takes nothing), and the pointer's topmost candidate
-// must sit on the layer being built (an overlay over the thumb owns the
-// press). The button held is the hold.
-static float wlx_thumb_drag_update(WLX_Context *ctx, WLX_Rect track, WLX_Rect thumb,
-    bool vertical, float max_scroll, float scroll,
-    WLX_Thumb_Drag *drag, float *out_track_pos)
-{
-    bool press = ctx->input.mouse_clicked && wlx_interaction_mouse_over(ctx, thumb)
-        && wlx_pointer_on_current_layer(ctx);
-    return wlx_thumb_drag_step(ctx, track, thumb, vertical, max_scroll, scroll,
-        press, ctx->input.mouse_down, drag, out_track_pos);
-}
+// ----------------------------------------------------------------------------
+// T9 Text editing
+//
+// The edit state's clocks and gestures (caret blink, multi-click, drag
+// scrolling), the range drawer for selections and composition underlines, a
+// password field's display offsets, the undo journal, the edit layer
+// (selection, span edits, composition, keys) and the pointer driver.
+// ----------------------------------------------------------------------------
 
 // Drag-select auto-scroll: speed grows with the pointer's distance past the
 // band edge (px/s per overshoot px), with the overshoot capped so a far
@@ -14776,218 +14724,6 @@ static const float WLX_TEXT_CARET_BLINK_PERIOD = 1.0f;
 // theme leaves the selection colour unset; shared by the inputbox and the
 // editor.
 static const float WLX_TEXT_CARET_VISIBLE_FRACTION = 0.5f;
-
-// Consume the wheel on one axis when it can move: scroll toward the delta,
-// clamp to [0, max], zero the context delta so enclosing panels do not
-// double-scroll (innermost scrollable wins). The caller gates on
-// hover/disabled; an axis without overflow leaves the delta untouched for
-// the enclosing panel.
-static bool wlx_wheel_consume_axis(WLX_Context *ctx, float *delta,
-    float *value, float max, float speed)
-{
-    if (max <= 0.0f || *delta == 0.0f) return false;
-    if (!wlx_pointer_on_current_layer(ctx)) return false;
-    *value = wlx_clampf(*value - *delta * speed, 0.0f, max);
-    *delta = 0.0f;
-    return true;
-}
-
-static inline bool wlx_wheel_consume(WLX_Context *ctx, float *value, float max, float speed) {
-    return wlx_wheel_consume_axis(ctx, &ctx->input.wheel_delta, value, max, speed);
-}
-
-// Horizontal-axis twin of wlx_wheel_consume, driven by wheel_delta_x.
-static inline bool wlx_wheel_consume_x(WLX_Context *ctx, float *value, float max, float speed) {
-    return wlx_wheel_consume_axis(ctx, &ctx->input.wheel_delta_x, value, max, speed);
-}
-
-static inline bool wlx_text_caret_blink_on(float blink_time) {
-    return fmodf(blink_time, WLX_TEXT_CARET_BLINK_PERIOD)
-        < WLX_TEXT_CARET_BLINK_PERIOD * WLX_TEXT_CARET_VISIBLE_FRACTION;
-}
-
-// Caret line inside a scissor clip, shared by the inputbox and both editor
-// caret paths.
-static void wlx_text_caret_draw(WLX_Context *ctx, WLX_Rect clip,
-    float x, float top, float h, WLX_Color color)
-{
-    // Keep the whole caret body inside the clip: a column-0 caret lands
-    // exactly on the clip's left edge, where a centered line loses half
-    // its width and a one-pixel line sits at the mercy of the driver's
-    // edge rounding (observed invisible on some SDL3 setups).
-    if (clip.w >= WLX_TEXT_CARET_WIDTH) {
-        x = wlx_clampf(x, clip.x + WLX_TEXT_CARET_WIDTH * 0.5f,
-                       clip.x + clip.w - WLX_TEXT_CARET_WIDTH * 0.5f);
-    }
-    WLX_Scissor_Scope sc = wlx_scissor_scope_begin(ctx, clip);
-    wlx_draw_line(ctx, x, top, x, top + h, WLX_TEXT_CARET_WIDTH, color);
-    wlx_scissor_scope_end(ctx, sc);
-}
-
-// The composition anchor of a focused, editable text widget: its caret
-// line pinned inside the text band and the caret's offset clamped to the
-// band width, recorded on every frame the widget holds focus. Placement
-// is geometry, not drawing: a blink-off frame, a caret scrolled out of
-// view and an empty buffer all keep the anchor active. A disabled widget
-// never reports focus, so focus alone is the gate.
-static void wlx_text_edit_anchor(WLX_Context *ctx, WLX_Interaction inter, bool read_only,
-    WLX_Rect band, float caret_x, float caret_top, float line_h, bool multiline, bool password)
-{
-    if (!inter.focused || read_only) return;
-    float max_top = band.y + band.h - line_h;
-    if (max_top < band.y) max_top = band.y;
-    float top = wlx_clampf(caret_top, band.y, max_top);
-    float width = band.w > 0.0f ? band.w : 0.0f;
-    float cursor = wlx_clampf(caret_x - band.x, 0.0f, width);
-    wlx_text_input_area_record(ctx, inter.id, (WLX_Rect){ band.x, top, band.w, line_h },
-        cursor, multiline, password);
-}
-
-// Thumb fill, brightened while hovered or dragged; shared by every
-// scrollbar (the text widgets pass the theme's colours, a scroll panel its
-// options').
-static void wlx_scrollbar_thumb_draw(WLX_Context *ctx, WLX_Rect thumb, bool dragging,
-    WLX_Color color, float hover_brightness)
-{
-    bool hover = wlx_interaction_mouse_over(ctx, thumb);
-    WLX_Color c = (dragging || hover) ? wlx_color_brightness(color, hover_brightness) : color;
-    wlx_draw_rect(ctx, thumb, c);
-}
-
-// Extra height guaranteed above the font plus vertical content padding when
-// clamping a text field's requested height.
-static const float WLX_TEXT_FIELD_MIN_HEIGHT_SLACK = 4.0f;
-// Minimum field interior width in font_size units: a long label gives width
-// back rather than starving the field to nothing.
-static const int WLX_TEXT_FIELD_MIN_WIDTH_EM = 3;
-
-// Box chrome inputs for a text field, lifted from the widget opt
-// (WLX_TEXT_FIELD_CHROME below builds one): the fill, the focused border
-// colour, the opacity, and every border field, decorations included.
-typedef struct {
-    WLX_Color back_color;
-    WLX_Color border_focus_color;
-    float opacity;
-    WLX_BORDER_FIELDS;
-} WLX_Text_Field_Chrome;
-
-#define WLX_TEXT_FIELD_CHROME(opt) (WLX_Text_Field_Chrome){ \
-    .back_color = (opt).back_color, \
-    .border_focus_color = (opt).border_focus_color, \
-    .opacity = (opt).opacity, \
-    WLX_BORDER_COPY(opt) }
-
-typedef struct {
-    WLX_Rect input_rect;   // field interior after label + min-width giveback
-    float    label_width;  // final label width (post-clamp)
-    float    border_inset; // the border plus one unit, 0 without a border
-} WLX_Text_Field_Frame;
-
-// A text field's vertical scrollbar track: the field's width inside the
-// border inset, over the text band's rows.
-static inline WLX_Rect wlx_text_field_sb_track(WLX_Rect input_rect, float border_inset, float y, float h) {
-    return (WLX_Rect){ input_rect.x + border_inset, y, input_rect.w - border_inset * 2.0f, h };
-}
-
-// Text-field frame prologue shared by the inputbox and the editor: measure
-// the optional leading label, settle its width (a label that would starve
-// the field gives width back, so the field keeps its minimum width), draw
-// the label into the settled width, derive the field rect, and draw the box
-// chrome (hover-tint suppressed under focus, focus border-color swap).
-// Interaction stays at the call site - the editor insets its zone by the
-// gutter.
-//
-// The label is drawn only after its width is settled, so it never runs
-// under the field box. A label that fits keeps a one-line rect whose y
-// follows the vertical component of label_align. A narrowed label is
-// clipped at the field box, or, under label_wrap, wraps into rows over the
-// field's content height, placed by label_align.
-static WLX_Text_Field_Frame wlx_text_field_frame(WLX_Context *ctx, WLX_Rect wr,
-    WLX_Resolved_Padding rp, const char *label, WLX_Text_Style ts,
-    WLX_Align label_align, bool label_wrap, bool hover, bool focused, bool disabled,
-    const WLX_Text_Field_Chrome *chrome)
-{
-    bool has_label = label != NULL && ts.font_size > 0;
-    size_t label_len = 0;
-    float label_width = 0;
-    float label_h = 0;
-    if (has_label) {
-        label_len = strlen(label);
-        wlx_measure_text_slice(ctx, label, label_len, ts, &label_width, &label_h);
-        label_width += rp.left;
-    }
-
-    float min_input_w = (float)(ts.font_size * WLX_TEXT_FIELD_MIN_WIDTH_EM);
-    float horz_pad = rp.left + rp.right;
-    bool narrowed = false;
-    if (label_width > 0 && (wr.w - label_width - horz_pad) < min_input_w) {
-        label_width = wr.w - min_input_w - horz_pad;
-        if (label_width < 0) label_width = 0;
-        narrowed = true;
-    }
-
-    if (has_label && label_width > 0) {
-        float label_x = wr.x + rp.left;
-        WLX_Rect label_rect;
-        if (narrowed && label_wrap) {
-            float band_h = wr.h - rp.top - rp.bottom;
-            label_rect = (WLX_Rect){ label_x, wr.y + rp.top, label_width, band_h < 0 ? 0 : band_h };
-        } else {
-            float label_y;
-            switch (label_align) {
-                case WLX_TOP: case WLX_TOP_LEFT: case WLX_TOP_CENTER: case WLX_TOP_RIGHT:
-                    label_y = wr.y + rp.top;
-                    break;
-                case WLX_BOTTOM: case WLX_BOTTOM_LEFT: case WLX_BOTTOM_CENTER: case WLX_BOTTOM_RIGHT:
-                    label_y = wr.y + wr.h - label_h - rp.bottom;
-                    break;
-                default:
-                    label_y = wr.y + (wr.h - label_h) / 2;
-                    break;
-            }
-            label_rect = (WLX_Rect){ label_x, label_y, label_width, label_h };
-        }
-        // The fitted draw clips a line wider than its rect, so a narrowed
-        // label that does not wrap stops at the field box.
-        wlx_draw_text_fitted_slice(ctx, label_rect, label, label_len, ts,
-            (WLX_Text_Prepare_Opt){ .align = label_align, .wrap = label_wrap });
-    }
-
-    float input_x = wr.x + label_width + rp.left;
-    float input_w = wr.w - label_width - horz_pad;
-    input_w = input_w < 0 ? 0 : input_w;
-    float input_h = wr.h - rp.top - rp.bottom;
-    if (input_h < 0) input_h = 0;
-    WLX_Rect input_rect = { input_x, wr.y + rp.top, input_w, input_h };
-
-    WLX_Color bg_color = wlx_color_hover_tint(
-        chrome->back_color, hover && !focused, disabled,
-        ctx->theme->hover_brightness * WLX_SUBTLE_HOVER_FACTOR);
-    // A focused field draws its focus colour as the border.
-    WLX_Text_Field_Chrome look = *chrome;
-    if (focused) look.border_color = chrome->border_focus_color;
-    wlx_draw_box(ctx, input_rect, WLX_WIDGET_CHROME(ctx, look, bg_color, false, disabled));
-
-    return (WLX_Text_Field_Frame){ .input_rect = input_rect, .label_width = label_width,
-        .border_inset = chrome->border_width > 0 ? chrome->border_width + 1.0f : 0.0f };
-}
-
-// Breathing margin kept between the caret ends and the field interior edges so
-// the caret never sits on the border, even when the backend's reported line
-// height exceeds the (border-inset) interior of a short field. Kept at 1px so a
-// cramped field still yields a caret that matches the text extent (rather than
-// shrinking well below it) while staying clear of the border.
-static const float WLX_INPUTBOX_CARET_MARGIN = 1.0f;
-// Fixed inner x-axis inset between the input box rect and the editable text.
-// Preserves the historical `content_padding / 2` visual at the default
-// content_padding of 10.
-static const float WLX_TEXT_FIELD_INSET = 5.0f;
-
-// Fit width of a single-line inputbox row: unbounded for any row under
-// the per-run unit budget, so the build never cuts the row at the band
-// and the record ends at the budget or the text end. The row is then
-// re-aligned against the band (fits) or the scrolled virtual rect.
-static const float WLX_INPUTBOX_ROW_FIT_W = 1.0e9f;
 
 // Maximum gap between clicks (at the same text offset) that still counts as
 // part of a double/triple-click sequence.
@@ -15073,1015 +14809,23 @@ static inline void wlx_text_edit_gesture_end(WLX_Text_Edit_State *st) {
     st->drag_scrolling = false;
 }
 
-// Password mask capacity: at most this many text units (one mask byte
-// each) are rendered; longer plaintext keeps editing correctly but the
-// visible mask stops growing.
-#ifndef WLX_INPUTBOX_MASK_MAX
-#define WLX_INPUTBOX_MASK_MAX 256
+// Text undo journal bounds, per widget and per direction (undo, redo):
+// retained entries and bytes of removed text. Whole oldest undo steps are
+// evicted first; a single step larger than either cap is admitted and
+// evicts everything older. WLX_TEXT_UNDO_ENTRIES 0 compiles the journal
+// out (no history, the undo chords are no-ops).
+#ifndef WLX_TEXT_UNDO_ENTRIES
+#define WLX_TEXT_UNDO_ENTRIES 512
 #endif
-
-// Resolve widget opacity: if the per-widget value is unset (< 0), default to
-// fully opaque; then multiply by theme-level and context-stack opacity.
-static inline float wlx_resolve_opacity(float opt_opacity, float theme_opacity, float ctx_opacity) {
-    if (opt_opacity < 0.0f) opt_opacity = 1.0f;
-    float t = (theme_opacity < 0.0f) ? 1.0f : theme_opacity;
-    return opt_opacity * t * ctx_opacity;
-}
-
-// Convenience wrapper: reads theme->opacity and context opacity stack automatically.
-static inline float wlx_resolve_opacity_for(const WLX_Context *ctx, float opt_opacity) {
-    return wlx_resolve_opacity(opt_opacity, ctx->theme->opacity, wlx_get_opacity(ctx));
-}
-
-// Apply a resolved opacity value to a variadic list of WLX_Color pointers.
-#define WLX_APPLY_OPACITY(opacity, /*WLX_Color* args*/ ...) do { \
-    WLX_Color *_cs[] = { __VA_ARGS__ };                          \
-    for (size_t _i = 0; _i < sizeof(_cs)/sizeof(_cs[0]); ++_i)  \
-        *_cs[_i] = wlx_color_apply_opacity(*_cs[_i], (opacity)); \
-} while (0)
-
-// Apply disabled-state visual transforms in place when `disabled` is true.
-// Each color is shifted by `theme->disabled_brightness` (skipped when the
-// theme value is WLX_UNSET; a {0} color means none and stays {0}, or a
-// brightening theme would turn an unset gradient or shadow into a
-// transparent one), and `*opacity_ptr` is multiplied by
-// `theme->disabled_opacity` (skipped when the theme value is negative).
-// Intended to run after opacity resolution and before WLX_APPLY_OPACITY so
-// the adjusted opacity is premultiplied into color alphas downstream.
-#define WLX_APPLY_DISABLED(theme, disabled, opacity_ptr, /*WLX_Color* args*/ ...) do { \
-    if (disabled) {                                                                    \
-        const WLX_Theme *_wd_t = (theme);                                              \
-        float _wd_b = _wd_t->disabled_brightness;                                      \
-        if (!wlx_is_float_unset(_wd_b)) {                                              \
-            WLX_Color *_wd_cs[] = { __VA_ARGS__ };                                     \
-            for (size_t _wd_i = 0; _wd_i < sizeof(_wd_cs)/sizeof(_wd_cs[0]); ++_wd_i)  \
-                if (!wlx_color_is_zero(*_wd_cs[_wd_i]))                                \
-                    *_wd_cs[_wd_i] = wlx_color_brightness(*_wd_cs[_wd_i], _wd_b);      \
-        }                                                                              \
-        float _wd_o = _wd_t->disabled_opacity;                                         \
-        if (_wd_o >= 0.0f && (opacity_ptr) != NULL) {                                  \
-            *(opacity_ptr) = *(opacity_ptr) * _wd_o;                                   \
-        }                                                                              \
-    }                                                                                  \
-} while (0)
-
-// Unified resolver tail: resolve opacity, apply disabled-state transforms,
-// then premultiply opacity into the color list. The color list is named
-// exactly once, eliminating the "added a color to one list but forgot the
-// other" drift target. Pass `disabled = false` for purely decorative
-// resolvers (label, progress, image, widget, scroll-panel) so the call
-// shape is symmetric across all widgets.
-#define WLX_RESOLVE_VISUAL_STATE(ctx, opt_ptr, disabled, /*WLX_Color* args*/ ...) do { \
-    (opt_ptr)->opacity = wlx_resolve_opacity_for((ctx), (opt_ptr)->opacity);           \
-    WLX_APPLY_DISABLED((ctx)->theme, (disabled), &(opt_ptr)->opacity, __VA_ARGS__);    \
-    WLX_APPLY_OPACITY((opt_ptr)->opacity, __VA_ARGS__);                                \
-} while (0)
-
-static inline void wlx_resolve_roundness(const WLX_Theme *theme,
-                                          float *roundness,
-                                          int *segments)
-{
-    if (wlx_is_negative_unset(*roundness)) *roundness = theme->roundness;
-    if (*segments < 0)                     *segments  = theme->rounded_segments;
-}
-
-// Resolve common text/font fields against theme defaults.
-// min_height is set to font_size if still unset after font_size resolution.
-static inline void wlx_resolve_typography(const WLX_Theme *theme,
-    WLX_Font *font, int *font_size, float *min_height)
-{
-    if (*font      == WLX_FONT_DEFAULT) *font      = theme->font;
-    if (*font_size <= 0)                *font_size = theme->font_size;
-    if (*min_height <= 0)               *min_height = (float)*font_size;
-}
-
-// Resolve common border/roundness fields against theme defaults.
-// Wraps wlx_resolve_roundness so callers need only one call for all four.
-static inline void wlx_resolve_border(const WLX_Theme *theme,
-    WLX_Color *border_color, float *border_width,
-    float *roundness, int *rounded_segments)
-{
-    if (wlx_color_is_zero(*border_color))       *border_color = theme->border;
-    if (wlx_is_negative_unset(*border_width))  *border_width = theme->border_width;
-    wlx_resolve_roundness(theme, roundness, rounded_segments);
-}
-
-static void wlx_resolve_opt_widget(const WLX_Context *ctx, WLX_Widget_Opt *opt) {
-    const WLX_Theme *theme = ctx->theme;
-    wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
-    WLX_RESOLVE_VISUAL_STATE(ctx, opt, false,
-        &opt->back_color, WLX_BORDER_VISUAL_COLORS(opt));
-}
-
-// Forward declarations for shared image helpers used by wlx_label_impl below.
-// Definitions live further down alongside wlx_button_impl.
-static void wlx_resolve_image_fit(WLX_Rect target, WLX_Rect src, WLX_Image_Scale scale,
-    WLX_Align align, WLX_Rect *out_src, WLX_Rect *out_dst);
-static inline bool wlx_widget_has_image(WLX_Texture texture);
-static inline WLX_Rect wlx_widget_image_src(WLX_Texture texture, WLX_Rect texture_src);
-static inline float wlx_widget_auto_image_size(float image_size, WLX_Image_Placement placement,
-    WLX_Rect widget_rect, float font_size, bool has_text);
-static inline void wlx_widget_layout_image_text(WLX_Rect widget_rect, WLX_Image_Placement placement,
-    float image_size, float gap, float text_w, float text_h, WLX_Align align,
-    WLX_Rect *out_image_rect, WLX_Rect *out_text_rect);
-
-// Content payload for image-capable text widgets (label, button): everything
-// wlx_draw_widget_content needs to emit the image and/or text block into a
-// content rect.
-typedef struct {
-    WLX_Texture         texture;
-    WLX_Rect            texture_src;
-    WLX_Image_Scale     texture_scale;
-    WLX_Color           texture_tint;
-    WLX_Image_Placement image_placement;
-    float               image_size;
-    float               image_text_gap;
-    int                 font_size;  // auto-image-size basis: the resolved
-                                    // widget font size, which may differ from
-                                    // ts.font_size when a style aggregate wins
-    WLX_Align           align;
-    bool                wrap;
-    WLX_Vertical_Metric vmetric;
-} WLX_Widget_Content;
-
-static void wlx_draw_widget_content(WLX_Context *ctx, WLX_Rect content_rect,
-    const char *text, size_t text_len, WLX_Text_Style ts, WLX_Widget_Content c);
-
-// Shared resolver tail for image-capable text widgets: default tint and
-// font-relative image/text gap. image_size <= 0 stays unresolved; it is
-// resolved against the content rect at draw time.
-static inline void wlx_resolve_widget_content(WLX_Color *texture_tint,
-    float *image_text_gap, int font_size)
-{
-    if (wlx_color_is_zero(*texture_tint)) *texture_tint = WLX_WHITE;
-    if (wlx_is_negative_unset(*image_text_gap)) *image_text_gap = (float)font_size * WLX_LABEL_GAP_EM;
-}
-
-static void wlx_resolve_opt_label(const WLX_Context *ctx, WLX_Label_Opt *opt) {
-    const WLX_Theme *theme = ctx->theme;
-    // .style is a second spelling of the typography fields: when it is set
-    // (font_size > 0) it replaces them here, so the minimum height, the
-    // intrinsic width, the image gap and the draw all read one set. A zero
-    // style colour leaves front_color as it is.
-    if (opt->style.font_size > 0) {
-        opt->font      = opt->style.font;
-        opt->font_size = opt->style.font_size;
-        opt->spacing   = opt->style.spacing;
-        if (!wlx_color_is_zero(opt->style.color)) opt->front_color = opt->style.color;
-    }
-    if (wlx_color_is_zero(opt->front_color)) opt->front_color = theme->foreground;
-    if (wlx_color_is_zero(opt->back_color))  opt->back_color  = theme->surface;
-    wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
-    wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
-
-    wlx_resolve_widget_content(&opt->texture_tint, &opt->image_text_gap, opt->font_size);
-
-    WLX_RESOLVE_VISUAL_STATE(ctx, opt, false,
-        &opt->front_color, &opt->back_color, &opt->texture_tint, WLX_BORDER_VISUAL_COLORS(opt));
-}
-
-WLXDEF void wlx_label_impl(WLX_Context *ctx, const char *text, WLX_Label_Opt opt, const char *file, int line)
-{
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_label", "wlx_label_opt_defaults", file, line);
-#ifdef WLX_DEBUG
-    int _wlx_label_user_font_size = opt.font_size;
+#ifndef WLX_TEXT_UNDO_BYTES
+#define WLX_TEXT_UNDO_BYTES 262144
 #endif
-    wlx_resolve_opt_label(ctx, &opt);
-
-    size_t text_len = (text != NULL) ? strlen(text) : 0;
-    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
-    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
-        // Single-line unwrapped measure even under .wrap: the contribution
-        // is a pure function of content, so a fit slot sized to it renders
-        // the text unwrapped (a MAX clamp wraps inside the clamp, stably).
-        WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
-                               .spacing = opt.spacing };
-        wly.intrinsic_w = wlx_intrinsic_text_image_width(ctx, text, text_len, mts,
-                opt.texture, opt.texture_src, opt.image_size,
-                opt.image_placement, opt.image_text_gap)
-            + WLX_INTRINSIC_PAD_LR(ctx, opt);
-    }
-
-    // Prologue: compute widget frame and interaction state
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, wly, file, line);
-    WLX_Rect wr = frame.rect;
-
-    WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, opt, wr);
-
-    // wlx_label intentionally does not carry .disabled (the coverage
-    // table under "Disabled state" in WIDGETS.md); the _for form with
-    // disabled=false keeps the call shape consistent with the
-    // disabled-aware widgets and makes a future opt-in a one-line
-    // change.
-    WLX_Interaction inter = wlx_get_interaction_for(
-        ctx,
-        wr,
-        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD
-            | WLX_INTERACT_TAB_SKIP,
-        false,
-        file, line
-    );
-
-    WLX_Border_Sides label_sides = wlx_border_sides_for_widget(
-        ctx->theme, false, false, opt.opacity,
-        opt.border_color, opt.border_width,
-        WLX_BORDER_SIDES_ARGS(opt));
-    bool label_has_border = label_sides.top.width > 0 || label_sides.right.width > 0
-                         || label_sides.bottom.width > 0 || label_sides.left.width > 0;
-    // A gradient is a fill request of its own: it draws the box without
-    // show_background.
-    if (opt.show_background || label_has_border || !wlx_color_is_zero(opt.gradient_top)) {
-        WLX_Color bg = opt.show_background
-            ? wlx_color_hover_tint(opt.back_color, inter.hover, inter.disabled, ctx->theme->hover_brightness)
-            : (WLX_Color){0};
-        wlx_draw_box(ctx, wr, WLX_WIDGET_CHROME(ctx, opt, bg, false, false));
-    }
-
-#ifdef WLX_DEBUG
-    if (opt.style.font_size > 0 && _wlx_label_user_font_size > 0) {
-        WLX_DBG(warn_once, ctx, file, line,
-            "wlx_label: .style and .font_size both set; .style wins");
-    }
+#if WLX_TEXT_UNDO_ENTRIES != 0 && WLX_TEXT_UNDO_ENTRIES < 8
+#error "WLX_TEXT_UNDO_ENTRIES must be 0 (journal compiled out) or at least 8"
 #endif
-    WLX_Text_Style ts = {
-        .font      = opt.font,
-        .font_size = opt.font_size,
-        .color     = opt.front_color,
-        .spacing   = opt.spacing,
-    };
-
-    // No text and no image: chrome-only (if configured); label remains non-interactive.
-    wlx_draw_widget_content(ctx, content_rect, text, text_len, ts, (WLX_Widget_Content){
-        .texture         = opt.texture,
-        .texture_src     = opt.texture_src,
-        .texture_scale   = opt.texture_scale,
-        .texture_tint    = opt.texture_tint,
-        .image_placement = opt.image_placement,
-        .image_size      = opt.image_size,
-        .image_text_gap  = opt.image_text_gap,
-        .font_size       = opt.font_size,
-        .align           = opt.content_align,
-        .wrap            = opt.wrap,
-        .vmetric         = opt.vertical_metric,
-    });
-
-    // Epilogue: close widget frame
-    wlx_widget_frame_end(ctx, frame);
-}
-
-// Resolve drawing rects for an image fitted into a target rect using the
-// given scale mode and alignment. Inputs: target rect to fit into and a
-// normalized source rect (w, h > 0). Outputs: source rect to sample (FILL
-// may crop) and destination rect to draw into. Shared between wlx_image
-// and the image branch of wlx_button.
-static void wlx_resolve_image_fit(
-    WLX_Rect target,
-    WLX_Rect src,
-    WLX_Image_Scale scale,
-    WLX_Align align,
-    WLX_Rect *out_src,
-    WLX_Rect *out_dst)
-{
-
-    WLX_Rect s = src;
-    WLX_Rect dst = target;
-    switch (scale) {
-        case WLX_IMAGE_SCALE_STRETCH:
-            dst = target;
-            break;
-
-        case WLX_IMAGE_SCALE_NONE:
-            dst = wlx_get_align_rect(target, s.w, s.h, align);
-            break;
-
-        case WLX_IMAGE_SCALE_FIT: {
-            float sx = target.w / s.w;
-            float sy = target.h / s.h;
-            float k  = sx < sy ? sx : sy;
-            dst = wlx_get_align_rect(target, s.w * k, s.h * k, align);
-            break;
-        }
-
-        case WLX_IMAGE_SCALE_FILL: {
-            // Narrow s to match target's aspect; align selects which edge survives.
-            if (target.h > 0 && s.h > 0) {
-                float t_aspect = target.w / target.h;
-                float s_aspect = s.w  / s.h;
-                if (s_aspect > t_aspect) {
-                    float new_w = s.h * t_aspect;
-                    switch (align) {
-                        case WLX_LEFT: case WLX_TOP_LEFT: case WLX_BOTTOM_LEFT:
-                            break;
-                        case WLX_RIGHT: case WLX_TOP_RIGHT: case WLX_BOTTOM_RIGHT:
-                            s.x += (s.w - new_w);
-                            break;
-                        default:
-                            s.x += (s.w - new_w) * 0.5f;
-                            break;
-                    }
-                    s.w = new_w;
-                } else if (s_aspect < t_aspect) {
-                    float new_h = s.w / t_aspect;
-                    switch (align) {
-                        case WLX_TOP: case WLX_TOP_LEFT: case WLX_TOP_RIGHT: case WLX_TOP_CENTER:
-                            break;
-                        case WLX_BOTTOM: case WLX_BOTTOM_LEFT: case WLX_BOTTOM_RIGHT: case WLX_BOTTOM_CENTER:
-                            s.y += (s.h - new_h);
-                            break;
-                        default:
-                            s.y += (s.h - new_h) * 0.5f;
-                            break;
-                    }
-                    s.h = new_h;
-                }
-            }
-            dst = target;
-            break;
-        }
-    }
-    *out_src = s;
-    *out_dst = dst;
-}
-
-// True when a widget option carries a drawable texture.
-static inline bool wlx_widget_has_image(WLX_Texture texture) {
-    return texture.width > 0 && texture.height > 0;
-}
-
-// True when both checkbox state textures are drawable. Texture mode is
-// gated on this so a half-configured checkbox cannot draw a partial
-// texture path; if either state is missing, the native path runs instead.
-static inline bool wlx_checkbox_texture_mode_active(WLX_Texture checked, WLX_Texture unchecked) {
-    return wlx_widget_has_image(checked) && wlx_widget_has_image(unchecked);
-}
-
-// Resolve a widget's image source rect. An unset texture_src (w/h <= 0)
-// means use the full texture.
-static inline WLX_Rect wlx_widget_image_src(WLX_Texture texture, WLX_Rect texture_src) {
-    WLX_Rect s = texture_src;
-    if (s.w <= 0 || s.h <= 0) {
-        s = (WLX_Rect){ 0, 0, (float)texture.width, (float)texture.height };
-    }
-    return s;
-}
-
-// Compute a reserved square size for a widget's image content.
-//   image_size > 0      -> caller-specified, used as-is.
-//   has_text + horiz    -> derived from font_size, clamped to widget height.
-//   has_text + vert     -> derived from font_size, clamped to widget width.
-//   image-only          -> smaller of widget width/height.
-static inline float wlx_widget_auto_image_size(
-    float image_size,
-    WLX_Image_Placement placement,
-    WLX_Rect widget_rect,
-    float font_size,
-    bool has_text)
-{
-    if (image_size > 0) return image_size;
-
-    if (!has_text) {
-        float m = widget_rect.w < widget_rect.h ? widget_rect.w : widget_rect.h;
-        return m > 0 ? m : 0;
-    }
-    float s = font_size * 1.5f;
-
-    bool horizontal = (placement == WLX_IMAGE_PLACEMENT_LEFT || placement == WLX_IMAGE_PLACEMENT_RIGHT);
-
-    float clamp = horizontal ? widget_rect.h : widget_rect.w;
-    if (clamp > 0 && s > clamp) s = clamp;
-
-    return s > 0 ? s : 0;
-}
-
-// Compute image and text rects for an image+text widget. The combined block
-// (image + gap + text) is aligned inside widget_rect using `align`; the
-// reserved image rect is square (image_size x image_size) and centered on
-// the cross axis within the block.
-static inline void wlx_widget_layout_image_text(
-    WLX_Rect widget_rect,
-    WLX_Image_Placement placement,
-    float image_size,
-    float gap,
-    float text_w,
-    float text_h,
-    WLX_Align align,
-    WLX_Rect *out_image_rect,
-    WLX_Rect *out_text_rect)
-{
-    bool horizontal = (placement == WLX_IMAGE_PLACEMENT_LEFT || placement == WLX_IMAGE_PLACEMENT_RIGHT);
-
-    float block_w, block_h;
-    if (horizontal) {
-        block_w = image_size + gap + text_w;
-        block_h = image_size > text_h ? image_size : text_h;
-    } else {
-        block_w = image_size > text_w ? image_size : text_w;
-        block_h = image_size + gap + text_h;
-    }
-    if (block_w > widget_rect.w) block_w = widget_rect.w;
-    if (block_h > widget_rect.h) block_h = widget_rect.h;
-    if (block_w < 0) block_w = 0;
-    if (block_h < 0) block_h = 0;
-
-    WLX_Rect block = wlx_get_align_rect(widget_rect, block_w, block_h, align);
-
-    WLX_Rect img, txt;
-    if (horizontal) {
-        float img_y = block.y + (block.h - image_size) * 0.5f;
-        if (img_y < block.y) img_y = block.y;
-        float available_text_w = block.w - image_size - gap;
-        if (available_text_w < 0) available_text_w = 0;
-        if (placement == WLX_IMAGE_PLACEMENT_LEFT) {
-            img = (WLX_Rect){ block.x, img_y, image_size, image_size };
-            txt = (WLX_Rect){ block.x + image_size + gap, block.y, available_text_w, block.h };
-        } else {
-            txt = (WLX_Rect){ block.x, block.y, available_text_w, block.h };
-            img = (WLX_Rect){ block.x + available_text_w + gap, img_y, image_size, image_size };
-        }
-    } else {
-        float img_x = block.x + (block.w - image_size) * 0.5f;
-        if (img_x < block.x) img_x = block.x;
-        float available_text_h = block.h - image_size - gap;
-        if (available_text_h < 0) available_text_h = 0;
-        if (placement == WLX_IMAGE_PLACEMENT_TOP) {
-            img = (WLX_Rect){ img_x, block.y, image_size, image_size };
-            txt = (WLX_Rect){ block.x, block.y + image_size + gap, block.w, available_text_h };
-        } else {
-            txt = (WLX_Rect){ block.x, block.y, block.w, available_text_h };
-            img = (WLX_Rect){ img_x, block.y + available_text_h + gap, image_size, image_size };
-        }
-    }
-
-    *out_image_rect = img;
-    *out_text_rect = txt;
-}
-
-// Crop a textured blit (src -> dst) to `bounds` geometrically, without a
-// scissor: intersect dst with bounds, then narrow src proportionally so the
-// surviving destination still samples the matching sub-rectangle of the
-// source. Returns false when dst falls fully outside bounds (nothing to draw).
-// This lets a fixed-size image keep its requested size and crop at the widget
-// edge when the widget is squeezed below it, instead of scaling the image down.
-// A blit already inside bounds is left untouched (intersection is a no-op).
-static bool wlx_clip_textured_blit(WLX_Rect bounds, WLX_Rect *src, WLX_Rect *dst) {
-    float x0 = dst->x > bounds.x ? dst->x : bounds.x;
-    float y0 = dst->y > bounds.y ? dst->y : bounds.y;
-    float dx1 = dst->x + dst->w, dy1 = dst->y + dst->h;
-    float bx1 = bounds.x + bounds.w, by1 = bounds.y + bounds.h;
-    float x1 = dx1 < bx1 ? dx1 : bx1;
-    float y1 = dy1 < by1 ? dy1 : by1;
-    // Strict: a zero-extent overlap (edge-touching, or a degenerate zero-size
-    // destination already inside bounds) still draws as a harmless no-op, the
-    // same as before clipping; only a strictly negative overlap (dst entirely
-    // past an edge) is dropped, which would otherwise flip the rect.
-    if (x1 < x0 || y1 < y0) return false;
-
-    if (dst->w > 0) {
-        float sx = src->w / dst->w;
-        src->x += (x0 - dst->x) * sx;
-        src->w  = (x1 - x0) * sx;
-    }
-    if (dst->h > 0) {
-        float sy = src->h / dst->h;
-        src->y += (y0 - dst->y) * sy;
-        src->h  = (y1 - y0) * sy;
-    }
-    dst->x = x0; dst->y = y0;
-    dst->w = x1 - x0; dst->h = y1 - y0;
-    return true;
-}
-
-// Emit the content of an image-capable text widget into its content rect.
-// Three branches: image + text (measure text, auto-size the image, lay out
-// the combined block, fit, draw both), image only, text only. No text and no
-// image draws nothing; the chrome-only contract stays with the caller. In the
-// image + text branch the image keeps its requested size and is cropped to
-// content_rect on overflow (widget drawing is not scissored), so a squeezed
-// control clips its glyph at the edge rather than shrinking it.
-static void wlx_draw_widget_content(WLX_Context *ctx, WLX_Rect content_rect,
-    const char *text, size_t text_len, WLX_Text_Style ts, WLX_Widget_Content c)
-{
-    bool has_text  = text_len > 0;
-    bool has_image = wlx_widget_has_image(c.texture);
-
-    if (has_image && has_text) {
-        float text_w = 0.0f, text_h = 0.0f;
-        wlx_measure_text_slice(ctx, text, text_len, ts, &text_w, &text_h);
-
-        float image_size = wlx_widget_auto_image_size(c.image_size, c.image_placement,
-            content_rect, (float)c.font_size, true);
-
-        WLX_Rect image_rect, text_rect;
-        wlx_widget_layout_image_text(content_rect, c.image_placement, image_size,
-            c.image_text_gap, text_w, text_h, c.align, &image_rect, &text_rect);
-
-        WLX_Rect src = wlx_widget_image_src(c.texture, c.texture_src);
-        WLX_Rect tex_src, tex_dst;
-        wlx_resolve_image_fit(image_rect, src, c.texture_scale, WLX_CENTER, &tex_src, &tex_dst);
-        if (wlx_clip_textured_blit(content_rect, &tex_src, &tex_dst))
-            wlx_draw_texture(ctx, c.texture, tex_src, tex_dst, c.texture_tint);
-
-        wlx_draw_text_fitted_slice(ctx, text_rect, text, text_len, ts,
-            (WLX_Text_Prepare_Opt){ .align = c.align, .wrap = c.wrap, .vmetric = c.vmetric });
-    } else if (has_image) {
-        // image-only sizes its target through wlx_get_align_rect, which already
-        // clamps to content_rect, so the draw cannot overflow the widget and
-        // needs no extra crop.
-        WLX_Rect target = (c.image_size > 0)
-            ? wlx_get_align_rect(content_rect, c.image_size, c.image_size, c.align)
-            : content_rect;
-        WLX_Rect src = wlx_widget_image_src(c.texture, c.texture_src);
-        WLX_Rect tex_src, tex_dst;
-        wlx_resolve_image_fit(target, src, c.texture_scale, c.align, &tex_src, &tex_dst);
-        wlx_draw_texture(ctx, c.texture, tex_src, tex_dst, c.texture_tint);
-    } else if (has_text) {
-        wlx_draw_text_fitted_slice(ctx, content_rect, text, text_len, ts,
-            (WLX_Text_Prepare_Opt){ .align = c.align, .wrap = c.wrap, .vmetric = c.vmetric });
-    }
-}
-
-// The face fallbacks the button-like widgets share - the button, the
-// dropdown and the menu button: front and back colours, typography, border
-// and hover brightness. Not for the menu or the tooltip, which have no
-// sizing fields (their min_height is a throwaway).
-#define WLX_RESOLVE_FACE(theme, opt) do { \
-    if (wlx_color_is_zero((opt)->front_color)) (opt)->front_color = (theme)->foreground; \
-    if (wlx_color_is_zero((opt)->back_color))  (opt)->back_color  = (theme)->surface;    \
-    wlx_resolve_typography((theme), &(opt)->font, &(opt)->font_size, &(opt)->min_height); \
-    wlx_resolve_border((theme), &(opt)->border_color, &(opt)->border_width,              \
-        &(opt)->roundness, &(opt)->rounded_segments);                                    \
-    if (wlx_is_float_unset((opt)->hover_brightness))                                     \
-        (opt)->hover_brightness = (theme)->hover_brightness;                             \
-} while (0)
-
-static void wlx_resolve_opt_button(const WLX_Context *ctx, WLX_Button_Opt *opt) {
-    const WLX_Theme *theme = ctx->theme;
-
-    WLX_RESOLVE_FACE(theme, opt);
-
-    wlx_resolve_widget_content(&opt->texture_tint, &opt->image_text_gap, opt->font_size);
-
-    WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
-        &opt->front_color, &opt->back_color, &opt->texture_tint, WLX_BORDER_VISUAL_COLORS(opt));
-}
-
-// The button face for an already-resolved WLX_Button_Opt: widget frame,
-// HOVER|CLICK|KEYBOARD query, hover tint, per-side border, box, text/image
-// content, frame end. Shared by wlx_button, the dropdown face and the
-// menu-button face, so a face feature lands once. It never resolves -
-// every caller resolves exactly once beforehand (a second
-// WLX_RESOLVE_VISUAL_STATE would dim a disabled face twice). `id` is the
-// frame's scope id: the button's own, NULL for the popups (their scope is
-// already pushed). Returns the interaction; `out_rect` (optional) receives
-// the widget rect.
-static WLX_Interaction wlx_button_face(WLX_Context *ctx,
-    const char *text, size_t text_len, const WLX_Button_Opt *opt,
-    WLX_Widget_Layout wly, const char *id, WLX_Rect *out_rect,
-    const char *file, int line)
-{
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, id, wly, file, line);
-    WLX_Rect wr = frame.rect;
-    WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, *opt, wr);
-
-    WLX_Interaction inter = wlx_get_interaction_for(
-        ctx,
-        wr,
-        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD,
-        opt->disabled,
-        file, line
-    );
-
-    // Per-call hover override: an explicit hover_back_color replaces the fill
-    // while hovered; otherwise the resolved hover_brightness drives the tint
-    // (a negative value darkens, e.g. for an already-bright accent fill).
-    WLX_Color bg;
-    if (!wlx_color_is_zero(opt->hover_back_color) && inter.hover && !inter.disabled) {
-        bg = opt->hover_back_color;
-    } else {
-        bg = wlx_color_hover_tint(
-            opt->back_color, inter.hover, inter.disabled, opt->hover_brightness);
-    }
-
-    wlx_draw_box(ctx, wr, WLX_WIDGET_CHROME(ctx, *opt, bg, false, inter.disabled));
-
-    WLX_Text_Style ts = {
-        .font      = opt->font,
-        .font_size = opt->font_size,
-        .color     = opt->front_color,
-        .spacing   = opt->spacing,
-    };
-
-    // No text and no image: chrome-only; click contract preserved.
-    // Face text centers on the line-height metric; the cap-height knob
-    // (.vertical_metric) is a label-only presentation option.
-    wlx_draw_widget_content(ctx, content_rect, text, text_len, ts, (WLX_Widget_Content){
-        .texture         = opt->texture,
-        .texture_src     = opt->texture_src,
-        .texture_scale   = opt->texture_scale,
-        .texture_tint    = opt->texture_tint,
-        .image_placement = opt->image_placement,
-        .image_size      = opt->image_size,
-        .image_text_gap  = opt->image_text_gap,
-        .font_size       = opt->font_size,
-        .align           = opt->content_align,
-        .wrap            = opt->wrap,
-        .vmetric         = WLX_VMETRIC_LINE_HEIGHT,
-    });
-
-    wlx_widget_frame_end(ctx, frame);
-    if (out_rect != NULL) *out_rect = wr;
-    return inter;
-}
-
-WLXDEF bool wlx_button_impl(WLX_Context *ctx, const char *text, WLX_Button_Opt opt, const char *file, int line)
-{
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_button", "wlx_button_opt_defaults", file, line);
-    wlx_resolve_opt_button(ctx, &opt);
-
-    size_t text_len = (text != NULL) ? strlen(text) : 0;
-    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
-    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
-        WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
-                               .spacing = opt.spacing };
-        wly.intrinsic_w = wlx_intrinsic_text_image_width(ctx, text, text_len, mts,
-                opt.texture, opt.texture_src, opt.image_size,
-                opt.image_placement, opt.image_text_gap)
-            + WLX_INTRINSIC_PAD_LR(ctx, opt);
-    }
-
-    return wlx_button_face(ctx, text, text_len, &opt, wly, opt.id, NULL, file, line).clicked;
-}
-
-// Row geometry produced by wlx_layout_glyph_row for glyph + label compounds.
-typedef struct {
-    WLX_Rect glyph;   // glyph cell at the left edge of the aligned block
-    WLX_Rect text;    // trailing label rect (right of the glyph + padding)
-    WLX_Rect block;   // combined block (glyph + padding + label), aligned
-    float label_w;    // measured label extents (0 when not measured)
-    float label_h;
-} WLX_Glyph_Row;
-
-// Shared row layout for glyph + label compound widgets (checkbox, toggle,
-// radio): measures the label, sizes the combined block (glyph + padding +
-// label) against the tallest part, aligns it inside content_rect, and splits
-// it into the glyph and trailing text rects.
-//   reserve_empty_label - measure even a missing label and keep the label
-//       padding in the block (checkbox's historical row shape); when false
-//       the label space collapses for empty labels (toggle, radio).
-//   center_glyph - center the glyph vertically in the block (toggle, radio);
-//       when false the glyph keeps the block's top edge (checkbox).
-static WLX_Glyph_Row wlx_layout_glyph_row(WLX_Context *ctx, WLX_Rect content_rect,
-    float glyph_w, float glyph_h, const char *label, size_t label_len,
-    WLX_Text_Style ts, WLX_Align align, bool reserve_empty_label, bool center_glyph)
-{
-    WLX_Glyph_Row row = {0};
-    float padding = (float)ts.font_size * WLX_LABEL_GAP_EM;
-
-    if (reserve_empty_label || (label != NULL && ts.font_size > 0)) {
-        wlx_measure_text_slice(ctx, label, label_len, ts, &row.label_w, &row.label_h);
-    }
-
-    float block_w = wlx_glyph_row_block_w(glyph_w, row.label_w, padding, reserve_empty_label);
-    float block_h = glyph_h > row.label_h ? glyph_h : row.label_h;
-    row.block = wlx_get_align_rect(content_rect, block_w, block_h, align);
-
-    row.glyph = (WLX_Rect){
-        row.block.x,
-        center_glyph ? row.block.y + (row.block.h - glyph_h) / 2.0f : row.block.y,
-        glyph_w,
-        glyph_h,
-    };
-    row.text = (WLX_Rect){
-        row.block.x + glyph_w + padding,
-        row.block.y,
-        row.block.w - glyph_w - padding,
-        row.block.h,
-    };
-    return row;
-}
-
-// What a glyph widget (checkbox, toggle, radio) hands the shared frame:
-// its typography and alignment, and the row shape it keeps as its own.
-typedef struct {
-    WLX_Font  font;
-    int       font_size;
-    int       spacing;
-    WLX_Color front_color;
-    WLX_Align align;
-    bool      wrap;
-    bool      disabled;
-    float     glyph_aspect;         // glyph width over its height: 1 for a box or a ring
-    bool      reserve_empty_label;  // see wlx_layout_glyph_row
-    bool      center_glyph;         // see wlx_layout_glyph_row
-    bool      hit_block;            // hit-test the aligned block, not the whole widget
-} WLX_Glyph_Widget_Spec;
-
-// The typography and alignment fields of a glyph widget's options, for a
-// WLX_Glyph_Widget_Spec designated initializer.
-#define WLX_GLYPH_WIDGET_TEXT(o) \
-    .font = (o).font, .font_size = (o).font_size, .spacing = (o).spacing, \
-    .front_color = (o).front_color, .align = (o).content_align, \
-    .wrap = (o).wrap, .disabled = (o).disabled
-
-// An open glyph widget, between wlx_glyph_widget_begin and _end. The widget
-// draws its glyph in row.glyph and acts on inter.
-typedef struct {
-    WLX_Widget_Frame frame;
-    WLX_Rect         content;   // the widget rect less its content padding
-    WLX_Glyph_Row    row;
-    WLX_Interaction  inter;
-    WLX_Text_Style   ts;
-    const char      *label;
-    size_t           label_len;
-    bool             wrap;
-} WLX_Glyph_Widget;
-
-// Opens a glyph widget: the frame, the content rect, the glyph clamped to
-// the content height, the row, and the interaction. `padding` is the
-// widget's resolved (unclamped) content padding.
-static WLX_Glyph_Widget wlx_glyph_widget_begin(WLX_Context *ctx, const char *id,
-    WLX_Widget_Layout wly, WLX_Resolved_Padding padding, const WLX_Glyph_Widget_Spec *spec,
-    const char *label, size_t label_len, const char *file, int line)
-{
-    WLX_Glyph_Widget gw = {0};
-    gw.frame = wlx_widget_frame_begin(ctx, id, wly, file, line);
-    WLX_Rect wr = gw.frame.rect;
-    wlx_clamp_resolved_padding(&padding, wr.w, wr.h);
-    gw.content = wlx_rect_inset_sides(wr, padding.top, padding.right, padding.bottom, padding.left);
-
-    float font_px = (float)spec->font_size;
-    float glyph_h = gw.content.h > font_px ? font_px : gw.content.h * WLX_GLYPH_SIZE_RATIO;
-    gw.ts = (WLX_Text_Style){ .font = spec->font, .font_size = spec->font_size,
-                              .color = spec->front_color, .spacing = spec->spacing };
-    gw.row = wlx_layout_glyph_row(ctx, gw.content, glyph_h * spec->glyph_aspect, glyph_h,
-        label, label_len, gw.ts, spec->align, spec->reserve_empty_label, spec->center_glyph);
-    gw.inter = wlx_get_interaction_for(ctx, spec->hit_block ? gw.row.block : wr,
-        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD,
-        spec->disabled, file, line);
-    gw.label = label;
-    gw.label_len = label_len;
-    gw.wrap = spec->wrap;
-    return gw;
-}
-
-// Closes a glyph widget: draws the label, which may wrap into the full
-// content height below the block's top edge, not only the block's height.
-static void wlx_glyph_widget_end(WLX_Context *ctx, const WLX_Glyph_Widget *gw) {
-    if (gw->label != NULL && gw->row.label_w > 0.0f) {
-        WLX_Rect text_rect = gw->row.text;
-        text_rect.h = gw->content.y + gw->content.h - gw->row.block.y;
-        wlx_draw_text_fitted_slice(ctx, text_rect, gw->label, gw->label_len, gw->ts,
-            (WLX_Text_Prepare_Opt){ .align = WLX_ALIGN_NONE, .wrap = gw->wrap });
-    }
-    wlx_widget_frame_end(ctx, gw->frame);
-}
-
-static void wlx_resolve_opt_checkbox(const WLX_Context *ctx, WLX_Checkbox_Opt *opt) {
-    const WLX_Theme *theme = ctx->theme;
-
-    if (wlx_color_is_zero(opt->front_color)) opt->front_color = theme->foreground;
-    if (wlx_color_is_zero(opt->back_color))  opt->back_color  = theme->surface;
-    if (wlx_color_is_zero(opt->check_color)) opt->check_color = wlx_theme_checkbox_check(theme);
-    if (wlx_is_float_unset(opt->hover_brightness)) opt->hover_brightness = theme->hover_brightness;
-    if (wlx_color_is_zero(opt->tex_checked_tint))   opt->tex_checked_tint   = WLX_WHITE;
-    if (wlx_color_is_zero(opt->tex_unchecked_tint)) opt->tex_unchecked_tint = WLX_WHITE;
-    // Widget-specific border fallbacks before common helper
-    if (wlx_color_is_zero(opt->border_color))         opt->border_color = theme->checkbox.border;
-    if (wlx_is_negative_unset(opt->border_width)) opt->border_width = theme->checkbox.border_width;
-
-    wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
-    wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
-
-    WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
-        &opt->front_color, &opt->back_color, &opt->check_color, &opt->tex_checked_tint, &opt->tex_unchecked_tint,
-        WLX_BORDER_VISUAL_COLORS(opt));
-}
-
-WLXDEF bool wlx_checkbox_impl(WLX_Context *ctx, const char *text, bool *checked, WLX_Checkbox_Opt opt, const char *file, int line)
-{
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_checkbox", "wlx_checkbox_opt_defaults", file, line);
-    bool stand_in = false;   // see wlx_inputbox: a missing pointer runs disabled on a stand-in
-    if (!WLX_CONTRACT_AT(ctx, checked != NULL, WLX_ERR_BAD_ARGUMENT,
-            "wlx_checkbox: checked must not be NULL; drawn disabled", file, line)) {
-        checked = &stand_in;
-        opt.disabled = true;
-    }
-    wlx_resolve_opt_checkbox(ctx, &opt);
-
-    size_t text_len = (text != NULL) ? strlen(text) : 0;
-    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
-    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
-        // font_size is the glyph's upper bound (the drawn box clamps to
-        // the content height), so the slot is never undersized.
-        WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
-                               .spacing = opt.spacing };
-        wly.intrinsic_w = wlx_intrinsic_glyph_row_width(ctx,
-                (float)opt.font_size, text, text_len, mts, true)
-            + WLX_INTRINSIC_PAD_LR(ctx, opt);
-    }
-
-    // The box keeps the row's top edge and the label's space even when it
-    // is empty (the checkbox's row shape).
-    WLX_Glyph_Widget gw = wlx_glyph_widget_begin(ctx, opt.id, wly,
-        WLX_RESOLVE_CONTENT_PADDING(ctx, opt),
-        &(WLX_Glyph_Widget_Spec){ WLX_GLYPH_WIDGET_TEXT(opt), .glyph_aspect = 1.0f,
-            .reserve_empty_label = true, .center_glyph = false,
-            .hit_block = !opt.full_slot_hit },
-        text, text_len, file, line);
-    WLX_Interaction inter = gw.inter;
-    WLX_Rect checkbox_rect = gw.row.glyph;
-    float checkbox_size = checkbox_rect.h;
-
-    if (inter.clicked) {
-        *checked = !(*checked);
-    }
-
-    WLX_Color checkbox_bg = wlx_color_hover_tint(
-        opt.back_color, inter.hover, inter.disabled, opt.hover_brightness);
-
-    if (wlx_checkbox_texture_mode_active(opt.tex_checked, opt.tex_unchecked)) {
-        bool        is_checked   = *checked;
-        WLX_Texture current_tex  = is_checked ? opt.tex_checked      : opt.tex_unchecked;
-        WLX_Rect    current_src  = is_checked ? opt.tex_checked_src  : opt.tex_unchecked_src;
-        WLX_Color   current_tint = is_checked ? opt.tex_checked_tint : opt.tex_unchecked_tint;
-        WLX_Rect    src          = wlx_widget_image_src(current_tex, current_src);
-        wlx_draw_texture(
-            ctx,
-            current_tex,
-            src,
-            (WLX_Rect){checkbox_rect.x, checkbox_rect.y, checkbox_rect.w, checkbox_rect.h},
-            current_tint
-        );
-    } else {
-        // Native mode - draw box + checkmark lines
-        wlx_draw_box(ctx, checkbox_rect,
-            WLX_WIDGET_CHROME(ctx, opt, checkbox_bg, false, inter.disabled));
-
-        if (*checked) {
-            float check_padding = checkbox_size * WLX_CHECKBOX_CHECK_PADDING_RATIO;
-            float thick = checkbox_size * WLX_CHECKBOX_CHECK_THICKNESS_RATIO;
-            if (thick < 1.0f) thick = 1.0f;
-            float glow_thick = checkbox_size * WLX_CHECKBOX_CHECK_GLOW_RATIO;
-            if (glow_thick < thick + 1.0f) glow_thick = thick + 1.0f;
-            float x0 = checkbox_rect.x + check_padding;
-            float y0 = checkbox_rect.y + checkbox_size / 2;
-            float x1 = checkbox_rect.x + checkbox_size / 2;
-            float y1 = checkbox_rect.y + checkbox_size - check_padding;
-            float x2 = checkbox_rect.x + checkbox_size - check_padding;
-            float y2 = checkbox_rect.y + check_padding;
-            WLX_Color glow = opt.check_color;
-            glow.a = (unsigned char)(glow.a * WLX_CHECKBOX_CHECK_GLOW_ALPHA);
-            wlx_draw_line(ctx, x0, y0, x1, y1, glow_thick, glow);
-            wlx_draw_line(ctx, x1, y1, x2, y2, glow_thick, glow);
-            wlx_draw_line(ctx, x0, y0, x1, y1, thick, opt.check_color);
-            wlx_draw_line(ctx, x1, y1, x2, y2, thick, opt.check_color);
-        }
-    }
-
-    wlx_glyph_widget_end(ctx, &gw);
-    return inter.clicked;
-}
-
-static void wlx_resolve_opt_inputbox(const WLX_Context *ctx, WLX_Inputbox_Opt *opt) {
-    const WLX_Theme *theme = ctx->theme;
-
-    if (wlx_color_is_zero(opt->front_color))        opt->front_color        = theme->foreground;
-    if (wlx_color_is_zero(opt->back_color))         opt->back_color         = theme->surface;
-    // Widget-specific border_width fallback before common helper
-    if (wlx_is_negative_unset(opt->border_width))   opt->border_width       = theme->input.border_width;
-    if (wlx_color_is_zero(opt->border_focus_color)) opt->border_focus_color = wlx_theme_input_border_focus(theme);
-    if (wlx_color_is_zero(opt->cursor_color))       opt->cursor_color       = wlx_theme_input_cursor(theme);
-    if (wlx_color_is_zero(opt->selection_color))    opt->selection_color    = wlx_theme_input_selection(theme);
-
-    wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
-    wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
-
-    // A masked field is always single-line: the mask has no meaningful line
-    // structure and wrapping it would leak nothing but look broken. The same
-    // reasoning excludes multiline editing.
-    if (opt->password) {
-        opt->wrap = false;
-        opt->multiline = false;
-    }
-
-    // Wrap is a multiline option. A single-line field is one visual row
-    // however wide its text: wrapped rows would fall below a band one
-    // line tall with nothing to scroll them into view, so the row scrolls
-    // horizontally instead (see the single-line build).
-    if (!opt->multiline) opt->wrap = false;
-
-    // Icon tint defaults to white and the icon/text gap to a font-relative
-    // value. The tint is an image tint, not a chrome color, so it stays out of
-    // the visual-state pass below (matching the label/button image path).
-    wlx_resolve_widget_content(&opt->texture_tint, &opt->image_text_gap, opt->font_size);
-
-    WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
-        &opt->front_color, &opt->back_color, &opt->border_focus_color, &opt->cursor_color, &opt->selection_color,
-        WLX_BORDER_VISUAL_COLORS(opt));
-}
-
-// Resolve the visual line (as produced by the wrapped text layout) that holds
-// cursor_offset, reporting its cursor range: line start, and line end before
-// any newline separator. Runs the same line pipeline as the caret and the
-// text draw, so the jump targets always match what is on screen.
-static void wlx_inputbox_visual_line_bounds_from_lines(const char *text, size_t length,
-    const WLX_Text_Line_Record *lines, size_t line_count, size_t cursor_offset,
-    size_t *out_start, size_t *out_end)
-{
-    if (out_start) *out_start = 0;
-    if (out_end) *out_end = length;
-
-    if (lines == NULL || line_count == 0) {
-        if (out_end) *out_end = 0;
-        return;
-    }
-
-    cursor_offset = wlx_text_normalize_cursor_offset(text, length, cursor_offset);
-    const WLX_Text_Line_Record *hit = &lines[line_count - 1];
-    for (size_t i = 0; i < line_count; i++) {
-        if (wlx_text_caret_on_row(&lines[i], cursor_offset, length)) {
-            hit = &lines[i];
-            break;
-        }
-    }
-    if (out_start) *out_start = hit->cursor_start;
-    if (out_end) *out_end = wlx_text_row_last_caret(text, length, hit);
-}
-
-// Test seam: the widget resolves bounds through its frame's shared
-// records; the suites call this to probe the same geometry without a frame.
-static inline bool wlx_inputbox_visual_line_bounds(WLX_Context *ctx, WLX_Rect rect, const char *text, size_t length,
-    WLX_Text_Style style, WLX_Align align, bool wrap, size_t cursor_offset,
-    size_t *out_start, size_t *out_end)
-{
-    if (out_start) *out_start = 0;
-    if (out_end) *out_end = length;
-
-    WLX_Text_Prepared p;
-    if (!wlx_text_prepare(ctx, rect, text, length, style,
-            (WLX_Text_Prepare_Opt){ .align = align, .wrap = wrap }, &p)) {
-        return false;
-    }
-    wlx_inputbox_visual_line_bounds_from_lines(text, p.result.text_length,
-        p.lines, p.result.line_count, cursor_offset, out_start, out_end);
-    return true;
-}
-
-// Document line holding a byte offset: binary search over the hard line
-// starts. An offset inside a separator belongs to the line the separator
-// ends.
-static size_t wlx_editor_index_line_of(const WLX_Editor_Line_Index *idx, size_t offset) {
-    if (idx->count == 0) return 0;
-    size_t lo = 0, hi = idx->count - 1;
-    while (lo < hi) {
-        size_t mid = lo + (hi - lo + 1) / 2;
-        if (idx->offsets[mid] <= offset) lo = mid; else hi = mid - 1;
-    }
-    return lo;
-}
-
-// One past a line's text and separator: the next hard line start, or the
-// document end for the last line. The line-next key every retained-entry
-// lookup and record build derives from the index.
-static inline size_t wlx_editor_line_next(const WLX_Editor_Line_Index *idx,
-    size_t line, size_t len)
-{
-    return line + 1 < idx->count ? idx->offsets[line + 1] : len;
-}
-
-// Resolve the byte range [lo, hi) of one visible record to x extents from
-// the record's origin. idx and geom are the editor's retained-geometry
-// hooks: with both present and a covering entry, edges on measured unit
-// boundaries resolve from the stored advances; otherwise (and always for
-// the inputbox, which passes NULL for both) the prefixes measure. Returns
-// false when the range has no width on this record or cannot be measured.
-static bool wlx_text_range_extents(const WLX_Text_Measure_Args *m,
-    const WLX_Editor_Line_Index *idx, WLX_Text_Geom_Store *geom,
-    const WLX_Text_Line_Record *line, size_t lo, size_t hi,
-    float *out_x0, float *out_x1)
-{
-    float lead_w = 0.0f, hi_w = 0.0f;
-    bool replayed = false;
-    if (geom != NULL && idx != NULL && idx->count > 0 && !line->empty_visual) {
-        size_t li = wlx_editor_index_line_of(idx, line->visible_start);
-        size_t lnext = wlx_editor_line_next(idx, li, m->length);
-        WLX_Text_Geom_Entry *e = lnext > line->visible_start
-            ? wlx_text_geom_find_containing(geom, line->visible_start, lnext)
-            : NULL;
-        // Both edges from the store, or both measured below.
-        replayed = e != NULL && e->units > 0
-            && wlx_text_record_x_at(NULL, e, line->visible_start, lo, &lead_w)
-            && wlx_text_record_x_at(NULL, e, line->visible_start, hi, &hi_w);
-    }
-    if (!replayed) {
-        if (!wlx_text_record_x_at(m, NULL, line->visible_start, lo, &lead_w)) lead_w = 0.0f;
-        if (!wlx_text_record_x_at(m, NULL, line->visible_start, hi, &hi_w)) return false;
-    }
-    if (hi_w - lead_w <= 0.0f) return false;
-    *out_x0 = lead_w;
-    *out_x1 = hi_w;
-    return true;
-}
+// A coalesced typing or delete run closes once it holds this many bytes,
+// so one undo step stays bounded and the run's in-place growth stays cheap.
+#define WLX_TEXT_UNDO_GROUP_BYTES 4096
 
 // How a marked byte range is drawn over the line records.
 typedef enum {
@@ -17466,6 +16210,1326 @@ static bool wlx_text_edit_handle_mouse(WLX_Context *ctx, WLX_Text_Edit_State *st
         }
     }
     return changed;
+}
+
+
+
+
+
+// ============================================================================
+// Implementation: widget rendering and widget interaction
+// ============================================================================
+
+// A glyph widget's glyph (checkbox box, toggle track, radio ring) is
+// font-sized; in a content rect shorter than the font it shrinks to this
+// fraction of the content height.
+static const float WLX_GLYPH_SIZE_RATIO = 0.8f;
+
+// Width of a glyph + label block: the glyph, then gap + label when the row
+// keeps label space (reserve_empty_label, or a label that measured wider
+// than zero).
+static inline float wlx_glyph_row_block_w(float glyph_w, float label_w, float padding, bool reserve_empty_label) {
+    bool has_label_space = reserve_empty_label || label_w > 0.0f;
+    return glyph_w + (has_label_space ? padding + label_w : 0.0f);
+}
+
+// Intrinsic width of a glyph+label row (checkbox/toggle/radio): glyph box,
+// label gap, single-line label measure - the same shape wlx_layout_glyph_row
+// produces at draw time. reserve_empty_label mirrors that helper's contract.
+// Callers add resolved padding.
+static inline float wlx_intrinsic_glyph_row_width(WLX_Context *ctx,
+    float glyph_w, const char *label, size_t label_len, WLX_Text_Style ts,
+    bool reserve_empty_label)
+{
+    float label_w = wlx_intrinsic_text_width_slice(ctx, label, label_len, ts);
+    float padding = (float)ts.font_size * WLX_LABEL_GAP_EM;
+    return wlx_glyph_row_block_w(glyph_w, label_w, padding, reserve_empty_label);
+}
+static const float WLX_CHECKBOX_CHECK_PADDING_RATIO = 0.2f;
+static const float WLX_CHECKBOX_CHECK_THICKNESS_RATIO = 0.12f;
+static const float WLX_CHECKBOX_CHECK_GLOW_RATIO = 0.2f;
+static const float WLX_CHECKBOX_CHECK_GLOW_ALPHA = 0.25f;
+
+// Shortest thumb a scrollbar draws. A proportional thumb over a long
+// document (30k lines in a 20-row band) is a fraction of a pixel: the
+// length floors here (or at the track, when the track is shorter) and
+// the position maps the scroll range onto the track left over, so the
+// thumb stays visible and draggable and the track end still means the
+// content end.
+static const float WLX_SCROLLBAR_MIN_THUMB = 20.0f;
+
+// Thumb span along one scrollbar axis: length the viewport's share of
+// the content (floored), position the scroll's share of the track left
+// over. The thumb gesture (wlx_thumb_drag_step) maps the pointer over
+// that same leftover length onto content minus viewport, so this is its
+// exact inverse at every thumb length - a held thumb never creeps.
+static inline void wlx_scrollbar_thumb_span(float track_l, float view_l,
+    float content_l, float scroll, float *out_pos, float *out_len)
+{
+    float len = content_l > 0.0f ? (view_l / content_l) * track_l : track_l;
+    float min_len = WLX_SCROLLBAR_MIN_THUMB < track_l ? WLX_SCROLLBAR_MIN_THUMB : track_l;
+    if (len < min_len) len = min_len;
+    if (len > track_l) len = track_l;
+    float max_scroll = content_l - view_l;
+    *out_pos = max_scroll > 0.0f ? (scroll / max_scroll) * (track_l - len) : 0.0f;
+    *out_len = len;
+}
+
+// Vertical thumb rect at the track's right edge; the track is the
+// viewport (both panel_rect.h tall). Shared by scroll panels and the
+// text widgets.
+static inline WLX_Rect wlx_scrollbar_rect(
+    WLX_Rect panel_rect, float content_height, float scroll_offset, float scrollbar_width)
+{
+    float bar_y, bar_h;
+    wlx_scrollbar_thumb_span(panel_rect.h, panel_rect.h, content_height, scroll_offset,
+        &bar_y, &bar_h);
+    return (WLX_Rect){
+        panel_rect.x + panel_rect.w - scrollbar_width,
+        panel_rect.y + bar_y,
+        scrollbar_width,
+        bar_h
+    };
+}
+
+// Horizontal thumb rect along a strip-tall track under a view_w-wide
+// band (the editor's horizontal bar).
+static inline WLX_Rect wlx_scrollbar_rect_h(
+    WLX_Rect track, float view_w, float content_width, float scroll_x)
+{
+    float bar_x, bar_w;
+    wlx_scrollbar_thumb_span(track.w, view_w, content_width, scroll_x, &bar_x, &bar_w);
+    return (WLX_Rect){ track.x + bar_x, track.y, bar_w, track.h };
+}
+
+// True when the pointer belongs to the caller's layer: its topmost
+// candidate (arbitrated at frame begin) sits on the layer currently being
+// built, so an overlay under the pointer keeps base-layer consumers (wheel,
+// tooltip, a scrollbar thumb's press) from reacting. Bootstrap frames have
+// no arbitration data and gate nothing.
+static inline bool wlx_pointer_on_current_layer(WLX_Context *ctx) {
+    return !ctx->interaction.arbitrate
+        || ctx->current_layer == ctx->interaction.pointer_layer;
+}
+
+// One scrollbar thumb gesture, either axis: a press on the thumb records
+// the pointer's offset from the thumb start, each held frame maps the
+// pointer over the track left over onto [0, max_scroll], and the end of
+// the hold zeroes the gesture. The owner decides the press and the hold
+// (wlx_thumb_drag_update below for a thumb on the raw mouse; a scroll
+// panel's interaction query). The thumb rect doubles as the press point
+// and the mapping length; a caller with a frozen drag range passes the
+// frozen thumb size and max_scroll while dragging (the press only ever
+// sees the live rect - the range is frozen at the press, when both
+// agree). When out_track_pos is non-NULL it receives the mapped thumb
+// position on a live drag frame and is left untouched otherwise. Returns
+// the updated scroll offset.
+static float wlx_thumb_drag_step(WLX_Context *ctx, WLX_Rect track, WLX_Rect thumb,
+    bool vertical, float max_scroll, float scroll, bool press, bool held,
+    WLX_Thumb_Drag *drag, float *out_track_pos)
+{
+    float mouse_p = vertical ? (float)ctx->input.mouse_y : (float)ctx->input.mouse_x;
+    float track_p = vertical ? track.y : track.x;
+    float track_l = vertical ? track.h - thumb.h : track.w - thumb.w;
+    if (press) {
+        drag->active = true;
+        drag->offset = mouse_p - (vertical ? thumb.y : thumb.x);
+    }
+    if (drag->active && held) {
+        if (track_l > 0.0f) {
+            float pos = wlx_clampf(mouse_p - track_p - drag->offset, 0.0f, track_l);
+            scroll = (pos / track_l) * max_scroll;
+            if (out_track_pos != NULL) *out_track_pos = pos;
+        }
+    } else if (!held) {
+        *drag = (WLX_Thumb_Drag){0};
+    }
+    return scroll;
+}
+
+// A text widget's thumb gesture, on the raw mouse rather than an
+// interaction query: a focused text field owns active_id, which would
+// starve a drag interaction of acquisition for as long as the field has
+// focus (and no id also means no call-site collision). Skipping the query
+// skips its arbitration too, so the press repeats it: the pointer must be
+// over the thumb inside the layer's container clips (a thumb scrolled or
+// clipped out of view takes nothing), and the pointer's topmost candidate
+// must sit on the layer being built (an overlay over the thumb owns the
+// press). The button held is the hold.
+static float wlx_thumb_drag_update(WLX_Context *ctx, WLX_Rect track, WLX_Rect thumb,
+    bool vertical, float max_scroll, float scroll,
+    WLX_Thumb_Drag *drag, float *out_track_pos)
+{
+    bool press = ctx->input.mouse_clicked && wlx_interaction_mouse_over(ctx, thumb)
+        && wlx_pointer_on_current_layer(ctx);
+    return wlx_thumb_drag_step(ctx, track, thumb, vertical, max_scroll, scroll,
+        press, ctx->input.mouse_down, drag, out_track_pos);
+}
+
+// Consume the wheel on one axis when it can move: scroll toward the delta,
+// clamp to [0, max], zero the context delta so enclosing panels do not
+// double-scroll (innermost scrollable wins). The caller gates on
+// hover/disabled; an axis without overflow leaves the delta untouched for
+// the enclosing panel.
+static bool wlx_wheel_consume_axis(WLX_Context *ctx, float *delta,
+    float *value, float max, float speed)
+{
+    if (max <= 0.0f || *delta == 0.0f) return false;
+    if (!wlx_pointer_on_current_layer(ctx)) return false;
+    *value = wlx_clampf(*value - *delta * speed, 0.0f, max);
+    *delta = 0.0f;
+    return true;
+}
+
+static inline bool wlx_wheel_consume(WLX_Context *ctx, float *value, float max, float speed) {
+    return wlx_wheel_consume_axis(ctx, &ctx->input.wheel_delta, value, max, speed);
+}
+
+// Horizontal-axis twin of wlx_wheel_consume, driven by wheel_delta_x.
+static inline bool wlx_wheel_consume_x(WLX_Context *ctx, float *value, float max, float speed) {
+    return wlx_wheel_consume_axis(ctx, &ctx->input.wheel_delta_x, value, max, speed);
+}
+
+static inline bool wlx_text_caret_blink_on(float blink_time) {
+    return fmodf(blink_time, WLX_TEXT_CARET_BLINK_PERIOD)
+        < WLX_TEXT_CARET_BLINK_PERIOD * WLX_TEXT_CARET_VISIBLE_FRACTION;
+}
+
+// Caret line inside a scissor clip, shared by the inputbox and both editor
+// caret paths.
+static void wlx_text_caret_draw(WLX_Context *ctx, WLX_Rect clip,
+    float x, float top, float h, WLX_Color color)
+{
+    // Keep the whole caret body inside the clip: a column-0 caret lands
+    // exactly on the clip's left edge, where a centered line loses half
+    // its width and a one-pixel line sits at the mercy of the driver's
+    // edge rounding (observed invisible on some SDL3 setups).
+    if (clip.w >= WLX_TEXT_CARET_WIDTH) {
+        x = wlx_clampf(x, clip.x + WLX_TEXT_CARET_WIDTH * 0.5f,
+                       clip.x + clip.w - WLX_TEXT_CARET_WIDTH * 0.5f);
+    }
+    WLX_Scissor_Scope sc = wlx_scissor_scope_begin(ctx, clip);
+    wlx_draw_line(ctx, x, top, x, top + h, WLX_TEXT_CARET_WIDTH, color);
+    wlx_scissor_scope_end(ctx, sc);
+}
+
+// The composition anchor of a focused, editable text widget: its caret
+// line pinned inside the text band and the caret's offset clamped to the
+// band width, recorded on every frame the widget holds focus. Placement
+// is geometry, not drawing: a blink-off frame, a caret scrolled out of
+// view and an empty buffer all keep the anchor active. A disabled widget
+// never reports focus, so focus alone is the gate.
+static void wlx_text_edit_anchor(WLX_Context *ctx, WLX_Interaction inter, bool read_only,
+    WLX_Rect band, float caret_x, float caret_top, float line_h, bool multiline, bool password)
+{
+    if (!inter.focused || read_only) return;
+    float max_top = band.y + band.h - line_h;
+    if (max_top < band.y) max_top = band.y;
+    float top = wlx_clampf(caret_top, band.y, max_top);
+    float width = band.w > 0.0f ? band.w : 0.0f;
+    float cursor = wlx_clampf(caret_x - band.x, 0.0f, width);
+    wlx_text_input_area_record(ctx, inter.id, (WLX_Rect){ band.x, top, band.w, line_h },
+        cursor, multiline, password);
+}
+
+// Thumb fill, brightened while hovered or dragged; shared by every
+// scrollbar (the text widgets pass the theme's colours, a scroll panel its
+// options').
+static void wlx_scrollbar_thumb_draw(WLX_Context *ctx, WLX_Rect thumb, bool dragging,
+    WLX_Color color, float hover_brightness)
+{
+    bool hover = wlx_interaction_mouse_over(ctx, thumb);
+    WLX_Color c = (dragging || hover) ? wlx_color_brightness(color, hover_brightness) : color;
+    wlx_draw_rect(ctx, thumb, c);
+}
+
+// Extra height guaranteed above the font plus vertical content padding when
+// clamping a text field's requested height.
+static const float WLX_TEXT_FIELD_MIN_HEIGHT_SLACK = 4.0f;
+// Minimum field interior width in font_size units: a long label gives width
+// back rather than starving the field to nothing.
+static const int WLX_TEXT_FIELD_MIN_WIDTH_EM = 3;
+
+// Box chrome inputs for a text field, lifted from the widget opt
+// (WLX_TEXT_FIELD_CHROME below builds one): the fill, the focused border
+// colour, the opacity, and every border field, decorations included.
+typedef struct {
+    WLX_Color back_color;
+    WLX_Color border_focus_color;
+    float opacity;
+    WLX_BORDER_FIELDS;
+} WLX_Text_Field_Chrome;
+
+#define WLX_TEXT_FIELD_CHROME(opt) (WLX_Text_Field_Chrome){ \
+    .back_color = (opt).back_color, \
+    .border_focus_color = (opt).border_focus_color, \
+    .opacity = (opt).opacity, \
+    WLX_BORDER_COPY(opt) }
+
+typedef struct {
+    WLX_Rect input_rect;   // field interior after label + min-width giveback
+    float    label_width;  // final label width (post-clamp)
+    float    border_inset; // the border plus one unit, 0 without a border
+} WLX_Text_Field_Frame;
+
+// A text field's vertical scrollbar track: the field's width inside the
+// border inset, over the text band's rows.
+static inline WLX_Rect wlx_text_field_sb_track(WLX_Rect input_rect, float border_inset, float y, float h) {
+    return (WLX_Rect){ input_rect.x + border_inset, y, input_rect.w - border_inset * 2.0f, h };
+}
+
+// Text-field frame prologue shared by the inputbox and the editor: measure
+// the optional leading label, settle its width (a label that would starve
+// the field gives width back, so the field keeps its minimum width), draw
+// the label into the settled width, derive the field rect, and draw the box
+// chrome (hover-tint suppressed under focus, focus border-color swap).
+// Interaction stays at the call site - the editor insets its zone by the
+// gutter.
+//
+// The label is drawn only after its width is settled, so it never runs
+// under the field box. A label that fits keeps a one-line rect whose y
+// follows the vertical component of label_align. A narrowed label is
+// clipped at the field box, or, under label_wrap, wraps into rows over the
+// field's content height, placed by label_align.
+static WLX_Text_Field_Frame wlx_text_field_frame(WLX_Context *ctx, WLX_Rect wr,
+    WLX_Resolved_Padding rp, const char *label, WLX_Text_Style ts,
+    WLX_Align label_align, bool label_wrap, bool hover, bool focused, bool disabled,
+    const WLX_Text_Field_Chrome *chrome)
+{
+    bool has_label = label != NULL && ts.font_size > 0;
+    size_t label_len = 0;
+    float label_width = 0;
+    float label_h = 0;
+    if (has_label) {
+        label_len = strlen(label);
+        wlx_measure_text_slice(ctx, label, label_len, ts, &label_width, &label_h);
+        label_width += rp.left;
+    }
+
+    float min_input_w = (float)(ts.font_size * WLX_TEXT_FIELD_MIN_WIDTH_EM);
+    float horz_pad = rp.left + rp.right;
+    bool narrowed = false;
+    if (label_width > 0 && (wr.w - label_width - horz_pad) < min_input_w) {
+        label_width = wr.w - min_input_w - horz_pad;
+        if (label_width < 0) label_width = 0;
+        narrowed = true;
+    }
+
+    if (has_label && label_width > 0) {
+        float label_x = wr.x + rp.left;
+        WLX_Rect label_rect;
+        if (narrowed && label_wrap) {
+            float band_h = wr.h - rp.top - rp.bottom;
+            label_rect = (WLX_Rect){ label_x, wr.y + rp.top, label_width, band_h < 0 ? 0 : band_h };
+        } else {
+            float label_y;
+            switch (label_align) {
+                case WLX_TOP: case WLX_TOP_LEFT: case WLX_TOP_CENTER: case WLX_TOP_RIGHT:
+                    label_y = wr.y + rp.top;
+                    break;
+                case WLX_BOTTOM: case WLX_BOTTOM_LEFT: case WLX_BOTTOM_CENTER: case WLX_BOTTOM_RIGHT:
+                    label_y = wr.y + wr.h - label_h - rp.bottom;
+                    break;
+                default:
+                    label_y = wr.y + (wr.h - label_h) / 2;
+                    break;
+            }
+            label_rect = (WLX_Rect){ label_x, label_y, label_width, label_h };
+        }
+        // The fitted draw clips a line wider than its rect, so a narrowed
+        // label that does not wrap stops at the field box.
+        wlx_draw_text_fitted_slice(ctx, label_rect, label, label_len, ts,
+            (WLX_Text_Prepare_Opt){ .align = label_align, .wrap = label_wrap });
+    }
+
+    float input_x = wr.x + label_width + rp.left;
+    float input_w = wr.w - label_width - horz_pad;
+    input_w = input_w < 0 ? 0 : input_w;
+    float input_h = wr.h - rp.top - rp.bottom;
+    if (input_h < 0) input_h = 0;
+    WLX_Rect input_rect = { input_x, wr.y + rp.top, input_w, input_h };
+
+    WLX_Color bg_color = wlx_color_hover_tint(
+        chrome->back_color, hover && !focused, disabled,
+        ctx->theme->hover_brightness * WLX_SUBTLE_HOVER_FACTOR);
+    // A focused field draws its focus colour as the border.
+    WLX_Text_Field_Chrome look = *chrome;
+    if (focused) look.border_color = chrome->border_focus_color;
+    wlx_draw_box(ctx, input_rect, WLX_WIDGET_CHROME(ctx, look, bg_color, false, disabled));
+
+    return (WLX_Text_Field_Frame){ .input_rect = input_rect, .label_width = label_width,
+        .border_inset = chrome->border_width > 0 ? chrome->border_width + 1.0f : 0.0f };
+}
+
+// Breathing margin kept between the caret ends and the field interior edges so
+// the caret never sits on the border, even when the backend's reported line
+// height exceeds the (border-inset) interior of a short field. Kept at 1px so a
+// cramped field still yields a caret that matches the text extent (rather than
+// shrinking well below it) while staying clear of the border.
+static const float WLX_INPUTBOX_CARET_MARGIN = 1.0f;
+// Fixed inner x-axis inset between the input box rect and the editable text.
+// Preserves the historical `content_padding / 2` visual at the default
+// content_padding of 10.
+static const float WLX_TEXT_FIELD_INSET = 5.0f;
+
+// Fit width of a single-line inputbox row: unbounded for any row under
+// the per-run unit budget, so the build never cuts the row at the band
+// and the record ends at the budget or the text end. The row is then
+// re-aligned against the band (fits) or the scrolled virtual rect.
+static const float WLX_INPUTBOX_ROW_FIT_W = 1.0e9f;
+
+// Password mask capacity: at most this many text units (one mask byte
+// each) are rendered; longer plaintext keeps editing correctly but the
+// visible mask stops growing.
+#ifndef WLX_INPUTBOX_MASK_MAX
+#define WLX_INPUTBOX_MASK_MAX 256
+#endif
+
+// Resolve widget opacity: if the per-widget value is unset (< 0), default to
+// fully opaque; then multiply by theme-level and context-stack opacity.
+static inline float wlx_resolve_opacity(float opt_opacity, float theme_opacity, float ctx_opacity) {
+    if (opt_opacity < 0.0f) opt_opacity = 1.0f;
+    float t = (theme_opacity < 0.0f) ? 1.0f : theme_opacity;
+    return opt_opacity * t * ctx_opacity;
+}
+
+// Convenience wrapper: reads theme->opacity and context opacity stack automatically.
+static inline float wlx_resolve_opacity_for(const WLX_Context *ctx, float opt_opacity) {
+    return wlx_resolve_opacity(opt_opacity, ctx->theme->opacity, wlx_get_opacity(ctx));
+}
+
+// Apply a resolved opacity value to a variadic list of WLX_Color pointers.
+#define WLX_APPLY_OPACITY(opacity, /*WLX_Color* args*/ ...) do { \
+    WLX_Color *_cs[] = { __VA_ARGS__ };                          \
+    for (size_t _i = 0; _i < sizeof(_cs)/sizeof(_cs[0]); ++_i)  \
+        *_cs[_i] = wlx_color_apply_opacity(*_cs[_i], (opacity)); \
+} while (0)
+
+// Apply disabled-state visual transforms in place when `disabled` is true.
+// Each color is shifted by `theme->disabled_brightness` (skipped when the
+// theme value is WLX_UNSET; a {0} color means none and stays {0}, or a
+// brightening theme would turn an unset gradient or shadow into a
+// transparent one), and `*opacity_ptr` is multiplied by
+// `theme->disabled_opacity` (skipped when the theme value is negative).
+// Intended to run after opacity resolution and before WLX_APPLY_OPACITY so
+// the adjusted opacity is premultiplied into color alphas downstream.
+#define WLX_APPLY_DISABLED(theme, disabled, opacity_ptr, /*WLX_Color* args*/ ...) do { \
+    if (disabled) {                                                                    \
+        const WLX_Theme *_wd_t = (theme);                                              \
+        float _wd_b = _wd_t->disabled_brightness;                                      \
+        if (!wlx_is_float_unset(_wd_b)) {                                              \
+            WLX_Color *_wd_cs[] = { __VA_ARGS__ };                                     \
+            for (size_t _wd_i = 0; _wd_i < sizeof(_wd_cs)/sizeof(_wd_cs[0]); ++_wd_i)  \
+                if (!wlx_color_is_zero(*_wd_cs[_wd_i]))                                \
+                    *_wd_cs[_wd_i] = wlx_color_brightness(*_wd_cs[_wd_i], _wd_b);      \
+        }                                                                              \
+        float _wd_o = _wd_t->disabled_opacity;                                         \
+        if (_wd_o >= 0.0f && (opacity_ptr) != NULL) {                                  \
+            *(opacity_ptr) = *(opacity_ptr) * _wd_o;                                   \
+        }                                                                              \
+    }                                                                                  \
+} while (0)
+
+// Unified resolver tail: resolve opacity, apply disabled-state transforms,
+// then premultiply opacity into the color list. The color list is named
+// exactly once, eliminating the "added a color to one list but forgot the
+// other" drift target. Pass `disabled = false` for purely decorative
+// resolvers (label, progress, image, widget, scroll-panel) so the call
+// shape is symmetric across all widgets.
+#define WLX_RESOLVE_VISUAL_STATE(ctx, opt_ptr, disabled, /*WLX_Color* args*/ ...) do { \
+    (opt_ptr)->opacity = wlx_resolve_opacity_for((ctx), (opt_ptr)->opacity);           \
+    WLX_APPLY_DISABLED((ctx)->theme, (disabled), &(opt_ptr)->opacity, __VA_ARGS__);    \
+    WLX_APPLY_OPACITY((opt_ptr)->opacity, __VA_ARGS__);                                \
+} while (0)
+
+static inline void wlx_resolve_roundness(const WLX_Theme *theme,
+                                          float *roundness,
+                                          int *segments)
+{
+    if (wlx_is_negative_unset(*roundness)) *roundness = theme->roundness;
+    if (*segments < 0)                     *segments  = theme->rounded_segments;
+}
+
+// Resolve common text/font fields against theme defaults.
+// min_height is set to font_size if still unset after font_size resolution.
+static inline void wlx_resolve_typography(const WLX_Theme *theme,
+    WLX_Font *font, int *font_size, float *min_height)
+{
+    if (*font      == WLX_FONT_DEFAULT) *font      = theme->font;
+    if (*font_size <= 0)                *font_size = theme->font_size;
+    if (*min_height <= 0)               *min_height = (float)*font_size;
+}
+
+// Resolve common border/roundness fields against theme defaults.
+// Wraps wlx_resolve_roundness so callers need only one call for all four.
+static inline void wlx_resolve_border(const WLX_Theme *theme,
+    WLX_Color *border_color, float *border_width,
+    float *roundness, int *rounded_segments)
+{
+    if (wlx_color_is_zero(*border_color))       *border_color = theme->border;
+    if (wlx_is_negative_unset(*border_width))  *border_width = theme->border_width;
+    wlx_resolve_roundness(theme, roundness, rounded_segments);
+}
+
+static void wlx_resolve_opt_widget(const WLX_Context *ctx, WLX_Widget_Opt *opt) {
+    const WLX_Theme *theme = ctx->theme;
+    wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
+    WLX_RESOLVE_VISUAL_STATE(ctx, opt, false,
+        &opt->back_color, WLX_BORDER_VISUAL_COLORS(opt));
+}
+
+// Forward declarations for shared image helpers used by wlx_label_impl below.
+// Definitions live further down alongside wlx_button_impl.
+static void wlx_resolve_image_fit(WLX_Rect target, WLX_Rect src, WLX_Image_Scale scale,
+    WLX_Align align, WLX_Rect *out_src, WLX_Rect *out_dst);
+static inline bool wlx_widget_has_image(WLX_Texture texture);
+static inline WLX_Rect wlx_widget_image_src(WLX_Texture texture, WLX_Rect texture_src);
+static inline float wlx_widget_auto_image_size(float image_size, WLX_Image_Placement placement,
+    WLX_Rect widget_rect, float font_size, bool has_text);
+static inline void wlx_widget_layout_image_text(WLX_Rect widget_rect, WLX_Image_Placement placement,
+    float image_size, float gap, float text_w, float text_h, WLX_Align align,
+    WLX_Rect *out_image_rect, WLX_Rect *out_text_rect);
+
+// Content payload for image-capable text widgets (label, button): everything
+// wlx_draw_widget_content needs to emit the image and/or text block into a
+// content rect.
+typedef struct {
+    WLX_Texture         texture;
+    WLX_Rect            texture_src;
+    WLX_Image_Scale     texture_scale;
+    WLX_Color           texture_tint;
+    WLX_Image_Placement image_placement;
+    float               image_size;
+    float               image_text_gap;
+    int                 font_size;  // auto-image-size basis: the resolved
+                                    // widget font size, which may differ from
+                                    // ts.font_size when a style aggregate wins
+    WLX_Align           align;
+    bool                wrap;
+    WLX_Vertical_Metric vmetric;
+} WLX_Widget_Content;
+
+static void wlx_draw_widget_content(WLX_Context *ctx, WLX_Rect content_rect,
+    const char *text, size_t text_len, WLX_Text_Style ts, WLX_Widget_Content c);
+
+// Shared resolver tail for image-capable text widgets: default tint and
+// font-relative image/text gap. image_size <= 0 stays unresolved; it is
+// resolved against the content rect at draw time.
+static inline void wlx_resolve_widget_content(WLX_Color *texture_tint,
+    float *image_text_gap, int font_size)
+{
+    if (wlx_color_is_zero(*texture_tint)) *texture_tint = WLX_WHITE;
+    if (wlx_is_negative_unset(*image_text_gap)) *image_text_gap = (float)font_size * WLX_LABEL_GAP_EM;
+}
+
+static void wlx_resolve_opt_label(const WLX_Context *ctx, WLX_Label_Opt *opt) {
+    const WLX_Theme *theme = ctx->theme;
+    // .style is a second spelling of the typography fields: when it is set
+    // (font_size > 0) it replaces them here, so the minimum height, the
+    // intrinsic width, the image gap and the draw all read one set. A zero
+    // style colour leaves front_color as it is.
+    if (opt->style.font_size > 0) {
+        opt->font      = opt->style.font;
+        opt->font_size = opt->style.font_size;
+        opt->spacing   = opt->style.spacing;
+        if (!wlx_color_is_zero(opt->style.color)) opt->front_color = opt->style.color;
+    }
+    if (wlx_color_is_zero(opt->front_color)) opt->front_color = theme->foreground;
+    if (wlx_color_is_zero(opt->back_color))  opt->back_color  = theme->surface;
+    wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
+    wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
+
+    wlx_resolve_widget_content(&opt->texture_tint, &opt->image_text_gap, opt->font_size);
+
+    WLX_RESOLVE_VISUAL_STATE(ctx, opt, false,
+        &opt->front_color, &opt->back_color, &opt->texture_tint, WLX_BORDER_VISUAL_COLORS(opt));
+}
+
+WLXDEF void wlx_label_impl(WLX_Context *ctx, const char *text, WLX_Label_Opt opt, const char *file, int line)
+{
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_label", "wlx_label_opt_defaults", file, line);
+#ifdef WLX_DEBUG
+    int _wlx_label_user_font_size = opt.font_size;
+#endif
+    wlx_resolve_opt_label(ctx, &opt);
+
+    size_t text_len = (text != NULL) ? strlen(text) : 0;
+    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
+    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
+        // Single-line unwrapped measure even under .wrap: the contribution
+        // is a pure function of content, so a fit slot sized to it renders
+        // the text unwrapped (a MAX clamp wraps inside the clamp, stably).
+        WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
+                               .spacing = opt.spacing };
+        wly.intrinsic_w = wlx_intrinsic_text_image_width(ctx, text, text_len, mts,
+                opt.texture, opt.texture_src, opt.image_size,
+                opt.image_placement, opt.image_text_gap)
+            + WLX_INTRINSIC_PAD_LR(ctx, opt);
+    }
+
+    // Prologue: compute widget frame and interaction state
+    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, wly, file, line);
+    WLX_Rect wr = frame.rect;
+
+    WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, opt, wr);
+
+    // wlx_label intentionally does not carry .disabled (the coverage
+    // table under "Disabled state" in WIDGETS.md); the _for form with
+    // disabled=false keeps the call shape consistent with the
+    // disabled-aware widgets and makes a future opt-in a one-line
+    // change.
+    WLX_Interaction inter = wlx_get_interaction_for(
+        ctx,
+        wr,
+        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD
+            | WLX_INTERACT_TAB_SKIP,
+        false,
+        file, line
+    );
+
+    WLX_Border_Sides label_sides = wlx_border_sides_for_widget(
+        ctx->theme, false, false, opt.opacity,
+        opt.border_color, opt.border_width,
+        WLX_BORDER_SIDES_ARGS(opt));
+    bool label_has_border = label_sides.top.width > 0 || label_sides.right.width > 0
+                         || label_sides.bottom.width > 0 || label_sides.left.width > 0;
+    // A gradient is a fill request of its own: it draws the box without
+    // show_background.
+    if (opt.show_background || label_has_border || !wlx_color_is_zero(opt.gradient_top)) {
+        WLX_Color bg = opt.show_background
+            ? wlx_color_hover_tint(opt.back_color, inter.hover, inter.disabled, ctx->theme->hover_brightness)
+            : (WLX_Color){0};
+        wlx_draw_box(ctx, wr, WLX_WIDGET_CHROME(ctx, opt, bg, false, false));
+    }
+
+#ifdef WLX_DEBUG
+    if (opt.style.font_size > 0 && _wlx_label_user_font_size > 0) {
+        WLX_DBG(warn_once, ctx, file, line,
+            "wlx_label: .style and .font_size both set; .style wins");
+    }
+#endif
+    WLX_Text_Style ts = {
+        .font      = opt.font,
+        .font_size = opt.font_size,
+        .color     = opt.front_color,
+        .spacing   = opt.spacing,
+    };
+
+    // No text and no image: chrome-only (if configured); label remains non-interactive.
+    wlx_draw_widget_content(ctx, content_rect, text, text_len, ts, (WLX_Widget_Content){
+        .texture         = opt.texture,
+        .texture_src     = opt.texture_src,
+        .texture_scale   = opt.texture_scale,
+        .texture_tint    = opt.texture_tint,
+        .image_placement = opt.image_placement,
+        .image_size      = opt.image_size,
+        .image_text_gap  = opt.image_text_gap,
+        .font_size       = opt.font_size,
+        .align           = opt.content_align,
+        .wrap            = opt.wrap,
+        .vmetric         = opt.vertical_metric,
+    });
+
+    // Epilogue: close widget frame
+    wlx_widget_frame_end(ctx, frame);
+}
+
+// Resolve drawing rects for an image fitted into a target rect using the
+// given scale mode and alignment. Inputs: target rect to fit into and a
+// normalized source rect (w, h > 0). Outputs: source rect to sample (FILL
+// may crop) and destination rect to draw into. Shared between wlx_image
+// and the image branch of wlx_button.
+static void wlx_resolve_image_fit(
+    WLX_Rect target,
+    WLX_Rect src,
+    WLX_Image_Scale scale,
+    WLX_Align align,
+    WLX_Rect *out_src,
+    WLX_Rect *out_dst)
+{
+
+    WLX_Rect s = src;
+    WLX_Rect dst = target;
+    switch (scale) {
+        case WLX_IMAGE_SCALE_STRETCH:
+            dst = target;
+            break;
+
+        case WLX_IMAGE_SCALE_NONE:
+            dst = wlx_get_align_rect(target, s.w, s.h, align);
+            break;
+
+        case WLX_IMAGE_SCALE_FIT: {
+            float sx = target.w / s.w;
+            float sy = target.h / s.h;
+            float k  = sx < sy ? sx : sy;
+            dst = wlx_get_align_rect(target, s.w * k, s.h * k, align);
+            break;
+        }
+
+        case WLX_IMAGE_SCALE_FILL: {
+            // Narrow s to match target's aspect; align selects which edge survives.
+            if (target.h > 0 && s.h > 0) {
+                float t_aspect = target.w / target.h;
+                float s_aspect = s.w  / s.h;
+                if (s_aspect > t_aspect) {
+                    float new_w = s.h * t_aspect;
+                    switch (align) {
+                        case WLX_LEFT: case WLX_TOP_LEFT: case WLX_BOTTOM_LEFT:
+                            break;
+                        case WLX_RIGHT: case WLX_TOP_RIGHT: case WLX_BOTTOM_RIGHT:
+                            s.x += (s.w - new_w);
+                            break;
+                        default:
+                            s.x += (s.w - new_w) * 0.5f;
+                            break;
+                    }
+                    s.w = new_w;
+                } else if (s_aspect < t_aspect) {
+                    float new_h = s.w / t_aspect;
+                    switch (align) {
+                        case WLX_TOP: case WLX_TOP_LEFT: case WLX_TOP_RIGHT: case WLX_TOP_CENTER:
+                            break;
+                        case WLX_BOTTOM: case WLX_BOTTOM_LEFT: case WLX_BOTTOM_RIGHT: case WLX_BOTTOM_CENTER:
+                            s.y += (s.h - new_h);
+                            break;
+                        default:
+                            s.y += (s.h - new_h) * 0.5f;
+                            break;
+                    }
+                    s.h = new_h;
+                }
+            }
+            dst = target;
+            break;
+        }
+    }
+    *out_src = s;
+    *out_dst = dst;
+}
+
+// True when a widget option carries a drawable texture.
+static inline bool wlx_widget_has_image(WLX_Texture texture) {
+    return texture.width > 0 && texture.height > 0;
+}
+
+// True when both checkbox state textures are drawable. Texture mode is
+// gated on this so a half-configured checkbox cannot draw a partial
+// texture path; if either state is missing, the native path runs instead.
+static inline bool wlx_checkbox_texture_mode_active(WLX_Texture checked, WLX_Texture unchecked) {
+    return wlx_widget_has_image(checked) && wlx_widget_has_image(unchecked);
+}
+
+// Resolve a widget's image source rect. An unset texture_src (w/h <= 0)
+// means use the full texture.
+static inline WLX_Rect wlx_widget_image_src(WLX_Texture texture, WLX_Rect texture_src) {
+    WLX_Rect s = texture_src;
+    if (s.w <= 0 || s.h <= 0) {
+        s = (WLX_Rect){ 0, 0, (float)texture.width, (float)texture.height };
+    }
+    return s;
+}
+
+// Compute a reserved square size for a widget's image content.
+//   image_size > 0      -> caller-specified, used as-is.
+//   has_text + horiz    -> derived from font_size, clamped to widget height.
+//   has_text + vert     -> derived from font_size, clamped to widget width.
+//   image-only          -> smaller of widget width/height.
+static inline float wlx_widget_auto_image_size(
+    float image_size,
+    WLX_Image_Placement placement,
+    WLX_Rect widget_rect,
+    float font_size,
+    bool has_text)
+{
+    if (image_size > 0) return image_size;
+
+    if (!has_text) {
+        float m = widget_rect.w < widget_rect.h ? widget_rect.w : widget_rect.h;
+        return m > 0 ? m : 0;
+    }
+    float s = font_size * 1.5f;
+
+    bool horizontal = (placement == WLX_IMAGE_PLACEMENT_LEFT || placement == WLX_IMAGE_PLACEMENT_RIGHT);
+
+    float clamp = horizontal ? widget_rect.h : widget_rect.w;
+    if (clamp > 0 && s > clamp) s = clamp;
+
+    return s > 0 ? s : 0;
+}
+
+// Compute image and text rects for an image+text widget. The combined block
+// (image + gap + text) is aligned inside widget_rect using `align`; the
+// reserved image rect is square (image_size x image_size) and centered on
+// the cross axis within the block.
+static inline void wlx_widget_layout_image_text(
+    WLX_Rect widget_rect,
+    WLX_Image_Placement placement,
+    float image_size,
+    float gap,
+    float text_w,
+    float text_h,
+    WLX_Align align,
+    WLX_Rect *out_image_rect,
+    WLX_Rect *out_text_rect)
+{
+    bool horizontal = (placement == WLX_IMAGE_PLACEMENT_LEFT || placement == WLX_IMAGE_PLACEMENT_RIGHT);
+
+    float block_w, block_h;
+    if (horizontal) {
+        block_w = image_size + gap + text_w;
+        block_h = image_size > text_h ? image_size : text_h;
+    } else {
+        block_w = image_size > text_w ? image_size : text_w;
+        block_h = image_size + gap + text_h;
+    }
+    if (block_w > widget_rect.w) block_w = widget_rect.w;
+    if (block_h > widget_rect.h) block_h = widget_rect.h;
+    if (block_w < 0) block_w = 0;
+    if (block_h < 0) block_h = 0;
+
+    WLX_Rect block = wlx_get_align_rect(widget_rect, block_w, block_h, align);
+
+    WLX_Rect img, txt;
+    if (horizontal) {
+        float img_y = block.y + (block.h - image_size) * 0.5f;
+        if (img_y < block.y) img_y = block.y;
+        float available_text_w = block.w - image_size - gap;
+        if (available_text_w < 0) available_text_w = 0;
+        if (placement == WLX_IMAGE_PLACEMENT_LEFT) {
+            img = (WLX_Rect){ block.x, img_y, image_size, image_size };
+            txt = (WLX_Rect){ block.x + image_size + gap, block.y, available_text_w, block.h };
+        } else {
+            txt = (WLX_Rect){ block.x, block.y, available_text_w, block.h };
+            img = (WLX_Rect){ block.x + available_text_w + gap, img_y, image_size, image_size };
+        }
+    } else {
+        float img_x = block.x + (block.w - image_size) * 0.5f;
+        if (img_x < block.x) img_x = block.x;
+        float available_text_h = block.h - image_size - gap;
+        if (available_text_h < 0) available_text_h = 0;
+        if (placement == WLX_IMAGE_PLACEMENT_TOP) {
+            img = (WLX_Rect){ img_x, block.y, image_size, image_size };
+            txt = (WLX_Rect){ block.x, block.y + image_size + gap, block.w, available_text_h };
+        } else {
+            txt = (WLX_Rect){ block.x, block.y, block.w, available_text_h };
+            img = (WLX_Rect){ img_x, block.y + available_text_h + gap, image_size, image_size };
+        }
+    }
+
+    *out_image_rect = img;
+    *out_text_rect = txt;
+}
+
+// Crop a textured blit (src -> dst) to `bounds` geometrically, without a
+// scissor: intersect dst with bounds, then narrow src proportionally so the
+// surviving destination still samples the matching sub-rectangle of the
+// source. Returns false when dst falls fully outside bounds (nothing to draw).
+// This lets a fixed-size image keep its requested size and crop at the widget
+// edge when the widget is squeezed below it, instead of scaling the image down.
+// A blit already inside bounds is left untouched (intersection is a no-op).
+static bool wlx_clip_textured_blit(WLX_Rect bounds, WLX_Rect *src, WLX_Rect *dst) {
+    float x0 = dst->x > bounds.x ? dst->x : bounds.x;
+    float y0 = dst->y > bounds.y ? dst->y : bounds.y;
+    float dx1 = dst->x + dst->w, dy1 = dst->y + dst->h;
+    float bx1 = bounds.x + bounds.w, by1 = bounds.y + bounds.h;
+    float x1 = dx1 < bx1 ? dx1 : bx1;
+    float y1 = dy1 < by1 ? dy1 : by1;
+    // Strict: a zero-extent overlap (edge-touching, or a degenerate zero-size
+    // destination already inside bounds) still draws as a harmless no-op, the
+    // same as before clipping; only a strictly negative overlap (dst entirely
+    // past an edge) is dropped, which would otherwise flip the rect.
+    if (x1 < x0 || y1 < y0) return false;
+
+    if (dst->w > 0) {
+        float sx = src->w / dst->w;
+        src->x += (x0 - dst->x) * sx;
+        src->w  = (x1 - x0) * sx;
+    }
+    if (dst->h > 0) {
+        float sy = src->h / dst->h;
+        src->y += (y0 - dst->y) * sy;
+        src->h  = (y1 - y0) * sy;
+    }
+    dst->x = x0; dst->y = y0;
+    dst->w = x1 - x0; dst->h = y1 - y0;
+    return true;
+}
+
+// Emit the content of an image-capable text widget into its content rect.
+// Three branches: image + text (measure text, auto-size the image, lay out
+// the combined block, fit, draw both), image only, text only. No text and no
+// image draws nothing; the chrome-only contract stays with the caller. In the
+// image + text branch the image keeps its requested size and is cropped to
+// content_rect on overflow (widget drawing is not scissored), so a squeezed
+// control clips its glyph at the edge rather than shrinking it.
+static void wlx_draw_widget_content(WLX_Context *ctx, WLX_Rect content_rect,
+    const char *text, size_t text_len, WLX_Text_Style ts, WLX_Widget_Content c)
+{
+    bool has_text  = text_len > 0;
+    bool has_image = wlx_widget_has_image(c.texture);
+
+    if (has_image && has_text) {
+        float text_w = 0.0f, text_h = 0.0f;
+        wlx_measure_text_slice(ctx, text, text_len, ts, &text_w, &text_h);
+
+        float image_size = wlx_widget_auto_image_size(c.image_size, c.image_placement,
+            content_rect, (float)c.font_size, true);
+
+        WLX_Rect image_rect, text_rect;
+        wlx_widget_layout_image_text(content_rect, c.image_placement, image_size,
+            c.image_text_gap, text_w, text_h, c.align, &image_rect, &text_rect);
+
+        WLX_Rect src = wlx_widget_image_src(c.texture, c.texture_src);
+        WLX_Rect tex_src, tex_dst;
+        wlx_resolve_image_fit(image_rect, src, c.texture_scale, WLX_CENTER, &tex_src, &tex_dst);
+        if (wlx_clip_textured_blit(content_rect, &tex_src, &tex_dst))
+            wlx_draw_texture(ctx, c.texture, tex_src, tex_dst, c.texture_tint);
+
+        wlx_draw_text_fitted_slice(ctx, text_rect, text, text_len, ts,
+            (WLX_Text_Prepare_Opt){ .align = c.align, .wrap = c.wrap, .vmetric = c.vmetric });
+    } else if (has_image) {
+        // image-only sizes its target through wlx_get_align_rect, which already
+        // clamps to content_rect, so the draw cannot overflow the widget and
+        // needs no extra crop.
+        WLX_Rect target = (c.image_size > 0)
+            ? wlx_get_align_rect(content_rect, c.image_size, c.image_size, c.align)
+            : content_rect;
+        WLX_Rect src = wlx_widget_image_src(c.texture, c.texture_src);
+        WLX_Rect tex_src, tex_dst;
+        wlx_resolve_image_fit(target, src, c.texture_scale, c.align, &tex_src, &tex_dst);
+        wlx_draw_texture(ctx, c.texture, tex_src, tex_dst, c.texture_tint);
+    } else if (has_text) {
+        wlx_draw_text_fitted_slice(ctx, content_rect, text, text_len, ts,
+            (WLX_Text_Prepare_Opt){ .align = c.align, .wrap = c.wrap, .vmetric = c.vmetric });
+    }
+}
+
+// The face fallbacks the button-like widgets share - the button, the
+// dropdown and the menu button: front and back colours, typography, border
+// and hover brightness. Not for the menu or the tooltip, which have no
+// sizing fields (their min_height is a throwaway).
+#define WLX_RESOLVE_FACE(theme, opt) do { \
+    if (wlx_color_is_zero((opt)->front_color)) (opt)->front_color = (theme)->foreground; \
+    if (wlx_color_is_zero((opt)->back_color))  (opt)->back_color  = (theme)->surface;    \
+    wlx_resolve_typography((theme), &(opt)->font, &(opt)->font_size, &(opt)->min_height); \
+    wlx_resolve_border((theme), &(opt)->border_color, &(opt)->border_width,              \
+        &(opt)->roundness, &(opt)->rounded_segments);                                    \
+    if (wlx_is_float_unset((opt)->hover_brightness))                                     \
+        (opt)->hover_brightness = (theme)->hover_brightness;                             \
+} while (0)
+
+static void wlx_resolve_opt_button(const WLX_Context *ctx, WLX_Button_Opt *opt) {
+    const WLX_Theme *theme = ctx->theme;
+
+    WLX_RESOLVE_FACE(theme, opt);
+
+    wlx_resolve_widget_content(&opt->texture_tint, &opt->image_text_gap, opt->font_size);
+
+    WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
+        &opt->front_color, &opt->back_color, &opt->texture_tint, WLX_BORDER_VISUAL_COLORS(opt));
+}
+
+// The button face for an already-resolved WLX_Button_Opt: widget frame,
+// HOVER|CLICK|KEYBOARD query, hover tint, per-side border, box, text/image
+// content, frame end. Shared by wlx_button, the dropdown face and the
+// menu-button face, so a face feature lands once. It never resolves -
+// every caller resolves exactly once beforehand (a second
+// WLX_RESOLVE_VISUAL_STATE would dim a disabled face twice). `id` is the
+// frame's scope id: the button's own, NULL for the popups (their scope is
+// already pushed). Returns the interaction; `out_rect` (optional) receives
+// the widget rect.
+static WLX_Interaction wlx_button_face(WLX_Context *ctx,
+    const char *text, size_t text_len, const WLX_Button_Opt *opt,
+    WLX_Widget_Layout wly, const char *id, WLX_Rect *out_rect,
+    const char *file, int line)
+{
+    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, id, wly, file, line);
+    WLX_Rect wr = frame.rect;
+    WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, *opt, wr);
+
+    WLX_Interaction inter = wlx_get_interaction_for(
+        ctx,
+        wr,
+        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD,
+        opt->disabled,
+        file, line
+    );
+
+    // Per-call hover override: an explicit hover_back_color replaces the fill
+    // while hovered; otherwise the resolved hover_brightness drives the tint
+    // (a negative value darkens, e.g. for an already-bright accent fill).
+    WLX_Color bg;
+    if (!wlx_color_is_zero(opt->hover_back_color) && inter.hover && !inter.disabled) {
+        bg = opt->hover_back_color;
+    } else {
+        bg = wlx_color_hover_tint(
+            opt->back_color, inter.hover, inter.disabled, opt->hover_brightness);
+    }
+
+    wlx_draw_box(ctx, wr, WLX_WIDGET_CHROME(ctx, *opt, bg, false, inter.disabled));
+
+    WLX_Text_Style ts = {
+        .font      = opt->font,
+        .font_size = opt->font_size,
+        .color     = opt->front_color,
+        .spacing   = opt->spacing,
+    };
+
+    // No text and no image: chrome-only; click contract preserved.
+    // Face text centers on the line-height metric; the cap-height knob
+    // (.vertical_metric) is a label-only presentation option.
+    wlx_draw_widget_content(ctx, content_rect, text, text_len, ts, (WLX_Widget_Content){
+        .texture         = opt->texture,
+        .texture_src     = opt->texture_src,
+        .texture_scale   = opt->texture_scale,
+        .texture_tint    = opt->texture_tint,
+        .image_placement = opt->image_placement,
+        .image_size      = opt->image_size,
+        .image_text_gap  = opt->image_text_gap,
+        .font_size       = opt->font_size,
+        .align           = opt->content_align,
+        .wrap            = opt->wrap,
+        .vmetric         = WLX_VMETRIC_LINE_HEIGHT,
+    });
+
+    wlx_widget_frame_end(ctx, frame);
+    if (out_rect != NULL) *out_rect = wr;
+    return inter;
+}
+
+WLXDEF bool wlx_button_impl(WLX_Context *ctx, const char *text, WLX_Button_Opt opt, const char *file, int line)
+{
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_button", "wlx_button_opt_defaults", file, line);
+    wlx_resolve_opt_button(ctx, &opt);
+
+    size_t text_len = (text != NULL) ? strlen(text) : 0;
+    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
+    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
+        WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
+                               .spacing = opt.spacing };
+        wly.intrinsic_w = wlx_intrinsic_text_image_width(ctx, text, text_len, mts,
+                opt.texture, opt.texture_src, opt.image_size,
+                opt.image_placement, opt.image_text_gap)
+            + WLX_INTRINSIC_PAD_LR(ctx, opt);
+    }
+
+    return wlx_button_face(ctx, text, text_len, &opt, wly, opt.id, NULL, file, line).clicked;
+}
+
+// Row geometry produced by wlx_layout_glyph_row for glyph + label compounds.
+typedef struct {
+    WLX_Rect glyph;   // glyph cell at the left edge of the aligned block
+    WLX_Rect text;    // trailing label rect (right of the glyph + padding)
+    WLX_Rect block;   // combined block (glyph + padding + label), aligned
+    float label_w;    // measured label extents (0 when not measured)
+    float label_h;
+} WLX_Glyph_Row;
+
+// Shared row layout for glyph + label compound widgets (checkbox, toggle,
+// radio): measures the label, sizes the combined block (glyph + padding +
+// label) against the tallest part, aligns it inside content_rect, and splits
+// it into the glyph and trailing text rects.
+//   reserve_empty_label - measure even a missing label and keep the label
+//       padding in the block (checkbox's historical row shape); when false
+//       the label space collapses for empty labels (toggle, radio).
+//   center_glyph - center the glyph vertically in the block (toggle, radio);
+//       when false the glyph keeps the block's top edge (checkbox).
+static WLX_Glyph_Row wlx_layout_glyph_row(WLX_Context *ctx, WLX_Rect content_rect,
+    float glyph_w, float glyph_h, const char *label, size_t label_len,
+    WLX_Text_Style ts, WLX_Align align, bool reserve_empty_label, bool center_glyph)
+{
+    WLX_Glyph_Row row = {0};
+    float padding = (float)ts.font_size * WLX_LABEL_GAP_EM;
+
+    if (reserve_empty_label || (label != NULL && ts.font_size > 0)) {
+        wlx_measure_text_slice(ctx, label, label_len, ts, &row.label_w, &row.label_h);
+    }
+
+    float block_w = wlx_glyph_row_block_w(glyph_w, row.label_w, padding, reserve_empty_label);
+    float block_h = glyph_h > row.label_h ? glyph_h : row.label_h;
+    row.block = wlx_get_align_rect(content_rect, block_w, block_h, align);
+
+    row.glyph = (WLX_Rect){
+        row.block.x,
+        center_glyph ? row.block.y + (row.block.h - glyph_h) / 2.0f : row.block.y,
+        glyph_w,
+        glyph_h,
+    };
+    row.text = (WLX_Rect){
+        row.block.x + glyph_w + padding,
+        row.block.y,
+        row.block.w - glyph_w - padding,
+        row.block.h,
+    };
+    return row;
+}
+
+// What a glyph widget (checkbox, toggle, radio) hands the shared frame:
+// its typography and alignment, and the row shape it keeps as its own.
+typedef struct {
+    WLX_Font  font;
+    int       font_size;
+    int       spacing;
+    WLX_Color front_color;
+    WLX_Align align;
+    bool      wrap;
+    bool      disabled;
+    float     glyph_aspect;         // glyph width over its height: 1 for a box or a ring
+    bool      reserve_empty_label;  // see wlx_layout_glyph_row
+    bool      center_glyph;         // see wlx_layout_glyph_row
+    bool      hit_block;            // hit-test the aligned block, not the whole widget
+} WLX_Glyph_Widget_Spec;
+
+// The typography and alignment fields of a glyph widget's options, for a
+// WLX_Glyph_Widget_Spec designated initializer.
+#define WLX_GLYPH_WIDGET_TEXT(o) \
+    .font = (o).font, .font_size = (o).font_size, .spacing = (o).spacing, \
+    .front_color = (o).front_color, .align = (o).content_align, \
+    .wrap = (o).wrap, .disabled = (o).disabled
+
+// An open glyph widget, between wlx_glyph_widget_begin and _end. The widget
+// draws its glyph in row.glyph and acts on inter.
+typedef struct {
+    WLX_Widget_Frame frame;
+    WLX_Rect         content;   // the widget rect less its content padding
+    WLX_Glyph_Row    row;
+    WLX_Interaction  inter;
+    WLX_Text_Style   ts;
+    const char      *label;
+    size_t           label_len;
+    bool             wrap;
+} WLX_Glyph_Widget;
+
+// Opens a glyph widget: the frame, the content rect, the glyph clamped to
+// the content height, the row, and the interaction. `padding` is the
+// widget's resolved (unclamped) content padding.
+static WLX_Glyph_Widget wlx_glyph_widget_begin(WLX_Context *ctx, const char *id,
+    WLX_Widget_Layout wly, WLX_Resolved_Padding padding, const WLX_Glyph_Widget_Spec *spec,
+    const char *label, size_t label_len, const char *file, int line)
+{
+    WLX_Glyph_Widget gw = {0};
+    gw.frame = wlx_widget_frame_begin(ctx, id, wly, file, line);
+    WLX_Rect wr = gw.frame.rect;
+    wlx_clamp_resolved_padding(&padding, wr.w, wr.h);
+    gw.content = wlx_rect_inset_sides(wr, padding.top, padding.right, padding.bottom, padding.left);
+
+    float font_px = (float)spec->font_size;
+    float glyph_h = gw.content.h > font_px ? font_px : gw.content.h * WLX_GLYPH_SIZE_RATIO;
+    gw.ts = (WLX_Text_Style){ .font = spec->font, .font_size = spec->font_size,
+                              .color = spec->front_color, .spacing = spec->spacing };
+    gw.row = wlx_layout_glyph_row(ctx, gw.content, glyph_h * spec->glyph_aspect, glyph_h,
+        label, label_len, gw.ts, spec->align, spec->reserve_empty_label, spec->center_glyph);
+    gw.inter = wlx_get_interaction_for(ctx, spec->hit_block ? gw.row.block : wr,
+        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD,
+        spec->disabled, file, line);
+    gw.label = label;
+    gw.label_len = label_len;
+    gw.wrap = spec->wrap;
+    return gw;
+}
+
+// Closes a glyph widget: draws the label, which may wrap into the full
+// content height below the block's top edge, not only the block's height.
+static void wlx_glyph_widget_end(WLX_Context *ctx, const WLX_Glyph_Widget *gw) {
+    if (gw->label != NULL && gw->row.label_w > 0.0f) {
+        WLX_Rect text_rect = gw->row.text;
+        text_rect.h = gw->content.y + gw->content.h - gw->row.block.y;
+        wlx_draw_text_fitted_slice(ctx, text_rect, gw->label, gw->label_len, gw->ts,
+            (WLX_Text_Prepare_Opt){ .align = WLX_ALIGN_NONE, .wrap = gw->wrap });
+    }
+    wlx_widget_frame_end(ctx, gw->frame);
+}
+
+static void wlx_resolve_opt_checkbox(const WLX_Context *ctx, WLX_Checkbox_Opt *opt) {
+    const WLX_Theme *theme = ctx->theme;
+
+    if (wlx_color_is_zero(opt->front_color)) opt->front_color = theme->foreground;
+    if (wlx_color_is_zero(opt->back_color))  opt->back_color  = theme->surface;
+    if (wlx_color_is_zero(opt->check_color)) opt->check_color = wlx_theme_checkbox_check(theme);
+    if (wlx_is_float_unset(opt->hover_brightness)) opt->hover_brightness = theme->hover_brightness;
+    if (wlx_color_is_zero(opt->tex_checked_tint))   opt->tex_checked_tint   = WLX_WHITE;
+    if (wlx_color_is_zero(opt->tex_unchecked_tint)) opt->tex_unchecked_tint = WLX_WHITE;
+    // Widget-specific border fallbacks before common helper
+    if (wlx_color_is_zero(opt->border_color))         opt->border_color = theme->checkbox.border;
+    if (wlx_is_negative_unset(opt->border_width)) opt->border_width = theme->checkbox.border_width;
+
+    wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
+    wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
+
+    WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
+        &opt->front_color, &opt->back_color, &opt->check_color, &opt->tex_checked_tint, &opt->tex_unchecked_tint,
+        WLX_BORDER_VISUAL_COLORS(opt));
+}
+
+WLXDEF bool wlx_checkbox_impl(WLX_Context *ctx, const char *text, bool *checked, WLX_Checkbox_Opt opt, const char *file, int line)
+{
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_checkbox", "wlx_checkbox_opt_defaults", file, line);
+    bool stand_in = false;   // see wlx_inputbox: a missing pointer runs disabled on a stand-in
+    if (!WLX_CONTRACT_AT(ctx, checked != NULL, WLX_ERR_BAD_ARGUMENT,
+            "wlx_checkbox: checked must not be NULL; drawn disabled", file, line)) {
+        checked = &stand_in;
+        opt.disabled = true;
+    }
+    wlx_resolve_opt_checkbox(ctx, &opt);
+
+    size_t text_len = (text != NULL) ? strlen(text) : 0;
+    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
+    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
+        // font_size is the glyph's upper bound (the drawn box clamps to
+        // the content height), so the slot is never undersized.
+        WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
+                               .spacing = opt.spacing };
+        wly.intrinsic_w = wlx_intrinsic_glyph_row_width(ctx,
+                (float)opt.font_size, text, text_len, mts, true)
+            + WLX_INTRINSIC_PAD_LR(ctx, opt);
+    }
+
+    // The box keeps the row's top edge and the label's space even when it
+    // is empty (the checkbox's row shape).
+    WLX_Glyph_Widget gw = wlx_glyph_widget_begin(ctx, opt.id, wly,
+        WLX_RESOLVE_CONTENT_PADDING(ctx, opt),
+        &(WLX_Glyph_Widget_Spec){ WLX_GLYPH_WIDGET_TEXT(opt), .glyph_aspect = 1.0f,
+            .reserve_empty_label = true, .center_glyph = false,
+            .hit_block = !opt.full_slot_hit },
+        text, text_len, file, line);
+    WLX_Interaction inter = gw.inter;
+    WLX_Rect checkbox_rect = gw.row.glyph;
+    float checkbox_size = checkbox_rect.h;
+
+    if (inter.clicked) {
+        *checked = !(*checked);
+    }
+
+    WLX_Color checkbox_bg = wlx_color_hover_tint(
+        opt.back_color, inter.hover, inter.disabled, opt.hover_brightness);
+
+    if (wlx_checkbox_texture_mode_active(opt.tex_checked, opt.tex_unchecked)) {
+        bool        is_checked   = *checked;
+        WLX_Texture current_tex  = is_checked ? opt.tex_checked      : opt.tex_unchecked;
+        WLX_Rect    current_src  = is_checked ? opt.tex_checked_src  : opt.tex_unchecked_src;
+        WLX_Color   current_tint = is_checked ? opt.tex_checked_tint : opt.tex_unchecked_tint;
+        WLX_Rect    src          = wlx_widget_image_src(current_tex, current_src);
+        wlx_draw_texture(
+            ctx,
+            current_tex,
+            src,
+            (WLX_Rect){checkbox_rect.x, checkbox_rect.y, checkbox_rect.w, checkbox_rect.h},
+            current_tint
+        );
+    } else {
+        // Native mode - draw box + checkmark lines
+        wlx_draw_box(ctx, checkbox_rect,
+            WLX_WIDGET_CHROME(ctx, opt, checkbox_bg, false, inter.disabled));
+
+        if (*checked) {
+            float check_padding = checkbox_size * WLX_CHECKBOX_CHECK_PADDING_RATIO;
+            float thick = checkbox_size * WLX_CHECKBOX_CHECK_THICKNESS_RATIO;
+            if (thick < 1.0f) thick = 1.0f;
+            float glow_thick = checkbox_size * WLX_CHECKBOX_CHECK_GLOW_RATIO;
+            if (glow_thick < thick + 1.0f) glow_thick = thick + 1.0f;
+            float x0 = checkbox_rect.x + check_padding;
+            float y0 = checkbox_rect.y + checkbox_size / 2;
+            float x1 = checkbox_rect.x + checkbox_size / 2;
+            float y1 = checkbox_rect.y + checkbox_size - check_padding;
+            float x2 = checkbox_rect.x + checkbox_size - check_padding;
+            float y2 = checkbox_rect.y + check_padding;
+            WLX_Color glow = opt.check_color;
+            glow.a = (unsigned char)(glow.a * WLX_CHECKBOX_CHECK_GLOW_ALPHA);
+            wlx_draw_line(ctx, x0, y0, x1, y1, glow_thick, glow);
+            wlx_draw_line(ctx, x1, y1, x2, y2, glow_thick, glow);
+            wlx_draw_line(ctx, x0, y0, x1, y1, thick, opt.check_color);
+            wlx_draw_line(ctx, x1, y1, x2, y2, thick, opt.check_color);
+        }
+    }
+
+    wlx_glyph_widget_end(ctx, &gw);
+    return inter.clicked;
+}
+
+static void wlx_resolve_opt_inputbox(const WLX_Context *ctx, WLX_Inputbox_Opt *opt) {
+    const WLX_Theme *theme = ctx->theme;
+
+    if (wlx_color_is_zero(opt->front_color))        opt->front_color        = theme->foreground;
+    if (wlx_color_is_zero(opt->back_color))         opt->back_color         = theme->surface;
+    // Widget-specific border_width fallback before common helper
+    if (wlx_is_negative_unset(opt->border_width))   opt->border_width       = theme->input.border_width;
+    if (wlx_color_is_zero(opt->border_focus_color)) opt->border_focus_color = wlx_theme_input_border_focus(theme);
+    if (wlx_color_is_zero(opt->cursor_color))       opt->cursor_color       = wlx_theme_input_cursor(theme);
+    if (wlx_color_is_zero(opt->selection_color))    opt->selection_color    = wlx_theme_input_selection(theme);
+
+    wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
+    wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
+
+    // A masked field is always single-line: the mask has no meaningful line
+    // structure and wrapping it would leak nothing but look broken. The same
+    // reasoning excludes multiline editing.
+    if (opt->password) {
+        opt->wrap = false;
+        opt->multiline = false;
+    }
+
+    // Wrap is a multiline option. A single-line field is one visual row
+    // however wide its text: wrapped rows would fall below a band one
+    // line tall with nothing to scroll them into view, so the row scrolls
+    // horizontally instead (see the single-line build).
+    if (!opt->multiline) opt->wrap = false;
+
+    // Icon tint defaults to white and the icon/text gap to a font-relative
+    // value. The tint is an image tint, not a chrome color, so it stays out of
+    // the visual-state pass below (matching the label/button image path).
+    wlx_resolve_widget_content(&opt->texture_tint, &opt->image_text_gap, opt->font_size);
+
+    WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
+        &opt->front_color, &opt->back_color, &opt->border_focus_color, &opt->cursor_color, &opt->selection_color,
+        WLX_BORDER_VISUAL_COLORS(opt));
+}
+
+// Resolve the visual line (as produced by the wrapped text layout) that holds
+// cursor_offset, reporting its cursor range: line start, and line end before
+// any newline separator. Runs the same line pipeline as the caret and the
+// text draw, so the jump targets always match what is on screen.
+static void wlx_inputbox_visual_line_bounds_from_lines(const char *text, size_t length,
+    const WLX_Text_Line_Record *lines, size_t line_count, size_t cursor_offset,
+    size_t *out_start, size_t *out_end)
+{
+    if (out_start) *out_start = 0;
+    if (out_end) *out_end = length;
+
+    if (lines == NULL || line_count == 0) {
+        if (out_end) *out_end = 0;
+        return;
+    }
+
+    cursor_offset = wlx_text_normalize_cursor_offset(text, length, cursor_offset);
+    const WLX_Text_Line_Record *hit = &lines[line_count - 1];
+    for (size_t i = 0; i < line_count; i++) {
+        if (wlx_text_caret_on_row(&lines[i], cursor_offset, length)) {
+            hit = &lines[i];
+            break;
+        }
+    }
+    if (out_start) *out_start = hit->cursor_start;
+    if (out_end) *out_end = wlx_text_row_last_caret(text, length, hit);
+}
+
+// Test seam: the widget resolves bounds through its frame's shared
+// records; the suites call this to probe the same geometry without a frame.
+static inline bool wlx_inputbox_visual_line_bounds(WLX_Context *ctx, WLX_Rect rect, const char *text, size_t length,
+    WLX_Text_Style style, WLX_Align align, bool wrap, size_t cursor_offset,
+    size_t *out_start, size_t *out_end)
+{
+    if (out_start) *out_start = 0;
+    if (out_end) *out_end = length;
+
+    WLX_Text_Prepared p;
+    if (!wlx_text_prepare(ctx, rect, text, length, style,
+            (WLX_Text_Prepare_Opt){ .align = align, .wrap = wrap }, &p)) {
+        return false;
+    }
+    wlx_inputbox_visual_line_bounds_from_lines(text, p.result.text_length,
+        p.lines, p.result.line_count, cursor_offset, out_start, out_end);
+    return true;
 }
 
 // The inputbox's edit phase over the buffer's slice view: the one strlen
