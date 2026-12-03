@@ -17517,6 +17517,48 @@ static WLX_Slider_Geom wlx_slider_layout(WLX_Context *ctx, const WLX_Slider_Opt 
     return g;
 }
 
+// The slider's input: while the thumb is held the value follows the
+// pointer; while the slider holds the focus ring (and no other widget owns
+// the keyboard) the keys move it: arrows by one step, PageUp/PageDown by
+// WLX_SLIDER_PAGE_STEPS, Home/End to the ends, a held key repeating, Enter
+// and Space doing nothing. Returns true when *value changed.
+static bool wlx_slider_input(WLX_Context *ctx, const WLX_Slider_Opt *opt,
+    const WLX_Slider_Geom *g, WLX_Interaction inter, float range, float *value)
+{
+    bool changed = false;
+    if (inter.active) {
+        float mx = (float)ctx->input.mouse_x;
+        float new_t = (mx - g->usable_x) / g->usable_w;
+        if (new_t < 0) new_t = 0;
+        if (new_t > 1) new_t = 1;
+        float new_value = opt->min_value + new_t * range;
+        if (new_value != *value) {
+            *value = new_value;
+            changed = true;
+        }
+    }
+    if (!inter.disabled && ctx->interaction.focus_id == inter.id
+            && (ctx->interaction.active_id == 0 || ctx->interaction.active_id == inter.id)) {
+        int steps = 0;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_RIGHT))     steps += 1;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_UP))        steps += 1;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_LEFT))      steps -= 1;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_DOWN))      steps -= 1;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_PAGE_UP))   steps += WLX_SLIDER_PAGE_STEPS;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_PAGE_DOWN)) steps -= WLX_SLIDER_PAGE_STEPS;
+        float v = *value + (float)steps * opt->step;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_HOME)) v = opt->min_value;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_END))  v = opt->max_value;
+        if (v < opt->min_value) v = opt->min_value;
+        if (v > opt->max_value) v = opt->max_value;
+        if (v != *value) {
+            *value = v;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, WLX_Slider_Opt opt, const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_slider", "wlx_slider_opt_defaults", file, line);
     float stand_in = 0.0f;   // see wlx_inputbox: a missing pointer runs disabled on a stand-in
@@ -17581,47 +17623,10 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
         file, line
     );
 
-    // While dragging, update value from mouse position
-    if (inter.active) {
-        float mx = (float)ctx->input.mouse_x;
-        float new_t = (mx - usable_x) / usable_w;
-        if (new_t < 0) new_t = 0;
-        if (new_t > 1) new_t = 1;
-        float new_value = opt.min_value + new_t * range;
-        if (new_value != *value) {
-            *value = new_value;
-            changed = true;
-        }
-        // Recalculate thumb position
-        t = (*value - opt.min_value) / range;
-        thumb_cx = roundf(usable_x + t * usable_w);
-    }
-
-    // Keys move the slider while it holds the focus ring, never on hover,
-    // and only while no other widget owns the keyboard: arrows by one step,
-    // PageUp/PageDown by ten, Home/End to the ends. A held key repeats.
-    // Enter and Space do nothing here.
-    if (!inter.disabled && ctx->interaction.focus_id == inter.id
-            && (ctx->interaction.active_id == 0 || ctx->interaction.active_id == inter.id)) {
-        int steps = 0;
-        if (wlx_is_key_actuated(ctx, WLX_KEY_RIGHT))     steps += 1;
-        if (wlx_is_key_actuated(ctx, WLX_KEY_UP))        steps += 1;
-        if (wlx_is_key_actuated(ctx, WLX_KEY_LEFT))      steps -= 1;
-        if (wlx_is_key_actuated(ctx, WLX_KEY_DOWN))      steps -= 1;
-        if (wlx_is_key_actuated(ctx, WLX_KEY_PAGE_UP))   steps += WLX_SLIDER_PAGE_STEPS;
-        if (wlx_is_key_actuated(ctx, WLX_KEY_PAGE_DOWN)) steps -= WLX_SLIDER_PAGE_STEPS;
-        float v = *value + (float)steps * opt.step;
-        if (wlx_is_key_actuated(ctx, WLX_KEY_HOME)) v = opt.min_value;
-        if (wlx_is_key_actuated(ctx, WLX_KEY_END))  v = opt.max_value;
-        if (v < opt.min_value) v = opt.min_value;
-        if (v > opt.max_value) v = opt.max_value;
-        if (v != *value) {
-            *value = v;
-            changed = true;
-            t = (*value - opt.min_value) / range;
-            thumb_cx = roundf(usable_x + t * usable_w);
-        }
-    }
+    if (wlx_slider_input(ctx, &opt, &g, inter, range, value)) changed = true;
+    // The thumb follows the value the input left.
+    t = (*value - opt.min_value) / range;
+    thumb_cx = roundf(usable_x + t * usable_w);
 
     bool is_active = inter.active;
     bool is_hover = inter.hover && !inter.disabled;
