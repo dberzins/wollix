@@ -360,8 +360,19 @@
  *   T8 Emission
  *   T9 Text editing
  *
- * Then the widgets, and the WLX_PERF, WLX_DEBUG and WLX_FRAME_CHECK
- * implementations.
+ * Then Widgets, in eight sub-sections:
+ *
+ *   W1 Resolve and chrome helpers
+ *   W2 Image content
+ *   W3 Leaf widgets
+ *   W4 Text-field shared code
+ *   W5 Inputbox
+ *   W6 Scroll panels
+ *   W7 Popups
+ *   W8 Compound widgets
+ *
+ * Then the WLX_PERF, WLX_DEBUG and WLX_FRAME_CHECK implementations and the
+ * option defaults as values.
  */
 
 #ifndef WOLLIX_H_
@@ -3447,6 +3458,8 @@ WLXDEF void wlx_panel_end(WLX_Context *ctx);
 
 // ============================================================================
 // Option defaults as values
+//
+// One wlx_<x>_opt_defaults() per option struct, returning its defaults.
 // ============================================================================
 
 // Every option struct's defaults, exactly as its wlx_default_*_opt macro
@@ -11002,302 +11015,6 @@ static inline bool wlx_cache_env_changed(WLX_Cache_Index *ix, uint32_t env) {
 } while (0)
 #endif
 
-
-
-
-// ============================================================================
-// Theme preset definitions
-// ============================================================================
-
-// Shared default for disabled-state alpha multiplier across built-in presets.
-// Custom themes that omit `disabled_opacity` get the back-compat fall-back
-// (no multiply); the built-in presets opt into this dim treatment.
-#define WLX_DEFAULT_DISABLED_OPACITY 0.55f
-
-const WLX_Theme wlx_theme_dark = {
-    .background       = { 27,  27,  27, 255},
-    .foreground       = {200, 200, 200, 255},
-    .surface          = { 40,  40,  40, 255},
-    .border           = { 60,  60,  60, 255},
-    .border_width     = 0,
-    .accent           = { 90, 140, 210, 255},
-    .font              = WLX_FONT_DEFAULT,
-    .font_size        = 16,
-    .padding          = 0,
-    .roundness        = 0,
-    .rounded_segments = 0,
-    .min_rounded_segments = 16,
-    .hover_brightness = 0.08f,
-    .disabled_brightness = -0.35f,
-    .opacity          = WLX_UNSET,
-    .disabled_opacity = WLX_DEFAULT_DISABLED_OPACITY,
-    .input = {
-        .border_focus = { 90, 140, 210, 255},
-        .cursor       = {200, 200, 200, 255},
-        .selection    = { 90, 140, 210,  90},
-        .border_width = 0.5f,
-    },
-    .slider = {
-        .track        = { 50,  50,  50, 255},
-        .thumb        = {170, 170, 170, 255},
-        .label        = {200, 200, 200, 255},
-        .track_height = 6.0f,
-        .thumb_width  = 14.0f,
-    },
-    .checkbox = {
-        .check  = {170, 170, 170, 255},
-        .border = { 60,  60,  60, 255},
-        .border_width = 0.5f,
-    },
-    .toggle = {
-        .track        = {0},
-        .track_active = { 90, 140, 210, 255},
-        .thumb        = {0},
-    },
-    .radio = {
-        .ring         = {0},
-        .fill         = {0},
-        .label        = {0},
-        .border_width = 1.5f,
-    },
-    .progress = {
-        .track        = { 50,  50,  50, 255},
-        .fill         = { 90, 140, 210, 255},
-        .track_height = 6.0f,
-    },
-    .scrollbar = {
-        .bar   = { 50,  50,  50, 255},
-        .width = 10.0f,
-    },
-};
-
-const WLX_Theme wlx_theme_light = {
-    .background       = {245, 246, 250, 255},
-    .foreground       = { 30,  35,  50, 255},
-    .surface          = {255, 255, 255, 255},
-    .border           = {185, 190, 210, 255},
-    .border_width     = 0,
-    .accent           = { 55,  80, 190, 255},
-    .font              = WLX_FONT_DEFAULT,
-    .font_size        = 16,
-    .padding          = 0,
-    .roundness        = 0,
-    .rounded_segments = 0,
-    .min_rounded_segments = 16,
-    .hover_brightness = -0.08f,
-    .disabled_brightness = 0.30f,
-    .opacity          = WLX_UNSET,
-    .disabled_opacity = WLX_DEFAULT_DISABLED_OPACITY,
-    .input = {
-        .border_focus = { 55,  80, 190, 255},
-        .cursor       = { 30,  35,  50, 255},
-        .selection    = { 55,  80, 190,  60},
-        .border_width = 0.5f,
-    },
-    .slider = {
-        .track        = {210, 215, 225, 255},
-        .thumb        = { 55,  80, 190, 255},
-        .label        = { 30,  35,  50, 255},
-        .track_height = 6.0f,
-        .thumb_width  = 14.0f,
-    },
-    .checkbox = {
-        .check  = { 55,  80, 190, 255},
-        .border = {185, 190, 210, 255},
-        .border_width = 0.5f,
-    },
-    .toggle = {
-        .track        = {0},
-        .track_active = { 55,  80, 190, 255},
-        .thumb        = {0},
-    },
-    .radio = {
-        .ring         = {0},
-        .fill         = {0},
-        .label        = {0},
-        .border_width = 1.5f,
-    },
-    .progress = {
-        .track        = {210, 215, 225, 255},
-        .fill         = { 55,  80, 190, 255},
-        .track_height = 6.0f,
-    },
-    .scrollbar = {
-        .bar   = {200, 205, 220, 255},
-        .width = 10.0f,
-    },
-};
-
-const WLX_Theme wlx_theme_glass = {
-    .background       = {  6,   8,  20, 255},
-    .foreground       = {210, 215, 235, 255},
-    .surface          = { 14,  18,  35, 220},
-    .border           = { 50,  60, 100, 180},
-    .border_width     = 0,
-    .accent           = { 90, 110, 200, 255},
-    .font             = WLX_FONT_DEFAULT,
-    .font_size        = 16,
-    .padding          = 0,
-    .roundness        = 0,
-    .rounded_segments = 0,
-    // .roundness        = 0.35f,
-    // .rounded_segments = 6,
-    .min_rounded_segments = 16,
-    .hover_brightness = 0.05f,
-    .disabled_brightness = -0.25f,
-    .opacity          = WLX_UNSET,
-    .disabled_opacity = WLX_DEFAULT_DISABLED_OPACITY,
-    .input = {
-        .border_focus = { 90, 110, 200, 255},
-        .cursor       = {210, 215, 235, 255},
-        .selection    = { 90, 110, 200, 100},
-        .border_width = 1.2f,
-    },
-    .slider = {
-        .track        = { 20,  28,  60, 200},
-        .thumb        = {210, 215, 235, 255},
-        .label        = {190, 195, 215, 255},
-        .track_height = 6.0f,
-        .thumb_width  = 14.0f,
-    },
-    .checkbox = {
-        .check  = {210, 215, 235, 255},
-        .border = { 50,  60, 100, 180},
-        .border_width = 1.2f,
-    },
-    .toggle = {
-        .track        = {0},
-        .track_active = { 90, 110, 200, 255},
-        .thumb        = {0},
-    },
-    .radio = {
-        .ring         = {0},
-        .fill         = {0},
-        .label        = {0},
-        .border_width = 1.5f,
-    },
-    .progress = {
-        .track        = { 20,  28,  60, 200},
-        .fill         = { 90, 110, 200, 255},
-        .track_height = 6.0f,
-    },
-    .scrollbar = {
-        .bar   = { 30,  38,  65, 200},
-        .width = 10.0f,
-    },
-};
-
-// The theme's per-widget overrides that fall back to a global or a fixed
-// size: a zero colour or a size <= 0 takes the fallback the field's comment
-// names. Read through these at every use rather than resolved once, since
-// the theme pointer may change within a frame.
-static const float WLX_THEME_SLIDER_TRACK_HEIGHT = 6.0f;
-static const float WLX_THEME_SLIDER_THUMB_WIDTH  = 14.0f;
-// Scrollbar strip width when the theme leaves its knob unset.
-static const float WLX_SCROLLBAR_FALLBACK_WIDTH  = 10.0f;
-// Toggle track width as a multiple of its height, and the thumb's inset as
-// a fraction of the track height, when the theme leaves them unset.
-static const float WLX_TOGGLE_TRACK_RATIO_FALLBACK = 2.0f;
-static const float WLX_TOGGLE_THUMB_INSET_FALLBACK = 0.15f;
-// The selected radio's fill inset, as a fraction of the ring size, when the
-// theme leaves it unset.
-static const float WLX_RADIO_SELECTED_INSET_FALLBACK = 0.25f;
-// Gap between progress segments, in px, when the theme leaves it unset.
-static const float WLX_PROGRESS_SEGMENT_GAP_FALLBACK = 2.0f;
-// Alpha of the accent a text selection falls back to on a custom theme that
-// predates the selection colour, so the highlight is never invisible.
-static const uint8_t WLX_TEXT_SELECTION_FALLBACK_ALPHA = 90;
-
-// The gap between a widget's glyph or image and its label, as a fraction of
-// the font size ("half an em"): the glyph row's label gap, the image-text
-// gap, the slider's label gap.
-static const float WLX_LABEL_GAP_EM = 0.5f;
-// A secondary part's hover tint (a toggle's thumb, a slider's thumb, a text
-// field's fill) as a fraction of the widget's hover brightness.
-static const float WLX_SUBTLE_HOVER_FACTOR = 0.5f;
-
-static inline WLX_Color wlx_theme_input_border_focus(const WLX_Theme *t) {
-    return wlx_color_or(t->input.border_focus, t->accent);
-}
-static inline WLX_Color wlx_theme_input_cursor(const WLX_Theme *t) {
-    return wlx_color_or(t->input.cursor, t->foreground);
-}
-// Midway between the surface the track sits on and the border colour.
-static inline WLX_Color wlx_theme_slider_track(const WLX_Theme *t) {
-    return wlx_color_is_zero(t->slider.track)
-        ? wlx_color_lerp(t->surface, t->border, 0.5f) : t->slider.track;
-}
-static inline WLX_Color wlx_theme_slider_thumb(const WLX_Theme *t) {
-    return wlx_color_or(t->slider.thumb, t->foreground);
-}
-static inline WLX_Color wlx_theme_slider_label(const WLX_Theme *t) {
-    return wlx_color_or(t->slider.label, t->foreground);
-}
-static inline float wlx_theme_slider_track_height(const WLX_Theme *t) {
-    return t->slider.track_height > 0.0f ? t->slider.track_height : WLX_THEME_SLIDER_TRACK_HEIGHT;
-}
-static inline float wlx_theme_slider_thumb_width(const WLX_Theme *t) {
-    return t->slider.thumb_width > 0.0f ? t->slider.thumb_width : WLX_THEME_SLIDER_THUMB_WIDTH;
-}
-static inline WLX_Color wlx_theme_checkbox_check(const WLX_Theme *t) {
-    return wlx_color_or(t->checkbox.check, t->foreground);
-}
-static inline WLX_Color wlx_theme_radio_label(const WLX_Theme *t) {
-    return wlx_color_or(t->radio.label, t->foreground);
-}
-static inline float wlx_theme_scrollbar_width(const WLX_Theme *t) {
-    return t->scrollbar.width > 0.0f ? t->scrollbar.width : WLX_SCROLLBAR_FALLBACK_WIDTH;
-}
-static inline WLX_Color wlx_theme_toggle_track(const WLX_Theme *t) {
-    return wlx_color_or(t->toggle.track, wlx_theme_slider_track(t));
-}
-static inline WLX_Color wlx_theme_toggle_track_active(const WLX_Theme *t) {
-    return wlx_color_or(t->toggle.track_active, t->accent);
-}
-static inline WLX_Color wlx_theme_toggle_thumb(const WLX_Theme *t) {
-    return wlx_color_or(t->toggle.thumb, t->foreground);
-}
-static inline float wlx_theme_toggle_track_ratio(const WLX_Theme *t) {
-    return t->toggle.track_to_height_ratio > 0.0f ? t->toggle.track_to_height_ratio
-                                                  : WLX_TOGGLE_TRACK_RATIO_FALLBACK;
-}
-static inline float wlx_theme_toggle_thumb_inset(const WLX_Theme *t) {
-    return t->toggle.thumb_inset_ratio > 0.0f ? t->toggle.thumb_inset_ratio
-                                              : WLX_TOGGLE_THUMB_INSET_FALLBACK;
-}
-static inline WLX_Color wlx_theme_radio_ring(const WLX_Theme *t) {
-    return wlx_color_or(t->radio.ring, t->border);
-}
-static inline WLX_Color wlx_theme_radio_fill(const WLX_Theme *t) {
-    return wlx_color_or(t->radio.fill, t->accent);
-}
-static inline float wlx_theme_radio_selected_inset(const WLX_Theme *t) {
-    return t->radio.selected_inset_ratio > 0.0f ? t->radio.selected_inset_ratio
-                                                : WLX_RADIO_SELECTED_INSET_FALLBACK;
-}
-static inline WLX_Color wlx_theme_progress_track(const WLX_Theme *t) {
-    return wlx_color_or(t->progress.track, wlx_theme_slider_track(t));
-}
-static inline WLX_Color wlx_theme_progress_fill(const WLX_Theme *t) {
-    return wlx_color_or(t->progress.fill, t->accent);
-}
-static inline float wlx_theme_progress_track_height(const WLX_Theme *t) {
-    return t->progress.track_height > 0 ? t->progress.track_height
-                                        : wlx_theme_slider_track_height(t);
-}
-static inline float wlx_theme_progress_segment_gap(const WLX_Theme *t) {
-    return t->progress.segment_gap > 0 ? t->progress.segment_gap
-                                       : WLX_PROGRESS_SEGMENT_GAP_FALLBACK;
-}
-// A custom theme that predates the selection colour falls back to a
-// translucent accent.
-static inline WLX_Color wlx_theme_input_selection(const WLX_Theme *t) {
-    if (!wlx_color_is_zero(t->input.selection)) return t->input.selection;
-    WLX_Color c = t->accent;
-    c.a = WLX_TEXT_SELECTION_FALLBACK_ALPHA;
-    return c;
-}
-
 // ============================================================================
 // Text
 //
@@ -16217,8 +15934,934 @@ static bool wlx_text_edit_handle_mouse(WLX_Context *ctx, WLX_Text_Edit_State *st
 
 
 // ============================================================================
-// Implementation: widget rendering and widget interaction
+// Widgets
+//
+// Every widget, in the order the public part declares them: W1 resolve and
+// chrome helpers (the theme presets and fallbacks, opacity, visual state), W2
+// image content, W3 leaf widgets, W4 text-field shared code, W5 inputbox, W6
+// scroll panels, W7 popups, W8 compound widgets.
 // ============================================================================
+
+// ----------------------------------------------------------------------------
+// W1 Resolve and chrome helpers
+//
+// The theme presets and the fallbacks for knobs a theme leaves unset, then
+// opacity, the disabled and hover visual state, roundness, typography and
+// border resolution, and the face macro the button-like widgets share.
+// ----------------------------------------------------------------------------
+
+// Shared default for disabled-state alpha multiplier across built-in presets.
+// Custom themes that omit `disabled_opacity` get the back-compat fall-back
+// (no multiply); the built-in presets opt into this dim treatment.
+#define WLX_DEFAULT_DISABLED_OPACITY 0.55f
+
+const WLX_Theme wlx_theme_dark = {
+    .background       = { 27,  27,  27, 255},
+    .foreground       = {200, 200, 200, 255},
+    .surface          = { 40,  40,  40, 255},
+    .border           = { 60,  60,  60, 255},
+    .border_width     = 0,
+    .accent           = { 90, 140, 210, 255},
+    .font              = WLX_FONT_DEFAULT,
+    .font_size        = 16,
+    .padding          = 0,
+    .roundness        = 0,
+    .rounded_segments = 0,
+    .min_rounded_segments = 16,
+    .hover_brightness = 0.08f,
+    .disabled_brightness = -0.35f,
+    .opacity          = WLX_UNSET,
+    .disabled_opacity = WLX_DEFAULT_DISABLED_OPACITY,
+    .input = {
+        .border_focus = { 90, 140, 210, 255},
+        .cursor       = {200, 200, 200, 255},
+        .selection    = { 90, 140, 210,  90},
+        .border_width = 0.5f,
+    },
+    .slider = {
+        .track        = { 50,  50,  50, 255},
+        .thumb        = {170, 170, 170, 255},
+        .label        = {200, 200, 200, 255},
+        .track_height = 6.0f,
+        .thumb_width  = 14.0f,
+    },
+    .checkbox = {
+        .check  = {170, 170, 170, 255},
+        .border = { 60,  60,  60, 255},
+        .border_width = 0.5f,
+    },
+    .toggle = {
+        .track        = {0},
+        .track_active = { 90, 140, 210, 255},
+        .thumb        = {0},
+    },
+    .radio = {
+        .ring         = {0},
+        .fill         = {0},
+        .label        = {0},
+        .border_width = 1.5f,
+    },
+    .progress = {
+        .track        = { 50,  50,  50, 255},
+        .fill         = { 90, 140, 210, 255},
+        .track_height = 6.0f,
+    },
+    .scrollbar = {
+        .bar   = { 50,  50,  50, 255},
+        .width = 10.0f,
+    },
+};
+
+const WLX_Theme wlx_theme_light = {
+    .background       = {245, 246, 250, 255},
+    .foreground       = { 30,  35,  50, 255},
+    .surface          = {255, 255, 255, 255},
+    .border           = {185, 190, 210, 255},
+    .border_width     = 0,
+    .accent           = { 55,  80, 190, 255},
+    .font              = WLX_FONT_DEFAULT,
+    .font_size        = 16,
+    .padding          = 0,
+    .roundness        = 0,
+    .rounded_segments = 0,
+    .min_rounded_segments = 16,
+    .hover_brightness = -0.08f,
+    .disabled_brightness = 0.30f,
+    .opacity          = WLX_UNSET,
+    .disabled_opacity = WLX_DEFAULT_DISABLED_OPACITY,
+    .input = {
+        .border_focus = { 55,  80, 190, 255},
+        .cursor       = { 30,  35,  50, 255},
+        .selection    = { 55,  80, 190,  60},
+        .border_width = 0.5f,
+    },
+    .slider = {
+        .track        = {210, 215, 225, 255},
+        .thumb        = { 55,  80, 190, 255},
+        .label        = { 30,  35,  50, 255},
+        .track_height = 6.0f,
+        .thumb_width  = 14.0f,
+    },
+    .checkbox = {
+        .check  = { 55,  80, 190, 255},
+        .border = {185, 190, 210, 255},
+        .border_width = 0.5f,
+    },
+    .toggle = {
+        .track        = {0},
+        .track_active = { 55,  80, 190, 255},
+        .thumb        = {0},
+    },
+    .radio = {
+        .ring         = {0},
+        .fill         = {0},
+        .label        = {0},
+        .border_width = 1.5f,
+    },
+    .progress = {
+        .track        = {210, 215, 225, 255},
+        .fill         = { 55,  80, 190, 255},
+        .track_height = 6.0f,
+    },
+    .scrollbar = {
+        .bar   = {200, 205, 220, 255},
+        .width = 10.0f,
+    },
+};
+
+const WLX_Theme wlx_theme_glass = {
+    .background       = {  6,   8,  20, 255},
+    .foreground       = {210, 215, 235, 255},
+    .surface          = { 14,  18,  35, 220},
+    .border           = { 50,  60, 100, 180},
+    .border_width     = 0,
+    .accent           = { 90, 110, 200, 255},
+    .font             = WLX_FONT_DEFAULT,
+    .font_size        = 16,
+    .padding          = 0,
+    .roundness        = 0,
+    .rounded_segments = 0,
+    // .roundness        = 0.35f,
+    // .rounded_segments = 6,
+    .min_rounded_segments = 16,
+    .hover_brightness = 0.05f,
+    .disabled_brightness = -0.25f,
+    .opacity          = WLX_UNSET,
+    .disabled_opacity = WLX_DEFAULT_DISABLED_OPACITY,
+    .input = {
+        .border_focus = { 90, 110, 200, 255},
+        .cursor       = {210, 215, 235, 255},
+        .selection    = { 90, 110, 200, 100},
+        .border_width = 1.2f,
+    },
+    .slider = {
+        .track        = { 20,  28,  60, 200},
+        .thumb        = {210, 215, 235, 255},
+        .label        = {190, 195, 215, 255},
+        .track_height = 6.0f,
+        .thumb_width  = 14.0f,
+    },
+    .checkbox = {
+        .check  = {210, 215, 235, 255},
+        .border = { 50,  60, 100, 180},
+        .border_width = 1.2f,
+    },
+    .toggle = {
+        .track        = {0},
+        .track_active = { 90, 110, 200, 255},
+        .thumb        = {0},
+    },
+    .radio = {
+        .ring         = {0},
+        .fill         = {0},
+        .label        = {0},
+        .border_width = 1.5f,
+    },
+    .progress = {
+        .track        = { 20,  28,  60, 200},
+        .fill         = { 90, 110, 200, 255},
+        .track_height = 6.0f,
+    },
+    .scrollbar = {
+        .bar   = { 30,  38,  65, 200},
+        .width = 10.0f,
+    },
+};
+
+// The theme's per-widget overrides that fall back to a global or a fixed
+// size: a zero colour or a size <= 0 takes the fallback the field's comment
+// names. Read through these at every use rather than resolved once, since
+// the theme pointer may change within a frame.
+static const float WLX_THEME_SLIDER_TRACK_HEIGHT = 6.0f;
+static const float WLX_THEME_SLIDER_THUMB_WIDTH  = 14.0f;
+// Scrollbar strip width when the theme leaves its knob unset.
+static const float WLX_SCROLLBAR_FALLBACK_WIDTH  = 10.0f;
+// Toggle track width as a multiple of its height, and the thumb's inset as
+// a fraction of the track height, when the theme leaves them unset.
+static const float WLX_TOGGLE_TRACK_RATIO_FALLBACK = 2.0f;
+static const float WLX_TOGGLE_THUMB_INSET_FALLBACK = 0.15f;
+// The selected radio's fill inset, as a fraction of the ring size, when the
+// theme leaves it unset.
+static const float WLX_RADIO_SELECTED_INSET_FALLBACK = 0.25f;
+// Gap between progress segments, in px, when the theme leaves it unset.
+static const float WLX_PROGRESS_SEGMENT_GAP_FALLBACK = 2.0f;
+// Alpha of the accent a text selection falls back to on a custom theme that
+// predates the selection colour, so the highlight is never invisible.
+static const uint8_t WLX_TEXT_SELECTION_FALLBACK_ALPHA = 90;
+
+// The gap between a widget's glyph or image and its label, as a fraction of
+// the font size ("half an em"): the glyph row's label gap, the image-text
+// gap, the slider's label gap.
+static const float WLX_LABEL_GAP_EM = 0.5f;
+// A secondary part's hover tint (a toggle's thumb, a slider's thumb, a text
+// field's fill) as a fraction of the widget's hover brightness.
+static const float WLX_SUBTLE_HOVER_FACTOR = 0.5f;
+
+static inline WLX_Color wlx_theme_input_border_focus(const WLX_Theme *t) {
+    return wlx_color_or(t->input.border_focus, t->accent);
+}
+static inline WLX_Color wlx_theme_input_cursor(const WLX_Theme *t) {
+    return wlx_color_or(t->input.cursor, t->foreground);
+}
+// Midway between the surface the track sits on and the border colour.
+static inline WLX_Color wlx_theme_slider_track(const WLX_Theme *t) {
+    return wlx_color_is_zero(t->slider.track)
+        ? wlx_color_lerp(t->surface, t->border, 0.5f) : t->slider.track;
+}
+static inline WLX_Color wlx_theme_slider_thumb(const WLX_Theme *t) {
+    return wlx_color_or(t->slider.thumb, t->foreground);
+}
+static inline WLX_Color wlx_theme_slider_label(const WLX_Theme *t) {
+    return wlx_color_or(t->slider.label, t->foreground);
+}
+static inline float wlx_theme_slider_track_height(const WLX_Theme *t) {
+    return t->slider.track_height > 0.0f ? t->slider.track_height : WLX_THEME_SLIDER_TRACK_HEIGHT;
+}
+static inline float wlx_theme_slider_thumb_width(const WLX_Theme *t) {
+    return t->slider.thumb_width > 0.0f ? t->slider.thumb_width : WLX_THEME_SLIDER_THUMB_WIDTH;
+}
+static inline WLX_Color wlx_theme_checkbox_check(const WLX_Theme *t) {
+    return wlx_color_or(t->checkbox.check, t->foreground);
+}
+static inline WLX_Color wlx_theme_radio_label(const WLX_Theme *t) {
+    return wlx_color_or(t->radio.label, t->foreground);
+}
+static inline float wlx_theme_scrollbar_width(const WLX_Theme *t) {
+    return t->scrollbar.width > 0.0f ? t->scrollbar.width : WLX_SCROLLBAR_FALLBACK_WIDTH;
+}
+static inline WLX_Color wlx_theme_toggle_track(const WLX_Theme *t) {
+    return wlx_color_or(t->toggle.track, wlx_theme_slider_track(t));
+}
+static inline WLX_Color wlx_theme_toggle_track_active(const WLX_Theme *t) {
+    return wlx_color_or(t->toggle.track_active, t->accent);
+}
+static inline WLX_Color wlx_theme_toggle_thumb(const WLX_Theme *t) {
+    return wlx_color_or(t->toggle.thumb, t->foreground);
+}
+static inline float wlx_theme_toggle_track_ratio(const WLX_Theme *t) {
+    return t->toggle.track_to_height_ratio > 0.0f ? t->toggle.track_to_height_ratio
+                                                  : WLX_TOGGLE_TRACK_RATIO_FALLBACK;
+}
+static inline float wlx_theme_toggle_thumb_inset(const WLX_Theme *t) {
+    return t->toggle.thumb_inset_ratio > 0.0f ? t->toggle.thumb_inset_ratio
+                                              : WLX_TOGGLE_THUMB_INSET_FALLBACK;
+}
+static inline WLX_Color wlx_theme_radio_ring(const WLX_Theme *t) {
+    return wlx_color_or(t->radio.ring, t->border);
+}
+static inline WLX_Color wlx_theme_radio_fill(const WLX_Theme *t) {
+    return wlx_color_or(t->radio.fill, t->accent);
+}
+static inline float wlx_theme_radio_selected_inset(const WLX_Theme *t) {
+    return t->radio.selected_inset_ratio > 0.0f ? t->radio.selected_inset_ratio
+                                                : WLX_RADIO_SELECTED_INSET_FALLBACK;
+}
+static inline WLX_Color wlx_theme_progress_track(const WLX_Theme *t) {
+    return wlx_color_or(t->progress.track, wlx_theme_slider_track(t));
+}
+static inline WLX_Color wlx_theme_progress_fill(const WLX_Theme *t) {
+    return wlx_color_or(t->progress.fill, t->accent);
+}
+static inline float wlx_theme_progress_track_height(const WLX_Theme *t) {
+    return t->progress.track_height > 0 ? t->progress.track_height
+                                        : wlx_theme_slider_track_height(t);
+}
+static inline float wlx_theme_progress_segment_gap(const WLX_Theme *t) {
+    return t->progress.segment_gap > 0 ? t->progress.segment_gap
+                                       : WLX_PROGRESS_SEGMENT_GAP_FALLBACK;
+}
+// A custom theme that predates the selection colour falls back to a
+// translucent accent.
+static inline WLX_Color wlx_theme_input_selection(const WLX_Theme *t) {
+    if (!wlx_color_is_zero(t->input.selection)) return t->input.selection;
+    WLX_Color c = t->accent;
+    c.a = WLX_TEXT_SELECTION_FALLBACK_ALPHA;
+    return c;
+}
+
+// Resolve widget opacity: if the per-widget value is unset (< 0), default to
+// fully opaque; then multiply by theme-level and context-stack opacity.
+static inline float wlx_resolve_opacity(float opt_opacity, float theme_opacity, float ctx_opacity) {
+    if (opt_opacity < 0.0f) opt_opacity = 1.0f;
+    float t = (theme_opacity < 0.0f) ? 1.0f : theme_opacity;
+    return opt_opacity * t * ctx_opacity;
+}
+
+// Convenience wrapper: reads theme->opacity and context opacity stack automatically.
+static inline float wlx_resolve_opacity_for(const WLX_Context *ctx, float opt_opacity) {
+    return wlx_resolve_opacity(opt_opacity, ctx->theme->opacity, wlx_get_opacity(ctx));
+}
+
+// Apply a resolved opacity value to a variadic list of WLX_Color pointers.
+#define WLX_APPLY_OPACITY(opacity, /*WLX_Color* args*/ ...) do { \
+    WLX_Color *_cs[] = { __VA_ARGS__ };                          \
+    for (size_t _i = 0; _i < sizeof(_cs)/sizeof(_cs[0]); ++_i)  \
+        *_cs[_i] = wlx_color_apply_opacity(*_cs[_i], (opacity)); \
+} while (0)
+
+// Apply disabled-state visual transforms in place when `disabled` is true.
+// Each color is shifted by `theme->disabled_brightness` (skipped when the
+// theme value is WLX_UNSET; a {0} color means none and stays {0}, or a
+// brightening theme would turn an unset gradient or shadow into a
+// transparent one), and `*opacity_ptr` is multiplied by
+// `theme->disabled_opacity` (skipped when the theme value is negative).
+// Intended to run after opacity resolution and before WLX_APPLY_OPACITY so
+// the adjusted opacity is premultiplied into color alphas downstream.
+#define WLX_APPLY_DISABLED(theme, disabled, opacity_ptr, /*WLX_Color* args*/ ...) do { \
+    if (disabled) {                                                                    \
+        const WLX_Theme *_wd_t = (theme);                                              \
+        float _wd_b = _wd_t->disabled_brightness;                                      \
+        if (!wlx_is_float_unset(_wd_b)) {                                              \
+            WLX_Color *_wd_cs[] = { __VA_ARGS__ };                                     \
+            for (size_t _wd_i = 0; _wd_i < sizeof(_wd_cs)/sizeof(_wd_cs[0]); ++_wd_i)  \
+                if (!wlx_color_is_zero(*_wd_cs[_wd_i]))                                \
+                    *_wd_cs[_wd_i] = wlx_color_brightness(*_wd_cs[_wd_i], _wd_b);      \
+        }                                                                              \
+        float _wd_o = _wd_t->disabled_opacity;                                         \
+        if (_wd_o >= 0.0f && (opacity_ptr) != NULL) {                                  \
+            *(opacity_ptr) = *(opacity_ptr) * _wd_o;                                   \
+        }                                                                              \
+    }                                                                                  \
+} while (0)
+
+// Unified resolver tail: resolve opacity, apply disabled-state transforms,
+// then premultiply opacity into the color list. The color list is named
+// exactly once, eliminating the "added a color to one list but forgot the
+// other" drift target. Pass `disabled = false` for purely decorative
+// resolvers (label, progress, image, widget, scroll-panel) so the call
+// shape is symmetric across all widgets.
+#define WLX_RESOLVE_VISUAL_STATE(ctx, opt_ptr, disabled, /*WLX_Color* args*/ ...) do { \
+    (opt_ptr)->opacity = wlx_resolve_opacity_for((ctx), (opt_ptr)->opacity);           \
+    WLX_APPLY_DISABLED((ctx)->theme, (disabled), &(opt_ptr)->opacity, __VA_ARGS__);    \
+    WLX_APPLY_OPACITY((opt_ptr)->opacity, __VA_ARGS__);                                \
+} while (0)
+
+static inline void wlx_resolve_roundness(const WLX_Theme *theme,
+                                          float *roundness,
+                                          int *segments)
+{
+    if (wlx_is_negative_unset(*roundness)) *roundness = theme->roundness;
+    if (*segments < 0)                     *segments  = theme->rounded_segments;
+}
+
+// Resolve common text/font fields against theme defaults.
+// min_height is set to font_size if still unset after font_size resolution.
+static inline void wlx_resolve_typography(const WLX_Theme *theme,
+    WLX_Font *font, int *font_size, float *min_height)
+{
+    if (*font      == WLX_FONT_DEFAULT) *font      = theme->font;
+    if (*font_size <= 0)                *font_size = theme->font_size;
+    if (*min_height <= 0)               *min_height = (float)*font_size;
+}
+
+// Resolve common border/roundness fields against theme defaults.
+// Wraps wlx_resolve_roundness so callers need only one call for all four.
+static inline void wlx_resolve_border(const WLX_Theme *theme,
+    WLX_Color *border_color, float *border_width,
+    float *roundness, int *rounded_segments)
+{
+    if (wlx_color_is_zero(*border_color))       *border_color = theme->border;
+    if (wlx_is_negative_unset(*border_width))  *border_width = theme->border_width;
+    wlx_resolve_roundness(theme, roundness, rounded_segments);
+}
+
+static void wlx_resolve_opt_widget(const WLX_Context *ctx, WLX_Widget_Opt *opt) {
+    const WLX_Theme *theme = ctx->theme;
+    wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
+    WLX_RESOLVE_VISUAL_STATE(ctx, opt, false,
+        &opt->back_color, WLX_BORDER_VISUAL_COLORS(opt));
+}
+
+// The face fallbacks the button-like widgets share - the button, the
+// dropdown and the menu button: front and back colours, typography, border
+// and hover brightness. Not for the menu or the tooltip, which have no
+// sizing fields (their min_height is a throwaway).
+#define WLX_RESOLVE_FACE(theme, opt) do { \
+    if (wlx_color_is_zero((opt)->front_color)) (opt)->front_color = (theme)->foreground; \
+    if (wlx_color_is_zero((opt)->back_color))  (opt)->back_color  = (theme)->surface;    \
+    wlx_resolve_typography((theme), &(opt)->font, &(opt)->font_size, &(opt)->min_height); \
+    wlx_resolve_border((theme), &(opt)->border_color, &(opt)->border_width,              \
+        &(opt)->roundness, &(opt)->rounded_segments);                                    \
+    if (wlx_is_float_unset((opt)->hover_brightness))                                     \
+        (opt)->hover_brightness = (theme)->hover_brightness;                             \
+} while (0)
+
+// ----------------------------------------------------------------------------
+// W2 Image content
+//
+// A widget's image-and-text content: where the image goes, how it scales into
+// its box, and drawing it clipped to the content rect.
+// ----------------------------------------------------------------------------
+
+// Content payload for image-capable text widgets (label, button): everything
+// wlx_draw_widget_content needs to emit the image and/or text block into a
+// content rect.
+typedef struct {
+    WLX_Texture         texture;
+    WLX_Rect            texture_src;
+    WLX_Image_Scale     texture_scale;
+    WLX_Color           texture_tint;
+    WLX_Image_Placement image_placement;
+    float               image_size;
+    float               image_text_gap;
+    int                 font_size;  // auto-image-size basis: the resolved
+                                    // widget font size, which may differ from
+                                    // ts.font_size when a style aggregate wins
+    WLX_Align           align;
+    bool                wrap;
+    WLX_Vertical_Metric vmetric;
+} WLX_Widget_Content;
+
+// Shared resolver tail for image-capable text widgets: default tint and
+// font-relative image/text gap. image_size <= 0 stays unresolved; it is
+// resolved against the content rect at draw time.
+static inline void wlx_resolve_widget_content(WLX_Color *texture_tint,
+    float *image_text_gap, int font_size)
+{
+    if (wlx_color_is_zero(*texture_tint)) *texture_tint = WLX_WHITE;
+    if (wlx_is_negative_unset(*image_text_gap)) *image_text_gap = (float)font_size * WLX_LABEL_GAP_EM;
+}
+
+// Resolve drawing rects for an image fitted into a target rect using the
+// given scale mode and alignment. Inputs: target rect to fit into and a
+// normalized source rect (w, h > 0). Outputs: source rect to sample (FILL
+// may crop) and destination rect to draw into. Shared between wlx_image
+// and the image branch of wlx_button.
+static void wlx_resolve_image_fit(
+    WLX_Rect target,
+    WLX_Rect src,
+    WLX_Image_Scale scale,
+    WLX_Align align,
+    WLX_Rect *out_src,
+    WLX_Rect *out_dst)
+{
+
+    WLX_Rect s = src;
+    WLX_Rect dst = target;
+    switch (scale) {
+        case WLX_IMAGE_SCALE_STRETCH:
+            dst = target;
+            break;
+
+        case WLX_IMAGE_SCALE_NONE:
+            dst = wlx_get_align_rect(target, s.w, s.h, align);
+            break;
+
+        case WLX_IMAGE_SCALE_FIT: {
+            float sx = target.w / s.w;
+            float sy = target.h / s.h;
+            float k  = sx < sy ? sx : sy;
+            dst = wlx_get_align_rect(target, s.w * k, s.h * k, align);
+            break;
+        }
+
+        case WLX_IMAGE_SCALE_FILL: {
+            // Narrow s to match target's aspect; align selects which edge survives.
+            if (target.h > 0 && s.h > 0) {
+                float t_aspect = target.w / target.h;
+                float s_aspect = s.w  / s.h;
+                if (s_aspect > t_aspect) {
+                    float new_w = s.h * t_aspect;
+                    switch (align) {
+                        case WLX_LEFT: case WLX_TOP_LEFT: case WLX_BOTTOM_LEFT:
+                            break;
+                        case WLX_RIGHT: case WLX_TOP_RIGHT: case WLX_BOTTOM_RIGHT:
+                            s.x += (s.w - new_w);
+                            break;
+                        default:
+                            s.x += (s.w - new_w) * 0.5f;
+                            break;
+                    }
+                    s.w = new_w;
+                } else if (s_aspect < t_aspect) {
+                    float new_h = s.w / t_aspect;
+                    switch (align) {
+                        case WLX_TOP: case WLX_TOP_LEFT: case WLX_TOP_RIGHT: case WLX_TOP_CENTER:
+                            break;
+                        case WLX_BOTTOM: case WLX_BOTTOM_LEFT: case WLX_BOTTOM_RIGHT: case WLX_BOTTOM_CENTER:
+                            s.y += (s.h - new_h);
+                            break;
+                        default:
+                            s.y += (s.h - new_h) * 0.5f;
+                            break;
+                    }
+                    s.h = new_h;
+                }
+            }
+            dst = target;
+            break;
+        }
+    }
+    *out_src = s;
+    *out_dst = dst;
+}
+
+// True when a widget option carries a drawable texture.
+static inline bool wlx_widget_has_image(WLX_Texture texture) {
+    return texture.width > 0 && texture.height > 0;
+}
+
+// Resolve a widget's image source rect. An unset texture_src (w/h <= 0)
+// means use the full texture.
+static inline WLX_Rect wlx_widget_image_src(WLX_Texture texture, WLX_Rect texture_src) {
+    WLX_Rect s = texture_src;
+    if (s.w <= 0 || s.h <= 0) {
+        s = (WLX_Rect){ 0, 0, (float)texture.width, (float)texture.height };
+    }
+    return s;
+}
+
+// Compute a reserved square size for a widget's image content.
+//   image_size > 0      -> caller-specified, used as-is.
+//   has_text + horiz    -> derived from font_size, clamped to widget height.
+//   has_text + vert     -> derived from font_size, clamped to widget width.
+//   image-only          -> smaller of widget width/height.
+static inline float wlx_widget_auto_image_size(
+    float image_size,
+    WLX_Image_Placement placement,
+    WLX_Rect widget_rect,
+    float font_size,
+    bool has_text)
+{
+    if (image_size > 0) return image_size;
+
+    if (!has_text) {
+        float m = widget_rect.w < widget_rect.h ? widget_rect.w : widget_rect.h;
+        return m > 0 ? m : 0;
+    }
+    float s = font_size * 1.5f;
+
+    bool horizontal = (placement == WLX_IMAGE_PLACEMENT_LEFT || placement == WLX_IMAGE_PLACEMENT_RIGHT);
+
+    float clamp = horizontal ? widget_rect.h : widget_rect.w;
+    if (clamp > 0 && s > clamp) s = clamp;
+
+    return s > 0 ? s : 0;
+}
+
+// Compute image and text rects for an image+text widget. The combined block
+// (image + gap + text) is aligned inside widget_rect using `align`; the
+// reserved image rect is square (image_size x image_size) and centered on
+// the cross axis within the block.
+static inline void wlx_widget_layout_image_text(
+    WLX_Rect widget_rect,
+    WLX_Image_Placement placement,
+    float image_size,
+    float gap,
+    float text_w,
+    float text_h,
+    WLX_Align align,
+    WLX_Rect *out_image_rect,
+    WLX_Rect *out_text_rect)
+{
+    bool horizontal = (placement == WLX_IMAGE_PLACEMENT_LEFT || placement == WLX_IMAGE_PLACEMENT_RIGHT);
+
+    float block_w, block_h;
+    if (horizontal) {
+        block_w = image_size + gap + text_w;
+        block_h = image_size > text_h ? image_size : text_h;
+    } else {
+        block_w = image_size > text_w ? image_size : text_w;
+        block_h = image_size + gap + text_h;
+    }
+    if (block_w > widget_rect.w) block_w = widget_rect.w;
+    if (block_h > widget_rect.h) block_h = widget_rect.h;
+    if (block_w < 0) block_w = 0;
+    if (block_h < 0) block_h = 0;
+
+    WLX_Rect block = wlx_get_align_rect(widget_rect, block_w, block_h, align);
+
+    WLX_Rect img, txt;
+    if (horizontal) {
+        float img_y = block.y + (block.h - image_size) * 0.5f;
+        if (img_y < block.y) img_y = block.y;
+        float available_text_w = block.w - image_size - gap;
+        if (available_text_w < 0) available_text_w = 0;
+        if (placement == WLX_IMAGE_PLACEMENT_LEFT) {
+            img = (WLX_Rect){ block.x, img_y, image_size, image_size };
+            txt = (WLX_Rect){ block.x + image_size + gap, block.y, available_text_w, block.h };
+        } else {
+            txt = (WLX_Rect){ block.x, block.y, available_text_w, block.h };
+            img = (WLX_Rect){ block.x + available_text_w + gap, img_y, image_size, image_size };
+        }
+    } else {
+        float img_x = block.x + (block.w - image_size) * 0.5f;
+        if (img_x < block.x) img_x = block.x;
+        float available_text_h = block.h - image_size - gap;
+        if (available_text_h < 0) available_text_h = 0;
+        if (placement == WLX_IMAGE_PLACEMENT_TOP) {
+            img = (WLX_Rect){ img_x, block.y, image_size, image_size };
+            txt = (WLX_Rect){ block.x, block.y + image_size + gap, block.w, available_text_h };
+        } else {
+            txt = (WLX_Rect){ block.x, block.y, block.w, available_text_h };
+            img = (WLX_Rect){ img_x, block.y + available_text_h + gap, image_size, image_size };
+        }
+    }
+
+    *out_image_rect = img;
+    *out_text_rect = txt;
+}
+
+// Crop a textured blit (src -> dst) to `bounds` geometrically, without a
+// scissor: intersect dst with bounds, then narrow src proportionally so the
+// surviving destination still samples the matching sub-rectangle of the
+// source. Returns false when dst falls fully outside bounds (nothing to draw).
+// This lets a fixed-size image keep its requested size and crop at the widget
+// edge when the widget is squeezed below it, instead of scaling the image down.
+// A blit already inside bounds is left untouched (intersection is a no-op).
+static bool wlx_clip_textured_blit(WLX_Rect bounds, WLX_Rect *src, WLX_Rect *dst) {
+    float x0 = dst->x > bounds.x ? dst->x : bounds.x;
+    float y0 = dst->y > bounds.y ? dst->y : bounds.y;
+    float dx1 = dst->x + dst->w, dy1 = dst->y + dst->h;
+    float bx1 = bounds.x + bounds.w, by1 = bounds.y + bounds.h;
+    float x1 = dx1 < bx1 ? dx1 : bx1;
+    float y1 = dy1 < by1 ? dy1 : by1;
+    // Strict: a zero-extent overlap (edge-touching, or a degenerate zero-size
+    // destination already inside bounds) still draws as a harmless no-op, the
+    // same as before clipping; only a strictly negative overlap (dst entirely
+    // past an edge) is dropped, which would otherwise flip the rect.
+    if (x1 < x0 || y1 < y0) return false;
+
+    if (dst->w > 0) {
+        float sx = src->w / dst->w;
+        src->x += (x0 - dst->x) * sx;
+        src->w  = (x1 - x0) * sx;
+    }
+    if (dst->h > 0) {
+        float sy = src->h / dst->h;
+        src->y += (y0 - dst->y) * sy;
+        src->h  = (y1 - y0) * sy;
+    }
+    dst->x = x0; dst->y = y0;
+    dst->w = x1 - x0; dst->h = y1 - y0;
+    return true;
+}
+
+// Emit the content of an image-capable text widget into its content rect.
+// Three branches: image + text (measure text, auto-size the image, lay out
+// the combined block, fit, draw both), image only, text only. No text and no
+// image draws nothing; the chrome-only contract stays with the caller. In the
+// image + text branch the image keeps its requested size and is cropped to
+// content_rect on overflow (widget drawing is not scissored), so a squeezed
+// control clips its glyph at the edge rather than shrinking it.
+static void wlx_draw_widget_content(WLX_Context *ctx, WLX_Rect content_rect,
+    const char *text, size_t text_len, WLX_Text_Style ts, WLX_Widget_Content c)
+{
+    bool has_text  = text_len > 0;
+    bool has_image = wlx_widget_has_image(c.texture);
+
+    if (has_image && has_text) {
+        float text_w = 0.0f, text_h = 0.0f;
+        wlx_measure_text_slice(ctx, text, text_len, ts, &text_w, &text_h);
+
+        float image_size = wlx_widget_auto_image_size(c.image_size, c.image_placement,
+            content_rect, (float)c.font_size, true);
+
+        WLX_Rect image_rect, text_rect;
+        wlx_widget_layout_image_text(content_rect, c.image_placement, image_size,
+            c.image_text_gap, text_w, text_h, c.align, &image_rect, &text_rect);
+
+        WLX_Rect src = wlx_widget_image_src(c.texture, c.texture_src);
+        WLX_Rect tex_src, tex_dst;
+        wlx_resolve_image_fit(image_rect, src, c.texture_scale, WLX_CENTER, &tex_src, &tex_dst);
+        if (wlx_clip_textured_blit(content_rect, &tex_src, &tex_dst))
+            wlx_draw_texture(ctx, c.texture, tex_src, tex_dst, c.texture_tint);
+
+        wlx_draw_text_fitted_slice(ctx, text_rect, text, text_len, ts,
+            (WLX_Text_Prepare_Opt){ .align = c.align, .wrap = c.wrap, .vmetric = c.vmetric });
+    } else if (has_image) {
+        // image-only sizes its target through wlx_get_align_rect, which already
+        // clamps to content_rect, so the draw cannot overflow the widget and
+        // needs no extra crop.
+        WLX_Rect target = (c.image_size > 0)
+            ? wlx_get_align_rect(content_rect, c.image_size, c.image_size, c.align)
+            : content_rect;
+        WLX_Rect src = wlx_widget_image_src(c.texture, c.texture_src);
+        WLX_Rect tex_src, tex_dst;
+        wlx_resolve_image_fit(target, src, c.texture_scale, c.align, &tex_src, &tex_dst);
+        wlx_draw_texture(ctx, c.texture, tex_src, tex_dst, c.texture_tint);
+    } else if (has_text) {
+        wlx_draw_text_fitted_slice(ctx, content_rect, text, text_len, ts,
+            (WLX_Text_Prepare_Opt){ .align = c.align, .wrap = c.wrap, .vmetric = c.vmetric });
+    }
+}
+
+// ----------------------------------------------------------------------------
+// W3 Leaf widgets
+//
+// Label and button; the glyph-widget frame checkbox, toggle and radio share;
+// then slider, progress, separator and image.
+// ----------------------------------------------------------------------------
+
+static void wlx_resolve_opt_label(const WLX_Context *ctx, WLX_Label_Opt *opt) {
+    const WLX_Theme *theme = ctx->theme;
+    // .style is a second spelling of the typography fields: when it is set
+    // (font_size > 0) it replaces them here, so the minimum height, the
+    // intrinsic width, the image gap and the draw all read one set. A zero
+    // style colour leaves front_color as it is.
+    if (opt->style.font_size > 0) {
+        opt->font      = opt->style.font;
+        opt->font_size = opt->style.font_size;
+        opt->spacing   = opt->style.spacing;
+        if (!wlx_color_is_zero(opt->style.color)) opt->front_color = opt->style.color;
+    }
+    if (wlx_color_is_zero(opt->front_color)) opt->front_color = theme->foreground;
+    if (wlx_color_is_zero(opt->back_color))  opt->back_color  = theme->surface;
+    wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
+    wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
+
+    wlx_resolve_widget_content(&opt->texture_tint, &opt->image_text_gap, opt->font_size);
+
+    WLX_RESOLVE_VISUAL_STATE(ctx, opt, false,
+        &opt->front_color, &opt->back_color, &opt->texture_tint, WLX_BORDER_VISUAL_COLORS(opt));
+}
+
+WLXDEF void wlx_label_impl(WLX_Context *ctx, const char *text, WLX_Label_Opt opt, const char *file, int line)
+{
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_label", "wlx_label_opt_defaults", file, line);
+#ifdef WLX_DEBUG
+    int _wlx_label_user_font_size = opt.font_size;
+#endif
+    wlx_resolve_opt_label(ctx, &opt);
+
+    size_t text_len = (text != NULL) ? strlen(text) : 0;
+    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
+    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
+        // Single-line unwrapped measure even under .wrap: the contribution
+        // is a pure function of content, so a fit slot sized to it renders
+        // the text unwrapped (a MAX clamp wraps inside the clamp, stably).
+        WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
+                               .spacing = opt.spacing };
+        wly.intrinsic_w = wlx_intrinsic_text_image_width(ctx, text, text_len, mts,
+                opt.texture, opt.texture_src, opt.image_size,
+                opt.image_placement, opt.image_text_gap)
+            + WLX_INTRINSIC_PAD_LR(ctx, opt);
+    }
+
+    // Prologue: compute widget frame and interaction state
+    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, wly, file, line);
+    WLX_Rect wr = frame.rect;
+
+    WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, opt, wr);
+
+    // wlx_label intentionally does not carry .disabled (the coverage
+    // table under "Disabled state" in WIDGETS.md); the _for form with
+    // disabled=false keeps the call shape consistent with the
+    // disabled-aware widgets and makes a future opt-in a one-line
+    // change.
+    WLX_Interaction inter = wlx_get_interaction_for(
+        ctx,
+        wr,
+        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD
+            | WLX_INTERACT_TAB_SKIP,
+        false,
+        file, line
+    );
+
+    WLX_Border_Sides label_sides = wlx_border_sides_for_widget(
+        ctx->theme, false, false, opt.opacity,
+        opt.border_color, opt.border_width,
+        WLX_BORDER_SIDES_ARGS(opt));
+    bool label_has_border = label_sides.top.width > 0 || label_sides.right.width > 0
+                         || label_sides.bottom.width > 0 || label_sides.left.width > 0;
+    // A gradient is a fill request of its own: it draws the box without
+    // show_background.
+    if (opt.show_background || label_has_border || !wlx_color_is_zero(opt.gradient_top)) {
+        WLX_Color bg = opt.show_background
+            ? wlx_color_hover_tint(opt.back_color, inter.hover, inter.disabled, ctx->theme->hover_brightness)
+            : (WLX_Color){0};
+        wlx_draw_box(ctx, wr, WLX_WIDGET_CHROME(ctx, opt, bg, false, false));
+    }
+
+#ifdef WLX_DEBUG
+    if (opt.style.font_size > 0 && _wlx_label_user_font_size > 0) {
+        WLX_DBG(warn_once, ctx, file, line,
+            "wlx_label: .style and .font_size both set; .style wins");
+    }
+#endif
+    WLX_Text_Style ts = {
+        .font      = opt.font,
+        .font_size = opt.font_size,
+        .color     = opt.front_color,
+        .spacing   = opt.spacing,
+    };
+
+    // No text and no image: chrome-only (if configured); label remains non-interactive.
+    wlx_draw_widget_content(ctx, content_rect, text, text_len, ts, (WLX_Widget_Content){
+        .texture         = opt.texture,
+        .texture_src     = opt.texture_src,
+        .texture_scale   = opt.texture_scale,
+        .texture_tint    = opt.texture_tint,
+        .image_placement = opt.image_placement,
+        .image_size      = opt.image_size,
+        .image_text_gap  = opt.image_text_gap,
+        .font_size       = opt.font_size,
+        .align           = opt.content_align,
+        .wrap            = opt.wrap,
+        .vmetric         = opt.vertical_metric,
+    });
+
+    // Epilogue: close widget frame
+    wlx_widget_frame_end(ctx, frame);
+}
+
+static void wlx_resolve_opt_button(const WLX_Context *ctx, WLX_Button_Opt *opt) {
+    const WLX_Theme *theme = ctx->theme;
+
+    WLX_RESOLVE_FACE(theme, opt);
+
+    wlx_resolve_widget_content(&opt->texture_tint, &opt->image_text_gap, opt->font_size);
+
+    WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
+        &opt->front_color, &opt->back_color, &opt->texture_tint, WLX_BORDER_VISUAL_COLORS(opt));
+}
+
+// The button face for an already-resolved WLX_Button_Opt: widget frame,
+// HOVER|CLICK|KEYBOARD query, hover tint, per-side border, box, text/image
+// content, frame end. Shared by wlx_button, the dropdown face and the
+// menu-button face, so a face feature lands once. It never resolves -
+// every caller resolves exactly once beforehand (a second
+// WLX_RESOLVE_VISUAL_STATE would dim a disabled face twice). `id` is the
+// frame's scope id: the button's own, NULL for the popups (their scope is
+// already pushed). Returns the interaction; `out_rect` (optional) receives
+// the widget rect.
+static WLX_Interaction wlx_button_face(WLX_Context *ctx,
+    const char *text, size_t text_len, const WLX_Button_Opt *opt,
+    WLX_Widget_Layout wly, const char *id, WLX_Rect *out_rect,
+    const char *file, int line)
+{
+    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, id, wly, file, line);
+    WLX_Rect wr = frame.rect;
+    WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, *opt, wr);
+
+    WLX_Interaction inter = wlx_get_interaction_for(
+        ctx,
+        wr,
+        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD,
+        opt->disabled,
+        file, line
+    );
+
+    // Per-call hover override: an explicit hover_back_color replaces the fill
+    // while hovered; otherwise the resolved hover_brightness drives the tint
+    // (a negative value darkens, e.g. for an already-bright accent fill).
+    WLX_Color bg;
+    if (!wlx_color_is_zero(opt->hover_back_color) && inter.hover && !inter.disabled) {
+        bg = opt->hover_back_color;
+    } else {
+        bg = wlx_color_hover_tint(
+            opt->back_color, inter.hover, inter.disabled, opt->hover_brightness);
+    }
+
+    wlx_draw_box(ctx, wr, WLX_WIDGET_CHROME(ctx, *opt, bg, false, inter.disabled));
+
+    WLX_Text_Style ts = {
+        .font      = opt->font,
+        .font_size = opt->font_size,
+        .color     = opt->front_color,
+        .spacing   = opt->spacing,
+    };
+
+    // No text and no image: chrome-only; click contract preserved.
+    // Face text centers on the line-height metric; the cap-height knob
+    // (.vertical_metric) is a label-only presentation option.
+    wlx_draw_widget_content(ctx, content_rect, text, text_len, ts, (WLX_Widget_Content){
+        .texture         = opt->texture,
+        .texture_src     = opt->texture_src,
+        .texture_scale   = opt->texture_scale,
+        .texture_tint    = opt->texture_tint,
+        .image_placement = opt->image_placement,
+        .image_size      = opt->image_size,
+        .image_text_gap  = opt->image_text_gap,
+        .font_size       = opt->font_size,
+        .align           = opt->content_align,
+        .wrap            = opt->wrap,
+        .vmetric         = WLX_VMETRIC_LINE_HEIGHT,
+    });
+
+    wlx_widget_frame_end(ctx, frame);
+    if (out_rect != NULL) *out_rect = wr;
+    return inter;
+}
+
+WLXDEF bool wlx_button_impl(WLX_Context *ctx, const char *text, WLX_Button_Opt opt, const char *file, int line)
+{
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_button", "wlx_button_opt_defaults", file, line);
+    wlx_resolve_opt_button(ctx, &opt);
+
+    size_t text_len = (text != NULL) ? strlen(text) : 0;
+    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
+    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
+        WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
+                               .spacing = opt.spacing };
+        wly.intrinsic_w = wlx_intrinsic_text_image_width(ctx, text, text_len, mts,
+                opt.texture, opt.texture_src, opt.image_size,
+                opt.image_placement, opt.image_text_gap)
+            + WLX_INTRINSIC_PAD_LR(ctx, opt);
+    }
+
+    return wlx_button_face(ctx, text, text_len, &opt, wly, opt.id, NULL, file, line).clicked;
+}
 
 // A glyph widget's glyph (checkbox box, toggle track, radio ring) is
 // font-sized; in a content rect shorter than the font it shrinks to this
@@ -16249,6 +16892,885 @@ static const float WLX_CHECKBOX_CHECK_PADDING_RATIO = 0.2f;
 static const float WLX_CHECKBOX_CHECK_THICKNESS_RATIO = 0.12f;
 static const float WLX_CHECKBOX_CHECK_GLOW_RATIO = 0.2f;
 static const float WLX_CHECKBOX_CHECK_GLOW_ALPHA = 0.25f;
+
+// Row geometry produced by wlx_layout_glyph_row for glyph + label compounds.
+typedef struct {
+    WLX_Rect glyph;   // glyph cell at the left edge of the aligned block
+    WLX_Rect text;    // trailing label rect (right of the glyph + padding)
+    WLX_Rect block;   // combined block (glyph + padding + label), aligned
+    float label_w;    // measured label extents (0 when not measured)
+    float label_h;
+} WLX_Glyph_Row;
+
+// Shared row layout for glyph + label compound widgets (checkbox, toggle,
+// radio): measures the label, sizes the combined block (glyph + padding +
+// label) against the tallest part, aligns it inside content_rect, and splits
+// it into the glyph and trailing text rects.
+//   reserve_empty_label - measure even a missing label and keep the label
+//       padding in the block (checkbox's historical row shape); when false
+//       the label space collapses for empty labels (toggle, radio).
+//   center_glyph - center the glyph vertically in the block (toggle, radio);
+//       when false the glyph keeps the block's top edge (checkbox).
+static WLX_Glyph_Row wlx_layout_glyph_row(WLX_Context *ctx, WLX_Rect content_rect,
+    float glyph_w, float glyph_h, const char *label, size_t label_len,
+    WLX_Text_Style ts, WLX_Align align, bool reserve_empty_label, bool center_glyph)
+{
+    WLX_Glyph_Row row = {0};
+    float padding = (float)ts.font_size * WLX_LABEL_GAP_EM;
+
+    if (reserve_empty_label || (label != NULL && ts.font_size > 0)) {
+        wlx_measure_text_slice(ctx, label, label_len, ts, &row.label_w, &row.label_h);
+    }
+
+    float block_w = wlx_glyph_row_block_w(glyph_w, row.label_w, padding, reserve_empty_label);
+    float block_h = glyph_h > row.label_h ? glyph_h : row.label_h;
+    row.block = wlx_get_align_rect(content_rect, block_w, block_h, align);
+
+    row.glyph = (WLX_Rect){
+        row.block.x,
+        center_glyph ? row.block.y + (row.block.h - glyph_h) / 2.0f : row.block.y,
+        glyph_w,
+        glyph_h,
+    };
+    row.text = (WLX_Rect){
+        row.block.x + glyph_w + padding,
+        row.block.y,
+        row.block.w - glyph_w - padding,
+        row.block.h,
+    };
+    return row;
+}
+
+// What a glyph widget (checkbox, toggle, radio) hands the shared frame:
+// its typography and alignment, and the row shape it keeps as its own.
+typedef struct {
+    WLX_Font  font;
+    int       font_size;
+    int       spacing;
+    WLX_Color front_color;
+    WLX_Align align;
+    bool      wrap;
+    bool      disabled;
+    float     glyph_aspect;         // glyph width over its height: 1 for a box or a ring
+    bool      reserve_empty_label;  // see wlx_layout_glyph_row
+    bool      center_glyph;         // see wlx_layout_glyph_row
+    bool      hit_block;            // hit-test the aligned block, not the whole widget
+} WLX_Glyph_Widget_Spec;
+
+// The typography and alignment fields of a glyph widget's options, for a
+// WLX_Glyph_Widget_Spec designated initializer.
+#define WLX_GLYPH_WIDGET_TEXT(o) \
+    .font = (o).font, .font_size = (o).font_size, .spacing = (o).spacing, \
+    .front_color = (o).front_color, .align = (o).content_align, \
+    .wrap = (o).wrap, .disabled = (o).disabled
+
+// An open glyph widget, between wlx_glyph_widget_begin and _end. The widget
+// draws its glyph in row.glyph and acts on inter.
+typedef struct {
+    WLX_Widget_Frame frame;
+    WLX_Rect         content;   // the widget rect less its content padding
+    WLX_Glyph_Row    row;
+    WLX_Interaction  inter;
+    WLX_Text_Style   ts;
+    const char      *label;
+    size_t           label_len;
+    bool             wrap;
+} WLX_Glyph_Widget;
+
+// Opens a glyph widget: the frame, the content rect, the glyph clamped to
+// the content height, the row, and the interaction. `padding` is the
+// widget's resolved (unclamped) content padding.
+static WLX_Glyph_Widget wlx_glyph_widget_begin(WLX_Context *ctx, const char *id,
+    WLX_Widget_Layout wly, WLX_Resolved_Padding padding, const WLX_Glyph_Widget_Spec *spec,
+    const char *label, size_t label_len, const char *file, int line)
+{
+    WLX_Glyph_Widget gw = {0};
+    gw.frame = wlx_widget_frame_begin(ctx, id, wly, file, line);
+    WLX_Rect wr = gw.frame.rect;
+    wlx_clamp_resolved_padding(&padding, wr.w, wr.h);
+    gw.content = wlx_rect_inset_sides(wr, padding.top, padding.right, padding.bottom, padding.left);
+
+    float font_px = (float)spec->font_size;
+    float glyph_h = gw.content.h > font_px ? font_px : gw.content.h * WLX_GLYPH_SIZE_RATIO;
+    gw.ts = (WLX_Text_Style){ .font = spec->font, .font_size = spec->font_size,
+                              .color = spec->front_color, .spacing = spec->spacing };
+    gw.row = wlx_layout_glyph_row(ctx, gw.content, glyph_h * spec->glyph_aspect, glyph_h,
+        label, label_len, gw.ts, spec->align, spec->reserve_empty_label, spec->center_glyph);
+    gw.inter = wlx_get_interaction_for(ctx, spec->hit_block ? gw.row.block : wr,
+        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD,
+        spec->disabled, file, line);
+    gw.label = label;
+    gw.label_len = label_len;
+    gw.wrap = spec->wrap;
+    return gw;
+}
+
+// Closes a glyph widget: draws the label, which may wrap into the full
+// content height below the block's top edge, not only the block's height.
+static void wlx_glyph_widget_end(WLX_Context *ctx, const WLX_Glyph_Widget *gw) {
+    if (gw->label != NULL && gw->row.label_w > 0.0f) {
+        WLX_Rect text_rect = gw->row.text;
+        text_rect.h = gw->content.y + gw->content.h - gw->row.block.y;
+        wlx_draw_text_fitted_slice(ctx, text_rect, gw->label, gw->label_len, gw->ts,
+            (WLX_Text_Prepare_Opt){ .align = WLX_ALIGN_NONE, .wrap = gw->wrap });
+    }
+    wlx_widget_frame_end(ctx, gw->frame);
+}
+
+// True when both checkbox state textures are drawable. Texture mode is
+// gated on this so a half-configured checkbox cannot draw a partial
+// texture path; if either state is missing, the native path runs instead.
+static inline bool wlx_checkbox_texture_mode_active(WLX_Texture checked, WLX_Texture unchecked) {
+    return wlx_widget_has_image(checked) && wlx_widget_has_image(unchecked);
+}
+
+static void wlx_resolve_opt_checkbox(const WLX_Context *ctx, WLX_Checkbox_Opt *opt) {
+    const WLX_Theme *theme = ctx->theme;
+
+    if (wlx_color_is_zero(opt->front_color)) opt->front_color = theme->foreground;
+    if (wlx_color_is_zero(opt->back_color))  opt->back_color  = theme->surface;
+    if (wlx_color_is_zero(opt->check_color)) opt->check_color = wlx_theme_checkbox_check(theme);
+    if (wlx_is_float_unset(opt->hover_brightness)) opt->hover_brightness = theme->hover_brightness;
+    if (wlx_color_is_zero(opt->tex_checked_tint))   opt->tex_checked_tint   = WLX_WHITE;
+    if (wlx_color_is_zero(opt->tex_unchecked_tint)) opt->tex_unchecked_tint = WLX_WHITE;
+    // Widget-specific border fallbacks before common helper
+    if (wlx_color_is_zero(opt->border_color))         opt->border_color = theme->checkbox.border;
+    if (wlx_is_negative_unset(opt->border_width)) opt->border_width = theme->checkbox.border_width;
+
+    wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
+    wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
+
+    WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
+        &opt->front_color, &opt->back_color, &opt->check_color, &opt->tex_checked_tint, &opt->tex_unchecked_tint,
+        WLX_BORDER_VISUAL_COLORS(opt));
+}
+
+WLXDEF bool wlx_checkbox_impl(WLX_Context *ctx, const char *text, bool *checked, WLX_Checkbox_Opt opt, const char *file, int line)
+{
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_checkbox", "wlx_checkbox_opt_defaults", file, line);
+    bool stand_in = false;   // see wlx_inputbox: a missing pointer runs disabled on a stand-in
+    if (!WLX_CONTRACT_AT(ctx, checked != NULL, WLX_ERR_BAD_ARGUMENT,
+            "wlx_checkbox: checked must not be NULL; drawn disabled", file, line)) {
+        checked = &stand_in;
+        opt.disabled = true;
+    }
+    wlx_resolve_opt_checkbox(ctx, &opt);
+
+    size_t text_len = (text != NULL) ? strlen(text) : 0;
+    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
+    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
+        // font_size is the glyph's upper bound (the drawn box clamps to
+        // the content height), so the slot is never undersized.
+        WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
+                               .spacing = opt.spacing };
+        wly.intrinsic_w = wlx_intrinsic_glyph_row_width(ctx,
+                (float)opt.font_size, text, text_len, mts, true)
+            + WLX_INTRINSIC_PAD_LR(ctx, opt);
+    }
+
+    // The box keeps the row's top edge and the label's space even when it
+    // is empty (the checkbox's row shape).
+    WLX_Glyph_Widget gw = wlx_glyph_widget_begin(ctx, opt.id, wly,
+        WLX_RESOLVE_CONTENT_PADDING(ctx, opt),
+        &(WLX_Glyph_Widget_Spec){ WLX_GLYPH_WIDGET_TEXT(opt), .glyph_aspect = 1.0f,
+            .reserve_empty_label = true, .center_glyph = false,
+            .hit_block = !opt.full_slot_hit },
+        text, text_len, file, line);
+    WLX_Interaction inter = gw.inter;
+    WLX_Rect checkbox_rect = gw.row.glyph;
+    float checkbox_size = checkbox_rect.h;
+
+    if (inter.clicked) {
+        *checked = !(*checked);
+    }
+
+    WLX_Color checkbox_bg = wlx_color_hover_tint(
+        opt.back_color, inter.hover, inter.disabled, opt.hover_brightness);
+
+    if (wlx_checkbox_texture_mode_active(opt.tex_checked, opt.tex_unchecked)) {
+        bool        is_checked   = *checked;
+        WLX_Texture current_tex  = is_checked ? opt.tex_checked      : opt.tex_unchecked;
+        WLX_Rect    current_src  = is_checked ? opt.tex_checked_src  : opt.tex_unchecked_src;
+        WLX_Color   current_tint = is_checked ? opt.tex_checked_tint : opt.tex_unchecked_tint;
+        WLX_Rect    src          = wlx_widget_image_src(current_tex, current_src);
+        wlx_draw_texture(
+            ctx,
+            current_tex,
+            src,
+            (WLX_Rect){checkbox_rect.x, checkbox_rect.y, checkbox_rect.w, checkbox_rect.h},
+            current_tint
+        );
+    } else {
+        // Native mode - draw box + checkmark lines
+        wlx_draw_box(ctx, checkbox_rect,
+            WLX_WIDGET_CHROME(ctx, opt, checkbox_bg, false, inter.disabled));
+
+        if (*checked) {
+            float check_padding = checkbox_size * WLX_CHECKBOX_CHECK_PADDING_RATIO;
+            float thick = checkbox_size * WLX_CHECKBOX_CHECK_THICKNESS_RATIO;
+            if (thick < 1.0f) thick = 1.0f;
+            float glow_thick = checkbox_size * WLX_CHECKBOX_CHECK_GLOW_RATIO;
+            if (glow_thick < thick + 1.0f) glow_thick = thick + 1.0f;
+            float x0 = checkbox_rect.x + check_padding;
+            float y0 = checkbox_rect.y + checkbox_size / 2;
+            float x1 = checkbox_rect.x + checkbox_size / 2;
+            float y1 = checkbox_rect.y + checkbox_size - check_padding;
+            float x2 = checkbox_rect.x + checkbox_size - check_padding;
+            float y2 = checkbox_rect.y + check_padding;
+            WLX_Color glow = opt.check_color;
+            glow.a = (unsigned char)(glow.a * WLX_CHECKBOX_CHECK_GLOW_ALPHA);
+            wlx_draw_line(ctx, x0, y0, x1, y1, glow_thick, glow);
+            wlx_draw_line(ctx, x1, y1, x2, y2, glow_thick, glow);
+            wlx_draw_line(ctx, x0, y0, x1, y1, thick, opt.check_color);
+            wlx_draw_line(ctx, x1, y1, x2, y2, thick, opt.check_color);
+        }
+    }
+
+    wlx_glyph_widget_end(ctx, &gw);
+    return inter.clicked;
+}
+
+static void wlx_resolve_opt_toggle(const WLX_Context *ctx, WLX_Toggle_Opt *opt) {
+    const WLX_Theme *theme = ctx->theme;
+    opt->track_color        = wlx_color_or(opt->track_color,        wlx_theme_toggle_track(theme));
+    opt->track_active_color = wlx_color_or(opt->track_active_color, wlx_theme_toggle_track_active(theme));
+    opt->thumb_color        = wlx_color_or(opt->thumb_color,        wlx_theme_toggle_thumb(theme));
+    if (wlx_color_is_zero(opt->front_color))       opt->front_color      = theme->foreground;
+    if (wlx_is_float_unset(opt->hover_brightness))  opt->hover_brightness = theme->hover_brightness;
+    wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
+    // A toggle is a pill unless asked otherwise: an unset roundness is 1.0,
+    // not the theme's generic corner roundness.
+    if (wlx_is_negative_unset(opt->roundness)) opt->roundness = 1.0f;
+    wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
+    WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
+        &opt->track_color, &opt->track_active_color, &opt->thumb_color, &opt->front_color,
+        WLX_STROKE_VISUAL_COLORS(opt));
+}
+
+WLXDEF bool wlx_toggle_impl(WLX_Context *ctx, const char *label, bool *value, WLX_Toggle_Opt opt, const char *file, int line) {
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_toggle", "wlx_toggle_opt_defaults", file, line);
+    bool stand_in = false;   // see wlx_inputbox: a missing pointer runs disabled on a stand-in
+    if (!WLX_CONTRACT_AT(ctx, value != NULL, WLX_ERR_BAD_ARGUMENT,
+            "wlx_toggle: value must not be NULL; drawn disabled", file, line)) {
+        value = &stand_in;
+        opt.disabled = true;
+    }
+
+    wlx_resolve_opt_toggle(ctx, &opt);
+
+    size_t label_len = (label != NULL) ? strlen(label) : 0;
+    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
+    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
+        float thr_i = wlx_theme_toggle_track_ratio(ctx->theme);
+        WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
+                               .spacing = opt.spacing };
+        wly.intrinsic_w = wlx_intrinsic_glyph_row_width(ctx,
+                (float)opt.font_size * thr_i, label, label_len, mts, false)
+            + WLX_INTRINSIC_PAD_LR(ctx, opt);
+    }
+
+    float thr = wlx_theme_toggle_track_ratio(ctx->theme);
+    WLX_Glyph_Widget gw = wlx_glyph_widget_begin(ctx, opt.id, wly,
+        WLX_RESOLVE_CONTENT_PADDING(ctx, opt),
+        &(WLX_Glyph_Widget_Spec){ WLX_GLYPH_WIDGET_TEXT(opt), .glyph_aspect = thr,
+            .reserve_empty_label = false, .center_glyph = true, .hit_block = false },
+        label, label_len, file, line);
+    WLX_Interaction inter = gw.inter;
+    WLX_Rect track_rect = gw.row.glyph;
+    float track_h = track_rect.h;
+    float track_w = track_rect.w;
+
+    int segs = opt.rounded_segments;
+    if (segs < ctx->theme->min_rounded_segments) segs = ctx->theme->min_rounded_segments;
+
+    if (inter.clicked) {
+        *value = !(*value);
+    }
+
+    bool on = *value;
+
+    WLX_Color color_track = on ? opt.track_active_color : opt.track_color;
+    color_track = wlx_color_hover_tint(
+        color_track, inter.hover, inter.disabled, opt.hover_brightness);
+    WLX_Rect track_fill = track_rect;
+    float track_fill_roundness = opt.roundness;
+    if (opt.border_width > 0) {
+        track_fill = wlx_fill_rect_under_border(track_rect, &track_fill_roundness,
+                                                opt.border_width, opt.border_color);
+    }
+    wlx_draw_rect_rounded(ctx, track_fill, track_fill_roundness, segs, color_track);
+
+    if (opt.border_width > 0) {
+        wlx_draw_rect_rounded_lines(ctx, track_rect, opt.roundness,
+            segs, opt.border_width, opt.border_color);
+    }
+
+    float tir = wlx_theme_toggle_thumb_inset(ctx->theme);
+    float thumb_inset = track_h * tir;
+    float thumb_size = track_h - thumb_inset * 2.0f;
+    float thumb_x = on
+        ? track_rect.x + track_w - thumb_inset - thumb_size
+        : track_rect.x + thumb_inset;
+    float thumb_y = track_rect.y + thumb_inset;
+    WLX_Rect thumb_rect = { thumb_x, thumb_y, thumb_size, thumb_size };
+
+    WLX_Color color_thumb = opt.thumb_color;
+    color_thumb = wlx_color_hover_tint(
+        color_thumb, inter.hover, inter.disabled, opt.hover_brightness * WLX_SUBTLE_HOVER_FACTOR);
+    // Soft effect rides behind the thumb: emit before the thumb fill so the
+    // glow/shadow sits under it, matching the thumb curvature. Gated on a
+    // non-zero effect color.
+    if (!wlx_color_is_zero(opt.glow_color) || !wlx_color_is_zero(opt.shadow_color)) {
+        wlx_draw_box(ctx, thumb_rect, (WLX_Box_Style){
+            .roundness        = opt.roundness,
+            .rounded_segments = segs,
+            WLX_BOX_STYLE_EFFECTS(opt),
+        });
+    }
+    wlx_draw_rect_rounded(ctx, thumb_rect, opt.roundness, segs, color_thumb);
+
+    wlx_glyph_widget_end(ctx, &gw);
+    return inter.clicked;
+}
+
+static void wlx_resolve_opt_radio(const WLX_Context *ctx, WLX_Radio_Opt *opt) {
+    const WLX_Theme *theme = ctx->theme;
+    opt->ring_color  = wlx_color_or(opt->ring_color,  wlx_theme_radio_ring(theme));
+    opt->fill_color  = wlx_color_or(opt->fill_color,  wlx_theme_radio_fill(theme));
+    if (wlx_color_is_zero(opt->front_color))  opt->front_color       = wlx_theme_radio_label(theme);
+    // Widget-specific ring border fallbacks (ring uses hardcoded roundness; no wlx_resolve_border)
+    if (wlx_is_negative_unset(opt->ring_border_width)) opt->ring_border_width = theme->radio.border_width;
+    if (wlx_is_negative_unset(opt->ring_border_width)) opt->ring_border_width = theme->border_width;
+    if (wlx_is_float_unset(opt->hover_brightness))
+                                              opt->hover_brightness  = theme->hover_brightness;
+    wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
+    WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
+        &opt->ring_color, &opt->fill_color, &opt->front_color);
+}
+
+WLXDEF bool wlx_radio_impl(WLX_Context *ctx, const char *label, int *active, int index, WLX_Radio_Opt opt, const char *file, int line) {
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_radio", "wlx_radio_opt_defaults", file, line);
+    int stand_in = ~index;   // never this option: drawn unselected, disabled (see wlx_inputbox)
+    if (!WLX_CONTRACT_AT(ctx, active != NULL, WLX_ERR_BAD_ARGUMENT,
+            "wlx_radio: active must not be NULL; drawn disabled", file, line)) {
+        active = &stand_in;
+        opt.disabled = true;
+    }
+
+    wlx_resolve_opt_radio(ctx, &opt);
+
+    size_t label_len = (label != NULL) ? strlen(label) : 0;
+    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
+    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
+        WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
+                               .spacing = opt.spacing };
+        wly.intrinsic_w = wlx_intrinsic_glyph_row_width(ctx,
+                (float)opt.font_size, label, label_len, mts, false)
+            + WLX_INTRINSIC_PAD_LR(ctx, opt);
+    }
+
+    WLX_Glyph_Widget gw = wlx_glyph_widget_begin(ctx, opt.id, wly,
+        WLX_RESOLVE_CONTENT_PADDING(ctx, opt),
+        &(WLX_Glyph_Widget_Spec){ WLX_GLYPH_WIDGET_TEXT(opt), .glyph_aspect = 1.0f,
+            .reserve_empty_label = false, .center_glyph = true, .hit_block = false },
+        label, label_len, file, line);
+    WLX_Interaction inter = gw.inter;
+    WLX_Rect ring_rect = gw.row.glyph;
+    float circle_size = ring_rect.h;
+
+    // The ring draws this frame's state as it was before the click, and a
+    // click on the option already selected changes nothing.
+    bool selected = (*active == index);
+    bool changed = inter.clicked && !selected;
+    if (inter.clicked) {
+        *active = index;
+    }
+
+    int segs = ctx->theme->rounded_segments;
+    if (segs < ctx->theme->min_rounded_segments) segs = ctx->theme->min_rounded_segments;
+
+    WLX_Color color_ring = opt.ring_color;
+    color_ring = wlx_color_hover_tint(
+        color_ring, inter.hover, inter.disabled, opt.hover_brightness);
+
+    if (opt.ring_border_width > 0) {
+        wlx_draw_rect_rounded_lines(ctx, ring_rect, 1.0f,
+            segs, opt.ring_border_width, color_ring);
+    }
+
+    if (selected) {
+        float sir = wlx_theme_radio_selected_inset(ctx->theme);
+        float inset = circle_size * sir;
+        WLX_Rect fill_rect = {
+            ring_rect.x + inset, ring_rect.y + inset,
+            circle_size - inset * 2.0f, circle_size - inset * 2.0f
+        };
+        wlx_draw_rect_rounded(ctx, fill_rect, 1.0f,
+            segs, opt.fill_color);
+    }
+
+    wlx_glyph_widget_end(ctx, &gw);
+    return changed;
+}
+
+static void wlx_resolve_opt_slider(const WLX_Context *ctx, WLX_Slider_Opt *opt) {
+    const WLX_Theme *theme = ctx->theme;
+
+    // Widget-specific fallbacks
+    if (wlx_color_is_zero(opt->track_color)) opt->track_color = wlx_theme_slider_track(theme);
+    if (wlx_color_is_zero(opt->thumb_color)) opt->thumb_color = wlx_theme_slider_thumb(theme);
+    if (wlx_color_is_zero(opt->label_color)) opt->label_color = wlx_theme_slider_label(theme);
+    if (opt->track_height <= 0)              opt->track_height = wlx_theme_slider_track_height(theme);
+    if (opt->thumb_width  <= 0)              opt->thumb_width  = wlx_theme_slider_thumb_width(theme);
+    if (!(opt->step > 0.0f))                 opt->step = (opt->max_value - opt->min_value) / 100.0f;
+
+    // Common helpers (typography, border, roundness)
+    wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
+    wlx_resolve_border(theme, &opt->border_color, &opt->border_width,
+                       &opt->roundness, &opt->rounded_segments);
+    if (opt->rounded_segments < theme->min_rounded_segments)
+        opt->rounded_segments = theme->min_rounded_segments;
+
+    // Brightness derivations: thumb defaults to half of base hover.
+    if (wlx_is_float_unset(opt->hover_brightness))
+        opt->hover_brightness = theme->hover_brightness;
+    if (wlx_is_float_unset(opt->thumb_hover_brightness))
+        opt->thumb_hover_brightness = opt->hover_brightness * WLX_SUBTLE_HOVER_FACTOR;
+
+    WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
+        &opt->track_color, &opt->thumb_color, &opt->label_color, WLX_STROKE_VISUAL_COLORS(opt));
+}
+
+// PageUp / PageDown move a focused slider this many steps.
+static const int WLX_SLIDER_PAGE_STEPS = 10;
+
+WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, WLX_Slider_Opt opt, const char *file, int line) {
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_slider", "wlx_slider_opt_defaults", file, line);
+    float stand_in = 0.0f;   // see wlx_inputbox: a missing pointer runs disabled on a stand-in
+    if (!WLX_CONTRACT_AT(ctx, value != NULL, WLX_ERR_BAD_ARGUMENT,
+            "wlx_slider: value must not be NULL; drawn disabled", file, line)) {
+        value = &stand_in;
+        opt.disabled = true;
+    }
+    wlx_resolve_opt_slider(ctx, &opt);
+
+    // Prologue: compute widget frame and interaction state
+    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
+    WLX_Rect wr = frame.rect;
+
+    WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, opt, wr);
+
+    bool changed = false;
+
+    // Layout: [label] [track with thumb] [value text]
+    float label_width = 0;
+    float value_text_width = 0;
+    float padding = (float)opt.font_size * WLX_LABEL_GAP_EM;
+    WLX_Text_Style ts = { .font = opt.font, .font_size = opt.font_size, .color = opt.label_color, .spacing = opt.spacing };
+
+    size_t label_len = (label != NULL) ? strlen(label) : 0;
+    if (label != NULL && opt.font_size > 0) {
+        float label_h = 0;
+        wlx_measure_text_slice(ctx, label, label_len, ts, &label_width, &label_h);
+        label_width += padding;
+    }
+
+    char value_str[32] = {0};
+    if (opt.show_value) {
+        // Fixed-width value area: measure worst-case string so geometry
+        // never depends on the current value (prevents CONTENT oscillation)
+        float abs_bound = fabsf(opt.min_value);
+        float abs_bound2 = fabsf(opt.max_value);
+        if (abs_bound2 > abs_bound) abs_bound = abs_bound2;
+        char worst_case[32];
+        snprintf(worst_case, sizeof(worst_case), "%.2f", -abs_bound);
+        float tmp_h = 0;
+        wlx_measure_text(ctx, worst_case, ts, &value_text_width, &tmp_h);
+        value_text_width += padding;
+    }
+
+    // Track area
+    float track_x = content_rect.x + label_width;
+    float track_w = content_rect.w - label_width - value_text_width;
+    if (track_w < opt.thumb_width) track_w = opt.thumb_width;
+    float track_y = content_rect.y + (content_rect.h - opt.track_height) / 2.0f;
+
+    // Usable range for the thumb center (half thumb on each side)
+    float half_thumb = opt.thumb_width / 2.0f;
+    float usable_x = track_x + half_thumb;
+    float usable_w = track_w - opt.thumb_width;
+    if (usable_w < 1) usable_w = 1;
+
+    // A reversed range is a caller error no correct program makes: reported,
+    // and every value takes max_value. A value outside the range is state,
+    // not an error (an application that narrows the range passes one on the
+    // next frame): it is clamped, NaN to min_value, and written back, and
+    // the call returns true, as for any frame that changes *value.
+    (void)WLX_CONTRACT_AT(ctx, opt.min_value <= opt.max_value, WLX_ERR_BAD_ARGUMENT,
+        "wlx_slider: min_value is greater than max_value; the value takes max_value",
+        file, line);
+    float before = *value;
+    if (!(*value >= opt.min_value)) *value = opt.min_value;
+    if (*value > opt.max_value) *value = opt.max_value;
+    if (!(*value == before)) changed = true;
+
+    float range = opt.max_value - opt.min_value;
+    if (range <= 0) range = 1;
+    float t = (*value - opt.min_value) / range;
+
+    float thumb_cx = roundf(usable_x + t * usable_w);
+    float thumb_min_h = opt.track_height + 4.0f;
+    float thumb_max_h = content_rect.h - 4.0f;
+    if (thumb_max_h < opt.track_height) thumb_max_h = opt.track_height;
+    float thumb_h = opt.thumb_width;
+    if (thumb_h < thumb_min_h) thumb_h = thumb_min_h;
+    if (thumb_h > thumb_max_h) thumb_h = thumb_max_h;
+    if (thumb_h < 1.0f) thumb_h = 1.0f;
+    float thumb_y = roundf(content_rect.y + (content_rect.h - thumb_h) / 2.0f);
+
+    // Interaction via unified handler (drag mode for continuous value updates)
+    WLX_Rect hit_rect = { track_x, content_rect.y, track_w, content_rect.h };
+
+    // A Tab stop (DRAG + KEYBOARD): the slider takes the focus ring, and
+    // its keys act while it holds it.
+    WLX_Interaction inter = wlx_get_interaction_for(
+        ctx,
+        hit_rect,
+        WLX_INTERACT_HOVER | WLX_INTERACT_DRAG | WLX_INTERACT_KEYBOARD,
+        opt.disabled,
+        file, line
+    );
+
+    // While dragging, update value from mouse position
+    if (inter.active) {
+        float mx = (float)ctx->input.mouse_x;
+        float new_t = (mx - usable_x) / usable_w;
+        if (new_t < 0) new_t = 0;
+        if (new_t > 1) new_t = 1;
+        float new_value = opt.min_value + new_t * range;
+        if (new_value != *value) {
+            *value = new_value;
+            changed = true;
+        }
+        // Recalculate thumb position
+        t = (*value - opt.min_value) / range;
+        thumb_cx = roundf(usable_x + t * usable_w);
+    }
+
+    // Keys move the slider while it holds the focus ring, never on hover,
+    // and only while no other widget owns the keyboard: arrows by one step,
+    // PageUp/PageDown by ten, Home/End to the ends. A held key repeats.
+    // Enter and Space do nothing here.
+    if (!inter.disabled && ctx->interaction.focus_id == inter.id
+            && (ctx->interaction.active_id == 0 || ctx->interaction.active_id == inter.id)) {
+        int steps = 0;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_RIGHT))     steps += 1;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_UP))        steps += 1;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_LEFT))      steps -= 1;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_DOWN))      steps -= 1;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_PAGE_UP))   steps += WLX_SLIDER_PAGE_STEPS;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_PAGE_DOWN)) steps -= WLX_SLIDER_PAGE_STEPS;
+        float v = *value + (float)steps * opt.step;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_HOME)) v = opt.min_value;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_END))  v = opt.max_value;
+        if (v < opt.min_value) v = opt.min_value;
+        if (v > opt.max_value) v = opt.max_value;
+        if (v != *value) {
+            *value = v;
+            changed = true;
+            t = (*value - opt.min_value) / range;
+            thumb_cx = roundf(usable_x + t * usable_w);
+        }
+    }
+
+    bool is_active = inter.active;
+    bool is_hover = inter.hover && !inter.disabled;
+
+    // Draw label
+    if (label != NULL && opt.font_size > 0) {
+        WLX_Rect label_rect = { content_rect.x, content_rect.y, label_width, content_rect.h };
+        wlx_draw_text_fitted_slice(ctx, label_rect, label, label_len, ts,
+            (WLX_Text_Prepare_Opt){ .align = opt.content_align });
+    }
+
+    // Draw track
+    WLX_Color color_track = wlx_color_hover_tint(
+        opt.track_color, is_hover || is_active, inter.disabled, opt.hover_brightness);
+    WLX_Rect track_rect = { track_x, track_y, track_w, opt.track_height };
+    WLX_Rect track_fill = track_rect;
+    float track_fill_roundness = opt.roundness;
+    if (opt.border_width > 0) {
+        track_fill = wlx_fill_rect_under_border(track_rect, &track_fill_roundness,
+                                                opt.border_width, opt.border_color);
+    }
+    wlx_draw_rect_rounded(ctx, track_fill, track_fill_roundness, opt.rounded_segments, color_track);
+
+    // Draw track border
+    if (opt.border_width > 0) {
+        wlx_draw_rect_rounded_lines(ctx, track_rect, opt.roundness, opt.rounded_segments, opt.border_width, opt.border_color);
+    }
+
+    // Draw filled portion of track (extends under the thumb so the
+    // rounded right corner is hidden; the thumb is taller than the track)
+    float fill_w = thumb_cx - track_x;
+    if (fill_w > 0) {
+        WLX_Color fill_color = wlx_color_brightness(opt.thumb_color, opt.fill_inactive_brightness);
+        WLX_Rect fill_rect = { track_x, track_y, fill_w, opt.track_height };
+        wlx_draw_rect_rounded(ctx, fill_rect, opt.roundness, opt.rounded_segments, fill_color);
+    }
+
+    // Draw thumb: active takes priority over hover; both gate disabled
+    // through the helper for parity with other widgets.
+    WLX_Color color_thumb = opt.thumb_color;
+    if (is_active) {
+        color_thumb = wlx_color_hover_tint(
+            color_thumb, true, inter.disabled, opt.hover_brightness);
+    } else {
+        color_thumb = wlx_color_hover_tint(
+            color_thumb, is_hover, inter.disabled, opt.thumb_hover_brightness);
+    }
+    WLX_Rect thumb_rect = { thumb_cx - half_thumb, thumb_y, opt.thumb_width, thumb_h };
+    // Soft effect rides behind the thumb: emit before the thumb fill so the
+    // glow/shadow sits under it. Gated on a non-zero effect color.
+    if (!wlx_color_is_zero(opt.glow_color) || !wlx_color_is_zero(opt.shadow_color)) {
+        wlx_draw_box(ctx, thumb_rect, (WLX_Box_Style){
+            .roundness        = opt.roundness,
+            .rounded_segments = opt.rounded_segments,
+            WLX_BOX_STYLE_EFFECTS(opt),
+        });
+    }
+    wlx_draw_rect_rounded(ctx, thumb_rect, opt.roundness, opt.rounded_segments, color_thumb);
+
+    // Draw value text (fixed-width area, clipped per-glyph)
+    if (opt.show_value && opt.font_size > 0) {
+        // Recalculate value string in case it changed during drag
+        snprintf(value_str, sizeof(value_str), "%.2f", *value);
+        float vt_x = track_x + track_w;
+        WLX_Rect value_rect = { vt_x, content_rect.y, value_text_width, content_rect.h };
+        wlx_draw_text_fitted(ctx, value_rect, value_str, ts, WLX_LEFT, false);
+    }
+
+    // Epilogue: close widget frame
+    wlx_widget_frame_end(ctx, frame);
+    return changed;
+}
+
+// round(value * segments), clamped to [0, segments]. Maps a continuous 0..1
+// progress value to a discrete count of filled cells for segmented mode. The
+// lower test is written so NaN fails it too: NaN takes zero cells instead of
+// reaching the int conversion.
+static int wlx_progress_filled_count(float value, int segments) {
+    if (segments <= 0) return 0;
+    if (!(value > 0.0f)) return 0;
+    if (value >= 1.0f) return segments;
+    int n = (int)(value * (float)segments + 0.5f);
+    if (n < 0) n = 0;
+    if (n > segments) n = segments;
+    return n;
+}
+
+// i-th cell rect within `track`: equal floor-rounded widths, last cell absorbs
+// the sub-pixel remainder, 1px minimum. `gap` is the resolved (>0) inter-cell gap.
+static WLX_Rect wlx_progress_cell_rect(WLX_Rect track, int segments,
+                                       float gap, int i) {
+    if (segments < 1) segments = 1;
+
+    // Gap compression: when the inter-cell gaps alone would fill or overflow
+    // the track, shrink the gap so every cell still reserves at least 1px.
+    // Guarded on segments > 1 to avoid a divide-by-zero.
+    if (segments > 1 && gap * (float)(segments - 1) >= track.w) {
+        gap = floorf((track.w - (float)segments) / (float)(segments - 1));
+        if (gap < 0.0f) gap = 0.0f;
+    }
+
+    float cell_w = floorf((track.w - gap * (float)(segments - 1)) / (float)segments);
+    if (cell_w < 1.0f) cell_w = 1.0f;
+    float last_w = track.w - cell_w * (float)(segments - 1)
+                           - gap * (float)(segments - 1);
+    if (last_w < 1.0f) last_w = 1.0f;
+    float x = track.x + (float)i * (cell_w + gap);
+    float w = (i == segments - 1) ? last_w : cell_w;
+
+    // Trailing-edge clamp: never let a cell draw past the track. A cell whose
+    // origin already sits at/after the track's right edge collapses to a
+    // zero-width sliver pinned to that edge; otherwise the width is capped to
+    // the remaining span inside the track.
+    float track_right = track.x + track.w;
+    if (x >= track_right) {
+        x = track_right;
+        w = 0.0f;
+    } else if (x + w > track_right) {
+        w = track_right - x;
+    }
+    if (w < 0.0f) w = 0.0f;
+
+    return (WLX_Rect){ x, track.y, w, track.h };
+}
+
+static void wlx_resolve_opt_progress(const WLX_Context *ctx, WLX_Progress_Opt *opt) {
+    const WLX_Theme *theme = ctx->theme;
+    if (wlx_color_is_zero(opt->track_color))  opt->track_color  = wlx_theme_progress_track(theme);
+    if (wlx_color_is_zero(opt->fill_color))   opt->fill_color   = wlx_theme_progress_fill(theme);
+    wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
+    if (opt->track_height <= 0)               opt->track_height = wlx_theme_progress_track_height(theme);
+    if (opt->min_height <= 0)                 opt->min_height   = opt->track_height;
+    if (opt->segment_gap <= 0)                opt->segment_gap  = wlx_theme_progress_segment_gap(theme);
+    WLX_RESOLVE_VISUAL_STATE(ctx, opt, false,
+        &opt->track_color, &opt->fill_color, WLX_BORDER_VISUAL_COLORS(opt));
+}
+
+WLXDEF void wlx_progress_impl(WLX_Context *ctx, float value, WLX_Progress_Opt opt, const char *file, int line) {
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_progress", "wlx_progress_opt_defaults", file, line);
+
+    wlx_resolve_opt_progress(ctx, &opt);
+
+    // Prologue: compute widget frame (no interaction for progress bar)
+    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
+    WLX_Rect wr = frame.rect;
+
+    WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, opt, wr);
+
+    if (!(value > 0.0f)) value = 0.0f;   // NaN fails the test too: no fill
+    if (value > 1.0f) value = 1.0f;
+
+    float th = opt.track_height > 0 ? opt.track_height : content_rect.h;
+    if (th > content_rect.h) th = content_rect.h;
+    WLX_Rect track = { content_rect.x, content_rect.y + (content_rect.h - th) / 2.0f, content_rect.w, th };
+
+    // Segmented (discrete) mode: draw only N cells. The inactive cells are the
+    // track and the gaps are transparent, so no continuous track box or border
+    // is drawn. The continuous path below is reached only when segments == 0.
+    if (opt.segments > 0) {
+        int filled = wlx_progress_filled_count(value, opt.segments);
+        // Soft effect rides behind the active run: one effect-only box spanning
+        // the first..last filled cell, emitted before the per-cell loop so the
+        // glow/shadow sits under the cells. Gated on a non-zero effect color.
+        if (filled > 0 &&
+            (!wlx_color_is_zero(opt.glow_color) || !wlx_color_is_zero(opt.shadow_color))) {
+            WLX_Rect first = wlx_progress_cell_rect(track, opt.segments, opt.segment_gap, 0);
+            WLX_Rect last  = wlx_progress_cell_rect(track, opt.segments, opt.segment_gap, filled - 1);
+            WLX_Rect run   = { first.x, track.y, (last.x + last.w) - first.x, track.h };
+            wlx_draw_box(ctx, run, (WLX_Box_Style){
+                .roundness        = opt.roundness,
+                .rounded_segments = opt.rounded_segments,
+                WLX_BOX_STYLE_EFFECTS(opt),
+            });
+        }
+        for (int i = 0; i < opt.segments; i++) {
+            WLX_Rect cell = wlx_progress_cell_rect(track, opt.segments, opt.segment_gap, i);
+            WLX_Color c = (i < filled) ? opt.fill_color : opt.track_color;
+            wlx_draw_box(ctx, cell, (WLX_Box_Style){
+                .fill             = c,
+                .roundness        = opt.roundness,
+                .rounded_segments = opt.rounded_segments,
+            });
+        }
+        wlx_widget_frame_end(ctx, frame);
+        return;
+    }
+
+    wlx_draw_box(ctx, track, WLX_WIDGET_CHROME(ctx, opt, opt.track_color, false, false));
+
+    float fill_w = roundf(track.w * value);
+    if (fill_w > 0) {
+        WLX_Rect fill = { track.x, track.y, fill_w, track.h };
+        wlx_draw_box(ctx, fill, (WLX_Box_Style){
+            .fill            = opt.fill_color,
+            .roundness       = opt.roundness,
+            .rounded_segments = opt.rounded_segments,
+        });
+    }
+
+    wlx_widget_frame_end(ctx, frame);
+}
+
+static void wlx_resolve_opt_separator(const WLX_Context *ctx, WLX_Separator_Opt *opt) {
+    if (wlx_color_is_zero(opt->back_color)) opt->back_color = ctx->theme->border;
+    WLX_RESOLVE_VISUAL_STATE(ctx, opt, false, &opt->back_color);
+}
+
+WLXDEF void wlx_separator_impl(WLX_Context *ctx, WLX_Separator_Opt opt, const char *file, int line)
+{
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_separator", "wlx_separator_opt_defaults", file, line);
+    wlx_resolve_opt_separator(ctx, &opt);
+
+    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
+    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
+        // In a width-consuming slot the separator renders as a vertical
+        // divider; its natural width is the line thickness.
+        wly.intrinsic_w = opt.thickness;
+    }
+
+    // Prologue: compute widget frame (no interaction for separator)
+    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, wly, file, line);
+    WLX_Rect wr = frame.rect;
+
+    float t = opt.thickness;
+    float cx = wr.x + wr.w * 0.5f;
+    float cy = wr.y + wr.h * 0.5f;
+
+    if (wr.w >= wr.h) {
+        wlx_draw_line(ctx, wr.x, cy, wr.x + wr.w, cy, t, opt.back_color);
+    } else {
+        wlx_draw_line(ctx, cx, wr.y, cx, wr.y + wr.h, t, opt.back_color);
+    }
+
+    // Epilogue: close widget frame
+    wlx_widget_frame_end(ctx, frame);
+}
+
+static void wlx_resolve_opt_image(const WLX_Context *ctx, WLX_Image_Opt *opt) {
+    if (wlx_color_is_zero(opt->tint)) opt->tint = WLX_WHITE;
+    WLX_RESOLVE_VISUAL_STATE(ctx, opt, false, &opt->tint);
+}
+
+WLXDEF void wlx_image_impl(WLX_Context *ctx, WLX_Texture texture, WLX_Image_Opt opt, const char *file, int line) {
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_image", "wlx_image_opt_defaults", file, line);
+
+    wlx_resolve_opt_image(ctx, &opt);
+
+    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
+    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
+        wly.intrinsic_w = (opt.src.w > 0.0f) ? opt.src.w : (float)texture.width;
+    }
+
+    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, wly, file, line);
+    WLX_Rect wr = frame.rect;
+
+    // An unloaded texture is reported and draws nothing. The widget still
+    // takes its slot, so the widgets after it keep their places and ids.
+    if (!WLX_CONTRACT_AT(ctx, texture.width > 0 && texture.height > 0, WLX_ERR_BAD_ARGUMENT,
+            "wlx_image: the texture is unloaded (width or height <= 0); nothing is drawn",
+            file, line)) {
+        wlx_widget_frame_end(ctx, frame);
+        return;
+    }
+
+    WLX_Rect s = opt.src;
+    if (s.w <= 0 || s.h <= 0) {
+        s = (WLX_Rect){ 0, 0, (float)texture.width, (float)texture.height };
+    }
+
+    WLX_Rect dst;
+    wlx_resolve_image_fit(wr, s, opt.scale, opt.content_align, &s, &dst);
+
+    assert(s.x >= 0.0f && s.y >= 0.0f
+           && s.x + s.w <= (float)texture.width  + 0.5f
+           && s.y + s.h <= (float)texture.height + 0.5f
+           && "wlx_image: FILL crop produced out-of-bounds src rect");
+
+    wlx_draw_texture(ctx, texture, s, dst, opt.tint);
+
+    wlx_widget_frame_end(ctx, frame);
+}
+
+// ----------------------------------------------------------------------------
+// W4 Text-field shared code
+//
+// What the inputbox, textarea and editor share: scrollbar geometry and
+// drawing, thumb drags, wheel consumption, the caret, and the text field's
+// chrome and frame.
+// ----------------------------------------------------------------------------
 
 // Shortest thumb a scrollbar draws. A proportional thumb over a long
 // document (30k lines in a 20-row band) is a fraction of a pixel: the
@@ -16585,867 +18107,12 @@ static const float WLX_INPUTBOX_ROW_FIT_W = 1.0e9f;
 #define WLX_INPUTBOX_MASK_MAX 256
 #endif
 
-// Resolve widget opacity: if the per-widget value is unset (< 0), default to
-// fully opaque; then multiply by theme-level and context-stack opacity.
-static inline float wlx_resolve_opacity(float opt_opacity, float theme_opacity, float ctx_opacity) {
-    if (opt_opacity < 0.0f) opt_opacity = 1.0f;
-    float t = (theme_opacity < 0.0f) ? 1.0f : theme_opacity;
-    return opt_opacity * t * ctx_opacity;
-}
-
-// Convenience wrapper: reads theme->opacity and context opacity stack automatically.
-static inline float wlx_resolve_opacity_for(const WLX_Context *ctx, float opt_opacity) {
-    return wlx_resolve_opacity(opt_opacity, ctx->theme->opacity, wlx_get_opacity(ctx));
-}
-
-// Apply a resolved opacity value to a variadic list of WLX_Color pointers.
-#define WLX_APPLY_OPACITY(opacity, /*WLX_Color* args*/ ...) do { \
-    WLX_Color *_cs[] = { __VA_ARGS__ };                          \
-    for (size_t _i = 0; _i < sizeof(_cs)/sizeof(_cs[0]); ++_i)  \
-        *_cs[_i] = wlx_color_apply_opacity(*_cs[_i], (opacity)); \
-} while (0)
-
-// Apply disabled-state visual transforms in place when `disabled` is true.
-// Each color is shifted by `theme->disabled_brightness` (skipped when the
-// theme value is WLX_UNSET; a {0} color means none and stays {0}, or a
-// brightening theme would turn an unset gradient or shadow into a
-// transparent one), and `*opacity_ptr` is multiplied by
-// `theme->disabled_opacity` (skipped when the theme value is negative).
-// Intended to run after opacity resolution and before WLX_APPLY_OPACITY so
-// the adjusted opacity is premultiplied into color alphas downstream.
-#define WLX_APPLY_DISABLED(theme, disabled, opacity_ptr, /*WLX_Color* args*/ ...) do { \
-    if (disabled) {                                                                    \
-        const WLX_Theme *_wd_t = (theme);                                              \
-        float _wd_b = _wd_t->disabled_brightness;                                      \
-        if (!wlx_is_float_unset(_wd_b)) {                                              \
-            WLX_Color *_wd_cs[] = { __VA_ARGS__ };                                     \
-            for (size_t _wd_i = 0; _wd_i < sizeof(_wd_cs)/sizeof(_wd_cs[0]); ++_wd_i)  \
-                if (!wlx_color_is_zero(*_wd_cs[_wd_i]))                                \
-                    *_wd_cs[_wd_i] = wlx_color_brightness(*_wd_cs[_wd_i], _wd_b);      \
-        }                                                                              \
-        float _wd_o = _wd_t->disabled_opacity;                                         \
-        if (_wd_o >= 0.0f && (opacity_ptr) != NULL) {                                  \
-            *(opacity_ptr) = *(opacity_ptr) * _wd_o;                                   \
-        }                                                                              \
-    }                                                                                  \
-} while (0)
-
-// Unified resolver tail: resolve opacity, apply disabled-state transforms,
-// then premultiply opacity into the color list. The color list is named
-// exactly once, eliminating the "added a color to one list but forgot the
-// other" drift target. Pass `disabled = false` for purely decorative
-// resolvers (label, progress, image, widget, scroll-panel) so the call
-// shape is symmetric across all widgets.
-#define WLX_RESOLVE_VISUAL_STATE(ctx, opt_ptr, disabled, /*WLX_Color* args*/ ...) do { \
-    (opt_ptr)->opacity = wlx_resolve_opacity_for((ctx), (opt_ptr)->opacity);           \
-    WLX_APPLY_DISABLED((ctx)->theme, (disabled), &(opt_ptr)->opacity, __VA_ARGS__);    \
-    WLX_APPLY_OPACITY((opt_ptr)->opacity, __VA_ARGS__);                                \
-} while (0)
-
-static inline void wlx_resolve_roundness(const WLX_Theme *theme,
-                                          float *roundness,
-                                          int *segments)
-{
-    if (wlx_is_negative_unset(*roundness)) *roundness = theme->roundness;
-    if (*segments < 0)                     *segments  = theme->rounded_segments;
-}
-
-// Resolve common text/font fields against theme defaults.
-// min_height is set to font_size if still unset after font_size resolution.
-static inline void wlx_resolve_typography(const WLX_Theme *theme,
-    WLX_Font *font, int *font_size, float *min_height)
-{
-    if (*font      == WLX_FONT_DEFAULT) *font      = theme->font;
-    if (*font_size <= 0)                *font_size = theme->font_size;
-    if (*min_height <= 0)               *min_height = (float)*font_size;
-}
-
-// Resolve common border/roundness fields against theme defaults.
-// Wraps wlx_resolve_roundness so callers need only one call for all four.
-static inline void wlx_resolve_border(const WLX_Theme *theme,
-    WLX_Color *border_color, float *border_width,
-    float *roundness, int *rounded_segments)
-{
-    if (wlx_color_is_zero(*border_color))       *border_color = theme->border;
-    if (wlx_is_negative_unset(*border_width))  *border_width = theme->border_width;
-    wlx_resolve_roundness(theme, roundness, rounded_segments);
-}
-
-static void wlx_resolve_opt_widget(const WLX_Context *ctx, WLX_Widget_Opt *opt) {
-    const WLX_Theme *theme = ctx->theme;
-    wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
-    WLX_RESOLVE_VISUAL_STATE(ctx, opt, false,
-        &opt->back_color, WLX_BORDER_VISUAL_COLORS(opt));
-}
-
-// Forward declarations for shared image helpers used by wlx_label_impl below.
-// Definitions live further down alongside wlx_button_impl.
-static void wlx_resolve_image_fit(WLX_Rect target, WLX_Rect src, WLX_Image_Scale scale,
-    WLX_Align align, WLX_Rect *out_src, WLX_Rect *out_dst);
-static inline bool wlx_widget_has_image(WLX_Texture texture);
-static inline WLX_Rect wlx_widget_image_src(WLX_Texture texture, WLX_Rect texture_src);
-static inline float wlx_widget_auto_image_size(float image_size, WLX_Image_Placement placement,
-    WLX_Rect widget_rect, float font_size, bool has_text);
-static inline void wlx_widget_layout_image_text(WLX_Rect widget_rect, WLX_Image_Placement placement,
-    float image_size, float gap, float text_w, float text_h, WLX_Align align,
-    WLX_Rect *out_image_rect, WLX_Rect *out_text_rect);
-
-// Content payload for image-capable text widgets (label, button): everything
-// wlx_draw_widget_content needs to emit the image and/or text block into a
-// content rect.
-typedef struct {
-    WLX_Texture         texture;
-    WLX_Rect            texture_src;
-    WLX_Image_Scale     texture_scale;
-    WLX_Color           texture_tint;
-    WLX_Image_Placement image_placement;
-    float               image_size;
-    float               image_text_gap;
-    int                 font_size;  // auto-image-size basis: the resolved
-                                    // widget font size, which may differ from
-                                    // ts.font_size when a style aggregate wins
-    WLX_Align           align;
-    bool                wrap;
-    WLX_Vertical_Metric vmetric;
-} WLX_Widget_Content;
-
-static void wlx_draw_widget_content(WLX_Context *ctx, WLX_Rect content_rect,
-    const char *text, size_t text_len, WLX_Text_Style ts, WLX_Widget_Content c);
-
-// Shared resolver tail for image-capable text widgets: default tint and
-// font-relative image/text gap. image_size <= 0 stays unresolved; it is
-// resolved against the content rect at draw time.
-static inline void wlx_resolve_widget_content(WLX_Color *texture_tint,
-    float *image_text_gap, int font_size)
-{
-    if (wlx_color_is_zero(*texture_tint)) *texture_tint = WLX_WHITE;
-    if (wlx_is_negative_unset(*image_text_gap)) *image_text_gap = (float)font_size * WLX_LABEL_GAP_EM;
-}
-
-static void wlx_resolve_opt_label(const WLX_Context *ctx, WLX_Label_Opt *opt) {
-    const WLX_Theme *theme = ctx->theme;
-    // .style is a second spelling of the typography fields: when it is set
-    // (font_size > 0) it replaces them here, so the minimum height, the
-    // intrinsic width, the image gap and the draw all read one set. A zero
-    // style colour leaves front_color as it is.
-    if (opt->style.font_size > 0) {
-        opt->font      = opt->style.font;
-        opt->font_size = opt->style.font_size;
-        opt->spacing   = opt->style.spacing;
-        if (!wlx_color_is_zero(opt->style.color)) opt->front_color = opt->style.color;
-    }
-    if (wlx_color_is_zero(opt->front_color)) opt->front_color = theme->foreground;
-    if (wlx_color_is_zero(opt->back_color))  opt->back_color  = theme->surface;
-    wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
-    wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
-
-    wlx_resolve_widget_content(&opt->texture_tint, &opt->image_text_gap, opt->font_size);
-
-    WLX_RESOLVE_VISUAL_STATE(ctx, opt, false,
-        &opt->front_color, &opt->back_color, &opt->texture_tint, WLX_BORDER_VISUAL_COLORS(opt));
-}
-
-WLXDEF void wlx_label_impl(WLX_Context *ctx, const char *text, WLX_Label_Opt opt, const char *file, int line)
-{
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_label", "wlx_label_opt_defaults", file, line);
-#ifdef WLX_DEBUG
-    int _wlx_label_user_font_size = opt.font_size;
-#endif
-    wlx_resolve_opt_label(ctx, &opt);
-
-    size_t text_len = (text != NULL) ? strlen(text) : 0;
-    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
-    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
-        // Single-line unwrapped measure even under .wrap: the contribution
-        // is a pure function of content, so a fit slot sized to it renders
-        // the text unwrapped (a MAX clamp wraps inside the clamp, stably).
-        WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
-                               .spacing = opt.spacing };
-        wly.intrinsic_w = wlx_intrinsic_text_image_width(ctx, text, text_len, mts,
-                opt.texture, opt.texture_src, opt.image_size,
-                opt.image_placement, opt.image_text_gap)
-            + WLX_INTRINSIC_PAD_LR(ctx, opt);
-    }
-
-    // Prologue: compute widget frame and interaction state
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, wly, file, line);
-    WLX_Rect wr = frame.rect;
-
-    WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, opt, wr);
-
-    // wlx_label intentionally does not carry .disabled (the coverage
-    // table under "Disabled state" in WIDGETS.md); the _for form with
-    // disabled=false keeps the call shape consistent with the
-    // disabled-aware widgets and makes a future opt-in a one-line
-    // change.
-    WLX_Interaction inter = wlx_get_interaction_for(
-        ctx,
-        wr,
-        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD
-            | WLX_INTERACT_TAB_SKIP,
-        false,
-        file, line
-    );
-
-    WLX_Border_Sides label_sides = wlx_border_sides_for_widget(
-        ctx->theme, false, false, opt.opacity,
-        opt.border_color, opt.border_width,
-        WLX_BORDER_SIDES_ARGS(opt));
-    bool label_has_border = label_sides.top.width > 0 || label_sides.right.width > 0
-                         || label_sides.bottom.width > 0 || label_sides.left.width > 0;
-    // A gradient is a fill request of its own: it draws the box without
-    // show_background.
-    if (opt.show_background || label_has_border || !wlx_color_is_zero(opt.gradient_top)) {
-        WLX_Color bg = opt.show_background
-            ? wlx_color_hover_tint(opt.back_color, inter.hover, inter.disabled, ctx->theme->hover_brightness)
-            : (WLX_Color){0};
-        wlx_draw_box(ctx, wr, WLX_WIDGET_CHROME(ctx, opt, bg, false, false));
-    }
-
-#ifdef WLX_DEBUG
-    if (opt.style.font_size > 0 && _wlx_label_user_font_size > 0) {
-        WLX_DBG(warn_once, ctx, file, line,
-            "wlx_label: .style and .font_size both set; .style wins");
-    }
-#endif
-    WLX_Text_Style ts = {
-        .font      = opt.font,
-        .font_size = opt.font_size,
-        .color     = opt.front_color,
-        .spacing   = opt.spacing,
-    };
-
-    // No text and no image: chrome-only (if configured); label remains non-interactive.
-    wlx_draw_widget_content(ctx, content_rect, text, text_len, ts, (WLX_Widget_Content){
-        .texture         = opt.texture,
-        .texture_src     = opt.texture_src,
-        .texture_scale   = opt.texture_scale,
-        .texture_tint    = opt.texture_tint,
-        .image_placement = opt.image_placement,
-        .image_size      = opt.image_size,
-        .image_text_gap  = opt.image_text_gap,
-        .font_size       = opt.font_size,
-        .align           = opt.content_align,
-        .wrap            = opt.wrap,
-        .vmetric         = opt.vertical_metric,
-    });
-
-    // Epilogue: close widget frame
-    wlx_widget_frame_end(ctx, frame);
-}
-
-// Resolve drawing rects for an image fitted into a target rect using the
-// given scale mode and alignment. Inputs: target rect to fit into and a
-// normalized source rect (w, h > 0). Outputs: source rect to sample (FILL
-// may crop) and destination rect to draw into. Shared between wlx_image
-// and the image branch of wlx_button.
-static void wlx_resolve_image_fit(
-    WLX_Rect target,
-    WLX_Rect src,
-    WLX_Image_Scale scale,
-    WLX_Align align,
-    WLX_Rect *out_src,
-    WLX_Rect *out_dst)
-{
-
-    WLX_Rect s = src;
-    WLX_Rect dst = target;
-    switch (scale) {
-        case WLX_IMAGE_SCALE_STRETCH:
-            dst = target;
-            break;
-
-        case WLX_IMAGE_SCALE_NONE:
-            dst = wlx_get_align_rect(target, s.w, s.h, align);
-            break;
-
-        case WLX_IMAGE_SCALE_FIT: {
-            float sx = target.w / s.w;
-            float sy = target.h / s.h;
-            float k  = sx < sy ? sx : sy;
-            dst = wlx_get_align_rect(target, s.w * k, s.h * k, align);
-            break;
-        }
-
-        case WLX_IMAGE_SCALE_FILL: {
-            // Narrow s to match target's aspect; align selects which edge survives.
-            if (target.h > 0 && s.h > 0) {
-                float t_aspect = target.w / target.h;
-                float s_aspect = s.w  / s.h;
-                if (s_aspect > t_aspect) {
-                    float new_w = s.h * t_aspect;
-                    switch (align) {
-                        case WLX_LEFT: case WLX_TOP_LEFT: case WLX_BOTTOM_LEFT:
-                            break;
-                        case WLX_RIGHT: case WLX_TOP_RIGHT: case WLX_BOTTOM_RIGHT:
-                            s.x += (s.w - new_w);
-                            break;
-                        default:
-                            s.x += (s.w - new_w) * 0.5f;
-                            break;
-                    }
-                    s.w = new_w;
-                } else if (s_aspect < t_aspect) {
-                    float new_h = s.w / t_aspect;
-                    switch (align) {
-                        case WLX_TOP: case WLX_TOP_LEFT: case WLX_TOP_RIGHT: case WLX_TOP_CENTER:
-                            break;
-                        case WLX_BOTTOM: case WLX_BOTTOM_LEFT: case WLX_BOTTOM_RIGHT: case WLX_BOTTOM_CENTER:
-                            s.y += (s.h - new_h);
-                            break;
-                        default:
-                            s.y += (s.h - new_h) * 0.5f;
-                            break;
-                    }
-                    s.h = new_h;
-                }
-            }
-            dst = target;
-            break;
-        }
-    }
-    *out_src = s;
-    *out_dst = dst;
-}
-
-// True when a widget option carries a drawable texture.
-static inline bool wlx_widget_has_image(WLX_Texture texture) {
-    return texture.width > 0 && texture.height > 0;
-}
-
-// True when both checkbox state textures are drawable. Texture mode is
-// gated on this so a half-configured checkbox cannot draw a partial
-// texture path; if either state is missing, the native path runs instead.
-static inline bool wlx_checkbox_texture_mode_active(WLX_Texture checked, WLX_Texture unchecked) {
-    return wlx_widget_has_image(checked) && wlx_widget_has_image(unchecked);
-}
-
-// Resolve a widget's image source rect. An unset texture_src (w/h <= 0)
-// means use the full texture.
-static inline WLX_Rect wlx_widget_image_src(WLX_Texture texture, WLX_Rect texture_src) {
-    WLX_Rect s = texture_src;
-    if (s.w <= 0 || s.h <= 0) {
-        s = (WLX_Rect){ 0, 0, (float)texture.width, (float)texture.height };
-    }
-    return s;
-}
-
-// Compute a reserved square size for a widget's image content.
-//   image_size > 0      -> caller-specified, used as-is.
-//   has_text + horiz    -> derived from font_size, clamped to widget height.
-//   has_text + vert     -> derived from font_size, clamped to widget width.
-//   image-only          -> smaller of widget width/height.
-static inline float wlx_widget_auto_image_size(
-    float image_size,
-    WLX_Image_Placement placement,
-    WLX_Rect widget_rect,
-    float font_size,
-    bool has_text)
-{
-    if (image_size > 0) return image_size;
-
-    if (!has_text) {
-        float m = widget_rect.w < widget_rect.h ? widget_rect.w : widget_rect.h;
-        return m > 0 ? m : 0;
-    }
-    float s = font_size * 1.5f;
-
-    bool horizontal = (placement == WLX_IMAGE_PLACEMENT_LEFT || placement == WLX_IMAGE_PLACEMENT_RIGHT);
-
-    float clamp = horizontal ? widget_rect.h : widget_rect.w;
-    if (clamp > 0 && s > clamp) s = clamp;
-
-    return s > 0 ? s : 0;
-}
-
-// Compute image and text rects for an image+text widget. The combined block
-// (image + gap + text) is aligned inside widget_rect using `align`; the
-// reserved image rect is square (image_size x image_size) and centered on
-// the cross axis within the block.
-static inline void wlx_widget_layout_image_text(
-    WLX_Rect widget_rect,
-    WLX_Image_Placement placement,
-    float image_size,
-    float gap,
-    float text_w,
-    float text_h,
-    WLX_Align align,
-    WLX_Rect *out_image_rect,
-    WLX_Rect *out_text_rect)
-{
-    bool horizontal = (placement == WLX_IMAGE_PLACEMENT_LEFT || placement == WLX_IMAGE_PLACEMENT_RIGHT);
-
-    float block_w, block_h;
-    if (horizontal) {
-        block_w = image_size + gap + text_w;
-        block_h = image_size > text_h ? image_size : text_h;
-    } else {
-        block_w = image_size > text_w ? image_size : text_w;
-        block_h = image_size + gap + text_h;
-    }
-    if (block_w > widget_rect.w) block_w = widget_rect.w;
-    if (block_h > widget_rect.h) block_h = widget_rect.h;
-    if (block_w < 0) block_w = 0;
-    if (block_h < 0) block_h = 0;
-
-    WLX_Rect block = wlx_get_align_rect(widget_rect, block_w, block_h, align);
-
-    WLX_Rect img, txt;
-    if (horizontal) {
-        float img_y = block.y + (block.h - image_size) * 0.5f;
-        if (img_y < block.y) img_y = block.y;
-        float available_text_w = block.w - image_size - gap;
-        if (available_text_w < 0) available_text_w = 0;
-        if (placement == WLX_IMAGE_PLACEMENT_LEFT) {
-            img = (WLX_Rect){ block.x, img_y, image_size, image_size };
-            txt = (WLX_Rect){ block.x + image_size + gap, block.y, available_text_w, block.h };
-        } else {
-            txt = (WLX_Rect){ block.x, block.y, available_text_w, block.h };
-            img = (WLX_Rect){ block.x + available_text_w + gap, img_y, image_size, image_size };
-        }
-    } else {
-        float img_x = block.x + (block.w - image_size) * 0.5f;
-        if (img_x < block.x) img_x = block.x;
-        float available_text_h = block.h - image_size - gap;
-        if (available_text_h < 0) available_text_h = 0;
-        if (placement == WLX_IMAGE_PLACEMENT_TOP) {
-            img = (WLX_Rect){ img_x, block.y, image_size, image_size };
-            txt = (WLX_Rect){ block.x, block.y + image_size + gap, block.w, available_text_h };
-        } else {
-            txt = (WLX_Rect){ block.x, block.y, block.w, available_text_h };
-            img = (WLX_Rect){ img_x, block.y + available_text_h + gap, image_size, image_size };
-        }
-    }
-
-    *out_image_rect = img;
-    *out_text_rect = txt;
-}
-
-// Crop a textured blit (src -> dst) to `bounds` geometrically, without a
-// scissor: intersect dst with bounds, then narrow src proportionally so the
-// surviving destination still samples the matching sub-rectangle of the
-// source. Returns false when dst falls fully outside bounds (nothing to draw).
-// This lets a fixed-size image keep its requested size and crop at the widget
-// edge when the widget is squeezed below it, instead of scaling the image down.
-// A blit already inside bounds is left untouched (intersection is a no-op).
-static bool wlx_clip_textured_blit(WLX_Rect bounds, WLX_Rect *src, WLX_Rect *dst) {
-    float x0 = dst->x > bounds.x ? dst->x : bounds.x;
-    float y0 = dst->y > bounds.y ? dst->y : bounds.y;
-    float dx1 = dst->x + dst->w, dy1 = dst->y + dst->h;
-    float bx1 = bounds.x + bounds.w, by1 = bounds.y + bounds.h;
-    float x1 = dx1 < bx1 ? dx1 : bx1;
-    float y1 = dy1 < by1 ? dy1 : by1;
-    // Strict: a zero-extent overlap (edge-touching, or a degenerate zero-size
-    // destination already inside bounds) still draws as a harmless no-op, the
-    // same as before clipping; only a strictly negative overlap (dst entirely
-    // past an edge) is dropped, which would otherwise flip the rect.
-    if (x1 < x0 || y1 < y0) return false;
-
-    if (dst->w > 0) {
-        float sx = src->w / dst->w;
-        src->x += (x0 - dst->x) * sx;
-        src->w  = (x1 - x0) * sx;
-    }
-    if (dst->h > 0) {
-        float sy = src->h / dst->h;
-        src->y += (y0 - dst->y) * sy;
-        src->h  = (y1 - y0) * sy;
-    }
-    dst->x = x0; dst->y = y0;
-    dst->w = x1 - x0; dst->h = y1 - y0;
-    return true;
-}
-
-// Emit the content of an image-capable text widget into its content rect.
-// Three branches: image + text (measure text, auto-size the image, lay out
-// the combined block, fit, draw both), image only, text only. No text and no
-// image draws nothing; the chrome-only contract stays with the caller. In the
-// image + text branch the image keeps its requested size and is cropped to
-// content_rect on overflow (widget drawing is not scissored), so a squeezed
-// control clips its glyph at the edge rather than shrinking it.
-static void wlx_draw_widget_content(WLX_Context *ctx, WLX_Rect content_rect,
-    const char *text, size_t text_len, WLX_Text_Style ts, WLX_Widget_Content c)
-{
-    bool has_text  = text_len > 0;
-    bool has_image = wlx_widget_has_image(c.texture);
-
-    if (has_image && has_text) {
-        float text_w = 0.0f, text_h = 0.0f;
-        wlx_measure_text_slice(ctx, text, text_len, ts, &text_w, &text_h);
-
-        float image_size = wlx_widget_auto_image_size(c.image_size, c.image_placement,
-            content_rect, (float)c.font_size, true);
-
-        WLX_Rect image_rect, text_rect;
-        wlx_widget_layout_image_text(content_rect, c.image_placement, image_size,
-            c.image_text_gap, text_w, text_h, c.align, &image_rect, &text_rect);
-
-        WLX_Rect src = wlx_widget_image_src(c.texture, c.texture_src);
-        WLX_Rect tex_src, tex_dst;
-        wlx_resolve_image_fit(image_rect, src, c.texture_scale, WLX_CENTER, &tex_src, &tex_dst);
-        if (wlx_clip_textured_blit(content_rect, &tex_src, &tex_dst))
-            wlx_draw_texture(ctx, c.texture, tex_src, tex_dst, c.texture_tint);
-
-        wlx_draw_text_fitted_slice(ctx, text_rect, text, text_len, ts,
-            (WLX_Text_Prepare_Opt){ .align = c.align, .wrap = c.wrap, .vmetric = c.vmetric });
-    } else if (has_image) {
-        // image-only sizes its target through wlx_get_align_rect, which already
-        // clamps to content_rect, so the draw cannot overflow the widget and
-        // needs no extra crop.
-        WLX_Rect target = (c.image_size > 0)
-            ? wlx_get_align_rect(content_rect, c.image_size, c.image_size, c.align)
-            : content_rect;
-        WLX_Rect src = wlx_widget_image_src(c.texture, c.texture_src);
-        WLX_Rect tex_src, tex_dst;
-        wlx_resolve_image_fit(target, src, c.texture_scale, c.align, &tex_src, &tex_dst);
-        wlx_draw_texture(ctx, c.texture, tex_src, tex_dst, c.texture_tint);
-    } else if (has_text) {
-        wlx_draw_text_fitted_slice(ctx, content_rect, text, text_len, ts,
-            (WLX_Text_Prepare_Opt){ .align = c.align, .wrap = c.wrap, .vmetric = c.vmetric });
-    }
-}
-
-// The face fallbacks the button-like widgets share - the button, the
-// dropdown and the menu button: front and back colours, typography, border
-// and hover brightness. Not for the menu or the tooltip, which have no
-// sizing fields (their min_height is a throwaway).
-#define WLX_RESOLVE_FACE(theme, opt) do { \
-    if (wlx_color_is_zero((opt)->front_color)) (opt)->front_color = (theme)->foreground; \
-    if (wlx_color_is_zero((opt)->back_color))  (opt)->back_color  = (theme)->surface;    \
-    wlx_resolve_typography((theme), &(opt)->font, &(opt)->font_size, &(opt)->min_height); \
-    wlx_resolve_border((theme), &(opt)->border_color, &(opt)->border_width,              \
-        &(opt)->roundness, &(opt)->rounded_segments);                                    \
-    if (wlx_is_float_unset((opt)->hover_brightness))                                     \
-        (opt)->hover_brightness = (theme)->hover_brightness;                             \
-} while (0)
-
-static void wlx_resolve_opt_button(const WLX_Context *ctx, WLX_Button_Opt *opt) {
-    const WLX_Theme *theme = ctx->theme;
-
-    WLX_RESOLVE_FACE(theme, opt);
-
-    wlx_resolve_widget_content(&opt->texture_tint, &opt->image_text_gap, opt->font_size);
-
-    WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
-        &opt->front_color, &opt->back_color, &opt->texture_tint, WLX_BORDER_VISUAL_COLORS(opt));
-}
-
-// The button face for an already-resolved WLX_Button_Opt: widget frame,
-// HOVER|CLICK|KEYBOARD query, hover tint, per-side border, box, text/image
-// content, frame end. Shared by wlx_button, the dropdown face and the
-// menu-button face, so a face feature lands once. It never resolves -
-// every caller resolves exactly once beforehand (a second
-// WLX_RESOLVE_VISUAL_STATE would dim a disabled face twice). `id` is the
-// frame's scope id: the button's own, NULL for the popups (their scope is
-// already pushed). Returns the interaction; `out_rect` (optional) receives
-// the widget rect.
-static WLX_Interaction wlx_button_face(WLX_Context *ctx,
-    const char *text, size_t text_len, const WLX_Button_Opt *opt,
-    WLX_Widget_Layout wly, const char *id, WLX_Rect *out_rect,
-    const char *file, int line)
-{
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, id, wly, file, line);
-    WLX_Rect wr = frame.rect;
-    WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, *opt, wr);
-
-    WLX_Interaction inter = wlx_get_interaction_for(
-        ctx,
-        wr,
-        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD,
-        opt->disabled,
-        file, line
-    );
-
-    // Per-call hover override: an explicit hover_back_color replaces the fill
-    // while hovered; otherwise the resolved hover_brightness drives the tint
-    // (a negative value darkens, e.g. for an already-bright accent fill).
-    WLX_Color bg;
-    if (!wlx_color_is_zero(opt->hover_back_color) && inter.hover && !inter.disabled) {
-        bg = opt->hover_back_color;
-    } else {
-        bg = wlx_color_hover_tint(
-            opt->back_color, inter.hover, inter.disabled, opt->hover_brightness);
-    }
-
-    wlx_draw_box(ctx, wr, WLX_WIDGET_CHROME(ctx, *opt, bg, false, inter.disabled));
-
-    WLX_Text_Style ts = {
-        .font      = opt->font,
-        .font_size = opt->font_size,
-        .color     = opt->front_color,
-        .spacing   = opt->spacing,
-    };
-
-    // No text and no image: chrome-only; click contract preserved.
-    // Face text centers on the line-height metric; the cap-height knob
-    // (.vertical_metric) is a label-only presentation option.
-    wlx_draw_widget_content(ctx, content_rect, text, text_len, ts, (WLX_Widget_Content){
-        .texture         = opt->texture,
-        .texture_src     = opt->texture_src,
-        .texture_scale   = opt->texture_scale,
-        .texture_tint    = opt->texture_tint,
-        .image_placement = opt->image_placement,
-        .image_size      = opt->image_size,
-        .image_text_gap  = opt->image_text_gap,
-        .font_size       = opt->font_size,
-        .align           = opt->content_align,
-        .wrap            = opt->wrap,
-        .vmetric         = WLX_VMETRIC_LINE_HEIGHT,
-    });
-
-    wlx_widget_frame_end(ctx, frame);
-    if (out_rect != NULL) *out_rect = wr;
-    return inter;
-}
-
-WLXDEF bool wlx_button_impl(WLX_Context *ctx, const char *text, WLX_Button_Opt opt, const char *file, int line)
-{
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_button", "wlx_button_opt_defaults", file, line);
-    wlx_resolve_opt_button(ctx, &opt);
-
-    size_t text_len = (text != NULL) ? strlen(text) : 0;
-    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
-    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
-        WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
-                               .spacing = opt.spacing };
-        wly.intrinsic_w = wlx_intrinsic_text_image_width(ctx, text, text_len, mts,
-                opt.texture, opt.texture_src, opt.image_size,
-                opt.image_placement, opt.image_text_gap)
-            + WLX_INTRINSIC_PAD_LR(ctx, opt);
-    }
-
-    return wlx_button_face(ctx, text, text_len, &opt, wly, opt.id, NULL, file, line).clicked;
-}
-
-// Row geometry produced by wlx_layout_glyph_row for glyph + label compounds.
-typedef struct {
-    WLX_Rect glyph;   // glyph cell at the left edge of the aligned block
-    WLX_Rect text;    // trailing label rect (right of the glyph + padding)
-    WLX_Rect block;   // combined block (glyph + padding + label), aligned
-    float label_w;    // measured label extents (0 when not measured)
-    float label_h;
-} WLX_Glyph_Row;
-
-// Shared row layout for glyph + label compound widgets (checkbox, toggle,
-// radio): measures the label, sizes the combined block (glyph + padding +
-// label) against the tallest part, aligns it inside content_rect, and splits
-// it into the glyph and trailing text rects.
-//   reserve_empty_label - measure even a missing label and keep the label
-//       padding in the block (checkbox's historical row shape); when false
-//       the label space collapses for empty labels (toggle, radio).
-//   center_glyph - center the glyph vertically in the block (toggle, radio);
-//       when false the glyph keeps the block's top edge (checkbox).
-static WLX_Glyph_Row wlx_layout_glyph_row(WLX_Context *ctx, WLX_Rect content_rect,
-    float glyph_w, float glyph_h, const char *label, size_t label_len,
-    WLX_Text_Style ts, WLX_Align align, bool reserve_empty_label, bool center_glyph)
-{
-    WLX_Glyph_Row row = {0};
-    float padding = (float)ts.font_size * WLX_LABEL_GAP_EM;
-
-    if (reserve_empty_label || (label != NULL && ts.font_size > 0)) {
-        wlx_measure_text_slice(ctx, label, label_len, ts, &row.label_w, &row.label_h);
-    }
-
-    float block_w = wlx_glyph_row_block_w(glyph_w, row.label_w, padding, reserve_empty_label);
-    float block_h = glyph_h > row.label_h ? glyph_h : row.label_h;
-    row.block = wlx_get_align_rect(content_rect, block_w, block_h, align);
-
-    row.glyph = (WLX_Rect){
-        row.block.x,
-        center_glyph ? row.block.y + (row.block.h - glyph_h) / 2.0f : row.block.y,
-        glyph_w,
-        glyph_h,
-    };
-    row.text = (WLX_Rect){
-        row.block.x + glyph_w + padding,
-        row.block.y,
-        row.block.w - glyph_w - padding,
-        row.block.h,
-    };
-    return row;
-}
-
-// What a glyph widget (checkbox, toggle, radio) hands the shared frame:
-// its typography and alignment, and the row shape it keeps as its own.
-typedef struct {
-    WLX_Font  font;
-    int       font_size;
-    int       spacing;
-    WLX_Color front_color;
-    WLX_Align align;
-    bool      wrap;
-    bool      disabled;
-    float     glyph_aspect;         // glyph width over its height: 1 for a box or a ring
-    bool      reserve_empty_label;  // see wlx_layout_glyph_row
-    bool      center_glyph;         // see wlx_layout_glyph_row
-    bool      hit_block;            // hit-test the aligned block, not the whole widget
-} WLX_Glyph_Widget_Spec;
-
-// The typography and alignment fields of a glyph widget's options, for a
-// WLX_Glyph_Widget_Spec designated initializer.
-#define WLX_GLYPH_WIDGET_TEXT(o) \
-    .font = (o).font, .font_size = (o).font_size, .spacing = (o).spacing, \
-    .front_color = (o).front_color, .align = (o).content_align, \
-    .wrap = (o).wrap, .disabled = (o).disabled
-
-// An open glyph widget, between wlx_glyph_widget_begin and _end. The widget
-// draws its glyph in row.glyph and acts on inter.
-typedef struct {
-    WLX_Widget_Frame frame;
-    WLX_Rect         content;   // the widget rect less its content padding
-    WLX_Glyph_Row    row;
-    WLX_Interaction  inter;
-    WLX_Text_Style   ts;
-    const char      *label;
-    size_t           label_len;
-    bool             wrap;
-} WLX_Glyph_Widget;
-
-// Opens a glyph widget: the frame, the content rect, the glyph clamped to
-// the content height, the row, and the interaction. `padding` is the
-// widget's resolved (unclamped) content padding.
-static WLX_Glyph_Widget wlx_glyph_widget_begin(WLX_Context *ctx, const char *id,
-    WLX_Widget_Layout wly, WLX_Resolved_Padding padding, const WLX_Glyph_Widget_Spec *spec,
-    const char *label, size_t label_len, const char *file, int line)
-{
-    WLX_Glyph_Widget gw = {0};
-    gw.frame = wlx_widget_frame_begin(ctx, id, wly, file, line);
-    WLX_Rect wr = gw.frame.rect;
-    wlx_clamp_resolved_padding(&padding, wr.w, wr.h);
-    gw.content = wlx_rect_inset_sides(wr, padding.top, padding.right, padding.bottom, padding.left);
-
-    float font_px = (float)spec->font_size;
-    float glyph_h = gw.content.h > font_px ? font_px : gw.content.h * WLX_GLYPH_SIZE_RATIO;
-    gw.ts = (WLX_Text_Style){ .font = spec->font, .font_size = spec->font_size,
-                              .color = spec->front_color, .spacing = spec->spacing };
-    gw.row = wlx_layout_glyph_row(ctx, gw.content, glyph_h * spec->glyph_aspect, glyph_h,
-        label, label_len, gw.ts, spec->align, spec->reserve_empty_label, spec->center_glyph);
-    gw.inter = wlx_get_interaction_for(ctx, spec->hit_block ? gw.row.block : wr,
-        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD,
-        spec->disabled, file, line);
-    gw.label = label;
-    gw.label_len = label_len;
-    gw.wrap = spec->wrap;
-    return gw;
-}
-
-// Closes a glyph widget: draws the label, which may wrap into the full
-// content height below the block's top edge, not only the block's height.
-static void wlx_glyph_widget_end(WLX_Context *ctx, const WLX_Glyph_Widget *gw) {
-    if (gw->label != NULL && gw->row.label_w > 0.0f) {
-        WLX_Rect text_rect = gw->row.text;
-        text_rect.h = gw->content.y + gw->content.h - gw->row.block.y;
-        wlx_draw_text_fitted_slice(ctx, text_rect, gw->label, gw->label_len, gw->ts,
-            (WLX_Text_Prepare_Opt){ .align = WLX_ALIGN_NONE, .wrap = gw->wrap });
-    }
-    wlx_widget_frame_end(ctx, gw->frame);
-}
-
-static void wlx_resolve_opt_checkbox(const WLX_Context *ctx, WLX_Checkbox_Opt *opt) {
-    const WLX_Theme *theme = ctx->theme;
-
-    if (wlx_color_is_zero(opt->front_color)) opt->front_color = theme->foreground;
-    if (wlx_color_is_zero(opt->back_color))  opt->back_color  = theme->surface;
-    if (wlx_color_is_zero(opt->check_color)) opt->check_color = wlx_theme_checkbox_check(theme);
-    if (wlx_is_float_unset(opt->hover_brightness)) opt->hover_brightness = theme->hover_brightness;
-    if (wlx_color_is_zero(opt->tex_checked_tint))   opt->tex_checked_tint   = WLX_WHITE;
-    if (wlx_color_is_zero(opt->tex_unchecked_tint)) opt->tex_unchecked_tint = WLX_WHITE;
-    // Widget-specific border fallbacks before common helper
-    if (wlx_color_is_zero(opt->border_color))         opt->border_color = theme->checkbox.border;
-    if (wlx_is_negative_unset(opt->border_width)) opt->border_width = theme->checkbox.border_width;
-
-    wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
-    wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
-
-    WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
-        &opt->front_color, &opt->back_color, &opt->check_color, &opt->tex_checked_tint, &opt->tex_unchecked_tint,
-        WLX_BORDER_VISUAL_COLORS(opt));
-}
-
-WLXDEF bool wlx_checkbox_impl(WLX_Context *ctx, const char *text, bool *checked, WLX_Checkbox_Opt opt, const char *file, int line)
-{
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_checkbox", "wlx_checkbox_opt_defaults", file, line);
-    bool stand_in = false;   // see wlx_inputbox: a missing pointer runs disabled on a stand-in
-    if (!WLX_CONTRACT_AT(ctx, checked != NULL, WLX_ERR_BAD_ARGUMENT,
-            "wlx_checkbox: checked must not be NULL; drawn disabled", file, line)) {
-        checked = &stand_in;
-        opt.disabled = true;
-    }
-    wlx_resolve_opt_checkbox(ctx, &opt);
-
-    size_t text_len = (text != NULL) ? strlen(text) : 0;
-    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
-    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
-        // font_size is the glyph's upper bound (the drawn box clamps to
-        // the content height), so the slot is never undersized.
-        WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
-                               .spacing = opt.spacing };
-        wly.intrinsic_w = wlx_intrinsic_glyph_row_width(ctx,
-                (float)opt.font_size, text, text_len, mts, true)
-            + WLX_INTRINSIC_PAD_LR(ctx, opt);
-    }
-
-    // The box keeps the row's top edge and the label's space even when it
-    // is empty (the checkbox's row shape).
-    WLX_Glyph_Widget gw = wlx_glyph_widget_begin(ctx, opt.id, wly,
-        WLX_RESOLVE_CONTENT_PADDING(ctx, opt),
-        &(WLX_Glyph_Widget_Spec){ WLX_GLYPH_WIDGET_TEXT(opt), .glyph_aspect = 1.0f,
-            .reserve_empty_label = true, .center_glyph = false,
-            .hit_block = !opt.full_slot_hit },
-        text, text_len, file, line);
-    WLX_Interaction inter = gw.inter;
-    WLX_Rect checkbox_rect = gw.row.glyph;
-    float checkbox_size = checkbox_rect.h;
-
-    if (inter.clicked) {
-        *checked = !(*checked);
-    }
-
-    WLX_Color checkbox_bg = wlx_color_hover_tint(
-        opt.back_color, inter.hover, inter.disabled, opt.hover_brightness);
-
-    if (wlx_checkbox_texture_mode_active(opt.tex_checked, opt.tex_unchecked)) {
-        bool        is_checked   = *checked;
-        WLX_Texture current_tex  = is_checked ? opt.tex_checked      : opt.tex_unchecked;
-        WLX_Rect    current_src  = is_checked ? opt.tex_checked_src  : opt.tex_unchecked_src;
-        WLX_Color   current_tint = is_checked ? opt.tex_checked_tint : opt.tex_unchecked_tint;
-        WLX_Rect    src          = wlx_widget_image_src(current_tex, current_src);
-        wlx_draw_texture(
-            ctx,
-            current_tex,
-            src,
-            (WLX_Rect){checkbox_rect.x, checkbox_rect.y, checkbox_rect.w, checkbox_rect.h},
-            current_tint
-        );
-    } else {
-        // Native mode - draw box + checkmark lines
-        wlx_draw_box(ctx, checkbox_rect,
-            WLX_WIDGET_CHROME(ctx, opt, checkbox_bg, false, inter.disabled));
-
-        if (*checked) {
-            float check_padding = checkbox_size * WLX_CHECKBOX_CHECK_PADDING_RATIO;
-            float thick = checkbox_size * WLX_CHECKBOX_CHECK_THICKNESS_RATIO;
-            if (thick < 1.0f) thick = 1.0f;
-            float glow_thick = checkbox_size * WLX_CHECKBOX_CHECK_GLOW_RATIO;
-            if (glow_thick < thick + 1.0f) glow_thick = thick + 1.0f;
-            float x0 = checkbox_rect.x + check_padding;
-            float y0 = checkbox_rect.y + checkbox_size / 2;
-            float x1 = checkbox_rect.x + checkbox_size / 2;
-            float y1 = checkbox_rect.y + checkbox_size - check_padding;
-            float x2 = checkbox_rect.x + checkbox_size - check_padding;
-            float y2 = checkbox_rect.y + check_padding;
-            WLX_Color glow = opt.check_color;
-            glow.a = (unsigned char)(glow.a * WLX_CHECKBOX_CHECK_GLOW_ALPHA);
-            wlx_draw_line(ctx, x0, y0, x1, y1, glow_thick, glow);
-            wlx_draw_line(ctx, x1, y1, x2, y2, glow_thick, glow);
-            wlx_draw_line(ctx, x0, y0, x1, y1, thick, opt.check_color);
-            wlx_draw_line(ctx, x1, y1, x2, y2, thick, opt.check_color);
-        }
-    }
-
-    wlx_glyph_widget_end(ctx, &gw);
-    return inter.clicked;
-}
+// ----------------------------------------------------------------------------
+// W5 Inputbox
+//
+// The inputbox and textarea: option resolution, visual line bounds, editing,
+// the mouse context, the scroll band, line building, the caret and the draw.
+// ----------------------------------------------------------------------------
 
 static void wlx_resolve_opt_inputbox(const WLX_Context *ctx, WLX_Inputbox_Opt *opt) {
     const WLX_Theme *theme = ctx->theme;
@@ -18324,643 +18991,12 @@ WLXDEF bool wlx_inputbox_impl(WLX_Context *ctx, const char *label, char *buffer,
     return changed;
 }
 
-static void wlx_resolve_opt_slider(const WLX_Context *ctx, WLX_Slider_Opt *opt) {
-    const WLX_Theme *theme = ctx->theme;
-
-    // Widget-specific fallbacks
-    if (wlx_color_is_zero(opt->track_color)) opt->track_color = wlx_theme_slider_track(theme);
-    if (wlx_color_is_zero(opt->thumb_color)) opt->thumb_color = wlx_theme_slider_thumb(theme);
-    if (wlx_color_is_zero(opt->label_color)) opt->label_color = wlx_theme_slider_label(theme);
-    if (opt->track_height <= 0)              opt->track_height = wlx_theme_slider_track_height(theme);
-    if (opt->thumb_width  <= 0)              opt->thumb_width  = wlx_theme_slider_thumb_width(theme);
-    if (!(opt->step > 0.0f))                 opt->step = (opt->max_value - opt->min_value) / 100.0f;
-
-    // Common helpers (typography, border, roundness)
-    wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
-    wlx_resolve_border(theme, &opt->border_color, &opt->border_width,
-                       &opt->roundness, &opt->rounded_segments);
-    if (opt->rounded_segments < theme->min_rounded_segments)
-        opt->rounded_segments = theme->min_rounded_segments;
-
-    // Brightness derivations: thumb defaults to half of base hover.
-    if (wlx_is_float_unset(opt->hover_brightness))
-        opt->hover_brightness = theme->hover_brightness;
-    if (wlx_is_float_unset(opt->thumb_hover_brightness))
-        opt->thumb_hover_brightness = opt->hover_brightness * WLX_SUBTLE_HOVER_FACTOR;
-
-    WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
-        &opt->track_color, &opt->thumb_color, &opt->label_color, WLX_STROKE_VISUAL_COLORS(opt));
-}
-
-// PageUp / PageDown move a focused slider this many steps.
-static const int WLX_SLIDER_PAGE_STEPS = 10;
-
-WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, WLX_Slider_Opt opt, const char *file, int line) {
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_slider", "wlx_slider_opt_defaults", file, line);
-    float stand_in = 0.0f;   // see wlx_inputbox: a missing pointer runs disabled on a stand-in
-    if (!WLX_CONTRACT_AT(ctx, value != NULL, WLX_ERR_BAD_ARGUMENT,
-            "wlx_slider: value must not be NULL; drawn disabled", file, line)) {
-        value = &stand_in;
-        opt.disabled = true;
-    }
-    wlx_resolve_opt_slider(ctx, &opt);
-
-    // Prologue: compute widget frame and interaction state
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
-    WLX_Rect wr = frame.rect;
-
-    WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, opt, wr);
-
-    bool changed = false;
-
-    // Layout: [label] [track with thumb] [value text]
-    float label_width = 0;
-    float value_text_width = 0;
-    float padding = (float)opt.font_size * WLX_LABEL_GAP_EM;
-    WLX_Text_Style ts = { .font = opt.font, .font_size = opt.font_size, .color = opt.label_color, .spacing = opt.spacing };
-
-    size_t label_len = (label != NULL) ? strlen(label) : 0;
-    if (label != NULL && opt.font_size > 0) {
-        float label_h = 0;
-        wlx_measure_text_slice(ctx, label, label_len, ts, &label_width, &label_h);
-        label_width += padding;
-    }
-
-    char value_str[32] = {0};
-    if (opt.show_value) {
-        // Fixed-width value area: measure worst-case string so geometry
-        // never depends on the current value (prevents CONTENT oscillation)
-        float abs_bound = fabsf(opt.min_value);
-        float abs_bound2 = fabsf(opt.max_value);
-        if (abs_bound2 > abs_bound) abs_bound = abs_bound2;
-        char worst_case[32];
-        snprintf(worst_case, sizeof(worst_case), "%.2f", -abs_bound);
-        float tmp_h = 0;
-        wlx_measure_text(ctx, worst_case, ts, &value_text_width, &tmp_h);
-        value_text_width += padding;
-    }
-
-    // Track area
-    float track_x = content_rect.x + label_width;
-    float track_w = content_rect.w - label_width - value_text_width;
-    if (track_w < opt.thumb_width) track_w = opt.thumb_width;
-    float track_y = content_rect.y + (content_rect.h - opt.track_height) / 2.0f;
-
-    // Usable range for the thumb center (half thumb on each side)
-    float half_thumb = opt.thumb_width / 2.0f;
-    float usable_x = track_x + half_thumb;
-    float usable_w = track_w - opt.thumb_width;
-    if (usable_w < 1) usable_w = 1;
-
-    // A reversed range is a caller error no correct program makes: reported,
-    // and every value takes max_value. A value outside the range is state,
-    // not an error (an application that narrows the range passes one on the
-    // next frame): it is clamped, NaN to min_value, and written back, and
-    // the call returns true, as for any frame that changes *value.
-    (void)WLX_CONTRACT_AT(ctx, opt.min_value <= opt.max_value, WLX_ERR_BAD_ARGUMENT,
-        "wlx_slider: min_value is greater than max_value; the value takes max_value",
-        file, line);
-    float before = *value;
-    if (!(*value >= opt.min_value)) *value = opt.min_value;
-    if (*value > opt.max_value) *value = opt.max_value;
-    if (!(*value == before)) changed = true;
-
-    float range = opt.max_value - opt.min_value;
-    if (range <= 0) range = 1;
-    float t = (*value - opt.min_value) / range;
-
-    float thumb_cx = roundf(usable_x + t * usable_w);
-    float thumb_min_h = opt.track_height + 4.0f;
-    float thumb_max_h = content_rect.h - 4.0f;
-    if (thumb_max_h < opt.track_height) thumb_max_h = opt.track_height;
-    float thumb_h = opt.thumb_width;
-    if (thumb_h < thumb_min_h) thumb_h = thumb_min_h;
-    if (thumb_h > thumb_max_h) thumb_h = thumb_max_h;
-    if (thumb_h < 1.0f) thumb_h = 1.0f;
-    float thumb_y = roundf(content_rect.y + (content_rect.h - thumb_h) / 2.0f);
-
-    // Interaction via unified handler (drag mode for continuous value updates)
-    WLX_Rect hit_rect = { track_x, content_rect.y, track_w, content_rect.h };
-
-    // A Tab stop (DRAG + KEYBOARD): the slider takes the focus ring, and
-    // its keys act while it holds it.
-    WLX_Interaction inter = wlx_get_interaction_for(
-        ctx,
-        hit_rect,
-        WLX_INTERACT_HOVER | WLX_INTERACT_DRAG | WLX_INTERACT_KEYBOARD,
-        opt.disabled,
-        file, line
-    );
-
-    // While dragging, update value from mouse position
-    if (inter.active) {
-        float mx = (float)ctx->input.mouse_x;
-        float new_t = (mx - usable_x) / usable_w;
-        if (new_t < 0) new_t = 0;
-        if (new_t > 1) new_t = 1;
-        float new_value = opt.min_value + new_t * range;
-        if (new_value != *value) {
-            *value = new_value;
-            changed = true;
-        }
-        // Recalculate thumb position
-        t = (*value - opt.min_value) / range;
-        thumb_cx = roundf(usable_x + t * usable_w);
-    }
-
-    // Keys move the slider while it holds the focus ring, never on hover,
-    // and only while no other widget owns the keyboard: arrows by one step,
-    // PageUp/PageDown by ten, Home/End to the ends. A held key repeats.
-    // Enter and Space do nothing here.
-    if (!inter.disabled && ctx->interaction.focus_id == inter.id
-            && (ctx->interaction.active_id == 0 || ctx->interaction.active_id == inter.id)) {
-        int steps = 0;
-        if (wlx_is_key_actuated(ctx, WLX_KEY_RIGHT))     steps += 1;
-        if (wlx_is_key_actuated(ctx, WLX_KEY_UP))        steps += 1;
-        if (wlx_is_key_actuated(ctx, WLX_KEY_LEFT))      steps -= 1;
-        if (wlx_is_key_actuated(ctx, WLX_KEY_DOWN))      steps -= 1;
-        if (wlx_is_key_actuated(ctx, WLX_KEY_PAGE_UP))   steps += WLX_SLIDER_PAGE_STEPS;
-        if (wlx_is_key_actuated(ctx, WLX_KEY_PAGE_DOWN)) steps -= WLX_SLIDER_PAGE_STEPS;
-        float v = *value + (float)steps * opt.step;
-        if (wlx_is_key_actuated(ctx, WLX_KEY_HOME)) v = opt.min_value;
-        if (wlx_is_key_actuated(ctx, WLX_KEY_END))  v = opt.max_value;
-        if (v < opt.min_value) v = opt.min_value;
-        if (v > opt.max_value) v = opt.max_value;
-        if (v != *value) {
-            *value = v;
-            changed = true;
-            t = (*value - opt.min_value) / range;
-            thumb_cx = roundf(usable_x + t * usable_w);
-        }
-    }
-
-    bool is_active = inter.active;
-    bool is_hover = inter.hover && !inter.disabled;
-
-    // Draw label
-    if (label != NULL && opt.font_size > 0) {
-        WLX_Rect label_rect = { content_rect.x, content_rect.y, label_width, content_rect.h };
-        wlx_draw_text_fitted_slice(ctx, label_rect, label, label_len, ts,
-            (WLX_Text_Prepare_Opt){ .align = opt.content_align });
-    }
-
-    // Draw track
-    WLX_Color color_track = wlx_color_hover_tint(
-        opt.track_color, is_hover || is_active, inter.disabled, opt.hover_brightness);
-    WLX_Rect track_rect = { track_x, track_y, track_w, opt.track_height };
-    WLX_Rect track_fill = track_rect;
-    float track_fill_roundness = opt.roundness;
-    if (opt.border_width > 0) {
-        track_fill = wlx_fill_rect_under_border(track_rect, &track_fill_roundness,
-                                                opt.border_width, opt.border_color);
-    }
-    wlx_draw_rect_rounded(ctx, track_fill, track_fill_roundness, opt.rounded_segments, color_track);
-
-    // Draw track border
-    if (opt.border_width > 0) {
-        wlx_draw_rect_rounded_lines(ctx, track_rect, opt.roundness, opt.rounded_segments, opt.border_width, opt.border_color);
-    }
-
-    // Draw filled portion of track (extends under the thumb so the
-    // rounded right corner is hidden; the thumb is taller than the track)
-    float fill_w = thumb_cx - track_x;
-    if (fill_w > 0) {
-        WLX_Color fill_color = wlx_color_brightness(opt.thumb_color, opt.fill_inactive_brightness);
-        WLX_Rect fill_rect = { track_x, track_y, fill_w, opt.track_height };
-        wlx_draw_rect_rounded(ctx, fill_rect, opt.roundness, opt.rounded_segments, fill_color);
-    }
-
-    // Draw thumb: active takes priority over hover; both gate disabled
-    // through the helper for parity with other widgets.
-    WLX_Color color_thumb = opt.thumb_color;
-    if (is_active) {
-        color_thumb = wlx_color_hover_tint(
-            color_thumb, true, inter.disabled, opt.hover_brightness);
-    } else {
-        color_thumb = wlx_color_hover_tint(
-            color_thumb, is_hover, inter.disabled, opt.thumb_hover_brightness);
-    }
-    WLX_Rect thumb_rect = { thumb_cx - half_thumb, thumb_y, opt.thumb_width, thumb_h };
-    // Soft effect rides behind the thumb: emit before the thumb fill so the
-    // glow/shadow sits under it. Gated on a non-zero effect color.
-    if (!wlx_color_is_zero(opt.glow_color) || !wlx_color_is_zero(opt.shadow_color)) {
-        wlx_draw_box(ctx, thumb_rect, (WLX_Box_Style){
-            .roundness        = opt.roundness,
-            .rounded_segments = opt.rounded_segments,
-            WLX_BOX_STYLE_EFFECTS(opt),
-        });
-    }
-    wlx_draw_rect_rounded(ctx, thumb_rect, opt.roundness, opt.rounded_segments, color_thumb);
-
-    // Draw value text (fixed-width area, clipped per-glyph)
-    if (opt.show_value && opt.font_size > 0) {
-        // Recalculate value string in case it changed during drag
-        snprintf(value_str, sizeof(value_str), "%.2f", *value);
-        float vt_x = track_x + track_w;
-        WLX_Rect value_rect = { vt_x, content_rect.y, value_text_width, content_rect.h };
-        wlx_draw_text_fitted(ctx, value_rect, value_str, ts, WLX_LEFT, false);
-    }
-
-    // Epilogue: close widget frame
-    wlx_widget_frame_end(ctx, frame);
-    return changed;
-}
-
-static void wlx_resolve_opt_separator(const WLX_Context *ctx, WLX_Separator_Opt *opt) {
-    if (wlx_color_is_zero(opt->back_color)) opt->back_color = ctx->theme->border;
-    WLX_RESOLVE_VISUAL_STATE(ctx, opt, false, &opt->back_color);
-}
-
-WLXDEF void wlx_separator_impl(WLX_Context *ctx, WLX_Separator_Opt opt, const char *file, int line)
-{
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_separator", "wlx_separator_opt_defaults", file, line);
-    wlx_resolve_opt_separator(ctx, &opt);
-
-    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
-    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
-        // In a width-consuming slot the separator renders as a vertical
-        // divider; its natural width is the line thickness.
-        wly.intrinsic_w = opt.thickness;
-    }
-
-    // Prologue: compute widget frame (no interaction for separator)
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, wly, file, line);
-    WLX_Rect wr = frame.rect;
-
-    float t = opt.thickness;
-    float cx = wr.x + wr.w * 0.5f;
-    float cy = wr.y + wr.h * 0.5f;
-
-    if (wr.w >= wr.h) {
-        wlx_draw_line(ctx, wr.x, cy, wr.x + wr.w, cy, t, opt.back_color);
-    } else {
-        wlx_draw_line(ctx, cx, wr.y, cx, wr.y + wr.h, t, opt.back_color);
-    }
-
-    // Epilogue: close widget frame
-    wlx_widget_frame_end(ctx, frame);
-}
-
-// round(value * segments), clamped to [0, segments]. Maps a continuous 0..1
-// progress value to a discrete count of filled cells for segmented mode. The
-// lower test is written so NaN fails it too: NaN takes zero cells instead of
-// reaching the int conversion.
-static int wlx_progress_filled_count(float value, int segments) {
-    if (segments <= 0) return 0;
-    if (!(value > 0.0f)) return 0;
-    if (value >= 1.0f) return segments;
-    int n = (int)(value * (float)segments + 0.5f);
-    if (n < 0) n = 0;
-    if (n > segments) n = segments;
-    return n;
-}
-
-// i-th cell rect within `track`: equal floor-rounded widths, last cell absorbs
-// the sub-pixel remainder, 1px minimum. `gap` is the resolved (>0) inter-cell gap.
-static WLX_Rect wlx_progress_cell_rect(WLX_Rect track, int segments,
-                                       float gap, int i) {
-    if (segments < 1) segments = 1;
-
-    // Gap compression: when the inter-cell gaps alone would fill or overflow
-    // the track, shrink the gap so every cell still reserves at least 1px.
-    // Guarded on segments > 1 to avoid a divide-by-zero.
-    if (segments > 1 && gap * (float)(segments - 1) >= track.w) {
-        gap = floorf((track.w - (float)segments) / (float)(segments - 1));
-        if (gap < 0.0f) gap = 0.0f;
-    }
-
-    float cell_w = floorf((track.w - gap * (float)(segments - 1)) / (float)segments);
-    if (cell_w < 1.0f) cell_w = 1.0f;
-    float last_w = track.w - cell_w * (float)(segments - 1)
-                           - gap * (float)(segments - 1);
-    if (last_w < 1.0f) last_w = 1.0f;
-    float x = track.x + (float)i * (cell_w + gap);
-    float w = (i == segments - 1) ? last_w : cell_w;
-
-    // Trailing-edge clamp: never let a cell draw past the track. A cell whose
-    // origin already sits at/after the track's right edge collapses to a
-    // zero-width sliver pinned to that edge; otherwise the width is capped to
-    // the remaining span inside the track.
-    float track_right = track.x + track.w;
-    if (x >= track_right) {
-        x = track_right;
-        w = 0.0f;
-    } else if (x + w > track_right) {
-        w = track_right - x;
-    }
-    if (w < 0.0f) w = 0.0f;
-
-    return (WLX_Rect){ x, track.y, w, track.h };
-}
-
-static void wlx_resolve_opt_progress(const WLX_Context *ctx, WLX_Progress_Opt *opt) {
-    const WLX_Theme *theme = ctx->theme;
-    if (wlx_color_is_zero(opt->track_color))  opt->track_color  = wlx_theme_progress_track(theme);
-    if (wlx_color_is_zero(opt->fill_color))   opt->fill_color   = wlx_theme_progress_fill(theme);
-    wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
-    if (opt->track_height <= 0)               opt->track_height = wlx_theme_progress_track_height(theme);
-    if (opt->min_height <= 0)                 opt->min_height   = opt->track_height;
-    if (opt->segment_gap <= 0)                opt->segment_gap  = wlx_theme_progress_segment_gap(theme);
-    WLX_RESOLVE_VISUAL_STATE(ctx, opt, false,
-        &opt->track_color, &opt->fill_color, WLX_BORDER_VISUAL_COLORS(opt));
-}
-
-WLXDEF void wlx_progress_impl(WLX_Context *ctx, float value, WLX_Progress_Opt opt, const char *file, int line) {
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_progress", "wlx_progress_opt_defaults", file, line);
-
-    wlx_resolve_opt_progress(ctx, &opt);
-
-    // Prologue: compute widget frame (no interaction for progress bar)
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
-    WLX_Rect wr = frame.rect;
-
-    WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, opt, wr);
-
-    if (!(value > 0.0f)) value = 0.0f;   // NaN fails the test too: no fill
-    if (value > 1.0f) value = 1.0f;
-
-    float th = opt.track_height > 0 ? opt.track_height : content_rect.h;
-    if (th > content_rect.h) th = content_rect.h;
-    WLX_Rect track = { content_rect.x, content_rect.y + (content_rect.h - th) / 2.0f, content_rect.w, th };
-
-    // Segmented (discrete) mode: draw only N cells. The inactive cells are the
-    // track and the gaps are transparent, so no continuous track box or border
-    // is drawn. The continuous path below is reached only when segments == 0.
-    if (opt.segments > 0) {
-        int filled = wlx_progress_filled_count(value, opt.segments);
-        // Soft effect rides behind the active run: one effect-only box spanning
-        // the first..last filled cell, emitted before the per-cell loop so the
-        // glow/shadow sits under the cells. Gated on a non-zero effect color.
-        if (filled > 0 &&
-            (!wlx_color_is_zero(opt.glow_color) || !wlx_color_is_zero(opt.shadow_color))) {
-            WLX_Rect first = wlx_progress_cell_rect(track, opt.segments, opt.segment_gap, 0);
-            WLX_Rect last  = wlx_progress_cell_rect(track, opt.segments, opt.segment_gap, filled - 1);
-            WLX_Rect run   = { first.x, track.y, (last.x + last.w) - first.x, track.h };
-            wlx_draw_box(ctx, run, (WLX_Box_Style){
-                .roundness        = opt.roundness,
-                .rounded_segments = opt.rounded_segments,
-                WLX_BOX_STYLE_EFFECTS(opt),
-            });
-        }
-        for (int i = 0; i < opt.segments; i++) {
-            WLX_Rect cell = wlx_progress_cell_rect(track, opt.segments, opt.segment_gap, i);
-            WLX_Color c = (i < filled) ? opt.fill_color : opt.track_color;
-            wlx_draw_box(ctx, cell, (WLX_Box_Style){
-                .fill             = c,
-                .roundness        = opt.roundness,
-                .rounded_segments = opt.rounded_segments,
-            });
-        }
-        wlx_widget_frame_end(ctx, frame);
-        return;
-    }
-
-    wlx_draw_box(ctx, track, WLX_WIDGET_CHROME(ctx, opt, opt.track_color, false, false));
-
-    float fill_w = roundf(track.w * value);
-    if (fill_w > 0) {
-        WLX_Rect fill = { track.x, track.y, fill_w, track.h };
-        wlx_draw_box(ctx, fill, (WLX_Box_Style){
-            .fill            = opt.fill_color,
-            .roundness       = opt.roundness,
-            .rounded_segments = opt.rounded_segments,
-        });
-    }
-
-    wlx_widget_frame_end(ctx, frame);
-}
-
-static void wlx_resolve_opt_image(const WLX_Context *ctx, WLX_Image_Opt *opt) {
-    if (wlx_color_is_zero(opt->tint)) opt->tint = WLX_WHITE;
-    WLX_RESOLVE_VISUAL_STATE(ctx, opt, false, &opt->tint);
-}
-
-WLXDEF void wlx_image_impl(WLX_Context *ctx, WLX_Texture texture, WLX_Image_Opt opt, const char *file, int line) {
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_image", "wlx_image_opt_defaults", file, line);
-
-    wlx_resolve_opt_image(ctx, &opt);
-
-    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
-    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
-        wly.intrinsic_w = (opt.src.w > 0.0f) ? opt.src.w : (float)texture.width;
-    }
-
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, wly, file, line);
-    WLX_Rect wr = frame.rect;
-
-    // An unloaded texture is reported and draws nothing. The widget still
-    // takes its slot, so the widgets after it keep their places and ids.
-    if (!WLX_CONTRACT_AT(ctx, texture.width > 0 && texture.height > 0, WLX_ERR_BAD_ARGUMENT,
-            "wlx_image: the texture is unloaded (width or height <= 0); nothing is drawn",
-            file, line)) {
-        wlx_widget_frame_end(ctx, frame);
-        return;
-    }
-
-    WLX_Rect s = opt.src;
-    if (s.w <= 0 || s.h <= 0) {
-        s = (WLX_Rect){ 0, 0, (float)texture.width, (float)texture.height };
-    }
-
-    WLX_Rect dst;
-    wlx_resolve_image_fit(wr, s, opt.scale, opt.content_align, &s, &dst);
-
-    assert(s.x >= 0.0f && s.y >= 0.0f
-           && s.x + s.w <= (float)texture.width  + 0.5f
-           && s.y + s.h <= (float)texture.height + 0.5f
-           && "wlx_image: FILL crop produced out-of-bounds src rect");
-
-    wlx_draw_texture(ctx, texture, s, dst, opt.tint);
-
-    wlx_widget_frame_end(ctx, frame);
-}
-
-static void wlx_resolve_opt_toggle(const WLX_Context *ctx, WLX_Toggle_Opt *opt) {
-    const WLX_Theme *theme = ctx->theme;
-    opt->track_color        = wlx_color_or(opt->track_color,        wlx_theme_toggle_track(theme));
-    opt->track_active_color = wlx_color_or(opt->track_active_color, wlx_theme_toggle_track_active(theme));
-    opt->thumb_color        = wlx_color_or(opt->thumb_color,        wlx_theme_toggle_thumb(theme));
-    if (wlx_color_is_zero(opt->front_color))       opt->front_color      = theme->foreground;
-    if (wlx_is_float_unset(opt->hover_brightness))  opt->hover_brightness = theme->hover_brightness;
-    wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
-    // A toggle is a pill unless asked otherwise: an unset roundness is 1.0,
-    // not the theme's generic corner roundness.
-    if (wlx_is_negative_unset(opt->roundness)) opt->roundness = 1.0f;
-    wlx_resolve_border(theme, &opt->border_color, &opt->border_width, &opt->roundness, &opt->rounded_segments);
-    WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
-        &opt->track_color, &opt->track_active_color, &opt->thumb_color, &opt->front_color,
-        WLX_STROKE_VISUAL_COLORS(opt));
-}
-
-WLXDEF bool wlx_toggle_impl(WLX_Context *ctx, const char *label, bool *value, WLX_Toggle_Opt opt, const char *file, int line) {
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_toggle", "wlx_toggle_opt_defaults", file, line);
-    bool stand_in = false;   // see wlx_inputbox: a missing pointer runs disabled on a stand-in
-    if (!WLX_CONTRACT_AT(ctx, value != NULL, WLX_ERR_BAD_ARGUMENT,
-            "wlx_toggle: value must not be NULL; drawn disabled", file, line)) {
-        value = &stand_in;
-        opt.disabled = true;
-    }
-
-    wlx_resolve_opt_toggle(ctx, &opt);
-
-    size_t label_len = (label != NULL) ? strlen(label) : 0;
-    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
-    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
-        float thr_i = wlx_theme_toggle_track_ratio(ctx->theme);
-        WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
-                               .spacing = opt.spacing };
-        wly.intrinsic_w = wlx_intrinsic_glyph_row_width(ctx,
-                (float)opt.font_size * thr_i, label, label_len, mts, false)
-            + WLX_INTRINSIC_PAD_LR(ctx, opt);
-    }
-
-    float thr = wlx_theme_toggle_track_ratio(ctx->theme);
-    WLX_Glyph_Widget gw = wlx_glyph_widget_begin(ctx, opt.id, wly,
-        WLX_RESOLVE_CONTENT_PADDING(ctx, opt),
-        &(WLX_Glyph_Widget_Spec){ WLX_GLYPH_WIDGET_TEXT(opt), .glyph_aspect = thr,
-            .reserve_empty_label = false, .center_glyph = true, .hit_block = false },
-        label, label_len, file, line);
-    WLX_Interaction inter = gw.inter;
-    WLX_Rect track_rect = gw.row.glyph;
-    float track_h = track_rect.h;
-    float track_w = track_rect.w;
-
-    int segs = opt.rounded_segments;
-    if (segs < ctx->theme->min_rounded_segments) segs = ctx->theme->min_rounded_segments;
-
-    if (inter.clicked) {
-        *value = !(*value);
-    }
-
-    bool on = *value;
-
-    WLX_Color color_track = on ? opt.track_active_color : opt.track_color;
-    color_track = wlx_color_hover_tint(
-        color_track, inter.hover, inter.disabled, opt.hover_brightness);
-    WLX_Rect track_fill = track_rect;
-    float track_fill_roundness = opt.roundness;
-    if (opt.border_width > 0) {
-        track_fill = wlx_fill_rect_under_border(track_rect, &track_fill_roundness,
-                                                opt.border_width, opt.border_color);
-    }
-    wlx_draw_rect_rounded(ctx, track_fill, track_fill_roundness, segs, color_track);
-
-    if (opt.border_width > 0) {
-        wlx_draw_rect_rounded_lines(ctx, track_rect, opt.roundness,
-            segs, opt.border_width, opt.border_color);
-    }
-
-    float tir = wlx_theme_toggle_thumb_inset(ctx->theme);
-    float thumb_inset = track_h * tir;
-    float thumb_size = track_h - thumb_inset * 2.0f;
-    float thumb_x = on
-        ? track_rect.x + track_w - thumb_inset - thumb_size
-        : track_rect.x + thumb_inset;
-    float thumb_y = track_rect.y + thumb_inset;
-    WLX_Rect thumb_rect = { thumb_x, thumb_y, thumb_size, thumb_size };
-
-    WLX_Color color_thumb = opt.thumb_color;
-    color_thumb = wlx_color_hover_tint(
-        color_thumb, inter.hover, inter.disabled, opt.hover_brightness * WLX_SUBTLE_HOVER_FACTOR);
-    // Soft effect rides behind the thumb: emit before the thumb fill so the
-    // glow/shadow sits under it, matching the thumb curvature. Gated on a
-    // non-zero effect color.
-    if (!wlx_color_is_zero(opt.glow_color) || !wlx_color_is_zero(opt.shadow_color)) {
-        wlx_draw_box(ctx, thumb_rect, (WLX_Box_Style){
-            .roundness        = opt.roundness,
-            .rounded_segments = segs,
-            WLX_BOX_STYLE_EFFECTS(opt),
-        });
-    }
-    wlx_draw_rect_rounded(ctx, thumb_rect, opt.roundness, segs, color_thumb);
-
-    wlx_glyph_widget_end(ctx, &gw);
-    return inter.clicked;
-}
-
-static void wlx_resolve_opt_radio(const WLX_Context *ctx, WLX_Radio_Opt *opt) {
-    const WLX_Theme *theme = ctx->theme;
-    opt->ring_color  = wlx_color_or(opt->ring_color,  wlx_theme_radio_ring(theme));
-    opt->fill_color  = wlx_color_or(opt->fill_color,  wlx_theme_radio_fill(theme));
-    if (wlx_color_is_zero(opt->front_color))  opt->front_color       = wlx_theme_radio_label(theme);
-    // Widget-specific ring border fallbacks (ring uses hardcoded roundness; no wlx_resolve_border)
-    if (wlx_is_negative_unset(opt->ring_border_width)) opt->ring_border_width = theme->radio.border_width;
-    if (wlx_is_negative_unset(opt->ring_border_width)) opt->ring_border_width = theme->border_width;
-    if (wlx_is_float_unset(opt->hover_brightness))
-                                              opt->hover_brightness  = theme->hover_brightness;
-    wlx_resolve_typography(theme, &opt->font, &opt->font_size, &opt->min_height);
-    WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
-        &opt->ring_color, &opt->fill_color, &opt->front_color);
-}
-
-WLXDEF bool wlx_radio_impl(WLX_Context *ctx, const char *label, int *active, int index, WLX_Radio_Opt opt, const char *file, int line) {
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_radio", "wlx_radio_opt_defaults", file, line);
-    int stand_in = ~index;   // never this option: drawn unselected, disabled (see wlx_inputbox)
-    if (!WLX_CONTRACT_AT(ctx, active != NULL, WLX_ERR_BAD_ARGUMENT,
-            "wlx_radio: active must not be NULL; drawn disabled", file, line)) {
-        active = &stand_in;
-        opt.disabled = true;
-    }
-
-    wlx_resolve_opt_radio(ctx, &opt);
-
-    size_t label_len = (label != NULL) ? strlen(label) : 0;
-    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(opt);
-    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
-        WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
-                               .spacing = opt.spacing };
-        wly.intrinsic_w = wlx_intrinsic_glyph_row_width(ctx,
-                (float)opt.font_size, label, label_len, mts, false)
-            + WLX_INTRINSIC_PAD_LR(ctx, opt);
-    }
-
-    WLX_Glyph_Widget gw = wlx_glyph_widget_begin(ctx, opt.id, wly,
-        WLX_RESOLVE_CONTENT_PADDING(ctx, opt),
-        &(WLX_Glyph_Widget_Spec){ WLX_GLYPH_WIDGET_TEXT(opt), .glyph_aspect = 1.0f,
-            .reserve_empty_label = false, .center_glyph = true, .hit_block = false },
-        label, label_len, file, line);
-    WLX_Interaction inter = gw.inter;
-    WLX_Rect ring_rect = gw.row.glyph;
-    float circle_size = ring_rect.h;
-
-    // The ring draws this frame's state as it was before the click, and a
-    // click on the option already selected changes nothing.
-    bool selected = (*active == index);
-    bool changed = inter.clicked && !selected;
-    if (inter.clicked) {
-        *active = index;
-    }
-
-    int segs = ctx->theme->rounded_segments;
-    if (segs < ctx->theme->min_rounded_segments) segs = ctx->theme->min_rounded_segments;
-
-    WLX_Color color_ring = opt.ring_color;
-    color_ring = wlx_color_hover_tint(
-        color_ring, inter.hover, inter.disabled, opt.hover_brightness);
-
-    if (opt.ring_border_width > 0) {
-        wlx_draw_rect_rounded_lines(ctx, ring_rect, 1.0f,
-            segs, opt.ring_border_width, color_ring);
-    }
-
-    if (selected) {
-        float sir = wlx_theme_radio_selected_inset(ctx->theme);
-        float inset = circle_size * sir;
-        WLX_Rect fill_rect = {
-            ring_rect.x + inset, ring_rect.y + inset,
-            circle_size - inset * 2.0f, circle_size - inset * 2.0f
-        };
-        wlx_draw_rect_rounded(ctx, fill_rect, 1.0f,
-            segs, opt.fill_color);
-    }
-
-    wlx_glyph_widget_end(ctx, &gw);
-    return changed;
-}
-
-// ============================================================================
-// Implementation: scroll panels
-// ============================================================================
+// ----------------------------------------------------------------------------
+// W6 Scroll panels
+//
+// The scroll panel's frame: begin, content layout, wheel and thumb, end and
+// close.
+// ----------------------------------------------------------------------------
 
 static void wlx_resolve_opt_scroll_panel(const WLX_Context *ctx, WLX_Scroll_Panel_Opt *opt) {
     const WLX_Theme *theme = ctx->theme;
@@ -19231,9 +19267,12 @@ static void wlx_scroll_panel_close(WLX_Context *ctx) {
     wlx_scroll_panel_frame_end(ctx, state_sp);
 }
 
-// ============================================================================
-// Popup shared helpers (dropdown, tooltip, menu)
-// ============================================================================
+// ----------------------------------------------------------------------------
+// W7 Popups
+//
+// The overlay chrome the popups share, then the dropdown, the tooltip, and
+// the menu family (menu, menu button, submenu, menu item).
+// ----------------------------------------------------------------------------
 
 // Default popup row height: the font size plus this much vertical room.
 static const float WLX_POPUP_ROW_HEIGHT_PAD = 12.0f;
@@ -19319,10 +19358,6 @@ static inline bool wlx_popup_outside_press(const WLX_Context *ctx, bool claim_be
     bool press_inside = ctx->interaction.press_claimed && !claim_before;
     return ctx->interaction.arbitrate && ctx->input.mouse_clicked && !press_inside;
 }
-
-// ============================================================================
-// Dropdown implementation
-// ============================================================================
 
 // Id-stack salt separating the list subtree (overlay, scroll panel, rows)
 // from the face and its persistent state at the same call site.
@@ -19460,10 +19495,6 @@ WLXDEF bool wlx_dropdown_impl(WLX_Context *ctx, const char *label,
     return changed;
 }
 
-// ============================================================================
-// Tooltip implementation
-// ============================================================================
-
 static const float WLX_TOOLTIP_DEFAULT_DELAY   = 0.5f;  // seconds hovered before the tip shows
 static const float WLX_TOOLTIP_FLIP_GAP_X      = 4.0f;  // pointer-to-tip gap when flipped to the left
 static const float WLX_TOOLTIP_FLIP_GAP_Y      = 6.0f;  // ... and when flipped above
@@ -19579,10 +19610,6 @@ WLXDEF bool wlx_tooltip_for_impl(WLX_Context *ctx, WLX_Rect anchor,
     wlx_scope_pop(ctx, scope_pushed);
     return true;
 }
-
-// ============================================================================
-// Menu implementation
-// ============================================================================
 
 // One open wlx_menu_begin/end pair. Item calls read row geometry and styling
 // from the innermost entry; the submenu inherits from its parent entry.
@@ -19902,9 +19929,12 @@ WLXDEF void wlx_menu_end(WLX_Context *ctx)
     wlx_scope_pop(ctx, mf->scope_pushed);
 }
 
-// ============================================================================
-// List clipper implementation
-// ============================================================================
+// ----------------------------------------------------------------------------
+// W8 Compound widgets
+//
+// Widgets built from layouts and scroll panels: the list clipper, the split
+// panel and the titled panel.
+// ----------------------------------------------------------------------------
 
 WLXDEF float wlx_list_clipper_height(int item_count, float row_height, const float *item_offsets) {
     if (item_count <= 0) return 0.0f;
@@ -20004,10 +20034,6 @@ WLXDEF float wlx_list_clipper_item_height(const WLX_List_Clipper *clip, int i) {
     return clip->row_height;
 }
 
-// ============================================================================
-// Compound widget: Split panel implementation
-// ============================================================================
-
 // The split pairing contract, in every build: begin, next, end, with the
 // next naming the second pane. A stray or missing call is reported here;
 // the structural damage it does is reported by the scroll-panel and
@@ -20097,10 +20123,6 @@ WLXDEF void wlx_split_end(WLX_Context *ctx) {
     wlx_layout_end(ctx);
 }
 
-// ============================================================================
-// Panel compound widget
-// ============================================================================
-
 // The panel's defaults for a title font size, title height or capacity
 // left at 0.
 static const int   WLX_PANEL_DEFAULT_TITLE_FONT_SIZE = 18;
@@ -20174,8 +20196,13 @@ WLXDEF void wlx_panel_end(WLX_Context *ctx) {
     wlx_layout_end(ctx);
 }
 
+
 // ============================================================================
 // Perf implementation (WLX_PERF only)
+//
+// The perf counters: the backend perf scaffolding the adapters share, the
+// phase timer, the per-frame capture of commands, text and arenas, and
+// wlx_perf_get_last_frame. Compiled in only under WLX_PERF.
 // ============================================================================
 #ifdef WLX_PERF
 
@@ -20542,6 +20569,11 @@ static inline void wlx_perf_destroy(WLX_Context *ctx) {
 
 // ============================================================================
 // Debug implementation (WLX_DEBUG only)
+//
+// The debug reports: the warn sink and its once-per-site memory, the
+// duplicate-id check, the opt-defaults marker check, layout, slot and widget
+// warnings, the content-slot oscillation companion, and the split tracker's
+// warnings. Compiled in only under WLX_DEBUG.
 // ============================================================================
 #ifdef WLX_DEBUG
 
@@ -21101,6 +21133,10 @@ WLXDEF void wlx_set_debug_warn_handler(WLX_Context *ctx, WLX_Debug_Warn_Fn fn, v
 
 // ============================================================================
 // Frame check implementation (WLX_FRAME_CHECK only)
+//
+// The frame check: each frame's output compared with what was asked for,
+// and a report of any change no input or frame request explains. Compiled
+// in only under WLX_FRAME_CHECK.
 // ============================================================================
 //
 // A loop that waits on wlx_frame_delay produces a frame only when input
@@ -21324,6 +21360,9 @@ static void wlx_frame_check_destroy(WLX_Context *ctx) {
 
 // ============================================================================
 // Implementation: option defaults as values
+//
+// One function per option struct returning its defaults macro's value, for
+// callers that cannot use the macros (C++ and other languages).
 // ============================================================================
 
 WLXDEF WLX_Slot_Style_Opt wlx_slot_style_opt_defaults(void) { return wlx_default_slot_style_opt(); }
