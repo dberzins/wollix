@@ -9360,6 +9360,51 @@ static void wlx_grid_content_height(WLX_Context *ctx, WLX_Layout *l) {
         : (intrinsic > row_total) ? intrinsic : row_total;
 }
 
+// The CONTENT slot deltas for the replay: each child range of a
+// CONTENT-tracked linear layout shifts by the move of its slot once this
+// frame's measures resolve, the offset the next frame keeps. The recorder
+// owns the scratch lifetime the dx/dy correction relies on (the sizes
+// array itself is re-derived from its offset by wlx_layout_slot_sizes).
+static void wlx_layout_shift_content_slots(WLX_Context *ctx, WLX_Layout *l) {
+    const WLX_Slot_Size *own_sizes = wlx_layout_slot_sizes(ctx, l);
+    if (l->cmd_range_idx >= 0 && l->content_state != NULL
+        && own_sizes != NULL && l->kind == WLX_LAYOUT_LINEAR
+        && l->has_content_slot_measures) {
+        bool horz = wlx_layout_is_horz(l);
+        const float *csm = wlx_layout_content_measures(ctx, l);
+        WLX_Slot_Size resolved[WLX_CONTENT_SLOTS_MAX];
+        WLX_HARD_ASSERT(l->count <= WLX_CONTENT_SLOTS_MAX,
+            "CONTENT-tracked layout slot count exceeds WLX_CONTENT_SLOTS_MAX");
+        for (size_t i = 0; i < l->count; i++) {
+            resolved[i] = own_sizes[i];
+            if (own_sizes[i].kind == WLX_SIZE_CONTENT) {
+                // As the next frame's resolve will size it, so the shift
+                // applied now is the one that frame keeps.
+                resolved[i].kind = WLX_SIZE_PIXELS;
+                resolved[i].value = (csm[i] > 0.0f)
+                    ? wlx_content_size_on_grid(csm[i], wlx_content_scale_of(ctx)) : csm[i];
+            }
+        }
+        float new_offsets[WLX_CONTENT_SLOTS_MAX + 1];
+        float total = wlx_layout_main_extent(l);
+        wlx_compute_offsets_ctx(ctx, new_offsets, l->count, total, l->viewport, resolved, l->gap);
+
+        // Walk child ranges of this layout and assign per-slot deltas on the
+        // layout's main axis. Child ranges appear in slot order by
+        // construction.
+        const float *offsets = wlx_layout_offsets(ctx, l);
+        size_t slot = 0;
+        for (size_t ri = 0; ri < ctx->arena.cmd_ranges.count && slot < l->count; ri++) {
+            if (wlx_pool_cmd_ranges(ctx)[ri].parent_range_idx == l->cmd_range_idx) {
+                float delta = new_offsets[slot] - offsets[slot];
+                if (horz) wlx_pool_cmd_ranges(ctx)[ri].dx_offset = delta;
+                else      wlx_pool_cmd_ranges(ctx)[ri].dy_offset = delta;
+                slot++;
+            }
+        }
+    }
+}
+
 // The end-of-container family. Each public end checks that the innermost
 // container is the kind it closes; on a mismatch it reports
 // WLX_ERR_UNBALANCED_END once and repairs the frame through these
@@ -9421,47 +9466,7 @@ static void wlx_layout_close(WLX_Context *ctx) {
         });
     }
 
-    // --- Compute CONTENT slot deltas for the replay ---
-    // The recorder owns the scratch lifetime the dx/dy correction relies on
-    // (the sizes array itself is re-derived from its offset by
-    // wlx_layout_slot_sizes).
-    const WLX_Slot_Size *own_sizes = wlx_layout_slot_sizes(ctx, l);
-    if (l->cmd_range_idx >= 0 && l->content_state != NULL
-        && own_sizes != NULL && l->kind == WLX_LAYOUT_LINEAR
-        && l->has_content_slot_measures) {
-        bool horz = wlx_layout_is_horz(l);
-        const float *csm = wlx_layout_content_measures(ctx, l);
-        WLX_Slot_Size resolved[WLX_CONTENT_SLOTS_MAX];
-        WLX_HARD_ASSERT(l->count <= WLX_CONTENT_SLOTS_MAX,
-            "CONTENT-tracked layout slot count exceeds WLX_CONTENT_SLOTS_MAX");
-        for (size_t i = 0; i < l->count; i++) {
-            resolved[i] = own_sizes[i];
-            if (own_sizes[i].kind == WLX_SIZE_CONTENT) {
-                // As the next frame's resolve will size it, so the shift
-                // applied now is the one that frame keeps.
-                resolved[i].kind = WLX_SIZE_PIXELS;
-                resolved[i].value = (csm[i] > 0.0f)
-                    ? wlx_content_size_on_grid(csm[i], wlx_content_scale_of(ctx)) : csm[i];
-            }
-        }
-        float new_offsets[WLX_CONTENT_SLOTS_MAX + 1];
-        float total = wlx_layout_main_extent(l);
-        wlx_compute_offsets_ctx(ctx, new_offsets, l->count, total, l->viewport, resolved, l->gap);
-
-        // Walk child ranges of this layout and assign per-slot deltas on the
-        // layout's main axis. Child ranges appear in slot order by
-        // construction.
-        const float *offsets = wlx_layout_offsets(ctx, l);
-        size_t slot = 0;
-        for (size_t ri = 0; ri < ctx->arena.cmd_ranges.count && slot < l->count; ri++) {
-            if (wlx_pool_cmd_ranges(ctx)[ri].parent_range_idx == l->cmd_range_idx) {
-                float delta = new_offsets[slot] - offsets[slot];
-                if (horz) wlx_pool_cmd_ranges(ctx)[ri].dx_offset = delta;
-                else      wlx_pool_cmd_ranges(ctx)[ri].dy_offset = delta;
-                slot++;
-            }
-        }
-    }
+    wlx_layout_shift_content_slots(ctx, l);
 
     // Close this layout's range
     if (l->cmd_range_idx >= 0) {
