@@ -4543,10 +4543,588 @@ static inline bool wlx_backend_is_ready(const WLX_Context *ctx) {
 #include <math.h>
 
 // ============================================================================
+// Utility
+//
+// Colour arithmetic, the diagnostic hook macros, and the entry points of the
+// optional WLX_DEBUG, WLX_PERF and WLX_FRAME_CHECK implementations at the end
+// of the file.
+// ============================================================================
+
+// Debug hook macros - expand to helper calls under WLX_DEBUG, no-ops otherwise.
+// Defined here so core implementation functions can use them unconditionally.
+// The actual helper functions are defined in the debug implementation section
+// at the end of the file.
+#ifdef WLX_DEBUG
+  #define WLX_DBG(fn, ...) wlx_dbg_##fn(__VA_ARGS__)
+#else
+  #define WLX_DBG(fn, ...) ((void)0)
+#endif
+
+// Option structs built from their defaults macro or defaults function carry
+// from_defaults = true. A zero-initialised struct reaching a widget entry
+// holds zeros where the defaults are non-zero; under WLX_DEBUG the entry
+// warns once per call site (entries without a call site key on their name).
+#ifdef WLX_DEBUG
+  #define WLX_DBG_OPT_DEFAULTS(ctx, opt, entry, defaults_fn, file, line) \
+      wlx_dbg_opt_defaults((ctx), (opt).from_defaults, (entry), (defaults_fn), (file), (line))
+#else
+  #define WLX_DBG_OPT_DEFAULTS(ctx, opt, entry, defaults_fn, file, line) ((void)0)
+#endif
+
+#ifdef WLX_PERF
+    #define WLX_PERF_HOOK(fn, ...) wlx_perf_##fn(__VA_ARGS__)
+#else
+    #define WLX_PERF_HOOK(fn, ...) ((void)0)
+#endif
+
+// Frame check hooks (WLX_FRAME_CHECK): called unconditionally by the core,
+// compiled away otherwise, their arguments never evaluated. The functions
+// are in the frame check implementation section at the end of the file.
+#ifdef WLX_FRAME_CHECK
+    #define WLX_FRAME_CHECK_HOOK(fn, ...) wlx_frame_check_##fn(__VA_ARGS__)
+#else
+    #define WLX_FRAME_CHECK_HOOK(fn, ...) ((void)0)
+#endif
+
+// Wrap one backend callback body in a timed scope against an adapter's
+// WLX_Perf_Backend_Clock: BEGIN declares the start sample, END (one per
+// exit path) accumulates into the given duration field. Outside WLX_PERF
+// both expand to no-ops and their arguments are never evaluated, so call
+// sites may name perf-only symbols unconditionally. A perf build that
+// opens a scope and never closes one leaves the start sample unused and
+// -Wall reports it.
+#ifdef WLX_PERF
+    #define WLX_PERF_SCOPE_BEGIN(clock) \
+        uint64_t wlx_perf_scope_start_ns_ = wlx_perf_backend_time_begin(clock)
+    #define WLX_PERF_SCOPE_END(clock, total_ptr) \
+        wlx_perf_backend_time_end((clock), wlx_perf_scope_start_ns_, (total_ptr))
+#else
+    #define WLX_PERF_SCOPE_BEGIN(clock) ((void)0)
+    #define WLX_PERF_SCOPE_END(clock, total_ptr) ((void)0)
+#endif
+
+// Forward declarations for the frame check hooks (defined at end of file).
+#ifdef WLX_FRAME_CHECK
+static void wlx_frame_check_begin(WLX_Context *ctx);
+static void wlx_frame_check_replay_begin(WLX_Context *ctx);
+static void wlx_frame_check_record(WLX_Context *ctx, int kind, uint64_t digest, WLX_Rect where);
+static void wlx_frame_check_finish(WLX_Context *ctx, bool output_changed, bool input_active);
+static void wlx_frame_check_destroy(WLX_Context *ctx);
+static WLX_Rect wlx_frame_check_cmd_rect(const WLX_Cmd *c);
+#endif
+
+// Forward declarations for debug hook functions (defined at end of file).
+#ifdef WLX_DEBUG
+static inline void wlx_dbg_init(WLX_Context *ctx);
+static inline void wlx_dbg_destroy(WLX_Context *ctx);
+static inline void wlx_dbg_error_handler_enter(WLX_Context *ctx);
+static inline void wlx_dbg_error_handler_leave(WLX_Context *ctx);
+static inline void wlx_dbg_warn(WLX_Context *ctx, const char *file, int line, const char *fmt, ...);
+static inline bool wlx_dbg_warn_once(WLX_Context *ctx, const char *file, int line, const char *fmt, ...);
+static inline void wlx_dbg_opt_defaults(WLX_Context *ctx, bool from_defaults, const char *entry,
+    const char *defaults_fn, const char *file, int line);
+static inline void wlx_dbg_frame_begin(WLX_Context *ctx);
+static inline void wlx_dbg_interaction_id(WLX_Context *ctx, WLX_Id base, const char *file, int line);
+static inline void wlx_dbg_layout_begin(WLX_Context *ctx, int vb_force,
+    const WLX_Slot_Size *sizes, size_t count, int orient, const char *file, int line);
+static inline void wlx_dbg_layout_end(WLX_Context *ctx);
+static inline void wlx_dbg_auto_slot(WLX_Context *ctx, float px, int kind, float total, float used);
+static inline void wlx_dbg_slot_overflow(WLX_Context *ctx, const WLX_Layout *l, const char *file, int line);
+static inline void wlx_dbg_widget_begin(WLX_Context *ctx, WLX_Rect cell, float height, bool overflow, const char *file, int line);
+static inline void wlx_dbg_split_begin(WLX_Context *ctx);
+static inline void wlx_dbg_split_suppress_warn(WLX_Context *ctx, bool suppress);
+static inline void wlx_dbg_companions_retire(WLX_Context *ctx);
+#endif // WLX_DEBUG
+
+#ifdef WLX_PERF
+static inline void wlx_perf_frame_begin(WLX_Context *ctx);
+static inline void wlx_perf_input_begin(WLX_Context *ctx);
+static inline void wlx_perf_input_end(WLX_Context *ctx);
+static inline void wlx_perf_begin_end(WLX_Context *ctx);
+static inline void wlx_perf_end_begin(WLX_Context *ctx);
+static inline void wlx_perf_range_begin(WLX_Context *ctx);
+static inline void wlx_perf_range_end(WLX_Context *ctx);
+static inline void wlx_perf_offset_begin(WLX_Context *ctx);
+static inline void wlx_perf_offset_end(WLX_Context *ctx);
+static inline void wlx_perf_dispatch_begin(WLX_Context *ctx);
+static inline void wlx_perf_dispatch_end(WLX_Context *ctx);
+static inline void wlx_perf_backend_callback_begin(WLX_Context *ctx, WLX_Cmd_Type type);
+static inline void wlx_perf_backend_callback_end(WLX_Context *ctx, WLX_Cmd_Type type);
+static inline void wlx_perf_command_record(WLX_Context *ctx, WLX_Cmd_Type type);
+static inline void wlx_perf_text_measure(WLX_Context *ctx, size_t bytes);
+static inline void wlx_perf_text_advances(WLX_Context *ctx, size_t bytes);
+static inline void wlx_perf_text_command(WLX_Context *ctx, size_t bytes);
+static inline void wlx_perf_text_run(WLX_Context *ctx, size_t bytes);
+static inline void wlx_perf_frame_publish(WLX_Context *ctx);
+static inline void wlx_perf_destroy(WLX_Context *ctx);
+#endif
+
+static inline uint8_t wlx_clamp_u8(int value) {
+    if (value < 0) return 0;
+    if (value > 255) return 255;
+    return (uint8_t)value;
+}
+
+// Adjust color brightness by factor in [-1.0, 1.0].
+// Positive: lerp toward white  (0.0 = unchanged, 1.0 = white).
+// Negative: scale toward black (0.0 = unchanged, -1.0 = black).
+static inline WLX_Color wlx_color_brightness(WLX_Color color, float factor) {
+    if (factor < -1.0f) factor = -1.0f;
+    if (factor > 1.0f) factor = 1.0f;
+
+    WLX_Color result = color;
+
+    if (factor < 0.0f) {
+        float scale = 1.0f + factor;
+        result.r = wlx_clamp_u8((int)roundf((float)color.r * scale));
+        result.g = wlx_clamp_u8((int)roundf((float)color.g * scale));
+        result.b = wlx_clamp_u8((int)roundf((float)color.b * scale));
+    } else {
+        result.r = wlx_clamp_u8((int)roundf((float)color.r + (255.0f - (float)color.r) * factor));
+        result.g = wlx_clamp_u8((int)roundf((float)color.g + (255.0f - (float)color.g) * factor));
+        result.b = wlx_clamp_u8((int)roundf((float)color.b + (255.0f - (float)color.b) * factor));
+    }
+
+    return result;
+}
+
+static inline WLX_Color wlx_color_apply_opacity(WLX_Color c, float opacity) {
+    if (opacity >= 1.0f) return c;
+    if (opacity <= 0.0f) return (WLX_Color){ c.r, c.g, c.b, 0 };
+    c.a = wlx_clamp_u8((int)roundf((float)c.a * opacity));
+    return c;
+}
+
+// Linear interpolate every channel of two colors. t clamps to [0, 1].
+static inline WLX_Color wlx_color_lerp(WLX_Color a, WLX_Color b, float t) {
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    WLX_Color r;
+    r.r = wlx_clamp_u8((int)((float)a.r + ((float)b.r - (float)a.r) * t + 0.5f));
+    r.g = wlx_clamp_u8((int)((float)a.g + ((float)b.g - (float)a.g) * t + 0.5f));
+    r.b = wlx_clamp_u8((int)((float)a.b + ((float)b.b - (float)a.b) * t + 0.5f));
+    r.a = wlx_clamp_u8((int)((float)a.a + ((float)b.a - (float)a.a) * t + 0.5f));
+    return r;
+}
+
+// Hover-state brightness tint. Returns the input color unchanged when hover
+// is false or disabled is true; otherwise returns wlx_color_brightness(c,
+// brightness). Centralizes the (hover && !disabled) gate so it stays in
+// sync across widgets when future visual states (pressed, focus) join.
+static inline WLX_Color wlx_color_hover_tint(
+    WLX_Color c, bool hover, bool disabled, float brightness)
+{
+    return (hover && !disabled) ? wlx_color_brightness(c, brightness) : c;
+}
+
+// ============================================================================
+// Identity and hashing
+//
+// The hashes ids are made of (FNV-1a, the id mix, the id stack hash), and the
+// digest primitives the frame-demand comparison folds values with.
+// ============================================================================
+
+// Full-avalanche mix (the splitmix64 finalizer). Every widget id passes
+// through it at the combine and the id stack applies it per push, so ids
+// that differ by one call-site line or one pushed value differ in every bit.
+static inline WLX_Id wlx_id_mix(WLX_Id x) {
+    x ^= x >> 30;
+    x *= 0xbf58476d1ce4e5b9ull;
+    x ^= x >> 27;
+    x *= 0x94d049bb133111ebull;
+    x ^= x >> 31;
+    return x;
+}
+
+// FNV-1a 64: the offset basis and the step for one byte, shared by the
+// call-site walk below (to the NUL, in one pass) and wlx_hash_fnv1a64.
+#define WLX_FNV1A64_BASIS 0xcbf29ce484222325ull
+static inline uint64_t wlx_fnv1a64_step(uint64_t h, unsigned char byte) {
+    return (h ^ byte) * 0x100000001b3ull;
+}
+
+// Call-site hash: FNV-1a 64 over the path (walked to the NUL), mixed, then
+// the line added. The mix comes before the
+// line: a fold that stays linear in both lets two paths that differ in one
+// character meet a fixed number of lines apart (a .c and its .h, 165 lines
+// under djb2). FNV-1a rather than djb2 for the walk: djb2 maps paths of
+// equal length such as "ab" and "bA" to one value, and then every line.
+static WLX_Id wlx_hash_id(const char *file, int line) {
+    WLX_Id hash = WLX_FNV1A64_BASIS;
+    for (; *file; file++) hash = wlx_fnv1a64_step(hash, (unsigned char)*file);
+    return wlx_id_mix(hash) + (WLX_Id)line;
+}
+
+// FNV-1a 64-bit over [bytes, bytes + len): the byte-content hash the backend
+// measurement caches key their text with.
+static inline uint64_t wlx_hash_fnv1a64(const char *bytes, size_t len) {
+    uint64_t h = WLX_FNV1A64_BASIS;
+    for (size_t i = 0; i < len; ++i) h = wlx_fnv1a64_step(h, (unsigned char)bytes[i]);
+    return h;
+}
+
+// Digest folding for the frame-demand comparison: each value is combined
+// into a running 64-bit digest through the id mixer, so two streams that
+// differ in one value, or in the order of two values, differ in the result.
+// Values are folded by name, never as struct memory: padding and inactive
+// union members are not part of what a frame draws.
+#define WLX_FRAME_DIGEST_SEED 0x243f6a8885a308d3ull
+static inline uint64_t wlx_digest_u64(uint64_t h, uint64_t v) {
+    return wlx_id_mix(h ^ (v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2)));
+}
+static inline uint64_t wlx_digest_i32(uint64_t h, int v) {
+    return wlx_digest_u64(h, (uint64_t)(uint32_t)v);
+}
+// By bit pattern, with the two zeroes folded as one.
+static inline uint64_t wlx_digest_f32(uint64_t h, float f) {
+    uint32_t bits;
+    if (f == 0.0f) f = 0.0f;
+    memcpy(&bits, &f, sizeof bits);
+    return wlx_digest_u64(h, (uint64_t)bits);
+}
+static inline uint64_t wlx_digest_rect(uint64_t h, WLX_Rect r) {
+    h = wlx_digest_f32(h, r.x);
+    h = wlx_digest_f32(h, r.y);
+    h = wlx_digest_f32(h, r.w);
+    return wlx_digest_f32(h, r.h);
+}
+static inline uint64_t wlx_digest_color(uint64_t h, WLX_Color c) {
+    return wlx_digest_u64(h, ((uint64_t)c.r << 24) | ((uint64_t)c.g << 16)
+                           | ((uint64_t)c.b << 8) | (uint64_t)c.a);
+}
+static inline uint64_t wlx_digest_bytes(uint64_t h, const char *bytes, size_t len) {
+    h = wlx_digest_u64(h, (uint64_t)len);
+    return wlx_digest_u64(h, wlx_hash_fnv1a64(bytes, len));
+}
+// A flag array, eight flags at a time: only a word with a flag set is
+// folded, together with where it sits, so an array at rest (no key down,
+// the usual case) costs a scan and one fold.
+static inline uint64_t wlx_digest_bools(uint64_t h, const bool *flags, size_t count, bool *out_any) {
+    _Static_assert(sizeof(bool) == 1, "the flag arrays are read a word at a time");
+    for (size_t i = 0; i < count; i += 8) {
+        size_t n = count - i < 8 ? count - i : 8;
+        uint64_t word = 0;
+        memcpy(&word, flags + i, n);
+        if (word == 0) continue;
+        if (out_any != NULL) *out_any = true;
+        h = wlx_digest_u64(wlx_digest_u64(h, (uint64_t)i), word);
+    }
+    return wlx_digest_u64(h, (uint64_t)count);
+}
+// A NUL-terminated string inside a fixed array: its content up to the NUL.
+static inline uint64_t wlx_digest_cstr(uint64_t h, const char *s, size_t cap) {
+    size_t len = 0;
+    while (len < cap && s[len] != '\0') len++;
+    return wlx_digest_bytes(h, s, len);
+}
+
+// Hash for user-supplied string IDs (container `.id`, or a value for
+// wlx_push_id): FNV-1a 64; NULL hashes to 0. Not djb2, which gives "ab" and
+// "bA", and most short strings, the value of another string. No mix here:
+// wlx_push_id mixes every value it pushes.
+static inline WLX_Id wlx_hash_string(const char *s) {
+    if (!s) return 0;
+    return wlx_hash_fnv1a64(s, strlen(s));
+}
+
+// ---------------------------------------------------------------------------
+// ID stack for loop disambiguation
+// ---------------------------------------------------------------------------
+// The stack stores running hashes, not the pushed values: each push folds
+// its value into the hash below it through wlx_id_mix, so the hash of the
+// whole stack is its top entry and reading it is O(1). The nonzero seed
+// makes a push of 0 differ from no push, and the per-push mix makes stacks
+// of different depth differ even when they share a suffix ([0, b] vs [b]).
+#define WLX_ID_STACK_SEED 0x9e3779b97f4a7c15ull
+
+static inline WLX_Id wlx_id_stack_hash(WLX_Context *ctx) {
+    size_t n = ctx->arena.id_stack.count;
+    return n > 0 ? wlx_pool_id_stack(ctx)[n - 1] : (WLX_Id)WLX_ID_STACK_SEED;
+}
+
+// Combine a call-site hash with the id stack hash. The final mix removes the
+// structure of both inputs (the site hash puts adjacent lines one apart; an
+// unmixed combine let a line step be undone by a pushed value about 64
+// lower), so no relation between a line step and a pushed value makes two
+// sites meet.
+static inline WLX_Id wlx_combine_id_hash(WLX_Id base, WLX_Id stack) {
+    return wlx_id_mix(base ^ stack);
+}
+
+// ============================================================================
+// Layout record views
+//
+// The open layout records as the frame arenas hold them: the top and parent
+// record, typed views of a record's offsets and content measures, its axis
+// and slot predicates, and its pending slot style.
+// ============================================================================
+
+// The innermost open layout record, and the one enclosing it; NULL when the
+// stack holds fewer layouts. Records live in the frame's layout pool and stay
+// put until the frame ends.
+static inline WLX_Layout *wlx_layout_top(const WLX_Context *ctx) {
+    size_t n = ctx->arena.layouts.count;
+    return n > 0 ? &wlx_pool_layouts(ctx)[n - 1] : NULL;
+}
+static inline WLX_Layout *wlx_layout_parent(const WLX_Context *ctx) {
+    size_t n = ctx->arena.layouts.count;
+    return n > 1 ? &wlx_pool_layouts(ctx)[n - 2] : NULL;
+}
+
+// Accessors that derive WLX_Layout offset pointers from the slot_size_offsets
+// sub-arena on demand. These replace cached pointer fields on WLX_Layout so
+// the layout record does not have to be repaired after a sub-arena realloc.
+static inline float *wlx_layout_offsets(const WLX_Context *ctx, const WLX_Layout *l) {
+    if (l->linear.dynamic)
+        return wlx_pool_dyn_offsets(ctx) + l->linear.slot_size_offsets_base;
+    return wlx_pool_slot_size_offsets(ctx) + l->linear.slot_size_offsets_base;
+}
+
+static inline float *wlx_grid_row_offsets(const WLX_Context *ctx, const WLX_Layout *l) {
+    if (l->grid.dynamic)
+        return wlx_pool_dyn_offsets(ctx) + l->grid.row_offsets_base;
+    return wlx_pool_slot_size_offsets(ctx) + l->grid.row_offsets_base;
+}
+
+static inline float *wlx_grid_col_offsets(const WLX_Context *ctx, const WLX_Layout *l) {
+    return wlx_pool_slot_size_offsets(ctx) + l->grid.col_offsets_base;
+}
+
+static inline float *wlx_layout_content_measures(const WLX_Context *ctx, const WLX_Layout *l) {
+    return wlx_pool_slot_size_offsets(ctx) + l->content_slot_measures_off;
+}
+
+static inline float *wlx_grid_row_content_heights(const WLX_Context *ctx, const WLX_Layout *l) {
+    return wlx_pool_slot_size_offsets(ctx) + l->grid_row_content_heights_off;
+}
+
+// The buffer that sizes a grid's CONTENT columns; valid when
+// has_grid_col_content_widths is set.
+static inline float *wlx_grid_col_content_widths(const WLX_Context *ctx, const WLX_Layout *l) {
+    return wlx_pool_slot_size_offsets(ctx) + l->grid_col_content_widths_off;
+}
+
+// Slot-size array a layout retained at begin (CONTENT pre-resolution or the
+// fixed-kind retention path), re-derived from its byte-scratch offset on
+// every read: the scratch sub-arena is realloc-grown, so any pointer taken
+// at layout_begin may be stale by the time a child reads it. NULL when the
+// layout retained no array. This is the only read path.
+static inline const WLX_Slot_Size *wlx_layout_content_sizes(const WLX_Context *ctx, const WLX_Layout *l) {
+    if (!l->has_content_sizes) return NULL;
+    return (const WLX_Slot_Size *)&wlx_pool_scratch(ctx)[l->content_sizes_scratch_off];
+}
+
+// Axis predicates for the "linear and HORZ / VERT" tests the layout core
+// repeats; a grid answers false to both.
+static inline bool wlx_layout_is_horz(const WLX_Layout *l) {
+    return l->kind == WLX_LAYOUT_LINEAR && l->linear.orient == WLX_HORZ;
+}
+static inline bool wlx_layout_is_vert(const WLX_Layout *l) {
+    return l->kind == WLX_LAYOUT_LINEAR && l->linear.orient == WLX_VERT;
+}
+
+// A linear layout's extent along its main axis.
+static inline float wlx_layout_main_extent(const WLX_Layout *l) {
+    assert(l->kind == WLX_LAYOUT_LINEAR && "main extent is a linear-layout notion");
+    return (l->linear.orient == WLX_HORZ) ? l->rect.w : l->rect.h;
+}
+
+// True when slot `slot` of linear layout l is a tracked CONTENT slot:
+// content sizes recorded, the slot inside both the layout and the measure
+// table, and declared CONTENT.
+static inline bool wlx_layout_slot_is_content(const WLX_Context *ctx, const WLX_Layout *l, size_t slot) {
+    if (!l->has_content_slot_measures || slot >= l->count || slot >= WLX_CONTENT_SLOTS_MAX) return false;
+    const WLX_Slot_Size *sizes = wlx_layout_content_sizes(ctx, l);
+    return sizes != NULL && sizes[slot].kind == WLX_SIZE_CONTENT;
+}
+
+// The col_sizes array a grid with a tracked CONTENT column retained at
+// begin, re-derived from its byte-scratch offset on every read (as
+// wlx_layout_content_sizes is). NULL for every other layout.
+static inline const WLX_Slot_Size *wlx_grid_col_content_sizes(const WLX_Context *ctx, const WLX_Layout *l) {
+    if (!l->has_grid_col_content_widths) return NULL;
+    return (const WLX_Slot_Size *)&wlx_pool_scratch(ctx)[l->grid_col_sizes_scratch_off];
+}
+
+// True when column `col` of grid l is a tracked CONTENT column.
+static inline bool wlx_grid_col_is_content(const WLX_Context *ctx, const WLX_Layout *l, size_t col) {
+    if (l->kind != WLX_LAYOUT_GRID || !l->has_grid_col_content_widths) return false;
+    if (col >= l->grid.cols || col >= WLX_CONTENT_SLOTS_MAX) return false;
+    return wlx_grid_col_content_sizes(ctx, l)[col].kind == WLX_SIZE_CONTENT;
+}
+
+// True when row `row` of grid l is a tracked CONTENT row (a grid retains
+// its row sizes only when it tracks one).
+static inline bool wlx_grid_row_is_content(const WLX_Context *ctx, const WLX_Layout *l, size_t row) {
+    if (l->kind != WLX_LAYOUT_GRID || l->content_state == NULL) return false;
+    if (row >= l->grid.rows || row >= WLX_CONTENT_SLOTS_MAX) return false;
+    const WLX_Slot_Size *sizes = wlx_layout_content_sizes(ctx, l);
+    return sizes != NULL && sizes[row].kind == WLX_SIZE_CONTENT;
+}
+
+// The layout's pending slot style, cleared: each slot fetch takes it once,
+// whether the slot is placed or refused.
+static inline WLX_Pending_Slot_Style wlx_layout_take_pending(WLX_Layout *l) {
+    WLX_Pending_Slot_Style p = l->pending_style;
+    wlx_zero_struct(l->pending_style);
+    return p;
+}
+
+// ============================================================================
+// Contract errors
+//
+// The error surface: WLX_CONTRACT, the per-site report record, the default
+// handler, the handler setters, and the argument checks the entries share.
+// ============================================================================
+
+
+// Caller-contract check. Yields the condition, reporting on failure first,
+// so a site degrades in the same statement:
+//   if (!WLX_CONTRACT(ctx, count > 0, WLX_ERR_UNBALANCED_END, "...")) return;
+// The _AT form carries the caller's site when the entry records one.
+#define WLX_CONTRACT(ctx, cond, code, msg) \
+    ((cond) ? true : (wlx_error_report((ctx), (code), (msg), NULL, 0), false))
+#define WLX_CONTRACT_AT(ctx, cond, code, msg, file, line) \
+    ((cond) ? true : (wlx_error_report((ctx), (code), (msg), (file), (line)), false))
+
+// Default sink dedup: true the first time this (code, message, caller site,
+// layout site) is seen on the context. Once the table is full one suppression line
+// goes out and every further new site is silent; the count and an installed
+// handler are unaffected.
+static bool wlx_error_site_first_seen(WLX_Context *ctx, const WLX_Error *e) {
+    // Messages are static strings, so the pointer identifies the violation;
+    // two different violations at one site and code print one line each.
+    WLX_Id key = wlx_id_mix((WLX_Id)e->code
+        ^ wlx_id_mix((WLX_Id)(uintptr_t)e->message)
+        ^ wlx_id_mix(wlx_hash_id(e->file != NULL ? e->file : "", e->line))
+        ^ (wlx_id_mix(wlx_hash_id(e->layout_file != NULL ? e->layout_file : "", e->layout_line)) << 1));
+    for (int i = 0; i < ctx->error_sites_count; i++) {
+        if (ctx->error_sites[i] == key) return false;
+    }
+    if (ctx->error_sites_count < WLX_ERROR_SITES_MAX) {
+        ctx->error_sites[ctx->error_sites_count++] = key;
+        return true;
+    }
+    if (!ctx->error_sites_full) {
+        ctx->error_sites_full = true;
+        WLX_ERROR_PRINT("wollix error: further error sites suppressed (WLX_ERROR_SITES_MAX reached)");
+    }
+    return false;
+}
+
+// The default handler: one line naming the caller site when known, the
+// message, and the layout's begin site when known. A build without NDEBUG
+// then stops at the site, as assert() did; a build with NDEBUG returns and
+// the call degrades.
+static void wlx_error_default_handler(const WLX_Error *e, void *user) {
+    char buf[WLX_DIAG_LINE_CAP];
+    int n;
+    WLX_UNUSED(user);
+    if (e->file != NULL) {
+        n = snprintf(buf, sizeof buf, "%s:%d: wollix error: %s", e->file, e->line, e->message);
+    } else {
+        n = snprintf(buf, sizeof buf, "wollix error: %s", e->message);
+    }
+    if (n < 0) n = 0;
+    if ((size_t)n >= sizeof buf) n = (int)sizeof buf - 1;
+    if (e->layout_file != NULL) {
+        snprintf(buf + n, sizeof buf - (size_t)n, " (layout begun at %s:%d)",
+                 e->layout_file, e->layout_line);
+    }
+    WLX_ERROR_PRINT(buf);
+#ifndef NDEBUG
+    abort();
+#endif
+}
+
+static void wlx_error_report(WLX_Context *ctx, WLX_Error_Code code, const char *msg,
+                             const char *file, int line)
+{
+    WLX_Error e;
+    e.code        = code;
+    e.message     = msg;
+    e.file        = (file != NULL) ? file : ctx->site_file;
+    e.line        = (file != NULL) ? line : ctx->site_line;
+    e.layout_file = NULL;
+    e.layout_line = 0;
+    if (ctx->arena.layouts.count > 0 && ctx->arena.layouts.items != NULL) {
+        const WLX_Layout *l = wlx_layout_top(ctx);
+        e.layout_file = l->file;
+        e.layout_line = l->line;
+    }
+    ctx->error_count++;
+    if (ctx->error_handler != NULL) {
+        WLX_DBG(error_handler_enter, ctx);
+        ctx->error_handler(&e, ctx->error_user);
+        WLX_DBG(error_handler_leave, ctx);
+    } else if (wlx_error_site_first_seen(ctx, &e)) {
+        wlx_error_default_handler(&e, NULL);
+    }
+}
+
+// Create a layout and allocate its offsets from the context slot sizes buffer.
+// The offsets are filled with equal-division values by default.
+// A slot, row or column count is at least 1 and at most WLX_MAX_SLOT_COUNT
+// (a negative int arrives here as a huge size_t). A bad count is reported
+// and clamped to 1, the smallest shape every downstream path accepts.
+static inline size_t wlx_contract_count(WLX_Context *ctx, size_t count, const char *msg,
+                                        const char *file, int line) {
+    if (!WLX_CONTRACT_AT(ctx, count > 0 && count <= WLX_MAX_SLOT_COUNT, WLX_ERR_BAD_ARGUMENT,
+            msg, file, line))
+        return 1;
+    return count;
+}
+
+// A pixel size that must be positive is reported and clamped to 1 px.
+static inline float wlx_contract_positive_px(WLX_Context *ctx, float px, const char *msg,
+                                             const char *file, int line) {
+    if (!WLX_CONTRACT_AT(ctx, px > 0.0f, WLX_ERR_BAD_ARGUMENT, msg, file, line))
+        return 1.0f;
+    return px;
+}
+
+// A pixel size that must not be negative (0 means something, as the auto
+// layout's variable-size mode) is reported and clamped to 1 px.
+static inline float wlx_contract_nonneg_px(WLX_Context *ctx, float px, const char *msg,
+                                           const char *file, int line) {
+    if (!WLX_CONTRACT_AT(ctx, px >= 0.0f, WLX_ERR_BAD_ARGUMENT, msg, file, line))
+        return 1.0f;
+    return px;
+}
+
+// The open layout of `kind` for an entry valid only inside one. No layout
+// open is reported as WLX_ERR_NO_LAYOUT; another kind, or a fixed layout
+// where need_dynamic asks for an auto one, as WLX_ERR_BAD_ARGUMENT; either
+// at file / line (NULL, 0 for an entry that records no site). NULL after
+// the report.
+static WLX_Layout *wlx_contract_layout(WLX_Context *ctx, WLX_Layout_Kind kind, bool need_dynamic,
+    const char *msg_none, const char *msg_kind, const char *file, int line)
+{
+    WLX_Layout *l = wlx_layout_top(ctx);
+    if (!WLX_CONTRACT_AT(ctx, l != NULL, WLX_ERR_NO_LAYOUT, msg_none, file, line))
+        return NULL;
+    bool fits = l->kind == kind && (!need_dynamic
+        || (kind == WLX_LAYOUT_GRID ? l->grid.dynamic : l->linear.dynamic));
+    if (!WLX_CONTRACT_AT(ctx, fits, WLX_ERR_BAD_ARGUMENT, msg_kind, file, line))
+        return NULL;
+    return l;
+}
+
+WLXDEF void wlx_set_error_handler(WLX_Context *ctx, WLX_Error_Fn fn, void *user) {
+    ctx->error_handler = fn;
+    ctx->error_user    = user;
+}
+
+WLXDEF int wlx_error_count(const WLX_Context *ctx) {
+    return ctx->error_count;
+}
+
+// ============================================================================
 // Frame arenas
 //
 // The sub-arena (a growable typed buffer) and the pool of them a context
-// owns: init, growth, reset and destroy.
+// owns: init, growth, reset and destroy, and the frame scratch carved from
+// it.
 // ============================================================================
 
 #define wlx_sub_arena_at(sa, type, index) \
@@ -4722,200 +5300,36 @@ static inline void wlx_arena_pool_destroy(WLX_Arena_Pool *pool) {
 #undef WLX_ARENA_DESTROY
 }
 
+
+// Reserve `n` floats from the slot-size-offsets sub-arena and return the
+// index of the first. Only the index leaves: the arena is realloc-grown,
+// so a pointer taken here dangles after the next reservation. Re-derive
+// with wlx_pool_slot_size_offsets(ctx) + index at each use. The arena is
+// never freed - it is reset (count = 0) each frame in wlx_begin().
+static inline size_t wlx_scratch_reserve(WLX_Context *ctx, size_t n) {
+    assert(ctx != NULL);
+    assert(n > 0 && n <= WLX_MAX_SLOT_COUNT && "unreasonable scratch reserve - did you pass a negative count?");
+    return wlx_sub_arena_alloc(&ctx->arena.slot_size_offsets, n);
+}
+
+// Reserve `size` bytes (with `align` alignment) from the generic byte scratch
+// arena, reset each frame in wlx_begin() like the slot-size-offsets arena.
+// The pointer is valid until the next byte-scratch allocation.
+static inline void *wlx_scratch_alloc_bytes(WLX_Context *ctx, size_t size, size_t align) {
+    assert(ctx != NULL);
+    assert(size > 0);
+    size_t off = wlx_sub_arena_alloc_bytes(&ctx->arena.scratch, size, align);
+    return &wlx_pool_scratch(ctx)[off];
+}
+
 // ============================================================================
-// Layout record accessors
+// Persistent state
 //
-// Typed views of a layout's offsets and content measures, and its axis and
-// slot predicates.
+// The records widgets keep between frames, the container scope ids, the id
+// and opacity stacks, a call site's widget id, and the state map: lookup,
+// growth, block recycling, the per-frame sweep and eviction, and
+// wlx_get_state.
 // ============================================================================
-
-// Accessors that derive WLX_Layout offset pointers from the slot_size_offsets
-// sub-arena on demand. These replace cached pointer fields on WLX_Layout so
-// the layout record does not have to be repaired after a sub-arena realloc.
-static inline float *wlx_layout_offsets(const WLX_Context *ctx, const WLX_Layout *l) {
-    if (l->linear.dynamic)
-        return wlx_pool_dyn_offsets(ctx) + l->linear.slot_size_offsets_base;
-    return wlx_pool_slot_size_offsets(ctx) + l->linear.slot_size_offsets_base;
-}
-
-static inline float *wlx_grid_row_offsets(const WLX_Context *ctx, const WLX_Layout *l) {
-    if (l->grid.dynamic)
-        return wlx_pool_dyn_offsets(ctx) + l->grid.row_offsets_base;
-    return wlx_pool_slot_size_offsets(ctx) + l->grid.row_offsets_base;
-}
-
-static inline float *wlx_grid_col_offsets(const WLX_Context *ctx, const WLX_Layout *l) {
-    return wlx_pool_slot_size_offsets(ctx) + l->grid.col_offsets_base;
-}
-
-static inline float *wlx_layout_content_measures(const WLX_Context *ctx, const WLX_Layout *l) {
-    return wlx_pool_slot_size_offsets(ctx) + l->content_slot_measures_off;
-}
-
-static inline float *wlx_grid_row_content_heights(const WLX_Context *ctx, const WLX_Layout *l) {
-    return wlx_pool_slot_size_offsets(ctx) + l->grid_row_content_heights_off;
-}
-
-// The buffer that sizes a grid's CONTENT columns; valid when
-// has_grid_col_content_widths is set.
-static inline float *wlx_grid_col_content_widths(const WLX_Context *ctx, const WLX_Layout *l) {
-    return wlx_pool_slot_size_offsets(ctx) + l->grid_col_content_widths_off;
-}
-
-// Slot-size array a layout retained at begin (CONTENT pre-resolution or the
-// fixed-kind retention path), re-derived from its byte-scratch offset on
-// every read: the scratch sub-arena is realloc-grown, so any pointer taken
-// at layout_begin may be stale by the time a child reads it. NULL when the
-// layout retained no array. This is the only read path.
-static inline const WLX_Slot_Size *wlx_layout_content_sizes(const WLX_Context *ctx, const WLX_Layout *l) {
-    if (!l->has_content_sizes) return NULL;
-    return (const WLX_Slot_Size *)&wlx_pool_scratch(ctx)[l->content_sizes_scratch_off];
-}
-
-// Axis predicates for the "linear and HORZ / VERT" tests the layout core
-// repeats; a grid answers false to both.
-static inline bool wlx_layout_is_horz(const WLX_Layout *l) {
-    return l->kind == WLX_LAYOUT_LINEAR && l->linear.orient == WLX_HORZ;
-}
-static inline bool wlx_layout_is_vert(const WLX_Layout *l) {
-    return l->kind == WLX_LAYOUT_LINEAR && l->linear.orient == WLX_VERT;
-}
-
-// A linear layout's extent along its main axis.
-static inline float wlx_layout_main_extent(const WLX_Layout *l) {
-    assert(l->kind == WLX_LAYOUT_LINEAR && "main extent is a linear-layout notion");
-    return (l->linear.orient == WLX_HORZ) ? l->rect.w : l->rect.h;
-}
-
-// True when slot `slot` of linear layout l is a tracked CONTENT slot:
-// content sizes recorded, the slot inside both the layout and the measure
-// table, and declared CONTENT.
-static inline bool wlx_layout_slot_is_content(const WLX_Context *ctx, const WLX_Layout *l, size_t slot) {
-    if (!l->has_content_slot_measures || slot >= l->count || slot >= WLX_CONTENT_SLOTS_MAX) return false;
-    const WLX_Slot_Size *sizes = wlx_layout_content_sizes(ctx, l);
-    return sizes != NULL && sizes[slot].kind == WLX_SIZE_CONTENT;
-}
-
-// The col_sizes array a grid with a tracked CONTENT column retained at
-// begin, re-derived from its byte-scratch offset on every read (as
-// wlx_layout_content_sizes is). NULL for every other layout.
-static inline const WLX_Slot_Size *wlx_grid_col_content_sizes(const WLX_Context *ctx, const WLX_Layout *l) {
-    if (!l->has_grid_col_content_widths) return NULL;
-    return (const WLX_Slot_Size *)&wlx_pool_scratch(ctx)[l->grid_col_sizes_scratch_off];
-}
-
-// True when column `col` of grid l is a tracked CONTENT column.
-static inline bool wlx_grid_col_is_content(const WLX_Context *ctx, const WLX_Layout *l, size_t col) {
-    if (l->kind != WLX_LAYOUT_GRID || !l->has_grid_col_content_widths) return false;
-    if (col >= l->grid.cols || col >= WLX_CONTENT_SLOTS_MAX) return false;
-    return wlx_grid_col_content_sizes(ctx, l)[col].kind == WLX_SIZE_CONTENT;
-}
-
-// True when row `row` of grid l is a tracked CONTENT row (a grid retains
-// its row sizes only when it tracks one).
-static inline bool wlx_grid_row_is_content(const WLX_Context *ctx, const WLX_Layout *l, size_t row) {
-    if (l->kind != WLX_LAYOUT_GRID || l->content_state == NULL) return false;
-    if (row >= l->grid.rows || row >= WLX_CONTENT_SLOTS_MAX) return false;
-    const WLX_Slot_Size *sizes = wlx_layout_content_sizes(ctx, l);
-    return sizes != NULL && sizes[row].kind == WLX_SIZE_CONTENT;
-}
-
-// ============================================================================
-// Diagnostics and perf hooks
-//
-// The debug-report, perf-counter, frame-check and perf-scope macros, each
-// empty unless its flag is defined.
-// ============================================================================
-
-// Debug hook macros - expand to helper calls under WLX_DEBUG, no-ops otherwise.
-// Defined here so core implementation functions can use them unconditionally.
-// The actual helper functions are defined in the debug implementation section
-// at the end of the file.
-#ifdef WLX_DEBUG
-  #define WLX_DBG(fn, ...) wlx_dbg_##fn(__VA_ARGS__)
-#else
-  #define WLX_DBG(fn, ...) ((void)0)
-#endif
-
-// Option structs built from their defaults macro or defaults function carry
-// from_defaults = true. A zero-initialised struct reaching a widget entry
-// holds zeros where the defaults are non-zero; under WLX_DEBUG the entry
-// warns once per call site (entries without a call site key on their name).
-#ifdef WLX_DEBUG
-  #define WLX_DBG_OPT_DEFAULTS(ctx, opt, entry, defaults_fn, file, line) \
-      wlx_dbg_opt_defaults((ctx), (opt).from_defaults, (entry), (defaults_fn), (file), (line))
-#else
-  #define WLX_DBG_OPT_DEFAULTS(ctx, opt, entry, defaults_fn, file, line) ((void)0)
-#endif
-
-#ifdef WLX_PERF
-    #define WLX_PERF_HOOK(fn, ...) wlx_perf_##fn(__VA_ARGS__)
-#else
-    #define WLX_PERF_HOOK(fn, ...) ((void)0)
-#endif
-
-// Frame check hooks (WLX_FRAME_CHECK): called unconditionally by the core,
-// compiled away otherwise, their arguments never evaluated. The functions
-// are in the frame check implementation section at the end of the file.
-#ifdef WLX_FRAME_CHECK
-    #define WLX_FRAME_CHECK_HOOK(fn, ...) wlx_frame_check_##fn(__VA_ARGS__)
-#else
-    #define WLX_FRAME_CHECK_HOOK(fn, ...) ((void)0)
-#endif
-
-// Wrap one backend callback body in a timed scope against an adapter's
-// WLX_Perf_Backend_Clock: BEGIN declares the start sample, END (one per
-// exit path) accumulates into the given duration field. Outside WLX_PERF
-// both expand to no-ops and their arguments are never evaluated, so call
-// sites may name perf-only symbols unconditionally. A perf build that
-// opens a scope and never closes one leaves the start sample unused and
-// -Wall reports it.
-#ifdef WLX_PERF
-    #define WLX_PERF_SCOPE_BEGIN(clock) \
-        uint64_t wlx_perf_scope_start_ns_ = wlx_perf_backend_time_begin(clock)
-    #define WLX_PERF_SCOPE_END(clock, total_ptr) \
-        wlx_perf_backend_time_end((clock), wlx_perf_scope_start_ns_, (total_ptr))
-#else
-    #define WLX_PERF_SCOPE_BEGIN(clock) ((void)0)
-    #define WLX_PERF_SCOPE_END(clock, total_ptr) ((void)0)
-#endif
-
-// ============================================================================
-// Content padding resolution
-//
-// The macros that resolve an option struct's content padding against its
-// widget default and the theme.
-// ============================================================================
-
-#define WLX_RESOLVE_CONTENT_PADDING(ctx, opt) \
-    wlx_resolve_content_padding((ctx)->theme, \
-        (opt).content_padding, (opt).content_padding_top, (opt).content_padding_right, \
-        (opt).content_padding_bottom, (opt).content_padding_left)
-
-// Same, for a widget whose unset uniform means its own default inset.
-#define WLX_RESOLVE_CONTENT_PADDING_EX(ctx, opt, widget_default) \
-    wlx_resolve_content_padding_ex((ctx)->theme, (widget_default), \
-        (opt).content_padding, (opt).content_padding_top, (opt).content_padding_right, \
-        (opt).content_padding_bottom, (opt).content_padding_left)
-
-// Resolved left+right content padding of a widget opt, for adding around an
-// intrinsic content width (the same field spread as WLX_RESOLVE_CONTENT_PADDING).
-#define WLX_INTRINSIC_PAD_LR(ctx, opt) \
-    wlx_intrinsic_pad_lr((ctx), (opt).content_padding, \
-        (opt).content_padding_top, (opt).content_padding_right, \
-        (opt).content_padding_bottom, (opt).content_padding_left)
-
-
-// The layout constructors and the slot getter the begin / end functions build
-// on. They are internal: an application opens layouts with the begin macros
-// and takes a slot's rect with wlx_slot_rect.
-static WLX_Layout wlx_create_layout(WLX_Context *ctx, WLX_Rect r, size_t count, WLX_Orient orient, float gap);
-static WLX_Layout wlx_create_layout_auto(WLX_Context *ctx, WLX_Rect r, WLX_Orient orient, float slot_px);
-static WLX_Layout wlx_create_grid(WLX_Context *ctx, WLX_Rect r, size_t rows, size_t cols,
-    const WLX_Slot_Size *row_sizes, const WLX_Slot_Size *col_sizes, float gap);
-static WLX_Layout wlx_create_grid_auto(WLX_Context *ctx, WLX_Rect r,
-    size_t cols, float row_px, const WLX_Slot_Size *col_sizes, float gap);
-static WLX_Rect wlx_layout_slot_rect(WLX_Context *ctx, WLX_Layout *l, int pos, size_t span);
 
 // Widget state: the persistent records the widgets keep between frames
 // (wlx_get_state). They are internal: no public signature takes one.
@@ -4971,91 +5385,1816 @@ typedef struct {
     uint32_t last_frame;   // the frame index of the previous call
 } WLX_Tooltip_State;
 
-// The innermost open layout record, and the one enclosing it; NULL when the
-// stack holds fewer layouts. Records live in the frame's layout pool and stay
-// put until the frame ends.
-static inline WLX_Layout *wlx_layout_top(const WLX_Context *ctx) {
-    size_t n = ctx->arena.layouts.count;
-    return n > 0 ? &wlx_pool_layouts(ctx)[n - 1] : NULL;
+// Scope-id push/pop helpers: convert an optional string `id` into an id-stack
+// push, and remember whether a push happened so the matching pop can be a
+// single-condition branch. Used by every frame helper that supports a `.id`
+// scope (widget, layout, scroll-panel). The returned bool is the only state
+// the caller must retain.
+static inline bool wlx_scope_push(WLX_Context *ctx, const char *id) {
+    if (!id) return false;
+    wlx_push_id(ctx, wlx_hash_string(id));
+    return true;
 }
-static inline WLX_Layout *wlx_layout_parent(const WLX_Context *ctx) {
-    size_t n = ctx->arena.layouts.count;
-    return n > 1 ? &wlx_pool_layouts(ctx)[n - 2] : NULL;
+
+static inline void wlx_scope_pop(WLX_Context *ctx, bool was_pushed) {
+    if (was_pushed) wlx_pop_id(ctx);
 }
+
+WLXDEF void wlx_push_id(WLX_Context *ctx, WLX_Id id) {
+    // Read the top first: the push grows the stack before it evaluates
+    // the value.
+    WLX_Id top = wlx_id_stack_hash(ctx);
+    wlx_pool_push(&ctx->arena.id_stack, WLX_Id, wlx_combine_id_hash(id, top));
+}
+
+WLXDEF void wlx_pop_id(WLX_Context *ctx) {
+    if (!WLX_CONTRACT(ctx, ctx->arena.id_stack.count > 0, WLX_ERR_UNBALANCED_END,
+            "wlx_pop_id without a matching wlx_push_id"))
+        return;
+    ctx->arena.id_stack.count--;
+}
+
+WLXDEF void wlx_push_opacity(WLX_Context *ctx, float opacity) {
+    float parent = wlx_get_opacity(ctx);
+    wlx_pool_push(&ctx->arena.opacity_stack, float, parent * opacity);
+}
+
+WLXDEF void wlx_pop_opacity(WLX_Context *ctx) {
+    if (!WLX_CONTRACT(ctx, ctx->arena.opacity_stack.count > 0, WLX_ERR_UNBALANCED_END,
+            "wlx_pop_opacity without a matching wlx_push_opacity"))
+        return;
+    ctx->arena.opacity_stack.count--;
+}
+
+WLXDEF float wlx_get_opacity(const WLX_Context *ctx) {
+    if (ctx->arena.opacity_stack.count == 0) return 1.0f;
+    return wlx_pool_opacity_stack(ctx)[ctx->arena.opacity_stack.count - 1];
+}
+
+// ---------------------------------------------------------------------------
+// Unified interaction handler
+// ---------------------------------------------------------------------------
+// Handles all common widget interaction patterns through composable flags.
+// Use exactly ONE of WLX_INTERACT_CLICK, WLX_INTERACT_FOCUS, or WLX_INTERACT_DRAG
+// to select the primary interaction mode. Combine with WLX_INTERACT_HOVER and
+// WLX_INTERACT_KEYBOARD as needed.
+//
+// ID model:
+//   Both interaction IDs and persistent state IDs = mix(hash(file, line) ^ id_stack_hash).
+//   Use wlx_push_id()/wlx_pop_id() when the same source line is reached
+//   multiple times (loops, reusable widget functions).
+//
+// Modes:
+//   CLICK - Button-like: activate on mouse click, fire "clicked" on release while hovering.
+//   FOCUS - Input-like: click to focus, click elsewhere or press Enter to unfocus.
+//   DRAG  - Slider-like: activate on mouse down, stay active while held, deactivate on release.
+//
+// The site half of a widget id. A NULL file (a struct-form caller that
+// passed no site) is reported and hashed as an empty path, so the call goes
+// on with a fixed id instead of dereferencing NULL.
+static inline WLX_Id wlx_site_hash(WLX_Context *ctx, const char *file, int line) {
+    if (!WLX_CONTRACT(ctx, file != NULL, WLX_ERR_BAD_ARGUMENT,
+            "a NULL call site reached an id derivation: pass __FILE__, __LINE__ to the _impl entry"))
+        file = "";
+    return wlx_hash_id(file, line);
+}
+
+// A widget's id, for its interaction and its persistent state alike: the
+// call site mixed with the id stack.
+static inline WLX_Id wlx_widget_id(WLX_Context *ctx, const char *file, int line) {
+    WLX_Id id = wlx_combine_id_hash(wlx_site_hash(ctx, file, line), wlx_id_stack_hash(ctx));
+    return (id == 0) ? 1 : id;  // reserve 0 for "no widget"
+}
+
+
+// Defined with the retained-geometry store tier; destruction is its
+// terminal lifecycle exit.
+static void wlx_text_geom_store_free(WLX_Text_Geom_Store *s);
+static void wlx_text_undo_stack_free(WLX_Text_Undo_Stack *s);
+
+// Release an editor line index's buffers and zero the item in place: id 0
+// marks it free for the next widget. An item keeps its index in the cache
+// (the array itself moves when it grows).
+static void wlx_editor_index_release(WLX_Editor_Line_Index *idx) {
+    wlx_free(idx->offsets);
+    wlx_text_geom_store_free(&idx->geom);
+    wlx_zero_struct(*idx);
+}
+
+// Release an undo journal's two stacks and zero the item in place, as
+// above.
+static void wlx_text_undo_journal_release(WLX_Text_Undo_Journal *j) {
+    wlx_text_undo_stack_free(&j->undo);
+    wlx_text_undo_stack_free(&j->redo);
+    wlx_zero_struct(*j);
+}
+
+
+// ---------------------------------------------------------------------------
+// State map helpers (open-addressing hashmap)
+// ---------------------------------------------------------------------------
+
+// Find slot for `id` - returns pointer to the slot (empty or matching)
+static WLX_State_Map_Slot *wlx_state_map_find(WLX_State_Map *map, WLX_Id id) {
+    size_t mask = map->capacity - 1;
+    size_t idx = id & mask;
+    for (;;) {
+        WLX_State_Map_Slot *slot = &map->slots[idx];
+        if (slot->id == 0 || slot->id == id) return slot;
+        idx = (idx + 1) & mask;
+    }
+}
+
+// The live entry for `id`, or NULL when the map holds none (an empty map,
+// which find cannot probe, included).
+static WLX_State_Map_Slot *wlx_state_map_lookup(WLX_State_Map *map, WLX_Id id) {
+    if (map->capacity == 0 || id == 0) return NULL;
+    WLX_State_Map_Slot *slot = wlx_state_map_find(map, id);
+    return slot->id == id ? slot : NULL;
+}
+
+// Free every entry's data block, the reclaimed blocks kept for reuse and
+// the tables themselves, leaving the map empty.
+static void wlx_state_map_destroy(WLX_State_Map *map) {
+    for (size_t i = 0; i < map->capacity; i++) {
+        if (map->slots[i].id != 0) wlx_free(map->slots[i].data);
+    }
+    for (size_t i = 0; i < map->free_class_count; i++) {
+        void *block = map->free_classes[i].head;
+        while (block != NULL) {
+            void *next;
+            memcpy(&next, block, sizeof(void *));
+            wlx_free(block);
+            block = next;
+        }
+    }
+    wlx_free(map->free_classes);
+    wlx_free(map->slots);
+    wlx_zero_struct(*map);
+}
+
+// Grow and rehash when load factor exceeded
+static void wlx_state_map_grow(WLX_State_Map *map) {
+    size_t old_cap = map->capacity;
+    WLX_State_Map_Slot *old_slots = map->slots;
+
+    map->capacity = (old_cap == 0) ? WLX_STATE_MAP_INIT_CAP : old_cap * 2;
+    map->slots = (WLX_State_Map_Slot *)wlx_calloc(map->capacity, sizeof(WLX_State_Map_Slot));
+    WLX_HARD_ASSERT(map->slots != NULL, "Unable to allocate more RAM");
+    // count stays the same
+
+    for (size_t i = 0; i < old_cap; i++) {
+        if (old_slots[i].id != 0) {
+            WLX_State_Map_Slot *dst = wlx_state_map_find(map, old_slots[i].id);
+            *dst = old_slots[i];
+        }
+    }
+    wlx_free(old_slots);
+}
+
+// Every data block is at least pointer-sized so a reclaimed one can carry
+// its free-list link; nothing observes the block's true size.
+static inline size_t wlx_state_block_bytes(size_t data_size) {
+    return data_size < sizeof(void *) ? sizeof(void *) : data_size;
+}
+
+// A zeroed reclaimed block of the requested size, or NULL when none is kept.
+static void *wlx_state_block_take(WLX_State_Map *map, size_t data_size) {
+#if WLX_STATE_RECYCLE
+    for (size_t i = 0; i < map->free_class_count; i++) {
+        WLX_State_Free_Class *c = &map->free_classes[i];
+        if (c->size != data_size || c->head == NULL) continue;
+        void *block = c->head;
+        memcpy(&c->head, block, sizeof(void *));
+        memset(block, 0, wlx_state_block_bytes(data_size));
+        return block;
+    }
+#else
+    WLX_UNUSED(map); WLX_UNUSED(data_size);
+#endif
+    return NULL;
+}
+
+// Keep a reclaimed block for the next insert of its size (or free it when
+// recycling is off, or when the class table cannot grow).
+static void wlx_state_block_give(WLX_State_Map *map, void *block, size_t data_size) {
+#if WLX_STATE_RECYCLE
+    WLX_State_Free_Class *c = NULL;
+    for (size_t i = 0; i < map->free_class_count; i++) {
+        if (map->free_classes[i].size == data_size) { c = &map->free_classes[i]; break; }
+    }
+    if (c == NULL) {
+        if (map->free_class_count == map->free_class_cap) {
+            size_t new_cap = map->free_class_cap == 0 ? 8 : map->free_class_cap * 2;
+            WLX_State_Free_Class *grown = (WLX_State_Free_Class *)wlx_realloc(
+                map->free_classes, new_cap * sizeof(WLX_State_Free_Class));
+            if (grown == NULL) { wlx_free(block); return; }
+            map->free_classes = grown;
+            map->free_class_cap = new_cap;
+        }
+        c = &map->free_classes[map->free_class_count++];
+        c->size = data_size;
+        c->head = NULL;
+    }
+    memcpy(block, &c->head, sizeof(void *));
+    c->head = block;
+#else
+    WLX_UNUSED(map); WLX_UNUSED(data_size);
+    wlx_free(block);
+#endif
+}
+
+// Insert-or-find: returns pointer to the slot
+static WLX_State_Map_Slot *wlx_state_map_get(WLX_State_Map *map, WLX_Id id, size_t data_size) {
+    if (map->capacity == 0 || (float)(map->count + 1) > (float)map->capacity * WLX_STATE_MAP_MAX_LOAD) {
+        wlx_state_map_grow(map);
+    }
+    WLX_State_Map_Slot *slot = wlx_state_map_find(map, id);
+    if (slot->id == 0) {
+        // New entry
+        slot->id = id;
+        slot->data = wlx_state_block_take(map, data_size);
+        if (slot->data == NULL) slot->data = wlx_calloc(1, wlx_state_block_bytes(data_size));
+        WLX_HARD_ASSERT(slot->data != NULL, "Unable to allocate more RAM");
+        slot->data_size = data_size;
+        map->count++;
+    }
+    return slot;
+}
+
+// Reclaim every entry whose age (frames since its last request, modulo
+// 2^32) is at least min_age. Deletion is by backward shift: the hole is
+// filled from later members of its probe cluster whose home slot lies at
+// or before the hole, so no tombstone is left and find is unchanged. The
+// walk starts just past an empty slot, so no cluster wraps across its
+// starting point, and re-examines a slot after a shift into it. Data
+// blocks never move; only slots do. Returns the number reclaimed.
+static size_t wlx_state_map_sweep(WLX_State_Map *map, uint32_t frame_index, uint32_t min_age) {
+    size_t cap = map->capacity;
+    if (cap == 0 || map->count == 0) return 0;
+    size_t mask = cap - 1;
+    size_t start = 0;
+    while (map->slots[start].id != 0) start++;  // the load factor keeps one empty
+    size_t evicted = 0;
+    size_t visited = 0;
+    size_t i = (start + 1) & mask;
+    while (visited < cap) {
+        WLX_State_Map_Slot *s = &map->slots[i];
+        if (s->id == 0 || (uint32_t)(frame_index - s->last_seen) < min_age) {
+            i = (i + 1) & mask;
+            visited++;
+            continue;
+        }
+        wlx_state_block_give(map, s->data, s->data_size);
+        map->count--;
+        evicted++;
+        size_t hole = i;
+        for (size_t j = (i + 1) & mask; map->slots[j].id != 0; j = (j + 1) & mask) {
+            size_t home = (size_t)(map->slots[j].id & mask);
+            // Movable when the hole lies on the probe path from home to j.
+            if (((hole - home) & mask) <= ((j - home) & mask)) {
+                map->slots[hole] = map->slots[j];
+                hole = j;
+            }
+        }
+        wlx_zero_struct(map->slots[hole]);
+        // Slot i is re-examined: a later entry may have shifted into it.
+    }
+    return evicted;
+}
+
+// The sweep plus what follows it: the trigger re-armed to twice the
+// survivors (never below the threshold), so a live set above the threshold
+// does not sweep every frame and each sweep is paid for by as many inserts.
+// Retire every editor line index and undo journal whose widget no longer
+// has a state entry: the buffers are freed and the item zeroed in place
+// (id 0 marks it free for the next widget), so nothing moves and no pointer
+// taken earlier in the frame moves either. Under WLX_DEBUG the content
+// oscillation companions of reclaimed layouts go too. A cache item can lose
+// its entry only through the sweep, so this runs only after one that evicted.
+static void wlx_state_caches_retire(WLX_Context *ctx) {
+    for (size_t i = 0; i < ctx->editor_indices.count; i++) {
+        WLX_Editor_Line_Index *idx = &ctx->editor_indices.items[i];
+        if (idx->id != 0 && wlx_state_map_lookup(&ctx->states, idx->id) == NULL)
+            wlx_editor_index_release(idx);
+    }
+    for (size_t i = 0; i < ctx->text_undo.count; i++) {
+        WLX_Text_Undo_Journal *j = &ctx->text_undo.items[i];
+        if (j->id != 0 && wlx_state_map_lookup(&ctx->states, j->id) == NULL)
+            wlx_text_undo_journal_release(j);
+    }
+    WLX_DBG(companions_retire, ctx);
+}
+
+static size_t wlx_state_reclaim(WLX_Context *ctx, uint32_t min_age) {
+    size_t evicted = wlx_state_map_sweep(&ctx->states, ctx->frame_index, min_age);
+    size_t twice = ctx->states.count * 2;
+    size_t floor = (size_t)WLX_STATE_EVICT_THRESHOLD;
+    ctx->states.trigger = twice > floor ? twice : floor;
+    if (evicted != 0) wlx_state_caches_retire(ctx);
+    return evicted;
+}
+
+WLXDEF size_t wlx_state_prune(WLX_Context *ctx, uint32_t max_age) {
+    if (max_age == 0) max_age = 1;
+    return wlx_state_reclaim(ctx, max_age);
+}
+
+// The automatic sweep, at wlx_begin before any widget of the frame (nothing
+// is live to point into the map) and before the frame index advances, and
+// only under pressure: the map holds more than its trigger (the threshold,
+// or twice the survivors of the last sweep).
+static void wlx_state_frame_sweep(WLX_Context *ctx) {
+#if WLX_STATE_EVICT_THRESHOLD != 0
+    size_t trigger = ctx->states.trigger != 0
+        ? ctx->states.trigger : (size_t)WLX_STATE_EVICT_THRESHOLD;
+    if (ctx->states.count > trigger) wlx_state_reclaim(ctx, WLX_STATE_MIN_AGE);
+#else
+    (void)ctx;
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// Generic persistent state
+// ---------------------------------------------------------------------------
+// Uses wlx_hash_id(file, line) combined with the ID stack - no sequential counter.
+// This makes state IDs fully stable across frames. The ID stack (wlx_push_id/
+// wlx_pop_id) provides disambiguation when the same source line is hit multiple
+// times (e.g. widgets generated in a loop). Interaction IDs use the same
+// derivation, so the same rule applies to them.
+static WLX_State wlx_get_state_for_id(WLX_Context *ctx, WLX_Id id, size_t state_size,
+                                      const char *file, int line);
+
+WLXDEF WLX_State wlx_get_state_impl(WLX_Context *ctx, size_t state_size, const char *file, int line) {
+    return wlx_get_state_for_id(ctx, wlx_widget_id(ctx, file, line), state_size, file, line);
+}
+
+// A second persistent block for the same call site: the site's id mixed
+// with a salt, so it never meets the block wlx_get_state_impl hands out
+// there. It ages and is reclaimed like any other state.
+static WLX_State wlx_get_state_salted(WLX_Context *ctx, size_t state_size, WLX_Id salt,
+                                      const char *file, int line) {
+    WLX_Id id = wlx_id_mix(wlx_widget_id(ctx, file, line) ^ salt);
+    if (id == 0) id = 1;  // 0 is "no widget"
+    return wlx_get_state_for_id(ctx, id, state_size, file, line);
+}
+
+static WLX_State wlx_get_state_for_id(WLX_Context *ctx, WLX_Id id, size_t state_size,
+                                      const char *file, int line) {
+#ifdef WLX_DEBUG
+    size_t count_before = ctx->states.count;
+#else
+    WLX_UNUSED(file); WLX_UNUSED(line);
+#endif
+    WLX_State_Map_Slot *slot = wlx_state_map_get(&ctx->states, id, state_size);
+    WLX_HARD_ASSERT(slot->data_size == state_size,
+        "state id collision: two call sites resolved to the same id with different state sizes");
+#ifdef WLX_DEBUG
+    // A new slot's last_seen is not set, so only a slot that existed before
+    // this request can carry an earlier request of this frame.
+    if (ctx->states.count == count_before && slot->last_seen == ctx->frame_index) {
+        wlx_dbg_warn_once(ctx, file, line,
+            "wollix: state requested twice in one frame for one id; both "
+            "requests share one block\n"
+            "  hint: wrap each repeat in wlx_push_id(ctx, i) / wlx_pop_id(ctx), "
+            "or give its container an .id");
+    }
+#endif
+    slot->last_seen = ctx->frame_index;
+    return (WLX_State){ .id = id, .data = slot->data };
+}
+
+// ============================================================================
+// Geometry
+//
+// Rect construction, intersection, insets, rounding, offsets and alignment.
+// ============================================================================
+
+static inline WLX_Rect wlx_rect_inset(WLX_Rect rect, float inset) {
+    if (inset <= 0.0f) {
+        return rect;
+    }
+
+    rect.x += inset;
+    rect.y += inset;
+    rect.w -= inset * 2.0f;
+    rect.h -= inset * 2.0f;
+
+    if (rect.w < 0.0f) {
+        rect.w = 0.0f;
+    }
+
+    if (rect.h < 0.0f) {
+        rect.h = 0.0f;
+    }
+
+    return rect;
+}
+
+static inline WLX_Rect wlx_rect_inset_sides(WLX_Rect r,
+    float top, float right, float bottom, float left) {
+    r.x += left;
+    r.y += top;
+    r.w -= left + right;
+    r.h -= top + bottom;
+    if (r.w < 0.0f) r.w = 0.0f;
+    if (r.h < 0.0f) r.h = 0.0f;
+    return r;
+}
+
+// A clip rect in whole numbers, for a backend scissor: each edge rounded on
+// its own. Rounding x and w separately would let their errors add (a
+// device-grid edge times the scale, 33.333 * 1.5 = 49.99999, truncated to
+// 49 plus a truncated width drops a column).
+static inline void wlx_rect_round_edges(WLX_Rect r, int *x0, int *y0, int *x1, int *y1) {
+    *x0 = (int)floorf(r.x + 0.5f);
+    *y0 = (int)floorf(r.y + 0.5f);
+    *x1 = (int)floorf(r.x + r.w + 0.5f);
+    *y1 = (int)floorf(r.y + r.h + 0.5f);
+}
+
+WLXDEF WLX_Rect wlx_rect(float x, float y, float w, float h)
+{
+    WLX_Rect r = {0};
+    r.x = x;
+    r.y = y;
+    r.w = w;
+    r.h = h;
+    return r;
+}
+
+WLXDEF WLX_Rect wlx_rect_intersect(WLX_Rect a, WLX_Rect b) {
+    float x1 = a.x > b.x ? a.x : b.x;
+    float y1 = a.y > b.y ? a.y : b.y;
+    float x2 = (a.x + a.w) < (b.x + b.w) ? (a.x + a.w) : (b.x + b.w);
+    float y2 = (a.y + a.h) < (b.y + b.h) ? (a.y + a.h) : (b.y + b.h);
+    return (WLX_Rect){
+        .x = x1,
+        .y = y1,
+        .w = (x2 > x1) ? (x2 - x1) : 0,
+        .h = (y2 > y1) ? (y2 - y1) : 0,
+    };
+}
+
+WLXDEF bool wlx_rect_contains(WLX_Rect r, float px, float py) {
+    return px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h;
+}
+
+// Replay one recorded command through the backend, translated by the
+// accumulated (dx, dy) offsets of its innermost range.
+// A recorded rect moved by the replay offset of its range.
+static inline WLX_Rect wlx_rect_offset(WLX_Rect r, float dx, float dy) {
+    return (WLX_Rect){ r.x + dx, r.y + dy, r.w, r.h };
+}
+
+WLXDEF WLX_Rect wlx_get_align_rect(WLX_Rect parent_rect, float width, float height, WLX_Align align) {
+    if (wlx_is_negative_unset(width) && wlx_is_negative_unset(height))
+        return parent_rect;
+
+    WLX_Rect r = parent_rect;
+
+    if (!wlx_is_negative_unset(width) && parent_rect.w > width)
+        r.w = width;
+    if (!wlx_is_negative_unset(height) && parent_rect.h > height)
+        r.h = height;
+
+    // Compute horizontal position
+    switch (align) {
+        // center horizontally
+        case WLX_CENTER: case WLX_TOP: case WLX_BOTTOM:
+        case WLX_TOP_CENTER: case WLX_BOTTOM_CENTER:
+            if (width > 0 && parent_rect.w > width)
+                r.x = parent_rect.x + (parent_rect.w - width) / 2.0f;
+            break;
+        // align right
+        case WLX_RIGHT: case WLX_TOP_RIGHT: case WLX_BOTTOM_RIGHT:
+            if (width > 0 && parent_rect.w > width)
+                r.x = parent_rect.x + (parent_rect.w - width);
+            break;
+        // align left (or no alignment) - r.x already equals parent_rect.x
+        default:
+            break;
+    }
+
+    // Compute vertical position
+    switch (align) {
+        // center vertically
+        case WLX_CENTER: case WLX_LEFT: case WLX_RIGHT:
+            if (height > 0 && parent_rect.h > height)
+                r.y = parent_rect.y + (parent_rect.h - height) / 2.0f;
+            break;
+        // align bottom
+        case WLX_BOTTOM: case WLX_BOTTOM_LEFT: case WLX_BOTTOM_RIGHT:
+        case WLX_BOTTOM_CENTER:
+            if (height > 0 && parent_rect.h > height)
+                r.y = parent_rect.y + (parent_rect.h - height);
+            break;
+        // align top (or no alignment) - r.y already equals parent_rect.y
+        default:
+            break;
+    }
+
+    return r;
+}
+
+// ============================================================================
+// Clip queries
+//
+// The clip a draw or a hit test sees: the layer's viewport, the enclosing
+// scroll panel or clipped layout, and the active scissor.
+// ============================================================================
+
+
+// The one walker over the current layer's clip context (wollix.h keeps two
+// flavors of "all active clips", both bounded by ctx->clip_base):
+//   WLX_CLIP_DRAW       - what the backend scissor is: an explicit scissor
+//                         scope when one is open (already intersected with
+//                         its parent at push), else every scroll panel
+//                         viewport, clip layout and overlay-root clip rect
+//                         of this layer intersected. Every drawing walker
+//                         uses it: layout and overlay clips, scroll-panel
+//                         scissors and their re-arm.
+//   WLX_CLIP_CONTAINERS - the same containers without the scissor-scope
+//                         short-circuit: what hit-testing uses, so hit zones
+//                         stop where the drawing stops. Explicit scissor
+//                         scopes wrap primitive draws and never gate the
+//                         pointer.
+// An overlay root with opt.clip contributes its own rect on both flavors, so
+// popup content is clipped, culled and hit-tested against the popup itself
+// and never against the base panels it floats over.
+typedef enum { WLX_CLIP_DRAW, WLX_CLIP_CONTAINERS } WLX_Clip_Query;
+
+// The innermost scroll panel of the current layer, or NULL. An overlay
+// starts a fresh layer (clip_base), so a base-layer panel it floats over is
+// not its viewport.
+static inline WLX_Scroll_Panel_State *wlx_layer_scroll_panel(const WLX_Context *ctx) {
+    if (ctx->arena.scroll_panels.count > ctx->clip_base.panels_from)
+        return wlx_pool_scroll_panels(ctx)[ctx->arena.scroll_panels.count - 1];
+    return NULL;
+}
+
+// The viewport FILL resolves against: the layer's innermost scroll panel,
+// else the layer's root - the overlay's body inside an overlay, the
+// context rect in the base layer.
+static inline WLX_Rect wlx_layer_viewport(const WLX_Context *ctx) {
+    const WLX_Scroll_Panel_State *sp = wlx_layer_scroll_panel(ctx);
+    if (sp != NULL) return sp->panel_rect;
+    size_t root = ctx->clip_base.layouts_from;
+    if (root < ctx->arena.layouts.count
+            && wlx_pool_layouts(ctx)[root].owner == WLX_OWNER_OVERLAY)
+        return wlx_pool_layouts(ctx)[root].rect;
+    return ctx->rect;
+}
+
+static inline bool wlx_enclosing_clip(const WLX_Context *ctx, WLX_Clip_Query query, WLX_Rect *out_rect) {
+    bool active = false;
+    WLX_Rect clip = {0};
+
+    if (query == WLX_CLIP_DRAW && ctx->scissor_stack_count > ctx->clip_base.scissor_from) {
+        if (out_rect != NULL) *out_rect = ctx->scissor_stack[ctx->scissor_stack_count - 1];
+        return true;
+    }
+
+    for (size_t i = ctx->clip_base.panels_from; i < ctx->arena.scroll_panels.count; i++) {
+        WLX_Scroll_Panel_State *state = wlx_pool_scroll_panels(ctx)[i];
+        if (state == NULL) continue;
+        clip = active ? wlx_rect_intersect(clip, state->panel_rect) : state->panel_rect;
+        active = true;
+    }
+
+    for (size_t i = ctx->clip_base.layouts_from; i < ctx->arena.layouts.count; i++) {
+        const WLX_Layout *layout = &wlx_pool_layouts(ctx)[i];
+        bool clips = (layout->owner == WLX_OWNER_OVERLAY && layout->overlay_clip)
+                  || layout->clip_active;
+        if (!clips) continue;
+        clip = active ? wlx_rect_intersect(clip, layout->clip_rect) : layout->clip_rect;
+        active = true;
+    }
+
+    if (active && out_rect != NULL) *out_rect = clip;
+    return active;
+}
+
+// The active clip rect and whether one is set; the returned rect is always a
+// superset of the true clip, so a rect fully outside it is certainly invisible.
+static inline bool wlx_active_scissor_rect(const WLX_Context *ctx, WLX_Rect *out_rect) {
+    return wlx_enclosing_clip(ctx, WLX_CLIP_DRAW, out_rect);
+}
+
+// ============================================================================
+// Command recording
+//
+// Recording draw commands into the frame's command arena: culling, one
+// recorder per primitive and effect, and the sibling ranges a layer replays.
+// ============================================================================
+
+// Opt-in cull predicate: true when ctx->cull_offscreen is set, a clip is active,
+// and `rect` does not overlap it. Only rect-bounded primitives use this; text,
+// shadow, glow, line, circle, and ring draw outside or independent of a single
+// rect and are never culled.
+static inline bool wlx_cmd_rect_culled(WLX_Context *ctx, WLX_Rect rect) {
+    if (!ctx->cull_offscreen) return false;
+    // wlx_active_scissor_rect answers for the current layer's clip context:
+    // on a popup layer that is the overlay's own rect (or nothing), never a
+    // base-layer clip the overlay escapes, so culling is safe on every layer.
+    WLX_Rect clip;
+    if (!wlx_active_scissor_rect(ctx, &clip)) return false;
+    WLX_Rect it = wlx_rect_intersect(rect, clip);
+    return it.w <= 0.0f || it.h <= 0.0f;
+}
+
+// Internal: build and push a typed draw command in one step.
+// payload_field is the union member name; variadic args are the payload initializers.
+#define WLX_CMD_RECORD(ctx, cmd_type, payload_field, ...) do {                     \
+    WLX_Cmd _cmd = { .type = (cmd_type), .data.payload_field = { __VA_ARGS__ } }; \
+    wlx_pool_push(&(ctx)->arena.commands, WLX_Cmd, _cmd);                         \
+    WLX_PERF_HOOK(command_record, (ctx), (cmd_type));                              \
+} while (0)
+
+// Variant for commands that carry no payload data (e.g. WLX_CMD_SCISSOR_END).
+#define WLX_CMD_RECORD_BARE(ctx, cmd_type) do {               \
+    WLX_Cmd _cmd = { .type = (cmd_type) };                    \
+    wlx_pool_push(&(ctx)->arena.commands, WLX_Cmd, _cmd);     \
+    WLX_PERF_HOOK(command_record, (ctx), (cmd_type));          \
+} while (0)
+
+static inline void wlx_cmd_record_rect(WLX_Context *ctx, WLX_Rect rect, WLX_Color color) {
+    if (wlx_cmd_rect_culled(ctx, rect)) return;
+    WLX_CMD_RECORD(ctx, WLX_CMD_RECT, rect, rect, color);
+}
+
+static inline void wlx_cmd_record_rect_lines(WLX_Context *ctx, WLX_Rect rect, float thick, WLX_Color color) {
+    if (wlx_cmd_rect_culled(ctx, rect)) return;
+    WLX_CMD_RECORD(ctx, WLX_CMD_RECT_LINES, rect_lines, rect, thick, color);
+}
+
+static inline void wlx_cmd_record_rect_rounded(WLX_Context *ctx, WLX_Rect rect, float roundness, int segments, WLX_Color color) {
+    if (wlx_cmd_rect_culled(ctx, rect)) return;
+    WLX_CMD_RECORD(ctx, WLX_CMD_RECT_ROUNDED, rect_rounded, rect, roundness, segments, color);
+}
+
+static inline void wlx_cmd_record_rect_rounded_lines(WLX_Context *ctx, WLX_Rect rect, float roundness, int segments, float thick, WLX_Color color) {
+    if (wlx_cmd_rect_culled(ctx, rect)) return;
+    WLX_CMD_RECORD(ctx, WLX_CMD_RECT_ROUNDED_LINES, rect_rounded_lines, rect, roundness, segments, thick, color);
+}
+
+static inline void wlx_cmd_record_circle(WLX_Context *ctx, float cx, float cy, float radius, int segments, WLX_Color color) {
+    WLX_CMD_RECORD(ctx, WLX_CMD_CIRCLE, circle, cx, cy, radius, segments, color);
+}
+
+static inline void wlx_cmd_record_ring(WLX_Context *ctx, float cx, float cy, float inner_r, float outer_r, int segments, WLX_Color color) {
+    WLX_CMD_RECORD(ctx, WLX_CMD_RING, ring, cx, cy, inner_r, outer_r, segments, color);
+}
+
+// Record a deferred soft drop-shadow. color carries effective opacity already.
+// At replay the dispatcher calls backend.draw_shadow when set, else the
+// software fallback (layered offset rounded rects).
+WLXDEF void wlx_cmd_record_shadow(WLX_Context *ctx, WLX_Rect rect,
+        WLX_Color color, float offset_x, float offset_y, float blur,
+        int layers, float roundness, int rounded_segs) {
+    WLX_CMD_RECORD(ctx, WLX_CMD_SHADOW, shadow,
+                   rect, color, offset_x, offset_y, blur, layers,
+                   roundness, rounded_segs);
+}
+
+// Record a deferred outer glow. color carries effective opacity already. At
+// replay the dispatcher calls backend.draw_glow when set, else the software
+// fallback (concentric expanding rounded outline rings).
+WLXDEF void wlx_cmd_record_glow(WLX_Context *ctx, WLX_Rect rect,
+        WLX_Color color, float spread, int rings,
+        float roundness, int rounded_segs) {
+    WLX_CMD_RECORD(ctx, WLX_CMD_GLOW, glow,
+                   rect, color, spread, rings, roundness, rounded_segs);
+}
+
+// Record a deferred vertical two-stop gradient. top/bottom carry effective
+// opacity already. At replay the dispatcher calls backend.draw_gradient_v when
+// set, else the software fallback (stacked solid bands).
+WLXDEF void wlx_cmd_record_gradient_v(WLX_Context *ctx, WLX_Rect rect,
+        WLX_Color top, WLX_Color bottom, float roundness, int rounded_segs) {
+    if (wlx_cmd_rect_culled(ctx, rect)) return;
+    WLX_CMD_RECORD(ctx, WLX_CMD_GRADIENT_V, gradient_v,
+                   rect, top, bottom, roundness, rounded_segs);
+}
+
+static inline void wlx_cmd_record_line(WLX_Context *ctx, float x1, float y1, float x2, float y2, float thick, WLX_Color color) {
+    WLX_CMD_RECORD(ctx, WLX_CMD_LINE, line, x1, y1, x2, y2, thick, color);
+}
+
+static inline void wlx_cmd_record_text_span(WLX_Context *ctx, const char *text, size_t len, float x, float y, WLX_Text_Style style) {
+    size_t off = 0;
+    if (len > 0) {
+        char *copy = (char *)wlx_scratch_alloc_bytes(ctx, len, 1);
+        memcpy(copy, text, len);
+        off = (size_t)(copy - (char *)wlx_pool_scratch(ctx));
+    }
+    WLX_PERF_HOOK(text_command, ctx, len);
+    WLX_CMD_RECORD(ctx, WLX_CMD_TEXT, text, off, len, x, y, style);
+}
+
+static inline void wlx_cmd_record_text(WLX_Context *ctx, const char *text, float x, float y, WLX_Text_Style style) {
+    if (text == NULL) text = "";
+    wlx_cmd_record_text_span(ctx, text, strlen(text), x, y, style);
+}
+
+static inline void wlx_cmd_record_texture(WLX_Context *ctx, WLX_Texture texture, WLX_Rect src, WLX_Rect dst, WLX_Color tint) {
+    if (wlx_cmd_rect_culled(ctx, dst)) return;
+    WLX_CMD_RECORD(ctx, WLX_CMD_TEXTURE, texture, texture, src, dst, tint);
+}
+
+static inline void wlx_cmd_record_scissor_begin(WLX_Context *ctx, WLX_Rect rect) {
+    WLX_CMD_RECORD(ctx, WLX_CMD_SCISSOR_BEGIN, scissor_begin, rect);
+}
+
+static inline void wlx_cmd_record_scissor_end(WLX_Context *ctx) {
+    WLX_CMD_RECORD_BARE(ctx, WLX_CMD_SCISSOR_END);
+}
+
+// Close the most recently opened sibling range in the current layout.
+// A "sibling" is a range whose parent is the current layout's range.
+// Does nothing if the current range IS the layout range or if no layout is active.
+static inline void wlx_cmd_close_sibling_range(WLX_Context *ctx) {
+    if (ctx->arena.layouts.count > 0 && ctx->current_range_idx >= 0) {
+        WLX_Layout *parent = wlx_layout_top(ctx);
+        if (parent->cmd_range_idx >= 0 && ctx->current_range_idx != parent->cmd_range_idx) {
+            wlx_pool_cmd_ranges(ctx)[ctx->current_range_idx].end_idx = ctx->arena.commands.count;
+            ctx->current_range_idx = wlx_pool_cmd_ranges(ctx)[ctx->current_range_idx].parent_range_idx;
+        }
+    }
+}
+
+// Open a new range entry and push it as the current range.
+// Returns the index of the newly created range.
+static inline int wlx_cmd_open_range(WLX_Context *ctx) {
+    int layer = ctx->current_layer;
+    if (layer >= WLX_OVERLAY_MAX_LAYERS) layer = WLX_OVERLAY_MAX_LAYERS - 1;
+    WLX_Cmd_Range range = {
+        .start_idx = ctx->arena.commands.count,
+        .end_idx = 0,
+        .dy_offset = 0.0f,
+        .dx_offset = 0.0f,
+        .layer = layer,
+        .parent_range_idx = ctx->current_range_idx,
+    };
+    wlx_pool_push(&ctx->arena.cmd_ranges, WLX_Cmd_Range, range);
+    assert(ctx->arena.cmd_ranges.count <= (size_t)INT_MAX && "cmd_range count exceeds int range");
+    int idx = (int)(ctx->arena.cmd_ranges.count - 1);
+    ctx->current_range_idx = idx;
+    return idx;
+}
+
+// ============================================================================
+// Backend wrappers
+//
+// The calls that reach the backend: text measure and draw with the style
+// transform applied, the primitive draws, the frame time, and the scissor
+// pair.
+// ============================================================================
+
+// The style a text callback receives: the context's style transform
+// applied to the nominal style, at the backend boundary only.
+static inline WLX_Text_Style wlx_style_at_boundary(const WLX_Context *ctx, WLX_Text_Style style) {
+    return ctx->style_transform != NULL
+        ? ctx->style_transform(style, ctx->style_transform_user) : style;
+}
+
+// Draw a recorded byte span through the backend: the one place the core
+// calls draw_text, from the replay. The text is never NULL. The recorded
+// style is nominal; the transform applies here, at the boundary, exactly as
+// for the measure that placed the text.
+static inline void wlx_backend_draw_text(WLX_Context *ctx,
+        const char *text, size_t len, float x, float y, WLX_Text_Style style) {
+    ctx->backend.draw_text(text, len, x, y, wlx_style_at_boundary(ctx, style), ctx->backend.user);
+}
+
+// Public: measure a byte span, the canonical entry; the C-string
+// wlx_measure_text is a one-strlen shim around it. This is the one place the
+// core calls measure_text. NULL text is an empty span. The backend always
+// gets local output floats, so it may write both; a NULL output here is
+// simply not written.
+WLXDEF void wlx_measure_text_slice(WLX_Context *ctx,
+        const char *text, size_t len,
+        WLX_Text_Style style, float *out_w, float *out_h) {
+    if (text == NULL) { text = ""; len = 0; }
+    float w = 0.0f, h = 0.0f;
+    WLX_PERF_HOOK(text_measure, ctx, len);
+    ctx->backend.measure_text(text, len, wlx_style_at_boundary(ctx, style), &w, &h, ctx->backend.user);
+    if (out_w) *out_w = w;
+    if (out_h) *out_h = h;
+}
+
+// Public: record a byte span for the replay. The C-string wlx_draw_text is
+// a one-strlen shim around it. NULL text is an empty span.
+WLXDEF void wlx_draw_text_slice(WLX_Context *ctx,
+        const char *text, size_t len, float x, float y, WLX_Text_Style style) {
+    if (text == NULL) { text = ""; len = 0; }
+    wlx_cmd_record_text_span(ctx, text, len, x, y, style);
+}
+
+WLXDEF void wlx_measure_text(WLX_Context *ctx, const char *text, WLX_Text_Style style, float *out_w, float *out_h) {
+    if (text == NULL) text = "";
+    wlx_measure_text_slice(ctx, text, strlen(text), style, out_w, out_h);
+}
+
+WLXDEF void wlx_draw_text(WLX_Context *ctx, const char *text, float x, float y, WLX_Text_Style style) {
+    if (text == NULL) text = "";
+    wlx_draw_text_slice(ctx, text, strlen(text), x, y, style);
+}
+
+static inline void wlx_draw_rect(WLX_Context *ctx, WLX_Rect rect, WLX_Color color) {
+    wlx_cmd_record_rect(ctx, rect, color);
+}
+
+// Sub-pixel outline rule: backends get a 1 px line with the alpha scaled
+// by the requested thickness, so a faint outline looks the same everywhere.
+static inline void wlx_outline_subpixel(float *thick, WLX_Color *color) {
+    if (*thick < 1.0f) {
+        *color = wlx_color_apply_opacity(*color, *thick);
+        *thick = 1.0f;
+    }
+}
+
+static inline void wlx_draw_rect_lines(WLX_Context *ctx, WLX_Rect rect, float thick, WLX_Color color) {
+    wlx_outline_subpixel(&thick, &color);
+    wlx_cmd_record_rect_lines(ctx, rect, thick, color);
+}
+
+static inline void wlx_draw_rect_rounded(WLX_Context *ctx, WLX_Rect rect, float roundness, int segments, WLX_Color color) {
+    if (roundness >= 1.0f && fabsf(rect.w - rect.h) < 0.5f
+            && ctx->backend.draw_circle) {
+        float r = rect.w * 0.5f;
+        wlx_cmd_record_circle(ctx, rect.x + r, rect.y + r, r, segments, color);
+        return;
+    }
+    wlx_cmd_record_rect_rounded(ctx, rect, roundness, segments, color);
+}
+
+static inline void wlx_draw_rect_rounded_lines(WLX_Context *ctx, WLX_Rect rect, float roundness, int segments, float thick, WLX_Color color) {
+    if (roundness >= 1.0f && fabsf(rect.w - rect.h) < 0.5f
+            && ctx->backend.draw_ring) {
+        float r = rect.w * 0.5f;
+        wlx_cmd_record_ring(ctx, rect.x + r, rect.y + r, r - thick, r,
+                            segments, color);
+        return;
+    }
+    wlx_outline_subpixel(&thick, &color);
+    wlx_cmd_record_rect_rounded_lines(ctx, rect, roundness, segments, thick, color);
+}
+
+static inline void wlx_draw_line(WLX_Context *ctx, float x1, float y1, float x2, float y2, float thick, WLX_Color color) {
+    wlx_cmd_record_line(ctx, x1, y1, x2, y2, thick, color);
+}
+
+static inline void wlx_draw_texture(WLX_Context *ctx, WLX_Texture texture, WLX_Rect src, WLX_Rect dst, WLX_Color tint) {
+    wlx_cmd_record_texture(ctx, texture, src, dst, tint);
+}
+
+// Frame delta seconds: the per-frame sample taken in wlx_begin. All reads
+// within one frame agree; the backend is never called here.
+WLXDEF float wlx_frame_time(const WLX_Context *ctx) {
+    return ctx->frame_dt;
+}
+
+static inline void wlx_begin_scissor(WLX_Context *ctx, WLX_Rect rect) {
+    wlx_cmd_record_scissor_begin(ctx, rect);
+}
+
+static inline void wlx_end_scissor(WLX_Context *ctx) {
+    wlx_cmd_record_scissor_end(ctx);
+}
+
+static inline void wlx_assert_backend_ready(WLX_Context *ctx) {
+    assert(ctx != NULL && "WLX_Context must not be NULL");
+    // No table means no frame: reported first, so the text reaches the
+    // handler and the sink, then fatal. Readiness compares pointers only, so
+    // it is safe on a table of any version, and a zeroed context learns what
+    // is missing instead of meeting the version text below.
+    if (!WLX_CONTRACT(ctx, wlx_backend_is_ready(ctx), WLX_ERR_BACKEND,
+            "WLX_Backend is not initialized: set ctx->backend before wlx_begin "
+            "(e.g. wlx_context_init_raylib(ctx))")) {
+        WLX_HARD_ASSERT(false, "no usable WLX_Backend table; the frame cannot run");
+    }
+    // Contract-version check, live in every build and before any callback
+    // runs: a table of another version compiles on compilers that only warn
+    // about the callback signatures, and calling it through these signatures
+    // is memory-unsafe.
+    WLX_HARD_ASSERT(ctx->backend.contract_version == WLX_BACKEND_CONTRACT_VERSION,
+        "WLX_Backend contract v3 required: set .contract_version = "
+        "WLX_BACKEND_CONTRACT_VERSION; draw_text / measure_text take (text, len) "
+        "spans, and every callback a trailing void *user parameter");
+}
+
+// ============================================================================
+// Scissor scopes
+//
+// Opening and closing clip scopes, intersected with the enclosing clip, and
+// re-arming an enclosing scope after a nested one ends.
+// ============================================================================
+
+typedef struct {
+    bool parent_active;
+    WLX_Rect parent_rect;
+} WLX_Scissor_Scope;
+
+// Begin a scissor on rect intersected with this layer's enclosing draw
+// clip, so a nested clip never widens the visible region.
+static inline void wlx_begin_scissor_clipped(WLX_Context *ctx, WLX_Rect rect) {
+    WLX_Rect enclosing;
+    if (wlx_active_scissor_rect(ctx, &enclosing)) rect = wlx_rect_intersect(rect, enclosing);
+    wlx_begin_scissor(ctx, rect);
+}
+
+// Re-arm this layer's enclosing draw clip (an explicit scissor scope, else
+// a parent panel, a .clip layout, or a popup's own rect; never a base-layer
+// clip from inside an overlay) after a scissor ends. Backends end clipping
+// by disabling the scissor test outright (raylib's EndScissorMode) rather
+// than popping to the previous region, so without this, content drawn
+// after a nested clip escapes the enclosing one.
+static inline void wlx_rearm_enclosing_scissor(WLX_Context *ctx) {
+    WLX_Rect enclosing;
+    if (wlx_active_scissor_rect(ctx, &enclosing)) wlx_begin_scissor(ctx, enclosing);
+}
+
+// Opt-in clip for the layout just pushed by a begin call: flag it and begin
+// a scissor on its content rect, intersected with the active clip so nested
+// clips never widen the visible region (e.g. inside a scroll panel). The
+// chrome (background or border) was already recorded by
+// wlx_layout_frame_begin, so it is never cropped. wlx_layout_end owns the
+// matching release via clip_active. Shared by the counted and the
+// auto-counted begin.
+static inline void wlx_layout_clip_begin(WLX_Context *ctx) {
+    WLX_Layout *top = wlx_layout_top(ctx);
+    wlx_begin_scissor_clipped(ctx, top->rect);
+    top->clip_active = true;
+    top->clip_rect = top->rect;   // the walkers intersect with it themselves
+}
+
+static inline WLX_Scissor_Scope wlx_scissor_scope_begin(WLX_Context *ctx, WLX_Rect rect) {
+    WLX_Scissor_Scope scope = {0};
+    WLX_Rect clip = rect;
+
+    WLX_HARD_ASSERT(ctx->scissor_stack_count < WLX_SCISSOR_STACK_MAX,
+        "scissor scope stack overflow - nesting deeper than WLX_SCISSOR_STACK_MAX");
+
+    scope.parent_active = wlx_active_scissor_rect(ctx, &scope.parent_rect);
+    if (scope.parent_active) clip = wlx_rect_intersect(clip, scope.parent_rect);
+
+    ctx->scissor_stack[ctx->scissor_stack_count++] = clip;
+    wlx_begin_scissor(ctx, clip);
+    return scope;
+}
+
+static inline void wlx_scissor_scope_end(WLX_Context *ctx, WLX_Scissor_Scope scope) {
+    assert(ctx->scissor_stack_count > 0 && "wlx_scissor_scope_end without matching begin");
+    if (ctx->scissor_stack_count > 0) ctx->scissor_stack_count--;
+    wlx_end_scissor(ctx);
+    if (scope.parent_active) wlx_begin_scissor(ctx, scope.parent_rect);
+}
+
+// ============================================================================
+// Box drawing
+//
+// Borders per side, the box style a widget or container draws with,
+// gradients, corner radii, the fill under an opaque border, the shadow and
+// glow effects, and a slot's decoration.
+// ============================================================================
+
+// The border colour a container's box draws with (a layout's decor or a
+// slot's): its own, or the theme's when the box has a fill and asks for a
+// border without giving a colour.
+static inline WLX_Color wlx_container_border_color(const WLX_Context *ctx,
+    WLX_Color back_color, WLX_Color border_color, bool has_border)
+{
+    return (!wlx_color_is_zero(back_color) && has_border && wlx_color_is_zero(border_color))
+        ? ctx->theme->border : border_color;
+}
+
+// ----------------------------------------------------------------------------
+// Soft-effect software fallback geometry / alpha. Pure functions (no backend,
+// no context). The replay dispatcher runs these when a backend
+// leaves draw_shadow / draw_glow NULL.
+// ----------------------------------------------------------------------------
+
+// Shadow layer `i` (1..layers, 1 = innermost/closest, layers = outermost):
+// the element rect shifted by a fraction t = i/layers of the offset.
+static inline WLX_Rect wlx_shadow_layer_rect(WLX_Rect rect, float ox, float oy, int layers, int i) {
+    if (layers < 1) layers = 1;
+    if (i < 1) i = 1;
+    if (i > layers) i = layers;
+    float t = (float)i / (float)layers;
+    return (WLX_Rect){ rect.x + ox * t, rect.y + oy * t, rect.w, rect.h };
+}
+
+// Shadow layer `i` premultiplied alpha = base_a * i / (layers*layers). Alpha
+// grows with `i`: the layer closest to the element (i=1, smallest offset) is
+// faintest, the fully-offset outermost layer (i=layers) is the most opaque.
+static inline uint8_t wlx_shadow_layer_alpha(uint8_t base_a, int layers, int i) {
+    if (layers < 1) layers = 1;
+    if (i < 1) i = 1;
+    if (i > layers) i = layers;
+    float a = (float)base_a * (float)i / ((float)layers * (float)layers);
+    return wlx_clamp_u8((int)(a + 0.5f));
+}
+
+// Glow ring `i` (0..rings-1, 0 = innermost/smallest, rings-1 = outermost):
+// the element rect grown outward by grow = spread * (i+1)/rings on every side.
+static inline WLX_Rect wlx_glow_ring_rect(WLX_Rect rect, float spread, int rings, int i) {
+    if (rings < 1) rings = 1;
+    if (i < 0) i = 0;
+    if (i > rings - 1) i = rings - 1;
+    float grow = spread * (float)(i + 1) / (float)rings;
+    return (WLX_Rect){ rect.x - grow, rect.y - grow, rect.w + 2.0f * grow, rect.h + 2.0f * grow };
+}
+
+// Glow ring `i` premultiplied alpha = base_a * (rings - i) / rings; ring 0
+// (innermost) is strongest, outermost is faintest.
+static inline uint8_t wlx_glow_ring_alpha(uint8_t base_a, int rings, int i) {
+    if (rings < 1) rings = 1;
+    if (i < 0) i = 0;
+    if (i > rings - 1) i = rings - 1;
+    float a = (float)base_a * (float)(rings - i) / (float)rings;
+    return wlx_clamp_u8((int)(a + 0.5f));
+}
+
+// Render one shadow: the native callback when present, else the layered
+// software fallback. Called from the replay dispatcher; it calls the backend
+// directly, so the sub-rects are not re-enqueued or counted.
+static inline void wlx_render_shadow(WLX_Context *ctx, WLX_Rect rect, WLX_Color color,
+        float ox, float oy, float blur, int layers, float roundness, int segs) {
+    if (ctx->backend.draw_shadow) {
+        ctx->backend.draw_shadow(rect, color, ox, oy, blur, layers, roundness, segs, ctx->backend.user);
+        return;
+    }
+    if (layers < 1) layers = 1;
+    for (int i = layers; i >= 1; i--) {
+        WLX_Color lc = color;
+        lc.a = wlx_shadow_layer_alpha(color.a, layers, i);
+        ctx->backend.draw_rect_rounded(wlx_shadow_layer_rect(rect, ox, oy, layers, i),
+                                       roundness, segs, lc, ctx->backend.user);
+    }
+}
+
+// Render one glow: the native callback when present, else the concentric-ring
+// software fallback. See wlx_render_shadow for the dispatch contract.
+static inline void wlx_render_glow(WLX_Context *ctx, WLX_Rect rect, WLX_Color color,
+        float spread, int rings, float roundness, int segs) {
+    if (ctx->backend.draw_glow) {
+        ctx->backend.draw_glow(rect, color, spread, rings, roundness, segs, ctx->backend.user);
+        return;
+    }
+    if (rings < 1) rings = 1;
+    for (int i = rings - 1; i >= 0; i--) {
+        WLX_Color rc = color;
+        rc.a = wlx_glow_ring_alpha(color.a, rings, i);
+        ctx->backend.draw_rect_rounded_lines(wlx_glow_ring_rect(rect, spread, rings, i),
+                                             roundness, segs, 2.0f, rc, ctx->backend.user);
+    }
+}
+
+// Render one vertical two-stop gradient: the native callback when present, else
+// the software stacked-band fallback (solid bands interpolating top -> bottom).
+// See wlx_render_shadow for the dispatch contract. top/bottom already carry
+// effective opacity; band colours derive from the dimmed stops (no re-dim).
+static inline void wlx_render_gradient_v(WLX_Context *ctx, WLX_Rect rect,
+        WLX_Color top, WLX_Color bottom, float roundness, int segs) {
+    if (ctx->backend.draw_gradient_v) {
+        ctx->backend.draw_gradient_v(rect, top, bottom, roundness, segs, ctx->backend.user);
+        return;
+    }
+    int bands = (int)(rect.h / WLX_GRADIENT_FALLBACK_BAND_HEIGHT_PX);
+    if (bands < 1) bands = 1;
+    float band_h = rect.h / (float)bands;
+    for (int i = 0; i < bands; i++) {
+        float t = (bands == 1) ? 0.0f : (float)i / (float)(bands - 1);
+        WLX_Color c = wlx_color_lerp(top, bottom, t);
+        // +1.0f guards against sub-pixel seams between adjacent bands.
+        WLX_Rect b = { rect.x, rect.y + (float)i * band_h, rect.w, band_h + 1.0f };
+        if (roundness > 0.0f) ctx->backend.draw_rect_rounded(b, roundness, segs, c, ctx->backend.user);
+        else                  ctx->backend.draw_rect(b, c, ctx->backend.user);
+    }
+}
+
+// Resolved per-side border. Each edge carries a color and a width; `all_equal`
+// is set when every edge shares one color and one width, letting callers route
+// through the uniform rounded/sharp border path for backward parity.
+typedef struct { WLX_Color color; float width; } WLX_Edge;
+typedef struct { WLX_Edge top, right, bottom, left; bool all_equal; } WLX_Border_Sides;
+
+// Resolve uniform + per-side border fields into per-edge (color, width). A
+// per-side color of {0} inherits the uniform color; a negative per-side width
+// inherits the uniform width (an explicit 0 switches that edge off). `all_equal`
+// is set when every edge ends up with the same color and the same width.
+static inline WLX_Border_Sides wlx_resolve_border_sides(
+    WLX_Color uniform_color, float uniform_width,
+    WLX_Color ct, WLX_Color cr, WLX_Color cb, WLX_Color cl,
+    float wt, float wr, float wb, float wl)
+{
+    WLX_Border_Sides s;
+    s.top.color    = wlx_color_is_zero(ct) ? uniform_color : ct;
+    s.right.color  = wlx_color_is_zero(cr) ? uniform_color : cr;
+    s.bottom.color = wlx_color_is_zero(cb) ? uniform_color : cb;
+    s.left.color   = wlx_color_is_zero(cl) ? uniform_color : cl;
+    s.top.width    = wlx_is_negative_unset(wt) ? uniform_width : wt;
+    s.right.width  = wlx_is_negative_unset(wr) ? uniform_width : wr;
+    s.bottom.width = wlx_is_negative_unset(wb) ? uniform_width : wb;
+    s.left.width   = wlx_is_negative_unset(wl) ? uniform_width : wl;
+    s.all_equal =
+        wlx_color_eq(s.top.color, s.right.color) &&
+        wlx_color_eq(s.top.color, s.bottom.color) &&
+        wlx_color_eq(s.top.color, s.left.color) &&
+        s.top.width == s.right.width &&
+        s.top.width == s.bottom.width &&
+        s.top.width == s.left.width;
+    return s;
+}
+
+// Apply the disabled-brightness and opacity transforms that the uniform border
+// color already received from the resolver (WLX_RESOLVE_VISUAL_STATE) to a
+// single color, so an explicit per-side color stays in visual sync with it.
+static inline WLX_Color wlx_color_apply_state(const WLX_Theme *theme,
+    bool disabled, float opacity, WLX_Color c)
+{
+    if (disabled && !wlx_is_float_unset(theme->disabled_brightness))
+        c = wlx_color_brightness(c, theme->disabled_brightness);
+    return wlx_color_apply_opacity(c, opacity);
+}
+
+// Forward the eight per-side border fields of a widget opt into
+// wlx_border_sides_for_widget, mirroring WLX_BOX_STYLE_EFFECTS. Adding a
+// per-side field means extending this macro once, not every call site.
+#define WLX_BORDER_SIDES_ARGS(opt) \
+    (opt).border_color_top, (opt).border_color_right, \
+    (opt).border_color_bottom, (opt).border_color_left, \
+    (opt).border_width_top, (opt).border_width_right, \
+    (opt).border_width_bottom, (opt).border_width_left
+
+// Widget-path per-side resolution: an unset edge inherits the already-resolved
+// uniform border color, while an explicit edge color receives the same
+// disabled/opacity treatment and hover tint the uniform color does, so beveled
+// or single-edge widgets keep hover/disabled feedback.
+static inline WLX_Border_Sides wlx_border_sides_for_widget(
+    const WLX_Theme *theme, bool hover, bool disabled, float opacity,
+    WLX_Color uniform_color, float uniform_width,
+    WLX_Color ct, WLX_Color cr, WLX_Color cb, WLX_Color cl,
+    float wt, float wr, float wb, float wl)
+{
+    float hb = theme->hover_brightness;
+    if (!wlx_color_is_zero(ct)) ct = wlx_color_hover_tint(wlx_color_apply_state(theme, disabled, opacity, ct), hover, disabled, hb);
+    if (!wlx_color_is_zero(cr)) cr = wlx_color_hover_tint(wlx_color_apply_state(theme, disabled, opacity, cr), hover, disabled, hb);
+    if (!wlx_color_is_zero(cb)) cb = wlx_color_hover_tint(wlx_color_apply_state(theme, disabled, opacity, cb), hover, disabled, hb);
+    if (!wlx_color_is_zero(cl)) cl = wlx_color_hover_tint(wlx_color_apply_state(theme, disabled, opacity, cl), hover, disabled, hb);
+    return wlx_resolve_border_sides(uniform_color, uniform_width, ct, cr, cb, cl, wt, wr, wb, wl);
+}
+
+// A widget's chrome box from its resolved options (`o` is the options
+// value): the fill the widget chose, the border with its per-side
+// overrides, and every decoration the border fields carry (shadow, glow,
+// gradient, corner radius and corner mask). `hover` tints the per-side
+// colours and `disabled` dims them, as wlx_border_sides_for_widget does.
+#define WLX_WIDGET_CHROME(ctx, o, fill_color, hover, disabled) ((WLX_Box_Style){ \
+    .fill             = (fill_color), \
+    .border           = (o).border_color, \
+    .border_width     = (o).border_width, \
+    .roundness        = (o).roundness, \
+    .rounded_segments = (o).rounded_segments, \
+    .sides            = wlx_border_sides_for_widget((ctx)->theme, (hover), (disabled), \
+                            (o).opacity, (o).border_color, (o).border_width, \
+                            WLX_BORDER_SIDES_ARGS(o)), \
+    .per_side         = true, \
+    WLX_BOX_STYLE_EFFECTS(o), \
+    WLX_BOX_STYLE_GRADIENT(o), \
+    WLX_BOX_STYLE_CORNER(o) })
+
+// Draw four independent sharp edge spans, one per side. Edges overlap at the
+// corners; the draw order top, left, bottom, right keeps light edges before
+// dark for a two-tone bevel look.
+static inline void wlx_draw_box_edges(WLX_Context *ctx, WLX_Rect r, WLX_Border_Sides s)
+{
+    if (s.top.width    > 0 && !wlx_color_is_zero(s.top.color))
+        wlx_draw_rect(ctx, (WLX_Rect){ r.x, r.y, r.w, s.top.width }, s.top.color);
+    if (s.left.width   > 0 && !wlx_color_is_zero(s.left.color))
+        wlx_draw_rect(ctx, (WLX_Rect){ r.x, r.y, s.left.width, r.h }, s.left.color);
+    if (s.bottom.width > 0 && !wlx_color_is_zero(s.bottom.color))
+        wlx_draw_rect(ctx, (WLX_Rect){ r.x, r.y + r.h - s.bottom.width, r.w, s.bottom.width }, s.bottom.color);
+    if (s.right.width  > 0 && !wlx_color_is_zero(s.right.color))
+        wlx_draw_rect(ctx, (WLX_Rect){ r.x + r.w - s.right.width, r.y, s.right.width, r.h }, s.right.color);
+}
+
+// Internal draw helper for a filled rectangle with an optional border.
+// fill    - fill color; zero means no fill drawn.
+// border  - border color; zero or border_width <= 0 means no border drawn.
+// rounded_segments is resolved against theme->rounded_segments when <= 0.
+// When per_side is true the border is taken from `sides`: equal sides collapse
+// back to the uniform rounded/sharp path, differing sides draw four sharp edge
+// spans (always sharp, even over a rounded fill).
+typedef struct {
+    WLX_Color fill;
+    WLX_Color border;
+    float border_width;
+    float roundness;
+    float corner_radius;   /* > 0 -> absolute px radius, overrides roundness; 0 -> unset */
+    int   rounded_segments;
+    int   rounded_corners; /* WLX_CORNERS_* mask; 0 -> all corners rounded */
+    WLX_Border_Sides sides;
+    bool  per_side;
+    WLX_SHADOW_FIELDS;
+    WLX_GLOW_FIELDS;
+    WLX_GRADIENT_FIELDS;
+} WLX_Box_Style;
+
+// Forward the shadow/glow fields from a source (a widget or container opt)
+// into a WLX_Box_Style designated initializer.
+#define WLX_BOX_STYLE_EFFECTS(src) \
+    .shadow_color = (src).shadow_color, .shadow_offset_x = (src).shadow_offset_x, \
+    .shadow_offset_y = (src).shadow_offset_y, .shadow_blur = (src).shadow_blur, \
+    .shadow_layers = (src).shadow_layers, .glow_color = (src).glow_color, \
+    .glow_spread = (src).glow_spread, .glow_rings = (src).glow_rings
+
+// Forward the gradient stop fields from a source (a widget opt or container
+// common opt) into a WLX_Box_Style designated initializer.
+#define WLX_BOX_STYLE_GRADIENT(src) \
+    .gradient_top = (src).gradient_top, .gradient_bottom = (src).gradient_bottom
+
+// Forward the absolute pixel corner radius and per-corner mask from a source (a
+// widget opt or container common opt) into a WLX_Box_Style designated initializer.
+#define WLX_BOX_STYLE_CORNER(src) \
+    .corner_radius = (src).corner_radius, \
+    .rounded_corners = (src).rounded_corners
+
+// The visual colours a widget's border fields carry, for its resolver's
+// WLX_RESOLVE_VISUAL_STATE list (`o` points at the options), so the
+// disabled and opacity treatment reaches every one of them.
+#define WLX_BORDER_VISUAL_COLORS(o) \
+    &(o)->border_color, &(o)->shadow_color, &(o)->glow_color, \
+    &(o)->gradient_top, &(o)->gradient_bottom
+
+// The stroke group's colours, for the same treatment.
+#define WLX_STROKE_VISUAL_COLORS(o) \
+    &(o)->border_color, &(o)->shadow_color, &(o)->glow_color
+
+// Record one vertical gradient fill for the replay.
+static inline void wlx_draw_box_gradient(WLX_Context *ctx, WLX_Rect rect,
+        WLX_Color top, WLX_Color bottom, float roundness, int segs) {
+    wlx_cmd_record_gradient_v(ctx, rect, top, bottom, roundness, segs);
+}
+
+// Convert an absolute pixel corner radius to the normalized roundness fraction
+// the backends consume (they map roundness back to roundness * min(w,h)/2). The
+// result is clamped to [0, 1] so it never overshoots min/2. Returns a negative
+// value to signal "no override" when px <= 0 or the rect is degenerate (min <= 0).
+static inline float wlx_corner_radius_to_roundness(WLX_Rect rect, float px) {
+    if (px <= 0.0f) return -1.0f;
+    float m = (rect.w < rect.h) ? rect.w : rect.h;
+    if (m <= 0.0f) return -1.0f;
+    float f = 2.0f * px / m;
+    return (f > 1.0f) ? 1.0f : f;
+}
+
+// Solid rounded fill with an optional per-corner mask. Callers pass roundness > 0;
+// `corners` is a WLX_CORNERS_* mask (0 means all four corners). When the mask omits
+// a corner, that corner is squared off by overdrawing its r x r corner box with the
+// fill color, so no backend rounded-corner-mask op is needed. When the mask is all
+// corners this emits exactly one rounded fill, identical to the prior path.
+static inline void wlx_draw_rect_rounded_corners(WLX_Context *ctx, WLX_Rect rect,
+        float roundness, int segments, WLX_Color color, int corners) {
+    wlx_draw_rect_rounded(ctx, rect, roundness, segments, color);
+    if (corners == 0 || corners == WLX_CORNERS_ALL) return;
+    float m = (rect.w < rect.h) ? rect.w : rect.h;
+    float r = ceilf(roundness * m * 0.5f);
+    if (r <= 0.0f) return;
+    if (r > rect.w) r = rect.w;
+    if (r > rect.h) r = rect.h;
+    if (!(corners & WLX_CORNER_TOP_LEFT))
+        wlx_draw_rect(ctx, (WLX_Rect){ rect.x, rect.y, r, r }, color);
+    if (!(corners & WLX_CORNER_TOP_RIGHT))
+        wlx_draw_rect(ctx, (WLX_Rect){ rect.x + rect.w - r, rect.y, r, r }, color);
+    if (!(corners & WLX_CORNER_BOTTOM_RIGHT))
+        wlx_draw_rect(ctx, (WLX_Rect){ rect.x + rect.w - r, rect.y + rect.h - r, r, r }, color);
+    if (!(corners & WLX_CORNER_BOTTOM_LEFT))
+        wlx_draw_rect(ctx, (WLX_Rect){ rect.x, rect.y + rect.h - r, r, r }, color);
+}
+
+// The rect a fill takes under a border: under an opaque border, the rect
+// inset by half the border width, with the corner radius reduced by as
+// much, so the fill stops at the border's centre line. Outlines lie inside
+// their rect, so a full fill would end on the border's outer edge, and an
+// anti-aliased renderer blends the fill through that shared edge (a fringe
+// around the border on the web's canvas). A translucent border shows what
+// is beneath it, and one under 1 unit is drawn faded (the sub-pixel outline
+// rule), so under those the fill stays whole; so it does under a border
+// too thick for its rect, which fills the rect. Updates *roundness to the
+// returned rect's.
+static inline WLX_Rect wlx_fill_rect_under_border(WLX_Rect rect, float *roundness,
+        float border_width, WLX_Color border) {
+    if (border.a != 255 || border_width < 1.0f) return rect;
+    if (rect.w - 2.0f * border_width <= 0.0f || rect.h - 2.0f * border_width <= 0.0f) return rect;
+    float half = border_width * 0.5f;
+    float side = rect.w < rect.h ? rect.w : rect.h;
+    float ratio = *roundness < 0.0f ? 0.0f : (*roundness > 1.0f ? 1.0f : *roundness);
+    float r = ratio * side * 0.5f;
+    float inner_r = r > half ? r - half : 0.0f;
+    // A full pill or circle stays one exactly, so a square rect keeps the
+    // circle path.
+    *roundness = ratio >= 1.0f ? 1.0f : 2.0f * inner_r / (side - border_width);
+    return (WLX_Rect){ rect.x + half, rect.y + half,
+                       rect.w - border_width, rect.h - border_width };
+}
+
+static inline void wlx_draw_box(WLX_Context *ctx, WLX_Rect rect, WLX_Box_Style style)
+{
+    bool has_fill = !wlx_color_is_zero(style.fill);
+    // A gradient fill replaces the solid fill (never the border). gradient_top
+    // is the enable gate; a zero gradient_bottom is treated as gradient_top so a
+    // single-stop caller gets a uniform fill through the gradient path.
+    bool has_gradient = !wlx_color_is_zero(style.gradient_top);
+    WLX_Color grad_bottom = wlx_color_is_zero(style.gradient_bottom)
+                          ? style.gradient_top : style.gradient_bottom;
+    int segs = style.rounded_segments > 0 ? style.rounded_segments : ctx->theme->rounded_segments;
+
+    // An absolute pixel corner radius overrides the fractional roundness once,
+    // here, where the rect is finally known. The resolved fraction then feeds
+    // every downstream consumer of style.roundness unchanged (shadow, glow,
+    // gradient, fill, and the per-side/equal-sides border branches), and the
+    // recorded command still carries a plain fraction - no backend change.
+    if (style.corner_radius > 0.0f) {
+        float f = wlx_corner_radius_to_roundness(rect, style.corner_radius);
+        if (f >= 0.0f) style.roundness = f;
+    }
+
+    // Soft effects ride behind the element: emit them before any fill/border
+    // (and before the early returns below) so an effect-only box still emits,
+    // and so the effect commands precede the fill in the buffer. Numeric knobs
+    // resolve to the theme value, then to a hard fallback. Colors already carry
+    // effective opacity from the resolver / caller. Each records a command for
+    // the replay.
+    if (!wlx_color_is_zero(style.shadow_color)) {
+        float blur   = style.shadow_blur   > 0 ? style.shadow_blur
+                     : (ctx->theme->shadow.blur   > 0 ? ctx->theme->shadow.blur   : 8.0f);
+        int   layers = style.shadow_layers > 0 ? style.shadow_layers
+                     : (ctx->theme->shadow.layers > 0 ? ctx->theme->shadow.layers : 4);
+        wlx_cmd_record_shadow(ctx, rect, style.shadow_color, style.shadow_offset_x,
+                              style.shadow_offset_y, blur, layers, style.roundness, segs);
+    }
+    if (!wlx_color_is_zero(style.glow_color)) {
+        float spread = style.glow_spread > 0 ? style.glow_spread
+                     : (ctx->theme->glow.spread > 0 ? ctx->theme->glow.spread : 4.0f);
+        int   rings  = style.glow_rings  > 0 ? style.glow_rings
+                     : (ctx->theme->glow.rings  > 0 ? ctx->theme->glow.rings  : 3);
+        wlx_cmd_record_glow(ctx, rect, style.glow_color, spread, rings, style.roundness, segs);
+    }
+
+    if (style.per_side && !style.sides.all_equal) {
+        if (has_gradient) {
+            wlx_draw_box_gradient(ctx, rect, style.gradient_top, grad_bottom, style.roundness, segs);
+        } else if (has_fill) {
+            if (style.roundness > 0) wlx_draw_rect_rounded_corners(ctx, rect, style.roundness, segs, style.fill, style.rounded_corners);
+            else                     wlx_draw_rect(ctx, rect, style.fill);
+        }
+        wlx_draw_box_edges(ctx, rect, style.sides);
+        return;
+    }
+
+    if (style.per_side) {
+        // Equal sides: collapse the resolved per-side values back into the
+        // uniform border so explicit-but-equal sides still drive this path.
+        style.border       = style.sides.top.color;
+        style.border_width = style.sides.top.width;
+    }
+
+    bool has_border = style.border_width > 0 && !wlx_color_is_zero(style.border);
+    if (!has_fill && !has_border && !has_gradient) return;
+
+    WLX_Rect fill_rect = rect;
+    float fill_roundness = style.roundness;
+    if (has_border) {
+        fill_rect = wlx_fill_rect_under_border(rect, &fill_roundness,
+                                               style.border_width, style.border);
+    }
+    if (has_gradient) {
+        // The stops move in with the fill's edges, so every row inside
+        // keeps the colour the whole-rect gradient gave it.
+        float t = rect.h > 0.0f ? (fill_rect.y - rect.y) / rect.h : 0.0f;
+        WLX_Color top = wlx_color_lerp(style.gradient_top, grad_bottom, t);
+        WLX_Color bottom = wlx_color_lerp(style.gradient_top, grad_bottom, 1.0f - t);
+        wlx_draw_box_gradient(ctx, fill_rect, top, bottom, fill_roundness, segs);
+    }
+    if (style.roundness > 0) {
+        if (has_fill && !has_gradient) {
+            wlx_draw_rect_rounded_corners(ctx, fill_rect, fill_roundness, segs,
+                                          style.fill, style.rounded_corners);
+        }
+        if (has_border) wlx_draw_rect_rounded_lines(ctx, rect, style.roundness, segs, style.border_width, style.border);
+    } else {
+        if (has_fill && !has_gradient) wlx_draw_rect(ctx, fill_rect, style.fill);
+        if (has_border) wlx_draw_rect_lines(ctx, rect, style.border_width, style.border);
+    }
+}
+
+// Draw a placed slot's decor: the pending style when one carries a fill or
+// a border, else the layout's slot decor.
+static void wlx_layout_draw_slot_decor(WLX_Context *ctx, WLX_Layout *l, WLX_Rect slot_rect) {
+    WLX_Pending_Slot_Style p = wlx_layout_take_pending(l);
+    bool has_override = !wlx_color_is_zero(p.back_color) || p.border_width > 0;
+    WLX_Box_Style box = {0};
+    box.fill         = has_override ? p.back_color   : l->slot_back_color;
+    box.border_width = has_override ? p.border_width : l->slot_border_width;
+    box.border       = wlx_container_border_color(ctx, box.fill,
+        has_override ? p.border_color : l->slot_border_color, box.border_width > 0);
+    wlx_draw_box(ctx, slot_rect, box);
+}
+
+// ============================================================================
+// Slot solver
+//
+// Resolving slot sizes to offsets: fixed sizes, min/max clamps and
+// redistribution, weights, content scale snapping, and rect division.
+// ============================================================================
+
+// The size a slot resolves to without the flex pool: PIXELS and CONTENT
+// carry their value, PERCENT a share of the distributable total, FILL a share
+// of the viewport. AUTO and FLEX resolve from the remaining space instead and
+// report 0 here.
+static inline float wlx_slot_fixed_size(const WLX_Slot_Size *s,
+                                        float adjusted_total, float viewport)
+{
+    switch (s->kind) {
+        case WLX_SIZE_AUTO:
+        case WLX_SIZE_FLEX:    return 0.0f;
+        case WLX_SIZE_PIXELS:  return s->value;
+        case WLX_SIZE_PERCENT: return (s->value * adjusted_total) / 100.0f;
+        case WLX_SIZE_FILL:    return s->value * viewport;
+        case WLX_SIZE_CONTENT: return s->value; // pre-resolved or fallback 0
+        default: WLX_UNREACHABLE("Undefined slot size kind");
+    }
+}
+
+// Clamp a resolved size to the slot's min / max (0 = unconstrained).
+static inline float wlx_slot_clamp(const WLX_Slot_Size *s, float size) {
+    if (s->min > 0 && size < s->min) size = s->min;
+    if (s->max > 0 && size > s->max) size = s->max;
+    return size;
+}
+
+// Device pixels per unit for the snap below: 1.0 for the standalone offsets
+// callers (no context), before the first frame, and for a zeroed context.
+static inline float wlx_content_scale_of(const WLX_Context *ctx) {
+    return (ctx != NULL && ctx->content_scale > 0.0f) ? ctx->content_scale : 1.0f;
+}
+
+// Snap a unit coordinate to the device-pixel grid. Exact at scale 1.0: the
+// multiply and the divide are identities, so the result equals
+// floorf(v + 0.5f) bit for bit.
+static inline float wlx_snap_unit(float v, float scale) {
+    return floorf(v * scale + 0.5f) / scale;
+}
+
+// A CONTENT measure as a size for the solver: rounded up to the device-pixel
+// grid. The solver snaps track boundaries to the nearest grid point, which
+// keeps a whole number of device pixels exactly, so the track is never
+// smaller than what it measured. A measure already on the grid, to within
+// float noise, stays where it is.
+static inline float wlx_content_size_on_grid(float m, float scale) {
+    float px = m * scale;
+    float whole = floorf(px + 0.5f);
+    if (fabsf(px - whole) <= 1.0f / 1024.0f) return whole / scale;
+    return ceilf(px) / scale;
+}
+
+// AUTO and FLEX slots share the remainder by weight: AUTO weighs 1, FLEX
+// its value. The other kinds take a fixed size and no share.
+static inline bool wlx_slot_is_weighted(const WLX_Slot_Size *s) {
+    return s->kind == WLX_SIZE_AUTO || s->kind == WLX_SIZE_FLEX;
+}
+
+static inline float wlx_slot_weight(const WLX_Slot_Size *s) {
+    return (s->kind == WLX_SIZE_FLEX) ? s->value : 1.0f;
+}
+
+#ifndef WLX_SLOT_SINGLE_PASS_CLAMP
+// Pass 3 of the offsets math: iterative freeze-and-redistribute. Weighted
+// slots that a min / max clamped are frozen at the clamp, and the space
+// they freed or took is shared again among the rest, until no slot
+// freezes (at most count rounds); then the offsets are rebuilt from the
+// sizes, so offsets[count] == adjusted_total + the gaps. raw holds each
+// slot's clamped size from pass 2, frozen the flags (all false on entry).
+// Takes no context: the caller owns both buffers.
+static void wlx_offsets_redistribute(float *offsets, size_t count, float adjusted_total,
+                                     const WLX_Slot_Size *sizes, float gap, float scale,
+                                     float *raw, bool *frozen)
+{
+    for (size_t iter = 0; iter < count; iter++) {
+        bool changed = false;
+
+        // Total unfrozen weight and frozen usage; fixed, percent, fill and
+        // content sizes count as frozen.
+        float unfrozen_weight = 0.0f;
+        float frozen_total = 0.0f;
+        for (size_t i = 0; i < count; i++) {
+            if (frozen[i] || !wlx_slot_is_weighted(&sizes[i])) frozen_total += raw[i];
+            else unfrozen_weight += wlx_slot_weight(&sizes[i]);
+        }
+
+        float unfrozen_remaining = adjusted_total - frozen_total;
+        if (unfrozen_remaining < 0.0f) unfrozen_remaining = 0.0f;
+
+        // Redistribute among unfrozen weighted slots
+        for (size_t i = 0; i < count; i++) {
+            if (frozen[i] || !wlx_slot_is_weighted(&sizes[i])) continue;
+
+            float new_size = (unfrozen_weight > 0.0f)
+                ? unfrozen_remaining * (wlx_slot_weight(&sizes[i]) / unfrozen_weight) : 0.0f;
+
+            // Clamp and freeze if needed
+            float clamped = wlx_slot_clamp(&sizes[i], new_size);
+            if (clamped != new_size) {
+                frozen[i] = true;
+                raw[i] = clamped;
+                changed = true;
+            } else {
+                raw[i] = new_size;
+            }
+        }
+
+        if (!changed) break;
+    }
+
+    // Rebuild offsets from raw sizes with gap - snap to the device-pixel grid.
+    float offset = 0.0f;
+    for (size_t i = 0; i < count; i++) {
+        offsets[i] = wlx_snap_unit(offset, scale);
+        offset += raw[i];
+        if (i < count - 1) offset += gap;
+    }
+    offsets[count] = wlx_snap_unit(offset, scale);
+}
+#endif
+
+// Core offset math - fills offsets[0..count] given a total extent and
+// optional per-slot sizes.  Used by both 1D layouts (single axis) and
+// grid layouts (row axis + column axis).
+// ctx provides the frame byte-scratch arena for the redistribution working
+// buffers when count exceeds WLX_OFFSET_STACK_LIMIT; it may be NULL for
+// standalone callers (the math needs no context), which then take a heap
+// fallback. Callers with a context must not hold byte-scratch pointers
+// across this call (the working-buffer allocation may grow the arena).
+static inline void wlx_compute_offsets_ctx(WLX_Context *ctx,
+                                           float *offsets, size_t count,
+                                           float total, float viewport,
+                                           const WLX_Slot_Size *sizes, float gap)
+{
+    assert(offsets != NULL);
+    WLX_HARD_ASSERT(count > 0 && count <= WLX_MAX_SLOT_COUNT,
+        "unreasonable slot count (negative count wrapped to size_t?)");
+    const float scale = wlx_content_scale_of(ctx);
+
+    float total_gap = gap * (float)(count > 1 ? count - 1 : 0);
+
+    if (sizes == NULL) {
+        // Equal division - subtract gap from distributable total, then snap
+        // each boundary to the device-pixel grid to prevent sub-pixel gaps.
+        float slot_total = total - total_gap;
+        if (slot_total < 0.0f) slot_total = 0.0f;
+        float slot_w = slot_total / (float)count;
+        float offset = 0.0f;
+        for (size_t i = 0; i <= count; i++) {
+            offsets[i] = wlx_snap_unit(offset, scale);
+            if (i < count) offset += slot_w + (i < count - 1 ? gap : 0.0f);
+        }
+        return;
+    }
+
+    // Adjusted total: distributable space after subtracting inter-slot gaps
+    float adjusted_total = total - total_gap;
+    if (adjusted_total < 0.0f) adjusted_total = 0.0f;
+
+    // Two-pass: measure fixed/percent, accumulate flex/auto weights
+    float used = 0.0f;
+    float total_weight = 0.0f;
+    for (size_t i = 0; i < count; i++) {
+        if (wlx_slot_is_weighted(&sizes[i])) total_weight += wlx_slot_weight(&sizes[i]);
+        else used += wlx_slot_fixed_size(&sizes[i], adjusted_total, viewport);
+    }
+    float remaining = (adjusted_total - used > 0.0f) ? (adjusted_total - used) : 0.0f;
+
+#ifndef WLX_SLOT_SINGLE_PASS_CLAMP
+    // Redistribution scratch: the exact clamped size of every slot (pass 2
+    // records it, so the rebuild in pass 3 is the only snapping stage and
+    // each slot lands within one pixel of that size) plus the freeze flags.
+    bool has_constraints = false;
+    for (size_t i = 0; i < count; i++) {
+        if (sizes[i].min > 0 || sizes[i].max > 0) {
+            has_constraints = true;
+            break;
+        }
+    }
+    // Stack-allocate working arrays (slot counts are small, typically < 20)
+    bool frozen_buf[WLX_OFFSET_STACK_LIMIT];
+    float raw_buf[WLX_OFFSET_STACK_LIMIT];
+    bool *frozen = frozen_buf;
+    float *raw = raw_buf;
+    bool heap_scratch = false;
+    if (has_constraints && count > WLX_OFFSET_STACK_LIMIT) {
+        // One combined working block: floats first (stricter alignment),
+        // bools after. Frame arena when a context is available (frame reset
+        // reclaims it); heap fallback only for standalone callers without a
+        // context.
+        size_t bytes = count * (sizeof(float) + sizeof(bool));
+        void *block;
+        if (ctx != NULL) {
+            block = wlx_scratch_alloc_bytes(ctx, bytes, _Alignof(float));
+        } else {
+            block = wlx_alloc(bytes);
+            WLX_HARD_ASSERT(block != NULL, "Unable to allocate more RAM");
+            heap_scratch = true;
+        }
+        raw = (float *)block;
+        frozen = (bool *)((uint8_t *)block + count * sizeof(float));
+    }
+#endif
+
+    // --- Pass 2: compute raw slot sizes and write offsets ---
+    float offset = 0.0f;
+    for (size_t i = 0; i < count; i++) {
+        offsets[i] = offset;
+        float slot_size;
+        if (wlx_slot_is_weighted(&sizes[i])) {
+            slot_size = (total_weight > 0.0f)
+                ? remaining * (wlx_slot_weight(&sizes[i]) / total_weight) : 0.0f;
+        } else {
+            slot_size = wlx_slot_fixed_size(&sizes[i], adjusted_total, viewport);
+        }
+        slot_size = wlx_slot_clamp(&sizes[i], slot_size);
+#ifndef WLX_SLOT_SINGLE_PASS_CLAMP
+        if (has_constraints) {
+            raw[i] = slot_size;
+            frozen[i] = false;
+        }
+#endif
+        offset += slot_size;
+        if (i < count - 1) offset += gap;
+        // Snap each boundary to the device-pixel grid to prevent sub-pixel gaps.
+        offsets[i] = wlx_snap_unit(offsets[i], scale);
+    }
+    offsets[count] = wlx_snap_unit(offset, scale);
+
+#ifndef WLX_SLOT_SINGLE_PASS_CLAMP
+    // --- Pass 3: iterative freeze-and-redistribute (default) ---
+    // Ensures offsets[count] == adjusted_total + total_gap by redistributing
+    // surplus/deficit from clamped slots to unfrozen neighbors. Define
+    // WLX_SLOT_SINGLE_PASS_CLAMP to skip this and keep the single-pass clamp.
+    if (has_constraints) {
+        wlx_offsets_redistribute(offsets, count, adjusted_total, sizes, gap, scale, raw, frozen);
+        if (heap_scratch) wlx_free(raw);
+    }
+#endif // !WLX_SLOT_SINGLE_PASS_CLAMP
+}
+
+// Standalone entry: identical math without a context. Redistribution working
+// buffers fall back to the heap above WLX_OFFSET_STACK_LIMIT slots; in-core
+// callers use wlx_compute_offsets_ctx so frame work rides the frame arena.
+static inline void wlx_compute_offsets(float *offsets, size_t count,
+                                       float total, float viewport,
+                                       const WLX_Slot_Size *sizes, float gap)
+{
+    wlx_compute_offsets_ctx(NULL, offsets, count, total, viewport, sizes, gap);
+}
+
+static inline void wlx_compute_slot_offsets(WLX_Context *ctx, WLX_Layout *l, const WLX_Slot_Size *sizes) {
+    assert(l != NULL);
+    assert(l->count > 0);
+    float total = wlx_layout_main_extent(l);
+    wlx_compute_offsets_ctx(ctx, wlx_layout_offsets(ctx, l), l->count, total, l->viewport, sizes, l->gap);
+}
+
+// The rects of `count` slots from their boundaries, as a linear layout cuts
+// its slots: each spans its two boundaries less the gap that follows it.
+static void wlx_rects_from_offsets(WLX_Rect r, WLX_Orient orient, size_t count,
+    const float *offsets, float gap, WLX_Rect *out)
+{
+    for (size_t i = 0; i < count; i++) {
+        float trailing = (i + 1 < count) ? gap : 0.0f;
+        float len = offsets[i + 1] - offsets[i] - trailing;
+        out[i] = (orient == WLX_HORZ)
+            ? (WLX_Rect){ r.x + offsets[i], r.y, len, r.h }
+            : (WLX_Rect){ r.x, r.y + offsets[i], r.w, len };
+    }
+}
+
+// Equal division slot by slot, accumulating the boundaries exactly as the
+// offsets math's equal path does, so the rects match a layout's; no buffer.
+static void wlx_rect_divide_equal(WLX_Rect r, WLX_Orient orient, size_t count,
+    float extent, float gap, WLX_Rect *out)
+{
+    float total_gap = gap * (float)(count - 1);
+    float slot = extent - total_gap;
+    if (slot < 0.0f) slot = 0.0f;
+    slot /= (float)count;
+    float offset = 0.0f;
+    float a = wlx_snap_unit(offset, 1.0f);
+    for (size_t i = 0; i < count; i++) {
+        offset += slot + (i < count - 1 ? gap : 0.0f);
+        float b = wlx_snap_unit(offset, 1.0f);
+        float trailing = (i + 1 < count) ? gap : 0.0f;
+        out[i] = (orient == WLX_HORZ)
+            ? (WLX_Rect){ r.x + a, r.y, b - a - trailing, r.h }
+            : (WLX_Rect){ r.x, r.y + a, r.w, b - a - trailing };
+        a = b;
+    }
+}
+
+WLXDEF void wlx_rect_divide(WLX_Rect r, WLX_Orient orient, size_t count,
+    const WLX_Slot_Size *sizes, float gap, WLX_Rect *out)
+{
+    if (count == 0 || out == NULL) return;
+    if (count > WLX_MAX_SLOT_COUNT) count = WLX_MAX_SLOT_COUNT;
+    if (wlx_is_negative_unset(gap)) gap = 0.0f;
+    float extent = (orient == WLX_HORZ) ? r.w : r.h;
+    if (sizes == NULL) {
+        wlx_rect_divide_equal(r, orient, count, extent, gap, out);
+        return;
+    }
+
+    // CONTENT and FILL have nothing to resolve against here: they take a
+    // FLEX(1) share (AUTO, which keeps their min and max).
+    bool remap = false;
+    for (size_t i = 0; i < count; i++) {
+        if (sizes[i].kind == WLX_SIZE_CONTENT || sizes[i].kind == WLX_SIZE_FILL) { remap = true; break; }
+    }
+
+    // Boundaries (count + 1) and the mapped sizes: on the stack up to
+    // WLX_OFFSET_STACK_LIMIT slots, one heap block above. Without memory the
+    // slots divide equally.
+    float offsets_buf[WLX_OFFSET_STACK_LIMIT + 1];
+    WLX_Slot_Size sizes_buf[WLX_OFFSET_STACK_LIMIT];
+    float *offsets = offsets_buf;
+    WLX_Slot_Size *mapped = sizes_buf;
+    void *block = NULL;
+    if (count > WLX_OFFSET_STACK_LIMIT) {
+        block = wlx_alloc(count * sizeof(WLX_Slot_Size) + (count + 1) * sizeof(float));
+        if (block == NULL) {
+            wlx_rect_divide_equal(r, orient, count, extent, gap, out);
+            return;
+        }
+        mapped = (WLX_Slot_Size *)block;
+        offsets = (float *)((uint8_t *)block + count * sizeof(WLX_Slot_Size));
+    }
+    const WLX_Slot_Size *use = sizes;
+    if (remap) {
+        for (size_t i = 0; i < count; i++) {
+            mapped[i] = sizes[i];
+            if (sizes[i].kind == WLX_SIZE_CONTENT || sizes[i].kind == WLX_SIZE_FILL) {
+                mapped[i].kind = WLX_SIZE_AUTO;
+                mapped[i].value = 1.0f;
+            }
+        }
+        use = mapped;
+    }
+    wlx_compute_offsets(offsets, count, extent, extent, use, gap);
+    wlx_rects_from_offsets(r, orient, count, offsets, gap, out);
+    if (block != NULL) wlx_free(block);
+}
+
+
+// ============================================================================
+// Content padding resolution
+//
+// The macros that resolve an option struct's content padding against its
+// widget default and the theme.
+// ============================================================================
+
+#define WLX_RESOLVE_CONTENT_PADDING(ctx, opt) \
+    wlx_resolve_content_padding((ctx)->theme, \
+        (opt).content_padding, (opt).content_padding_top, (opt).content_padding_right, \
+        (opt).content_padding_bottom, (opt).content_padding_left)
+
+// Same, for a widget whose unset uniform means its own default inset.
+#define WLX_RESOLVE_CONTENT_PADDING_EX(ctx, opt, widget_default) \
+    wlx_resolve_content_padding_ex((ctx)->theme, (widget_default), \
+        (opt).content_padding, (opt).content_padding_top, (opt).content_padding_right, \
+        (opt).content_padding_bottom, (opt).content_padding_left)
+
+// Resolved left+right content padding of a widget opt, for adding around an
+// intrinsic content width (the same field spread as WLX_RESOLVE_CONTENT_PADDING).
+#define WLX_INTRINSIC_PAD_LR(ctx, opt) \
+    wlx_intrinsic_pad_lr((ctx), (opt).content_padding, \
+        (opt).content_padding_top, (opt).content_padding_right, \
+        (opt).content_padding_bottom, (opt).content_padding_left)
+
+
+// The layout constructors and the slot getter the begin / end functions build
+// on. They are internal: an application opens layouts with the begin macros
+// and takes a slot's rect with wlx_slot_rect.
+static WLX_Layout wlx_create_layout(WLX_Context *ctx, WLX_Rect r, size_t count, WLX_Orient orient, float gap);
+static WLX_Layout wlx_create_layout_auto(WLX_Context *ctx, WLX_Rect r, WLX_Orient orient, float slot_px);
+static WLX_Layout wlx_create_grid(WLX_Context *ctx, WLX_Rect r, size_t rows, size_t cols,
+    const WLX_Slot_Size *row_sizes, const WLX_Slot_Size *col_sizes, float gap);
+static WLX_Layout wlx_create_grid_auto(WLX_Context *ctx, WLX_Rect r,
+    size_t cols, float row_px, const WLX_Slot_Size *col_sizes, float gap);
+static WLX_Rect wlx_layout_slot_rect(WLX_Context *ctx, WLX_Layout *l, int pos, size_t span);
 
 // Internal interaction resolver with an explicit disabled gate. Forward-declared
 // here so interaction-aware container begins can resolve before its definition.
 static inline WLX_Interaction wlx_get_interaction_for(WLX_Context *ctx, WLX_Rect rect, uint32_t flags, bool disabled, const char *file, int line);
-
-// Contract-error report, defined with the error surface after the id
-// helpers; forward-declared so every contract site can use WLX_CONTRACT.
-static void wlx_error_report(WLX_Context *ctx, WLX_Error_Code code, const char *msg,
-                             const char *file, int line);
-
-// Caller-contract check. Yields the condition, reporting on failure first,
-// so a site degrades in the same statement:
-//   if (!WLX_CONTRACT(ctx, count > 0, WLX_ERR_UNBALANCED_END, "...")) return;
-// The _AT form carries the caller's site when the entry records one.
-#define WLX_CONTRACT(ctx, cond, code, msg) \
-    ((cond) ? true : (wlx_error_report((ctx), (code), (msg), NULL, 0), false))
-#define WLX_CONTRACT_AT(ctx, cond, code, msg, file, line) \
-    ((cond) ? true : (wlx_error_report((ctx), (code), (msg), (file), (line)), false))
-
-// Forward declarations for the frame check hooks (defined at end of file).
-#ifdef WLX_FRAME_CHECK
-static void wlx_frame_check_begin(WLX_Context *ctx);
-static void wlx_frame_check_replay_begin(WLX_Context *ctx);
-static void wlx_frame_check_record(WLX_Context *ctx, int kind, uint64_t digest, WLX_Rect where);
-static void wlx_frame_check_finish(WLX_Context *ctx, bool output_changed, bool input_active);
-static void wlx_frame_check_destroy(WLX_Context *ctx);
-static WLX_Rect wlx_frame_check_cmd_rect(const WLX_Cmd *c);
-#endif
-
-// Forward declarations for debug hook functions (defined at end of file).
-#ifdef WLX_DEBUG
-static inline void wlx_dbg_init(WLX_Context *ctx);
-static inline void wlx_dbg_destroy(WLX_Context *ctx);
-static inline void wlx_dbg_error_handler_enter(WLX_Context *ctx);
-static inline void wlx_dbg_error_handler_leave(WLX_Context *ctx);
-static inline void wlx_dbg_warn(WLX_Context *ctx, const char *file, int line, const char *fmt, ...);
-static inline bool wlx_dbg_warn_once(WLX_Context *ctx, const char *file, int line, const char *fmt, ...);
-static inline void wlx_dbg_opt_defaults(WLX_Context *ctx, bool from_defaults, const char *entry,
-    const char *defaults_fn, const char *file, int line);
-static inline void wlx_dbg_frame_begin(WLX_Context *ctx);
-static inline void wlx_dbg_interaction_id(WLX_Context *ctx, WLX_Id base, const char *file, int line);
-static inline void wlx_dbg_layout_begin(WLX_Context *ctx, int vb_force,
-    const WLX_Slot_Size *sizes, size_t count, int orient, const char *file, int line);
-static inline void wlx_dbg_layout_end(WLX_Context *ctx);
-static inline void wlx_dbg_auto_slot(WLX_Context *ctx, float px, int kind, float total, float used);
-static inline void wlx_dbg_slot_overflow(WLX_Context *ctx, const WLX_Layout *l, const char *file, int line);
-static inline void wlx_dbg_widget_begin(WLX_Context *ctx, WLX_Rect cell, float height, bool overflow, const char *file, int line);
-static inline void wlx_dbg_split_begin(WLX_Context *ctx);
-static inline void wlx_dbg_split_suppress_warn(WLX_Context *ctx, bool suppress);
-static inline void wlx_dbg_companions_retire(WLX_Context *ctx);
-#endif // WLX_DEBUG
-
-#ifdef WLX_PERF
-static inline void wlx_perf_frame_begin(WLX_Context *ctx);
-static inline void wlx_perf_input_begin(WLX_Context *ctx);
-static inline void wlx_perf_input_end(WLX_Context *ctx);
-static inline void wlx_perf_begin_end(WLX_Context *ctx);
-static inline void wlx_perf_end_begin(WLX_Context *ctx);
-static inline void wlx_perf_range_begin(WLX_Context *ctx);
-static inline void wlx_perf_range_end(WLX_Context *ctx);
-static inline void wlx_perf_offset_begin(WLX_Context *ctx);
-static inline void wlx_perf_offset_end(WLX_Context *ctx);
-static inline void wlx_perf_dispatch_begin(WLX_Context *ctx);
-static inline void wlx_perf_dispatch_end(WLX_Context *ctx);
-static inline void wlx_perf_backend_callback_begin(WLX_Context *ctx, WLX_Cmd_Type type);
-static inline void wlx_perf_backend_callback_end(WLX_Context *ctx, WLX_Cmd_Type type);
-static inline void wlx_perf_command_record(WLX_Context *ctx, WLX_Cmd_Type type);
-static inline void wlx_perf_text_measure(WLX_Context *ctx, size_t bytes);
-static inline void wlx_perf_text_advances(WLX_Context *ctx, size_t bytes);
-static inline void wlx_perf_text_command(WLX_Context *ctx, size_t bytes);
-static inline void wlx_perf_text_run(WLX_Context *ctx, size_t bytes);
-static inline void wlx_perf_frame_publish(WLX_Context *ctx);
-static inline void wlx_perf_destroy(WLX_Context *ctx);
-#endif
 
 
 
@@ -5241,68 +7380,6 @@ const WLX_Theme wlx_theme_glass = {
     },
 };
 
-// ============================================================================
-// Implementation: utility helpers
-// ============================================================================
-
-static inline uint8_t wlx_clamp_u8(int value) {
-    if (value < 0) return 0;
-    if (value > 255) return 255;
-    return (uint8_t)value;
-}
-
-// Adjust color brightness by factor in [-1.0, 1.0].
-// Positive: lerp toward white  (0.0 = unchanged, 1.0 = white).
-// Negative: scale toward black (0.0 = unchanged, -1.0 = black).
-static inline WLX_Color wlx_color_brightness(WLX_Color color, float factor) {
-    if (factor < -1.0f) factor = -1.0f;
-    if (factor > 1.0f) factor = 1.0f;
-
-    WLX_Color result = color;
-
-    if (factor < 0.0f) {
-        float scale = 1.0f + factor;
-        result.r = wlx_clamp_u8((int)roundf((float)color.r * scale));
-        result.g = wlx_clamp_u8((int)roundf((float)color.g * scale));
-        result.b = wlx_clamp_u8((int)roundf((float)color.b * scale));
-    } else {
-        result.r = wlx_clamp_u8((int)roundf((float)color.r + (255.0f - (float)color.r) * factor));
-        result.g = wlx_clamp_u8((int)roundf((float)color.g + (255.0f - (float)color.g) * factor));
-        result.b = wlx_clamp_u8((int)roundf((float)color.b + (255.0f - (float)color.b) * factor));
-    }
-
-    return result;
-}
-
-static inline WLX_Color wlx_color_apply_opacity(WLX_Color c, float opacity) {
-    if (opacity >= 1.0f) return c;
-    if (opacity <= 0.0f) return (WLX_Color){ c.r, c.g, c.b, 0 };
-    c.a = wlx_clamp_u8((int)roundf((float)c.a * opacity));
-    return c;
-}
-
-// Linear interpolate every channel of two colors. t clamps to [0, 1].
-static inline WLX_Color wlx_color_lerp(WLX_Color a, WLX_Color b, float t) {
-    if (t < 0.0f) t = 0.0f;
-    if (t > 1.0f) t = 1.0f;
-    WLX_Color r;
-    r.r = wlx_clamp_u8((int)((float)a.r + ((float)b.r - (float)a.r) * t + 0.5f));
-    r.g = wlx_clamp_u8((int)((float)a.g + ((float)b.g - (float)a.g) * t + 0.5f));
-    r.b = wlx_clamp_u8((int)((float)a.b + ((float)b.b - (float)a.b) * t + 0.5f));
-    r.a = wlx_clamp_u8((int)((float)a.a + ((float)b.a - (float)a.a) * t + 0.5f));
-    return r;
-}
-
-// Hover-state brightness tint. Returns the input color unchanged when hover
-// is false or disabled is true; otherwise returns wlx_color_brightness(c,
-// brightness). Centralizes the (hover && !disabled) gate so it stays in
-// sync across widgets when future visual states (pressed, focus) join.
-static inline WLX_Color wlx_color_hover_tint(
-    WLX_Color c, bool hover, bool disabled, float brightness)
-{
-    return (hover && !disabled) ? wlx_color_brightness(c, brightness) : c;
-}
-
 // The theme's per-widget overrides that fall back to a global or a fixed
 // size: a zero colour or a size <= 0 takes the fallback the field's comment
 // names. Read through these at every use rather than resolved once, since
@@ -5412,173 +7489,6 @@ static inline WLX_Color wlx_theme_input_selection(const WLX_Theme *t) {
     WLX_Color c = t->accent;
     c.a = WLX_TEXT_SELECTION_FALLBACK_ALPHA;
     return c;
-}
-
-// ============================================================================
-// Implementation: command recording (strict deferral)
-// ============================================================================
-
-static inline void *wlx_scratch_alloc_bytes(WLX_Context *ctx, size_t size, size_t align);
-
-// Defined with the clip helpers further down; forward-declared so the cull test
-// below can run at record time. Returns the active clip rect and whether one is
-// set; the returned rect is always a superset of the true clip, so a rect fully
-// outside it is certainly invisible.
-static inline bool wlx_active_scissor_rect(const WLX_Context *ctx, WLX_Rect *out_rect);
-
-// Opt-in cull predicate: true when ctx->cull_offscreen is set, a clip is active,
-// and `rect` does not overlap it. Only rect-bounded primitives use this; text,
-// shadow, glow, line, circle, and ring draw outside or independent of a single
-// rect and are never culled.
-static inline bool wlx_cmd_rect_culled(WLX_Context *ctx, WLX_Rect rect) {
-    if (!ctx->cull_offscreen) return false;
-    // wlx_active_scissor_rect answers for the current layer's clip context:
-    // on a popup layer that is the overlay's own rect (or nothing), never a
-    // base-layer clip the overlay escapes, so culling is safe on every layer.
-    WLX_Rect clip;
-    if (!wlx_active_scissor_rect(ctx, &clip)) return false;
-    WLX_Rect it = wlx_rect_intersect(rect, clip);
-    return it.w <= 0.0f || it.h <= 0.0f;
-}
-
-// Internal: build and push a typed draw command in one step.
-// payload_field is the union member name; variadic args are the payload initializers.
-#define WLX_CMD_RECORD(ctx, cmd_type, payload_field, ...) do {                     \
-    WLX_Cmd _cmd = { .type = (cmd_type), .data.payload_field = { __VA_ARGS__ } }; \
-    wlx_pool_push(&(ctx)->arena.commands, WLX_Cmd, _cmd);                         \
-    WLX_PERF_HOOK(command_record, (ctx), (cmd_type));                              \
-} while (0)
-
-// Variant for commands that carry no payload data (e.g. WLX_CMD_SCISSOR_END).
-#define WLX_CMD_RECORD_BARE(ctx, cmd_type) do {               \
-    WLX_Cmd _cmd = { .type = (cmd_type) };                    \
-    wlx_pool_push(&(ctx)->arena.commands, WLX_Cmd, _cmd);     \
-    WLX_PERF_HOOK(command_record, (ctx), (cmd_type));          \
-} while (0)
-
-static inline void wlx_cmd_record_rect(WLX_Context *ctx, WLX_Rect rect, WLX_Color color) {
-    if (wlx_cmd_rect_culled(ctx, rect)) return;
-    WLX_CMD_RECORD(ctx, WLX_CMD_RECT, rect, rect, color);
-}
-
-static inline void wlx_cmd_record_rect_lines(WLX_Context *ctx, WLX_Rect rect, float thick, WLX_Color color) {
-    if (wlx_cmd_rect_culled(ctx, rect)) return;
-    WLX_CMD_RECORD(ctx, WLX_CMD_RECT_LINES, rect_lines, rect, thick, color);
-}
-
-static inline void wlx_cmd_record_rect_rounded(WLX_Context *ctx, WLX_Rect rect, float roundness, int segments, WLX_Color color) {
-    if (wlx_cmd_rect_culled(ctx, rect)) return;
-    WLX_CMD_RECORD(ctx, WLX_CMD_RECT_ROUNDED, rect_rounded, rect, roundness, segments, color);
-}
-
-static inline void wlx_cmd_record_rect_rounded_lines(WLX_Context *ctx, WLX_Rect rect, float roundness, int segments, float thick, WLX_Color color) {
-    if (wlx_cmd_rect_culled(ctx, rect)) return;
-    WLX_CMD_RECORD(ctx, WLX_CMD_RECT_ROUNDED_LINES, rect_rounded_lines, rect, roundness, segments, thick, color);
-}
-
-static inline void wlx_cmd_record_circle(WLX_Context *ctx, float cx, float cy, float radius, int segments, WLX_Color color) {
-    WLX_CMD_RECORD(ctx, WLX_CMD_CIRCLE, circle, cx, cy, radius, segments, color);
-}
-
-static inline void wlx_cmd_record_ring(WLX_Context *ctx, float cx, float cy, float inner_r, float outer_r, int segments, WLX_Color color) {
-    WLX_CMD_RECORD(ctx, WLX_CMD_RING, ring, cx, cy, inner_r, outer_r, segments, color);
-}
-
-// Record a deferred soft drop-shadow. color carries effective opacity already.
-// At replay the dispatcher calls backend.draw_shadow when set, else the
-// software fallback (layered offset rounded rects).
-WLXDEF void wlx_cmd_record_shadow(WLX_Context *ctx, WLX_Rect rect,
-        WLX_Color color, float offset_x, float offset_y, float blur,
-        int layers, float roundness, int rounded_segs) {
-    WLX_CMD_RECORD(ctx, WLX_CMD_SHADOW, shadow,
-                   rect, color, offset_x, offset_y, blur, layers,
-                   roundness, rounded_segs);
-}
-
-// Record a deferred outer glow. color carries effective opacity already. At
-// replay the dispatcher calls backend.draw_glow when set, else the software
-// fallback (concentric expanding rounded outline rings).
-WLXDEF void wlx_cmd_record_glow(WLX_Context *ctx, WLX_Rect rect,
-        WLX_Color color, float spread, int rings,
-        float roundness, int rounded_segs) {
-    WLX_CMD_RECORD(ctx, WLX_CMD_GLOW, glow,
-                   rect, color, spread, rings, roundness, rounded_segs);
-}
-
-// Record a deferred vertical two-stop gradient. top/bottom carry effective
-// opacity already. At replay the dispatcher calls backend.draw_gradient_v when
-// set, else the software fallback (stacked solid bands).
-WLXDEF void wlx_cmd_record_gradient_v(WLX_Context *ctx, WLX_Rect rect,
-        WLX_Color top, WLX_Color bottom, float roundness, int rounded_segs) {
-    if (wlx_cmd_rect_culled(ctx, rect)) return;
-    WLX_CMD_RECORD(ctx, WLX_CMD_GRADIENT_V, gradient_v,
-                   rect, top, bottom, roundness, rounded_segs);
-}
-
-static inline void wlx_cmd_record_line(WLX_Context *ctx, float x1, float y1, float x2, float y2, float thick, WLX_Color color) {
-    WLX_CMD_RECORD(ctx, WLX_CMD_LINE, line, x1, y1, x2, y2, thick, color);
-}
-
-static inline void wlx_cmd_record_text_span(WLX_Context *ctx, const char *text, size_t len, float x, float y, WLX_Text_Style style) {
-    size_t off = 0;
-    if (len > 0) {
-        char *copy = (char *)wlx_scratch_alloc_bytes(ctx, len, 1);
-        memcpy(copy, text, len);
-        off = (size_t)(copy - (char *)wlx_pool_scratch(ctx));
-    }
-    WLX_PERF_HOOK(text_command, ctx, len);
-    WLX_CMD_RECORD(ctx, WLX_CMD_TEXT, text, off, len, x, y, style);
-}
-
-static inline void wlx_cmd_record_text(WLX_Context *ctx, const char *text, float x, float y, WLX_Text_Style style) {
-    if (text == NULL) text = "";
-    wlx_cmd_record_text_span(ctx, text, strlen(text), x, y, style);
-}
-
-static inline void wlx_cmd_record_texture(WLX_Context *ctx, WLX_Texture texture, WLX_Rect src, WLX_Rect dst, WLX_Color tint) {
-    if (wlx_cmd_rect_culled(ctx, dst)) return;
-    WLX_CMD_RECORD(ctx, WLX_CMD_TEXTURE, texture, texture, src, dst, tint);
-}
-
-static inline void wlx_cmd_record_scissor_begin(WLX_Context *ctx, WLX_Rect rect) {
-    WLX_CMD_RECORD(ctx, WLX_CMD_SCISSOR_BEGIN, scissor_begin, rect);
-}
-
-static inline void wlx_cmd_record_scissor_end(WLX_Context *ctx) {
-    WLX_CMD_RECORD_BARE(ctx, WLX_CMD_SCISSOR_END);
-}
-
-// Close the most recently opened sibling range in the current layout.
-// A "sibling" is a range whose parent is the current layout's range.
-// Does nothing if the current range IS the layout range or if no layout is active.
-static inline void wlx_cmd_close_sibling_range(WLX_Context *ctx) {
-    if (ctx->arena.layouts.count > 0 && ctx->current_range_idx >= 0) {
-        WLX_Layout *parent = wlx_layout_top(ctx);
-        if (parent->cmd_range_idx >= 0 && ctx->current_range_idx != parent->cmd_range_idx) {
-            wlx_pool_cmd_ranges(ctx)[ctx->current_range_idx].end_idx = ctx->arena.commands.count;
-            ctx->current_range_idx = wlx_pool_cmd_ranges(ctx)[ctx->current_range_idx].parent_range_idx;
-        }
-    }
-}
-
-// Open a new range entry and push it as the current range.
-// Returns the index of the newly created range.
-static inline int wlx_cmd_open_range(WLX_Context *ctx) {
-    int layer = ctx->current_layer;
-    if (layer >= WLX_OVERLAY_MAX_LAYERS) layer = WLX_OVERLAY_MAX_LAYERS - 1;
-    WLX_Cmd_Range range = {
-        .start_idx = ctx->arena.commands.count,
-        .end_idx = 0,
-        .dy_offset = 0.0f,
-        .dx_offset = 0.0f,
-        .layer = layer,
-        .parent_range_idx = ctx->current_range_idx,
-    };
-    wlx_pool_push(&ctx->arena.cmd_ranges, WLX_Cmd_Range, range);
-    assert(ctx->arena.cmd_ranges.count <= (size_t)INT_MAX && "cmd_range count exceeds int range");
-    int idx = (int)(ctx->arena.cmd_ranges.count - 1);
-    ctx->current_range_idx = idx;
-    return idx;
 }
 
 // ============================================================================
@@ -5843,186 +7753,6 @@ static inline bool wlx_cache_env_changed(WLX_Cache_Index *ix, uint32_t env) {
     (state).last.text_cache_collision_rejections = 0; \
 } while (0)
 #endif
-
-// The style a text callback receives: the context's style transform
-// applied to the nominal style, at the backend boundary only.
-static inline WLX_Text_Style wlx_style_at_boundary(const WLX_Context *ctx, WLX_Text_Style style) {
-    return ctx->style_transform != NULL
-        ? ctx->style_transform(style, ctx->style_transform_user) : style;
-}
-
-// Draw a recorded byte span through the backend: the one place the core
-// calls draw_text, from the replay. The text is never NULL. The recorded
-// style is nominal; the transform applies here, at the boundary, exactly as
-// for the measure that placed the text.
-static inline void wlx_backend_draw_text(WLX_Context *ctx,
-        const char *text, size_t len, float x, float y, WLX_Text_Style style) {
-    ctx->backend.draw_text(text, len, x, y, wlx_style_at_boundary(ctx, style), ctx->backend.user);
-}
-
-// Public: measure a byte span, the canonical entry; the C-string
-// wlx_measure_text is a one-strlen shim around it. This is the one place the
-// core calls measure_text. NULL text is an empty span. The backend always
-// gets local output floats, so it may write both; a NULL output here is
-// simply not written.
-WLXDEF void wlx_measure_text_slice(WLX_Context *ctx,
-        const char *text, size_t len,
-        WLX_Text_Style style, float *out_w, float *out_h) {
-    if (text == NULL) { text = ""; len = 0; }
-    float w = 0.0f, h = 0.0f;
-    WLX_PERF_HOOK(text_measure, ctx, len);
-    ctx->backend.measure_text(text, len, wlx_style_at_boundary(ctx, style), &w, &h, ctx->backend.user);
-    if (out_w) *out_w = w;
-    if (out_h) *out_h = h;
-}
-
-// Public: record a byte span for the replay. The C-string wlx_draw_text is
-// a one-strlen shim around it. NULL text is an empty span.
-WLXDEF void wlx_draw_text_slice(WLX_Context *ctx,
-        const char *text, size_t len, float x, float y, WLX_Text_Style style) {
-    if (text == NULL) { text = ""; len = 0; }
-    wlx_cmd_record_text_span(ctx, text, len, x, y, style);
-}
-
-WLXDEF void wlx_measure_text(WLX_Context *ctx, const char *text, WLX_Text_Style style, float *out_w, float *out_h) {
-    if (text == NULL) text = "";
-    wlx_measure_text_slice(ctx, text, strlen(text), style, out_w, out_h);
-}
-
-WLXDEF void wlx_draw_text(WLX_Context *ctx, const char *text, float x, float y, WLX_Text_Style style) {
-    if (text == NULL) text = "";
-    wlx_draw_text_slice(ctx, text, strlen(text), x, y, style);
-}
-
-static inline void wlx_draw_rect(WLX_Context *ctx, WLX_Rect rect, WLX_Color color) {
-    wlx_cmd_record_rect(ctx, rect, color);
-}
-
-// Sub-pixel outline rule: backends get a 1 px line with the alpha scaled
-// by the requested thickness, so a faint outline looks the same everywhere.
-static inline void wlx_outline_subpixel(float *thick, WLX_Color *color) {
-    if (*thick < 1.0f) {
-        *color = wlx_color_apply_opacity(*color, *thick);
-        *thick = 1.0f;
-    }
-}
-
-static inline void wlx_draw_rect_lines(WLX_Context *ctx, WLX_Rect rect, float thick, WLX_Color color) {
-    wlx_outline_subpixel(&thick, &color);
-    wlx_cmd_record_rect_lines(ctx, rect, thick, color);
-}
-
-static inline void wlx_draw_rect_rounded(WLX_Context *ctx, WLX_Rect rect, float roundness, int segments, WLX_Color color) {
-    if (roundness >= 1.0f && fabsf(rect.w - rect.h) < 0.5f
-            && ctx->backend.draw_circle) {
-        float r = rect.w * 0.5f;
-        wlx_cmd_record_circle(ctx, rect.x + r, rect.y + r, r, segments, color);
-        return;
-    }
-    wlx_cmd_record_rect_rounded(ctx, rect, roundness, segments, color);
-}
-
-static inline void wlx_draw_rect_rounded_lines(WLX_Context *ctx, WLX_Rect rect, float roundness, int segments, float thick, WLX_Color color) {
-    if (roundness >= 1.0f && fabsf(rect.w - rect.h) < 0.5f
-            && ctx->backend.draw_ring) {
-        float r = rect.w * 0.5f;
-        wlx_cmd_record_ring(ctx, rect.x + r, rect.y + r, r - thick, r,
-                            segments, color);
-        return;
-    }
-    wlx_outline_subpixel(&thick, &color);
-    wlx_cmd_record_rect_rounded_lines(ctx, rect, roundness, segments, thick, color);
-}
-
-static inline void wlx_draw_line(WLX_Context *ctx, float x1, float y1, float x2, float y2, float thick, WLX_Color color) {
-    wlx_cmd_record_line(ctx, x1, y1, x2, y2, thick, color);
-}
-
-static inline void wlx_draw_texture(WLX_Context *ctx, WLX_Texture texture, WLX_Rect src, WLX_Rect dst, WLX_Color tint) {
-    wlx_cmd_record_texture(ctx, texture, src, dst, tint);
-}
-
-// Frame delta seconds: the per-frame sample taken in wlx_begin. All reads
-// within one frame agree; the backend is never called here.
-WLXDEF float wlx_frame_time(const WLX_Context *ctx) {
-    return ctx->frame_dt;
-}
-
-static inline void wlx_begin_scissor(WLX_Context *ctx, WLX_Rect rect) {
-    wlx_cmd_record_scissor_begin(ctx, rect);
-}
-
-static inline void wlx_end_scissor(WLX_Context *ctx) {
-    wlx_cmd_record_scissor_end(ctx);
-}
-
-static inline void wlx_assert_backend_ready(WLX_Context *ctx) {
-    assert(ctx != NULL && "WLX_Context must not be NULL");
-    // No table means no frame: reported first, so the text reaches the
-    // handler and the sink, then fatal. Readiness compares pointers only, so
-    // it is safe on a table of any version, and a zeroed context learns what
-    // is missing instead of meeting the version text below.
-    if (!WLX_CONTRACT(ctx, wlx_backend_is_ready(ctx), WLX_ERR_BACKEND,
-            "WLX_Backend is not initialized: set ctx->backend before wlx_begin "
-            "(e.g. wlx_context_init_raylib(ctx))")) {
-        WLX_HARD_ASSERT(false, "no usable WLX_Backend table; the frame cannot run");
-    }
-    // Contract-version check, live in every build and before any callback
-    // runs: a table of another version compiles on compilers that only warn
-    // about the callback signatures, and calling it through these signatures
-    // is memory-unsafe.
-    WLX_HARD_ASSERT(ctx->backend.contract_version == WLX_BACKEND_CONTRACT_VERSION,
-        "WLX_Backend contract v3 required: set .contract_version = "
-        "WLX_BACKEND_CONTRACT_VERSION; draw_text / measure_text take (text, len) "
-        "spans, and every callback a trailing void *user parameter");
-}
-
-// ============================================================================
-// Implementation: geometry, layout, and alignment
-// ============================================================================
-
-static inline WLX_Rect wlx_rect_inset(WLX_Rect rect, float inset) {
-    if (inset <= 0.0f) {
-        return rect;
-    }
-
-    rect.x += inset;
-    rect.y += inset;
-    rect.w -= inset * 2.0f;
-    rect.h -= inset * 2.0f;
-
-    if (rect.w < 0.0f) {
-        rect.w = 0.0f;
-    }
-
-    if (rect.h < 0.0f) {
-        rect.h = 0.0f;
-    }
-
-    return rect;
-}
-
-static inline WLX_Rect wlx_rect_inset_sides(WLX_Rect r,
-    float top, float right, float bottom, float left) {
-    r.x += left;
-    r.y += top;
-    r.w -= left + right;
-    r.h -= top + bottom;
-    if (r.w < 0.0f) r.w = 0.0f;
-    if (r.h < 0.0f) r.h = 0.0f;
-    return r;
-}
-
-// A clip rect in whole numbers, for a backend scissor: each edge rounded on
-// its own. Rounding x and w separately would let their errors add (a
-// device-grid edge times the scale, 33.333 * 1.5 = 49.99999, truncated to
-// 49 plus a truncated width drops a column).
-static inline void wlx_rect_round_edges(WLX_Rect r, int *x0, int *y0, int *x1, int *y1) {
-    *x0 = (int)floorf(r.x + 0.5f);
-    *y0 = (int)floorf(r.y + 0.5f);
-    *x1 = (int)floorf(r.x + r.w + 0.5f);
-    *y1 = (int)floorf(r.y + r.h + 0.5f);
-}
 
 typedef struct {
     float top, right, bottom, left;
@@ -6494,203 +8224,6 @@ static inline WLX_Widget_Rect wlx_widget_begin(WLX_Context *ctx, WLX_Widget_Layo
     return (WLX_Widget_Rect){ .slot_rect = cell, .rect = rect };
 }
 
-// Full-avalanche mix (the splitmix64 finalizer). Every widget id passes
-// through it at the combine and the id stack applies it per push, so ids
-// that differ by one call-site line or one pushed value differ in every bit.
-static inline WLX_Id wlx_id_mix(WLX_Id x) {
-    x ^= x >> 30;
-    x *= 0xbf58476d1ce4e5b9ull;
-    x ^= x >> 27;
-    x *= 0x94d049bb133111ebull;
-    x ^= x >> 31;
-    return x;
-}
-
-// FNV-1a 64: the offset basis and the step for one byte, shared by the
-// call-site walk below (to the NUL, in one pass) and wlx_hash_fnv1a64.
-#define WLX_FNV1A64_BASIS 0xcbf29ce484222325ull
-static inline uint64_t wlx_fnv1a64_step(uint64_t h, unsigned char byte) {
-    return (h ^ byte) * 0x100000001b3ull;
-}
-
-// Call-site hash: FNV-1a 64 over the path (walked to the NUL), mixed, then
-// the line added. The mix comes before the
-// line: a fold that stays linear in both lets two paths that differ in one
-// character meet a fixed number of lines apart (a .c and its .h, 165 lines
-// under djb2). FNV-1a rather than djb2 for the walk: djb2 maps paths of
-// equal length such as "ab" and "bA" to one value, and then every line.
-static WLX_Id wlx_hash_id(const char *file, int line) {
-    WLX_Id hash = WLX_FNV1A64_BASIS;
-    for (; *file; file++) hash = wlx_fnv1a64_step(hash, (unsigned char)*file);
-    return wlx_id_mix(hash) + (WLX_Id)line;
-}
-
-// ============================================================================
-// Implementation: contract errors
-// ============================================================================
-
-// Default sink dedup: true the first time this (code, message, caller site,
-// layout site) is seen on the context. Once the table is full one suppression line
-// goes out and every further new site is silent; the count and an installed
-// handler are unaffected.
-static bool wlx_error_site_first_seen(WLX_Context *ctx, const WLX_Error *e) {
-    // Messages are static strings, so the pointer identifies the violation;
-    // two different violations at one site and code print one line each.
-    WLX_Id key = wlx_id_mix((WLX_Id)e->code
-        ^ wlx_id_mix((WLX_Id)(uintptr_t)e->message)
-        ^ wlx_id_mix(wlx_hash_id(e->file != NULL ? e->file : "", e->line))
-        ^ (wlx_id_mix(wlx_hash_id(e->layout_file != NULL ? e->layout_file : "", e->layout_line)) << 1));
-    for (int i = 0; i < ctx->error_sites_count; i++) {
-        if (ctx->error_sites[i] == key) return false;
-    }
-    if (ctx->error_sites_count < WLX_ERROR_SITES_MAX) {
-        ctx->error_sites[ctx->error_sites_count++] = key;
-        return true;
-    }
-    if (!ctx->error_sites_full) {
-        ctx->error_sites_full = true;
-        WLX_ERROR_PRINT("wollix error: further error sites suppressed (WLX_ERROR_SITES_MAX reached)");
-    }
-    return false;
-}
-
-// The default handler: one line naming the caller site when known, the
-// message, and the layout's begin site when known. A build without NDEBUG
-// then stops at the site, as assert() did; a build with NDEBUG returns and
-// the call degrades.
-static void wlx_error_default_handler(const WLX_Error *e, void *user) {
-    char buf[WLX_DIAG_LINE_CAP];
-    int n;
-    WLX_UNUSED(user);
-    if (e->file != NULL) {
-        n = snprintf(buf, sizeof buf, "%s:%d: wollix error: %s", e->file, e->line, e->message);
-    } else {
-        n = snprintf(buf, sizeof buf, "wollix error: %s", e->message);
-    }
-    if (n < 0) n = 0;
-    if ((size_t)n >= sizeof buf) n = (int)sizeof buf - 1;
-    if (e->layout_file != NULL) {
-        snprintf(buf + n, sizeof buf - (size_t)n, " (layout begun at %s:%d)",
-                 e->layout_file, e->layout_line);
-    }
-    WLX_ERROR_PRINT(buf);
-#ifndef NDEBUG
-    abort();
-#endif
-}
-
-static void wlx_error_report(WLX_Context *ctx, WLX_Error_Code code, const char *msg,
-                             const char *file, int line)
-{
-    WLX_Error e;
-    e.code        = code;
-    e.message     = msg;
-    e.file        = (file != NULL) ? file : ctx->site_file;
-    e.line        = (file != NULL) ? line : ctx->site_line;
-    e.layout_file = NULL;
-    e.layout_line = 0;
-    if (ctx->arena.layouts.count > 0 && ctx->arena.layouts.items != NULL) {
-        const WLX_Layout *l = wlx_layout_top(ctx);
-        e.layout_file = l->file;
-        e.layout_line = l->line;
-    }
-    ctx->error_count++;
-    if (ctx->error_handler != NULL) {
-        WLX_DBG(error_handler_enter, ctx);
-        ctx->error_handler(&e, ctx->error_user);
-        WLX_DBG(error_handler_leave, ctx);
-    } else if (wlx_error_site_first_seen(ctx, &e)) {
-        wlx_error_default_handler(&e, NULL);
-    }
-}
-
-// FNV-1a 64-bit over [bytes, bytes + len): the byte-content hash the backend
-// measurement caches key their text with.
-static inline uint64_t wlx_hash_fnv1a64(const char *bytes, size_t len) {
-    uint64_t h = WLX_FNV1A64_BASIS;
-    for (size_t i = 0; i < len; ++i) h = wlx_fnv1a64_step(h, (unsigned char)bytes[i]);
-    return h;
-}
-
-// Digest folding for the frame-demand comparison: each value is combined
-// into a running 64-bit digest through the id mixer, so two streams that
-// differ in one value, or in the order of two values, differ in the result.
-// Values are folded by name, never as struct memory: padding and inactive
-// union members are not part of what a frame draws.
-#define WLX_FRAME_DIGEST_SEED 0x243f6a8885a308d3ull
-static inline uint64_t wlx_digest_u64(uint64_t h, uint64_t v) {
-    return wlx_id_mix(h ^ (v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2)));
-}
-static inline uint64_t wlx_digest_i32(uint64_t h, int v) {
-    return wlx_digest_u64(h, (uint64_t)(uint32_t)v);
-}
-// By bit pattern, with the two zeroes folded as one.
-static inline uint64_t wlx_digest_f32(uint64_t h, float f) {
-    uint32_t bits;
-    if (f == 0.0f) f = 0.0f;
-    memcpy(&bits, &f, sizeof bits);
-    return wlx_digest_u64(h, (uint64_t)bits);
-}
-static inline uint64_t wlx_digest_rect(uint64_t h, WLX_Rect r) {
-    h = wlx_digest_f32(h, r.x);
-    h = wlx_digest_f32(h, r.y);
-    h = wlx_digest_f32(h, r.w);
-    return wlx_digest_f32(h, r.h);
-}
-static inline uint64_t wlx_digest_color(uint64_t h, WLX_Color c) {
-    return wlx_digest_u64(h, ((uint64_t)c.r << 24) | ((uint64_t)c.g << 16)
-                           | ((uint64_t)c.b << 8) | (uint64_t)c.a);
-}
-static inline uint64_t wlx_digest_bytes(uint64_t h, const char *bytes, size_t len) {
-    h = wlx_digest_u64(h, (uint64_t)len);
-    return wlx_digest_u64(h, wlx_hash_fnv1a64(bytes, len));
-}
-// A flag array, eight flags at a time: only a word with a flag set is
-// folded, together with where it sits, so an array at rest (no key down,
-// the usual case) costs a scan and one fold.
-static inline uint64_t wlx_digest_bools(uint64_t h, const bool *flags, size_t count, bool *out_any) {
-    _Static_assert(sizeof(bool) == 1, "the flag arrays are read a word at a time");
-    for (size_t i = 0; i < count; i += 8) {
-        size_t n = count - i < 8 ? count - i : 8;
-        uint64_t word = 0;
-        memcpy(&word, flags + i, n);
-        if (word == 0) continue;
-        if (out_any != NULL) *out_any = true;
-        h = wlx_digest_u64(wlx_digest_u64(h, (uint64_t)i), word);
-    }
-    return wlx_digest_u64(h, (uint64_t)count);
-}
-// A NUL-terminated string inside a fixed array: its content up to the NUL.
-static inline uint64_t wlx_digest_cstr(uint64_t h, const char *s, size_t cap) {
-    size_t len = 0;
-    while (len < cap && s[len] != '\0') len++;
-    return wlx_digest_bytes(h, s, len);
-}
-
-// Hash for user-supplied string IDs (container `.id`, or a value for
-// wlx_push_id): FNV-1a 64; NULL hashes to 0. Not djb2, which gives "ab" and
-// "bA", and most short strings, the value of another string. No mix here:
-// wlx_push_id mixes every value it pushes.
-static inline WLX_Id wlx_hash_string(const char *s) {
-    if (!s) return 0;
-    return wlx_hash_fnv1a64(s, strlen(s));
-}
-
-// Scope-id push/pop helpers: convert an optional string `id` into an id-stack
-// push, and remember whether a push happened so the matching pop can be a
-// single-condition branch. Used by every frame helper that supports a `.id`
-// scope (widget, layout, scroll-panel). The returned bool is the only state
-// the caller must retain.
-static inline bool wlx_scope_push(WLX_Context *ctx, const char *id) {
-    if (!id) return false;
-    wlx_push_id(ctx, wlx_hash_string(id));
-    return true;
-}
-
-static inline void wlx_scope_pop(WLX_Context *ctx, bool was_pushed) {
-    if (was_pushed) wlx_pop_id(ctx);
-}
-
 // Wraps the per-widget prologue/epilogue: push_id (if set), widget_begin, DBG.
 // Two shapes use it:
 //   - Leaf widgets (button, label, inputbox, ...): begin with opt.id, end
@@ -6726,576 +8259,6 @@ static inline WLX_Widget_Frame wlx_widget_frame_begin(
 static inline void wlx_widget_frame_end(WLX_Context *ctx, WLX_Widget_Frame frame)
 {
     wlx_scope_pop(ctx, frame.pushed_scope);
-}
-
-WLXDEF WLX_Rect wlx_rect(float x, float y, float w, float h)
-{
-    WLX_Rect r = {0};
-    r.x = x;
-    r.y = y;
-    r.w = w;
-    r.h = h;
-    return r;
-}
-
-WLXDEF WLX_Rect wlx_rect_intersect(WLX_Rect a, WLX_Rect b) {
-    float x1 = a.x > b.x ? a.x : b.x;
-    float y1 = a.y > b.y ? a.y : b.y;
-    float x2 = (a.x + a.w) < (b.x + b.w) ? (a.x + a.w) : (b.x + b.w);
-    float y2 = (a.y + a.h) < (b.y + b.h) ? (a.y + a.h) : (b.y + b.h);
-    return (WLX_Rect){
-        .x = x1,
-        .y = y1,
-        .w = (x2 > x1) ? (x2 - x1) : 0,
-        .h = (y2 > y1) ? (y2 - y1) : 0,
-    };
-}
-
-typedef struct {
-    bool parent_active;
-    WLX_Rect parent_rect;
-} WLX_Scissor_Scope;
-
-// The one walker over the current layer's clip context (wollix.h keeps two
-// flavors of "all active clips", both bounded by ctx->clip_base):
-//   WLX_CLIP_DRAW       - what the backend scissor is: an explicit scissor
-//                         scope when one is open (already intersected with
-//                         its parent at push), else every scroll panel
-//                         viewport, clip layout and overlay-root clip rect
-//                         of this layer intersected. Every drawing walker
-//                         uses it: layout and overlay clips, scroll-panel
-//                         scissors and their re-arm.
-//   WLX_CLIP_CONTAINERS - the same containers without the scissor-scope
-//                         short-circuit: what hit-testing uses, so hit zones
-//                         stop where the drawing stops. Explicit scissor
-//                         scopes wrap primitive draws and never gate the
-//                         pointer.
-// An overlay root with opt.clip contributes its own rect on both flavors, so
-// popup content is clipped, culled and hit-tested against the popup itself
-// and never against the base panels it floats over.
-typedef enum { WLX_CLIP_DRAW, WLX_CLIP_CONTAINERS } WLX_Clip_Query;
-
-// The innermost scroll panel of the current layer, or NULL. An overlay
-// starts a fresh layer (clip_base), so a base-layer panel it floats over is
-// not its viewport.
-static inline WLX_Scroll_Panel_State *wlx_layer_scroll_panel(const WLX_Context *ctx) {
-    if (ctx->arena.scroll_panels.count > ctx->clip_base.panels_from)
-        return wlx_pool_scroll_panels(ctx)[ctx->arena.scroll_panels.count - 1];
-    return NULL;
-}
-
-// The viewport FILL resolves against: the layer's innermost scroll panel,
-// else the layer's root - the overlay's body inside an overlay, the
-// context rect in the base layer.
-static inline WLX_Rect wlx_layer_viewport(const WLX_Context *ctx) {
-    const WLX_Scroll_Panel_State *sp = wlx_layer_scroll_panel(ctx);
-    if (sp != NULL) return sp->panel_rect;
-    size_t root = ctx->clip_base.layouts_from;
-    if (root < ctx->arena.layouts.count
-            && wlx_pool_layouts(ctx)[root].owner == WLX_OWNER_OVERLAY)
-        return wlx_pool_layouts(ctx)[root].rect;
-    return ctx->rect;
-}
-
-static inline bool wlx_enclosing_clip(const WLX_Context *ctx, WLX_Clip_Query query, WLX_Rect *out_rect) {
-    bool active = false;
-    WLX_Rect clip = {0};
-
-    if (query == WLX_CLIP_DRAW && ctx->scissor_stack_count > ctx->clip_base.scissor_from) {
-        if (out_rect != NULL) *out_rect = ctx->scissor_stack[ctx->scissor_stack_count - 1];
-        return true;
-    }
-
-    for (size_t i = ctx->clip_base.panels_from; i < ctx->arena.scroll_panels.count; i++) {
-        WLX_Scroll_Panel_State *state = wlx_pool_scroll_panels(ctx)[i];
-        if (state == NULL) continue;
-        clip = active ? wlx_rect_intersect(clip, state->panel_rect) : state->panel_rect;
-        active = true;
-    }
-
-    for (size_t i = ctx->clip_base.layouts_from; i < ctx->arena.layouts.count; i++) {
-        const WLX_Layout *layout = &wlx_pool_layouts(ctx)[i];
-        bool clips = (layout->owner == WLX_OWNER_OVERLAY && layout->overlay_clip)
-                  || layout->clip_active;
-        if (!clips) continue;
-        clip = active ? wlx_rect_intersect(clip, layout->clip_rect) : layout->clip_rect;
-        active = true;
-    }
-
-    if (active && out_rect != NULL) *out_rect = clip;
-    return active;
-}
-
-static inline bool wlx_active_scissor_rect(const WLX_Context *ctx, WLX_Rect *out_rect) {
-    return wlx_enclosing_clip(ctx, WLX_CLIP_DRAW, out_rect);
-}
-
-// Begin a scissor on rect intersected with this layer's enclosing draw
-// clip, so a nested clip never widens the visible region.
-static inline void wlx_begin_scissor_clipped(WLX_Context *ctx, WLX_Rect rect) {
-    WLX_Rect enclosing;
-    if (wlx_active_scissor_rect(ctx, &enclosing)) rect = wlx_rect_intersect(rect, enclosing);
-    wlx_begin_scissor(ctx, rect);
-}
-
-// Re-arm this layer's enclosing draw clip (an explicit scissor scope, else
-// a parent panel, a .clip layout, or a popup's own rect; never a base-layer
-// clip from inside an overlay) after a scissor ends. Backends end clipping
-// by disabling the scissor test outright (raylib's EndScissorMode) rather
-// than popping to the previous region, so without this, content drawn
-// after a nested clip escapes the enclosing one.
-static inline void wlx_rearm_enclosing_scissor(WLX_Context *ctx) {
-    WLX_Rect enclosing;
-    if (wlx_active_scissor_rect(ctx, &enclosing)) wlx_begin_scissor(ctx, enclosing);
-}
-
-// Opt-in clip for the layout just pushed by a begin call: flag it and begin
-// a scissor on its content rect, intersected with the active clip so nested
-// clips never widen the visible region (e.g. inside a scroll panel). The
-// chrome (background or border) was already recorded by
-// wlx_layout_frame_begin, so it is never cropped. wlx_layout_end owns the
-// matching release via clip_active. Shared by the counted and the
-// auto-counted begin.
-static inline void wlx_layout_clip_begin(WLX_Context *ctx) {
-    WLX_Layout *top = wlx_layout_top(ctx);
-    wlx_begin_scissor_clipped(ctx, top->rect);
-    top->clip_active = true;
-    top->clip_rect = top->rect;   // the walkers intersect with it themselves
-}
-
-static inline WLX_Scissor_Scope wlx_scissor_scope_begin(WLX_Context *ctx, WLX_Rect rect) {
-    WLX_Scissor_Scope scope = {0};
-    WLX_Rect clip = rect;
-
-    WLX_HARD_ASSERT(ctx->scissor_stack_count < WLX_SCISSOR_STACK_MAX,
-        "scissor scope stack overflow - nesting deeper than WLX_SCISSOR_STACK_MAX");
-
-    scope.parent_active = wlx_active_scissor_rect(ctx, &scope.parent_rect);
-    if (scope.parent_active) clip = wlx_rect_intersect(clip, scope.parent_rect);
-
-    ctx->scissor_stack[ctx->scissor_stack_count++] = clip;
-    wlx_begin_scissor(ctx, clip);
-    return scope;
-}
-
-static inline void wlx_scissor_scope_end(WLX_Context *ctx, WLX_Scissor_Scope scope) {
-    assert(ctx->scissor_stack_count > 0 && "wlx_scissor_scope_end without matching begin");
-    if (ctx->scissor_stack_count > 0) ctx->scissor_stack_count--;
-    wlx_end_scissor(ctx);
-    if (scope.parent_active) wlx_begin_scissor(ctx, scope.parent_rect);
-}
-
-// Reserve `n` floats from the slot-size-offsets sub-arena and return the
-// index of the first. Only the index leaves: the arena is realloc-grown,
-// so a pointer taken here dangles after the next reservation. Re-derive
-// with wlx_pool_slot_size_offsets(ctx) + index at each use. The arena is
-// never freed - it is reset (count = 0) each frame in wlx_begin().
-static inline size_t wlx_scratch_reserve(WLX_Context *ctx, size_t n) {
-    assert(ctx != NULL);
-    assert(n > 0 && n <= WLX_MAX_SLOT_COUNT && "unreasonable scratch reserve - did you pass a negative count?");
-    return wlx_sub_arena_alloc(&ctx->arena.slot_size_offsets, n);
-}
-
-// Reserve `size` bytes (with `align` alignment) from the generic byte scratch
-// arena, reset each frame in wlx_begin() like the slot-size-offsets arena.
-// The pointer is valid until the next byte-scratch allocation.
-static inline void *wlx_scratch_alloc_bytes(WLX_Context *ctx, size_t size, size_t align) {
-    assert(ctx != NULL);
-    assert(size > 0);
-    size_t off = wlx_sub_arena_alloc_bytes(&ctx->arena.scratch, size, align);
-    return &wlx_pool_scratch(ctx)[off];
-}
-
-// The size a slot resolves to without the flex pool: PIXELS and CONTENT
-// carry their value, PERCENT a share of the distributable total, FILL a share
-// of the viewport. AUTO and FLEX resolve from the remaining space instead and
-// report 0 here.
-static inline float wlx_slot_fixed_size(const WLX_Slot_Size *s,
-                                        float adjusted_total, float viewport)
-{
-    switch (s->kind) {
-        case WLX_SIZE_AUTO:
-        case WLX_SIZE_FLEX:    return 0.0f;
-        case WLX_SIZE_PIXELS:  return s->value;
-        case WLX_SIZE_PERCENT: return (s->value * adjusted_total) / 100.0f;
-        case WLX_SIZE_FILL:    return s->value * viewport;
-        case WLX_SIZE_CONTENT: return s->value; // pre-resolved or fallback 0
-        default: WLX_UNREACHABLE("Undefined slot size kind");
-    }
-}
-
-// Clamp a resolved size to the slot's min / max (0 = unconstrained).
-static inline float wlx_slot_clamp(const WLX_Slot_Size *s, float size) {
-    if (s->min > 0 && size < s->min) size = s->min;
-    if (s->max > 0 && size > s->max) size = s->max;
-    return size;
-}
-
-// Device pixels per unit for the snap below: 1.0 for the standalone offsets
-// callers (no context), before the first frame, and for a zeroed context.
-static inline float wlx_content_scale_of(const WLX_Context *ctx) {
-    return (ctx != NULL && ctx->content_scale > 0.0f) ? ctx->content_scale : 1.0f;
-}
-
-// Snap a unit coordinate to the device-pixel grid. Exact at scale 1.0: the
-// multiply and the divide are identities, so the result equals
-// floorf(v + 0.5f) bit for bit.
-static inline float wlx_snap_unit(float v, float scale) {
-    return floorf(v * scale + 0.5f) / scale;
-}
-
-// A CONTENT measure as a size for the solver: rounded up to the device-pixel
-// grid. The solver snaps track boundaries to the nearest grid point, which
-// keeps a whole number of device pixels exactly, so the track is never
-// smaller than what it measured. A measure already on the grid, to within
-// float noise, stays where it is.
-static inline float wlx_content_size_on_grid(float m, float scale) {
-    float px = m * scale;
-    float whole = floorf(px + 0.5f);
-    if (fabsf(px - whole) <= 1.0f / 1024.0f) return whole / scale;
-    return ceilf(px) / scale;
-}
-
-// AUTO and FLEX slots share the remainder by weight: AUTO weighs 1, FLEX
-// its value. The other kinds take a fixed size and no share.
-static inline bool wlx_slot_is_weighted(const WLX_Slot_Size *s) {
-    return s->kind == WLX_SIZE_AUTO || s->kind == WLX_SIZE_FLEX;
-}
-
-static inline float wlx_slot_weight(const WLX_Slot_Size *s) {
-    return (s->kind == WLX_SIZE_FLEX) ? s->value : 1.0f;
-}
-
-#ifndef WLX_SLOT_SINGLE_PASS_CLAMP
-// Pass 3 of the offsets math: iterative freeze-and-redistribute. Weighted
-// slots that a min / max clamped are frozen at the clamp, and the space
-// they freed or took is shared again among the rest, until no slot
-// freezes (at most count rounds); then the offsets are rebuilt from the
-// sizes, so offsets[count] == adjusted_total + the gaps. raw holds each
-// slot's clamped size from pass 2, frozen the flags (all false on entry).
-// Takes no context: the caller owns both buffers.
-static void wlx_offsets_redistribute(float *offsets, size_t count, float adjusted_total,
-                                     const WLX_Slot_Size *sizes, float gap, float scale,
-                                     float *raw, bool *frozen)
-{
-    for (size_t iter = 0; iter < count; iter++) {
-        bool changed = false;
-
-        // Total unfrozen weight and frozen usage; fixed, percent, fill and
-        // content sizes count as frozen.
-        float unfrozen_weight = 0.0f;
-        float frozen_total = 0.0f;
-        for (size_t i = 0; i < count; i++) {
-            if (frozen[i] || !wlx_slot_is_weighted(&sizes[i])) frozen_total += raw[i];
-            else unfrozen_weight += wlx_slot_weight(&sizes[i]);
-        }
-
-        float unfrozen_remaining = adjusted_total - frozen_total;
-        if (unfrozen_remaining < 0.0f) unfrozen_remaining = 0.0f;
-
-        // Redistribute among unfrozen weighted slots
-        for (size_t i = 0; i < count; i++) {
-            if (frozen[i] || !wlx_slot_is_weighted(&sizes[i])) continue;
-
-            float new_size = (unfrozen_weight > 0.0f)
-                ? unfrozen_remaining * (wlx_slot_weight(&sizes[i]) / unfrozen_weight) : 0.0f;
-
-            // Clamp and freeze if needed
-            float clamped = wlx_slot_clamp(&sizes[i], new_size);
-            if (clamped != new_size) {
-                frozen[i] = true;
-                raw[i] = clamped;
-                changed = true;
-            } else {
-                raw[i] = new_size;
-            }
-        }
-
-        if (!changed) break;
-    }
-
-    // Rebuild offsets from raw sizes with gap - snap to the device-pixel grid.
-    float offset = 0.0f;
-    for (size_t i = 0; i < count; i++) {
-        offsets[i] = wlx_snap_unit(offset, scale);
-        offset += raw[i];
-        if (i < count - 1) offset += gap;
-    }
-    offsets[count] = wlx_snap_unit(offset, scale);
-}
-#endif
-
-// Core offset math - fills offsets[0..count] given a total extent and
-// optional per-slot sizes.  Used by both 1D layouts (single axis) and
-// grid layouts (row axis + column axis).
-// ctx provides the frame byte-scratch arena for the redistribution working
-// buffers when count exceeds WLX_OFFSET_STACK_LIMIT; it may be NULL for
-// standalone callers (the math needs no context), which then take a heap
-// fallback. Callers with a context must not hold byte-scratch pointers
-// across this call (the working-buffer allocation may grow the arena).
-static inline void wlx_compute_offsets_ctx(WLX_Context *ctx,
-                                           float *offsets, size_t count,
-                                           float total, float viewport,
-                                           const WLX_Slot_Size *sizes, float gap)
-{
-    assert(offsets != NULL);
-    WLX_HARD_ASSERT(count > 0 && count <= WLX_MAX_SLOT_COUNT,
-        "unreasonable slot count (negative count wrapped to size_t?)");
-    const float scale = wlx_content_scale_of(ctx);
-
-    float total_gap = gap * (float)(count > 1 ? count - 1 : 0);
-
-    if (sizes == NULL) {
-        // Equal division - subtract gap from distributable total, then snap
-        // each boundary to the device-pixel grid to prevent sub-pixel gaps.
-        float slot_total = total - total_gap;
-        if (slot_total < 0.0f) slot_total = 0.0f;
-        float slot_w = slot_total / (float)count;
-        float offset = 0.0f;
-        for (size_t i = 0; i <= count; i++) {
-            offsets[i] = wlx_snap_unit(offset, scale);
-            if (i < count) offset += slot_w + (i < count - 1 ? gap : 0.0f);
-        }
-        return;
-    }
-
-    // Adjusted total: distributable space after subtracting inter-slot gaps
-    float adjusted_total = total - total_gap;
-    if (adjusted_total < 0.0f) adjusted_total = 0.0f;
-
-    // Two-pass: measure fixed/percent, accumulate flex/auto weights
-    float used = 0.0f;
-    float total_weight = 0.0f;
-    for (size_t i = 0; i < count; i++) {
-        if (wlx_slot_is_weighted(&sizes[i])) total_weight += wlx_slot_weight(&sizes[i]);
-        else used += wlx_slot_fixed_size(&sizes[i], adjusted_total, viewport);
-    }
-    float remaining = (adjusted_total - used > 0.0f) ? (adjusted_total - used) : 0.0f;
-
-#ifndef WLX_SLOT_SINGLE_PASS_CLAMP
-    // Redistribution scratch: the exact clamped size of every slot (pass 2
-    // records it, so the rebuild in pass 3 is the only snapping stage and
-    // each slot lands within one pixel of that size) plus the freeze flags.
-    bool has_constraints = false;
-    for (size_t i = 0; i < count; i++) {
-        if (sizes[i].min > 0 || sizes[i].max > 0) {
-            has_constraints = true;
-            break;
-        }
-    }
-    // Stack-allocate working arrays (slot counts are small, typically < 20)
-    bool frozen_buf[WLX_OFFSET_STACK_LIMIT];
-    float raw_buf[WLX_OFFSET_STACK_LIMIT];
-    bool *frozen = frozen_buf;
-    float *raw = raw_buf;
-    bool heap_scratch = false;
-    if (has_constraints && count > WLX_OFFSET_STACK_LIMIT) {
-        // One combined working block: floats first (stricter alignment),
-        // bools after. Frame arena when a context is available (frame reset
-        // reclaims it); heap fallback only for standalone callers without a
-        // context.
-        size_t bytes = count * (sizeof(float) + sizeof(bool));
-        void *block;
-        if (ctx != NULL) {
-            block = wlx_scratch_alloc_bytes(ctx, bytes, _Alignof(float));
-        } else {
-            block = wlx_alloc(bytes);
-            WLX_HARD_ASSERT(block != NULL, "Unable to allocate more RAM");
-            heap_scratch = true;
-        }
-        raw = (float *)block;
-        frozen = (bool *)((uint8_t *)block + count * sizeof(float));
-    }
-#endif
-
-    // --- Pass 2: compute raw slot sizes and write offsets ---
-    float offset = 0.0f;
-    for (size_t i = 0; i < count; i++) {
-        offsets[i] = offset;
-        float slot_size;
-        if (wlx_slot_is_weighted(&sizes[i])) {
-            slot_size = (total_weight > 0.0f)
-                ? remaining * (wlx_slot_weight(&sizes[i]) / total_weight) : 0.0f;
-        } else {
-            slot_size = wlx_slot_fixed_size(&sizes[i], adjusted_total, viewport);
-        }
-        slot_size = wlx_slot_clamp(&sizes[i], slot_size);
-#ifndef WLX_SLOT_SINGLE_PASS_CLAMP
-        if (has_constraints) {
-            raw[i] = slot_size;
-            frozen[i] = false;
-        }
-#endif
-        offset += slot_size;
-        if (i < count - 1) offset += gap;
-        // Snap each boundary to the device-pixel grid to prevent sub-pixel gaps.
-        offsets[i] = wlx_snap_unit(offsets[i], scale);
-    }
-    offsets[count] = wlx_snap_unit(offset, scale);
-
-#ifndef WLX_SLOT_SINGLE_PASS_CLAMP
-    // --- Pass 3: iterative freeze-and-redistribute (default) ---
-    // Ensures offsets[count] == adjusted_total + total_gap by redistributing
-    // surplus/deficit from clamped slots to unfrozen neighbors. Define
-    // WLX_SLOT_SINGLE_PASS_CLAMP to skip this and keep the single-pass clamp.
-    if (has_constraints) {
-        wlx_offsets_redistribute(offsets, count, adjusted_total, sizes, gap, scale, raw, frozen);
-        if (heap_scratch) wlx_free(raw);
-    }
-#endif // !WLX_SLOT_SINGLE_PASS_CLAMP
-}
-
-// Standalone entry: identical math without a context. Redistribution working
-// buffers fall back to the heap above WLX_OFFSET_STACK_LIMIT slots; in-core
-// callers use wlx_compute_offsets_ctx so frame work rides the frame arena.
-static inline void wlx_compute_offsets(float *offsets, size_t count,
-                                       float total, float viewport,
-                                       const WLX_Slot_Size *sizes, float gap)
-{
-    wlx_compute_offsets_ctx(NULL, offsets, count, total, viewport, sizes, gap);
-}
-
-static inline void wlx_compute_slot_offsets(WLX_Context *ctx, WLX_Layout *l, const WLX_Slot_Size *sizes) {
-    assert(l != NULL);
-    assert(l->count > 0);
-    float total = wlx_layout_main_extent(l);
-    wlx_compute_offsets_ctx(ctx, wlx_layout_offsets(ctx, l), l->count, total, l->viewport, sizes, l->gap);
-}
-
-// The rects of `count` slots from their boundaries, as a linear layout cuts
-// its slots: each spans its two boundaries less the gap that follows it.
-static void wlx_rects_from_offsets(WLX_Rect r, WLX_Orient orient, size_t count,
-    const float *offsets, float gap, WLX_Rect *out)
-{
-    for (size_t i = 0; i < count; i++) {
-        float trailing = (i + 1 < count) ? gap : 0.0f;
-        float len = offsets[i + 1] - offsets[i] - trailing;
-        out[i] = (orient == WLX_HORZ)
-            ? (WLX_Rect){ r.x + offsets[i], r.y, len, r.h }
-            : (WLX_Rect){ r.x, r.y + offsets[i], r.w, len };
-    }
-}
-
-// Equal division slot by slot, accumulating the boundaries exactly as the
-// offsets math's equal path does, so the rects match a layout's; no buffer.
-static void wlx_rect_divide_equal(WLX_Rect r, WLX_Orient orient, size_t count,
-    float extent, float gap, WLX_Rect *out)
-{
-    float total_gap = gap * (float)(count - 1);
-    float slot = extent - total_gap;
-    if (slot < 0.0f) slot = 0.0f;
-    slot /= (float)count;
-    float offset = 0.0f;
-    float a = wlx_snap_unit(offset, 1.0f);
-    for (size_t i = 0; i < count; i++) {
-        offset += slot + (i < count - 1 ? gap : 0.0f);
-        float b = wlx_snap_unit(offset, 1.0f);
-        float trailing = (i + 1 < count) ? gap : 0.0f;
-        out[i] = (orient == WLX_HORZ)
-            ? (WLX_Rect){ r.x + a, r.y, b - a - trailing, r.h }
-            : (WLX_Rect){ r.x, r.y + a, r.w, b - a - trailing };
-        a = b;
-    }
-}
-
-WLXDEF void wlx_rect_divide(WLX_Rect r, WLX_Orient orient, size_t count,
-    const WLX_Slot_Size *sizes, float gap, WLX_Rect *out)
-{
-    if (count == 0 || out == NULL) return;
-    if (count > WLX_MAX_SLOT_COUNT) count = WLX_MAX_SLOT_COUNT;
-    if (wlx_is_negative_unset(gap)) gap = 0.0f;
-    float extent = (orient == WLX_HORZ) ? r.w : r.h;
-    if (sizes == NULL) {
-        wlx_rect_divide_equal(r, orient, count, extent, gap, out);
-        return;
-    }
-
-    // CONTENT and FILL have nothing to resolve against here: they take a
-    // FLEX(1) share (AUTO, which keeps their min and max).
-    bool remap = false;
-    for (size_t i = 0; i < count; i++) {
-        if (sizes[i].kind == WLX_SIZE_CONTENT || sizes[i].kind == WLX_SIZE_FILL) { remap = true; break; }
-    }
-
-    // Boundaries (count + 1) and the mapped sizes: on the stack up to
-    // WLX_OFFSET_STACK_LIMIT slots, one heap block above. Without memory the
-    // slots divide equally.
-    float offsets_buf[WLX_OFFSET_STACK_LIMIT + 1];
-    WLX_Slot_Size sizes_buf[WLX_OFFSET_STACK_LIMIT];
-    float *offsets = offsets_buf;
-    WLX_Slot_Size *mapped = sizes_buf;
-    void *block = NULL;
-    if (count > WLX_OFFSET_STACK_LIMIT) {
-        block = wlx_alloc(count * sizeof(WLX_Slot_Size) + (count + 1) * sizeof(float));
-        if (block == NULL) {
-            wlx_rect_divide_equal(r, orient, count, extent, gap, out);
-            return;
-        }
-        mapped = (WLX_Slot_Size *)block;
-        offsets = (float *)((uint8_t *)block + count * sizeof(WLX_Slot_Size));
-    }
-    const WLX_Slot_Size *use = sizes;
-    if (remap) {
-        for (size_t i = 0; i < count; i++) {
-            mapped[i] = sizes[i];
-            if (sizes[i].kind == WLX_SIZE_CONTENT || sizes[i].kind == WLX_SIZE_FILL) {
-                mapped[i].kind = WLX_SIZE_AUTO;
-                mapped[i].value = 1.0f;
-            }
-        }
-        use = mapped;
-    }
-    wlx_compute_offsets(offsets, count, extent, extent, use, gap);
-    wlx_rects_from_offsets(r, orient, count, offsets, gap, out);
-    if (block != NULL) wlx_free(block);
-}
-
-// Create a layout and allocate its offsets from the context slot sizes buffer.
-// The offsets are filled with equal-division values by default.
-// A slot, row or column count is at least 1 and at most WLX_MAX_SLOT_COUNT
-// (a negative int arrives here as a huge size_t). A bad count is reported
-// and clamped to 1, the smallest shape every downstream path accepts.
-static inline size_t wlx_contract_count(WLX_Context *ctx, size_t count, const char *msg,
-                                        const char *file, int line) {
-    if (!WLX_CONTRACT_AT(ctx, count > 0 && count <= WLX_MAX_SLOT_COUNT, WLX_ERR_BAD_ARGUMENT,
-            msg, file, line))
-        return 1;
-    return count;
-}
-
-// A pixel size that must be positive is reported and clamped to 1 px.
-static inline float wlx_contract_positive_px(WLX_Context *ctx, float px, const char *msg,
-                                             const char *file, int line) {
-    if (!WLX_CONTRACT_AT(ctx, px > 0.0f, WLX_ERR_BAD_ARGUMENT, msg, file, line))
-        return 1.0f;
-    return px;
-}
-
-// A pixel size that must not be negative (0 means something, as the auto
-// layout's variable-size mode) is reported and clamped to 1 px.
-static inline float wlx_contract_nonneg_px(WLX_Context *ctx, float px, const char *msg,
-                                           const char *file, int line) {
-    if (!WLX_CONTRACT_AT(ctx, px >= 0.0f, WLX_ERR_BAD_ARGUMENT, msg, file, line))
-        return 1.0f;
-    return px;
-}
-
-// The open layout of `kind` for an entry valid only inside one. No layout
-// open is reported as WLX_ERR_NO_LAYOUT; another kind, or a fixed layout
-// where need_dynamic asks for an auto one, as WLX_ERR_BAD_ARGUMENT; either
-// at file / line (NULL, 0 for an entry that records no site). NULL after
-// the report.
-static WLX_Layout *wlx_contract_layout(WLX_Context *ctx, WLX_Layout_Kind kind, bool need_dynamic,
-    const char *msg_none, const char *msg_kind, const char *file, int line)
-{
-    WLX_Layout *l = wlx_layout_top(ctx);
-    if (!WLX_CONTRACT_AT(ctx, l != NULL, WLX_ERR_NO_LAYOUT, msg_none, file, line))
-        return NULL;
-    bool fits = l->kind == kind && (!need_dynamic
-        || (kind == WLX_LAYOUT_GRID ? l->grid.dynamic : l->linear.dynamic));
-    if (!WLX_CONTRACT_AT(ctx, fits, WLX_ERR_BAD_ARGUMENT, msg_kind, file, line))
-        return NULL;
-    return l;
 }
 
 // A layout gap is a non-negative spacing (Rule U, unset = 0): WLX_UNSET
@@ -7491,16 +8454,6 @@ static inline WLX_Rect wlx_calc_layout_slot_rect(const WLX_Context *ctx, const W
     return slot_rect;
 }
 
-// The border colour a container's box draws with (a layout's decor or a
-// slot's): its own, or the theme's when the box has a fill and asks for a
-// border without giving a colour.
-static inline WLX_Color wlx_container_border_color(const WLX_Context *ctx,
-    WLX_Color back_color, WLX_Color border_color, bool has_border)
-{
-    return (!wlx_color_is_zero(back_color) && has_border && wlx_color_is_zero(border_color))
-        ? ctx->theme->border : border_color;
-}
-
 // The rect a slot fetch returns after it reported an overrun: zero-size on
 // the main axis at the layout's far edge, so the child draws nothing
 // measurable and no real child is overdrawn. The fetch leaves index and
@@ -7519,16 +8472,6 @@ static inline WLX_Rect wlx_grid_overrun_rect(const WLX_Context *ctx, const WLX_L
     return (WLX_Rect){ l->rect.x, l->rect.y + row_off[l->grid.rows], l->rect.w, 0.0f };
 }
 
-// The layout's pending slot style, cleared: each slot fetch takes it once,
-// whether the slot is placed or refused.
-static inline WLX_Pending_Slot_Style wlx_layout_take_pending(WLX_Layout *l) {
-    WLX_Pending_Slot_Style p = l->pending_style;
-    wlx_zero_struct(l->pending_style);
-    return p;
-}
-
-// Draws a placed slot's decor (defined with the box drawing helpers).
-static void wlx_layout_draw_slot_decor(WLX_Context *ctx, WLX_Layout *l, WLX_Rect slot_rect);
 
 // A grid row's kind, one byte a row: pixels, a share of the grid's height
 // (PERCENT, and FILL, which in a grid resolves against the grid itself), or
@@ -7817,10 +8760,6 @@ static inline const char *wlx_clipboard_cstr(char **buf, size_t *cap,
     return *buf;
 }
 
-WLXDEF bool wlx_rect_contains(WLX_Rect r, float px, float py) {
-    return px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h;
-}
-
 WLXDEF void wlx_context_set_allocators(WLX_Context *ctx, const WLX_Arena_Pool_Config *cfg) {
     bool holds = false;
 #define WLX_ARENA_HOLDS(name, group, item_size, alloc_group) holds = holds || ctx->arena.name.items != NULL;
@@ -8029,8 +8968,6 @@ static void wlx_frame_arbitrate(WLX_Context *ctx)
         }
     }
 }
-
-static void wlx_state_frame_sweep(WLX_Context *ctx);
 static void wlx_text_entry_frame_begin(WLX_Context *ctx);
 
 // Run the frame's input handler between the input perf marks. No handler
@@ -8257,118 +9194,6 @@ static void wlx_text_entry_frame_flush(WLX_Context *ctx) {
             ctx->backend.set_text_input_area(&ctx->text_entry.applied, ctx->backend.user);
         }
     }
-}
-
-// ----------------------------------------------------------------------------
-// Soft-effect software fallback geometry / alpha. Pure functions (no backend,
-// no context). The replay dispatcher runs these when a backend
-// leaves draw_shadow / draw_glow NULL.
-// ----------------------------------------------------------------------------
-
-// Shadow layer `i` (1..layers, 1 = innermost/closest, layers = outermost):
-// the element rect shifted by a fraction t = i/layers of the offset.
-static inline WLX_Rect wlx_shadow_layer_rect(WLX_Rect rect, float ox, float oy, int layers, int i) {
-    if (layers < 1) layers = 1;
-    if (i < 1) i = 1;
-    if (i > layers) i = layers;
-    float t = (float)i / (float)layers;
-    return (WLX_Rect){ rect.x + ox * t, rect.y + oy * t, rect.w, rect.h };
-}
-
-// Shadow layer `i` premultiplied alpha = base_a * i / (layers*layers). Alpha
-// grows with `i`: the layer closest to the element (i=1, smallest offset) is
-// faintest, the fully-offset outermost layer (i=layers) is the most opaque.
-static inline uint8_t wlx_shadow_layer_alpha(uint8_t base_a, int layers, int i) {
-    if (layers < 1) layers = 1;
-    if (i < 1) i = 1;
-    if (i > layers) i = layers;
-    float a = (float)base_a * (float)i / ((float)layers * (float)layers);
-    return wlx_clamp_u8((int)(a + 0.5f));
-}
-
-// Glow ring `i` (0..rings-1, 0 = innermost/smallest, rings-1 = outermost):
-// the element rect grown outward by grow = spread * (i+1)/rings on every side.
-static inline WLX_Rect wlx_glow_ring_rect(WLX_Rect rect, float spread, int rings, int i) {
-    if (rings < 1) rings = 1;
-    if (i < 0) i = 0;
-    if (i > rings - 1) i = rings - 1;
-    float grow = spread * (float)(i + 1) / (float)rings;
-    return (WLX_Rect){ rect.x - grow, rect.y - grow, rect.w + 2.0f * grow, rect.h + 2.0f * grow };
-}
-
-// Glow ring `i` premultiplied alpha = base_a * (rings - i) / rings; ring 0
-// (innermost) is strongest, outermost is faintest.
-static inline uint8_t wlx_glow_ring_alpha(uint8_t base_a, int rings, int i) {
-    if (rings < 1) rings = 1;
-    if (i < 0) i = 0;
-    if (i > rings - 1) i = rings - 1;
-    float a = (float)base_a * (float)(rings - i) / (float)rings;
-    return wlx_clamp_u8((int)(a + 0.5f));
-}
-
-// Render one shadow: the native callback when present, else the layered
-// software fallback. Called from the replay dispatcher; it calls the backend
-// directly, so the sub-rects are not re-enqueued or counted.
-static inline void wlx_render_shadow(WLX_Context *ctx, WLX_Rect rect, WLX_Color color,
-        float ox, float oy, float blur, int layers, float roundness, int segs) {
-    if (ctx->backend.draw_shadow) {
-        ctx->backend.draw_shadow(rect, color, ox, oy, blur, layers, roundness, segs, ctx->backend.user);
-        return;
-    }
-    if (layers < 1) layers = 1;
-    for (int i = layers; i >= 1; i--) {
-        WLX_Color lc = color;
-        lc.a = wlx_shadow_layer_alpha(color.a, layers, i);
-        ctx->backend.draw_rect_rounded(wlx_shadow_layer_rect(rect, ox, oy, layers, i),
-                                       roundness, segs, lc, ctx->backend.user);
-    }
-}
-
-// Render one glow: the native callback when present, else the concentric-ring
-// software fallback. See wlx_render_shadow for the dispatch contract.
-static inline void wlx_render_glow(WLX_Context *ctx, WLX_Rect rect, WLX_Color color,
-        float spread, int rings, float roundness, int segs) {
-    if (ctx->backend.draw_glow) {
-        ctx->backend.draw_glow(rect, color, spread, rings, roundness, segs, ctx->backend.user);
-        return;
-    }
-    if (rings < 1) rings = 1;
-    for (int i = rings - 1; i >= 0; i--) {
-        WLX_Color rc = color;
-        rc.a = wlx_glow_ring_alpha(color.a, rings, i);
-        ctx->backend.draw_rect_rounded_lines(wlx_glow_ring_rect(rect, spread, rings, i),
-                                             roundness, segs, 2.0f, rc, ctx->backend.user);
-    }
-}
-
-// Render one vertical two-stop gradient: the native callback when present, else
-// the software stacked-band fallback (solid bands interpolating top -> bottom).
-// See wlx_render_shadow for the dispatch contract. top/bottom already carry
-// effective opacity; band colours derive from the dimmed stops (no re-dim).
-static inline void wlx_render_gradient_v(WLX_Context *ctx, WLX_Rect rect,
-        WLX_Color top, WLX_Color bottom, float roundness, int segs) {
-    if (ctx->backend.draw_gradient_v) {
-        ctx->backend.draw_gradient_v(rect, top, bottom, roundness, segs, ctx->backend.user);
-        return;
-    }
-    int bands = (int)(rect.h / WLX_GRADIENT_FALLBACK_BAND_HEIGHT_PX);
-    if (bands < 1) bands = 1;
-    float band_h = rect.h / (float)bands;
-    for (int i = 0; i < bands; i++) {
-        float t = (bands == 1) ? 0.0f : (float)i / (float)(bands - 1);
-        WLX_Color c = wlx_color_lerp(top, bottom, t);
-        // +1.0f guards against sub-pixel seams between adjacent bands.
-        WLX_Rect b = { rect.x, rect.y + (float)i * band_h, rect.w, band_h + 1.0f };
-        if (roundness > 0.0f) ctx->backend.draw_rect_rounded(b, roundness, segs, c, ctx->backend.user);
-        else                  ctx->backend.draw_rect(b, c, ctx->backend.user);
-    }
-}
-
-// Replay one recorded command through the backend, translated by the
-// accumulated (dx, dy) offsets of its innermost range.
-// A recorded rect moved by the replay offset of its range.
-static inline WLX_Rect wlx_rect_offset(WLX_Rect r, float dx, float dy) {
-    return (WLX_Rect){ r.x + dx, r.y + dy, r.w, r.h };
 }
 
 static inline uint64_t wlx_digest_texture(uint64_t h, WLX_Texture t) {
@@ -8840,29 +9665,6 @@ WLXDEF void wlx_end(WLX_Context *ctx) {
     WLX_PERF_HOOK(frame_publish, ctx);
 }
 
-// Defined with the retained-geometry store tier; destruction is its
-// terminal lifecycle exit.
-static void wlx_text_geom_store_free(WLX_Text_Geom_Store *s);
-static void wlx_text_undo_stack_free(WLX_Text_Undo_Stack *s);
-static void wlx_state_map_destroy(WLX_State_Map *map);
-
-// Release an editor line index's buffers and zero the item in place: id 0
-// marks it free for the next widget. An item keeps its index in the cache
-// (the array itself moves when it grows).
-static void wlx_editor_index_release(WLX_Editor_Line_Index *idx) {
-    wlx_free(idx->offsets);
-    wlx_text_geom_store_free(&idx->geom);
-    wlx_zero_struct(*idx);
-}
-
-// Release an undo journal's two stacks and zero the item in place, as
-// above.
-static void wlx_text_undo_journal_release(WLX_Text_Undo_Journal *j) {
-    wlx_text_undo_stack_free(&j->undo);
-    wlx_text_undo_stack_free(&j->redo);
-    wlx_zero_struct(*j);
-}
-
 WLXDEF void wlx_context_destroy(WLX_Context *ctx) {
     WLX_PERF_HOOK(destroy, ctx);
     wlx_state_map_destroy(&ctx->states);
@@ -8882,335 +9684,6 @@ WLXDEF void wlx_context_destroy(WLX_Context *ctx) {
     WLX_FRAME_CHECK_HOOK(destroy, ctx);
     // Zero out the context so it's safe to reuse or free
     wlx_zero_struct(*ctx);
-}
-
-// Resolved per-side border. Each edge carries a color and a width; `all_equal`
-// is set when every edge shares one color and one width, letting callers route
-// through the uniform rounded/sharp border path for backward parity.
-typedef struct { WLX_Color color; float width; } WLX_Edge;
-typedef struct { WLX_Edge top, right, bottom, left; bool all_equal; } WLX_Border_Sides;
-
-// Resolve uniform + per-side border fields into per-edge (color, width). A
-// per-side color of {0} inherits the uniform color; a negative per-side width
-// inherits the uniform width (an explicit 0 switches that edge off). `all_equal`
-// is set when every edge ends up with the same color and the same width.
-static inline WLX_Border_Sides wlx_resolve_border_sides(
-    WLX_Color uniform_color, float uniform_width,
-    WLX_Color ct, WLX_Color cr, WLX_Color cb, WLX_Color cl,
-    float wt, float wr, float wb, float wl)
-{
-    WLX_Border_Sides s;
-    s.top.color    = wlx_color_is_zero(ct) ? uniform_color : ct;
-    s.right.color  = wlx_color_is_zero(cr) ? uniform_color : cr;
-    s.bottom.color = wlx_color_is_zero(cb) ? uniform_color : cb;
-    s.left.color   = wlx_color_is_zero(cl) ? uniform_color : cl;
-    s.top.width    = wlx_is_negative_unset(wt) ? uniform_width : wt;
-    s.right.width  = wlx_is_negative_unset(wr) ? uniform_width : wr;
-    s.bottom.width = wlx_is_negative_unset(wb) ? uniform_width : wb;
-    s.left.width   = wlx_is_negative_unset(wl) ? uniform_width : wl;
-    s.all_equal =
-        wlx_color_eq(s.top.color, s.right.color) &&
-        wlx_color_eq(s.top.color, s.bottom.color) &&
-        wlx_color_eq(s.top.color, s.left.color) &&
-        s.top.width == s.right.width &&
-        s.top.width == s.bottom.width &&
-        s.top.width == s.left.width;
-    return s;
-}
-
-// Apply the disabled-brightness and opacity transforms that the uniform border
-// color already received from the resolver (WLX_RESOLVE_VISUAL_STATE) to a
-// single color, so an explicit per-side color stays in visual sync with it.
-static inline WLX_Color wlx_color_apply_state(const WLX_Theme *theme,
-    bool disabled, float opacity, WLX_Color c)
-{
-    if (disabled && !wlx_is_float_unset(theme->disabled_brightness))
-        c = wlx_color_brightness(c, theme->disabled_brightness);
-    return wlx_color_apply_opacity(c, opacity);
-}
-
-// Forward the eight per-side border fields of a widget opt into
-// wlx_border_sides_for_widget, mirroring WLX_BOX_STYLE_EFFECTS. Adding a
-// per-side field means extending this macro once, not every call site.
-#define WLX_BORDER_SIDES_ARGS(opt) \
-    (opt).border_color_top, (opt).border_color_right, \
-    (opt).border_color_bottom, (opt).border_color_left, \
-    (opt).border_width_top, (opt).border_width_right, \
-    (opt).border_width_bottom, (opt).border_width_left
-
-// Widget-path per-side resolution: an unset edge inherits the already-resolved
-// uniform border color, while an explicit edge color receives the same
-// disabled/opacity treatment and hover tint the uniform color does, so beveled
-// or single-edge widgets keep hover/disabled feedback.
-static inline WLX_Border_Sides wlx_border_sides_for_widget(
-    const WLX_Theme *theme, bool hover, bool disabled, float opacity,
-    WLX_Color uniform_color, float uniform_width,
-    WLX_Color ct, WLX_Color cr, WLX_Color cb, WLX_Color cl,
-    float wt, float wr, float wb, float wl)
-{
-    float hb = theme->hover_brightness;
-    if (!wlx_color_is_zero(ct)) ct = wlx_color_hover_tint(wlx_color_apply_state(theme, disabled, opacity, ct), hover, disabled, hb);
-    if (!wlx_color_is_zero(cr)) cr = wlx_color_hover_tint(wlx_color_apply_state(theme, disabled, opacity, cr), hover, disabled, hb);
-    if (!wlx_color_is_zero(cb)) cb = wlx_color_hover_tint(wlx_color_apply_state(theme, disabled, opacity, cb), hover, disabled, hb);
-    if (!wlx_color_is_zero(cl)) cl = wlx_color_hover_tint(wlx_color_apply_state(theme, disabled, opacity, cl), hover, disabled, hb);
-    return wlx_resolve_border_sides(uniform_color, uniform_width, ct, cr, cb, cl, wt, wr, wb, wl);
-}
-
-// A widget's chrome box from its resolved options (`o` is the options
-// value): the fill the widget chose, the border with its per-side
-// overrides, and every decoration the border fields carry (shadow, glow,
-// gradient, corner radius and corner mask). `hover` tints the per-side
-// colours and `disabled` dims them, as wlx_border_sides_for_widget does.
-#define WLX_WIDGET_CHROME(ctx, o, fill_color, hover, disabled) ((WLX_Box_Style){ \
-    .fill             = (fill_color), \
-    .border           = (o).border_color, \
-    .border_width     = (o).border_width, \
-    .roundness        = (o).roundness, \
-    .rounded_segments = (o).rounded_segments, \
-    .sides            = wlx_border_sides_for_widget((ctx)->theme, (hover), (disabled), \
-                            (o).opacity, (o).border_color, (o).border_width, \
-                            WLX_BORDER_SIDES_ARGS(o)), \
-    .per_side         = true, \
-    WLX_BOX_STYLE_EFFECTS(o), \
-    WLX_BOX_STYLE_GRADIENT(o), \
-    WLX_BOX_STYLE_CORNER(o) })
-
-// Draw four independent sharp edge spans, one per side. Edges overlap at the
-// corners; the draw order top, left, bottom, right keeps light edges before
-// dark for a two-tone bevel look.
-static inline void wlx_draw_box_edges(WLX_Context *ctx, WLX_Rect r, WLX_Border_Sides s)
-{
-    if (s.top.width    > 0 && !wlx_color_is_zero(s.top.color))
-        wlx_draw_rect(ctx, (WLX_Rect){ r.x, r.y, r.w, s.top.width }, s.top.color);
-    if (s.left.width   > 0 && !wlx_color_is_zero(s.left.color))
-        wlx_draw_rect(ctx, (WLX_Rect){ r.x, r.y, s.left.width, r.h }, s.left.color);
-    if (s.bottom.width > 0 && !wlx_color_is_zero(s.bottom.color))
-        wlx_draw_rect(ctx, (WLX_Rect){ r.x, r.y + r.h - s.bottom.width, r.w, s.bottom.width }, s.bottom.color);
-    if (s.right.width  > 0 && !wlx_color_is_zero(s.right.color))
-        wlx_draw_rect(ctx, (WLX_Rect){ r.x + r.w - s.right.width, r.y, s.right.width, r.h }, s.right.color);
-}
-
-// Internal draw helper for a filled rectangle with an optional border.
-// fill    - fill color; zero means no fill drawn.
-// border  - border color; zero or border_width <= 0 means no border drawn.
-// rounded_segments is resolved against theme->rounded_segments when <= 0.
-// When per_side is true the border is taken from `sides`: equal sides collapse
-// back to the uniform rounded/sharp path, differing sides draw four sharp edge
-// spans (always sharp, even over a rounded fill).
-typedef struct {
-    WLX_Color fill;
-    WLX_Color border;
-    float border_width;
-    float roundness;
-    float corner_radius;   /* > 0 -> absolute px radius, overrides roundness; 0 -> unset */
-    int   rounded_segments;
-    int   rounded_corners; /* WLX_CORNERS_* mask; 0 -> all corners rounded */
-    WLX_Border_Sides sides;
-    bool  per_side;
-    WLX_SHADOW_FIELDS;
-    WLX_GLOW_FIELDS;
-    WLX_GRADIENT_FIELDS;
-} WLX_Box_Style;
-
-// Forward the shadow/glow fields from a source (a widget or container opt)
-// into a WLX_Box_Style designated initializer.
-#define WLX_BOX_STYLE_EFFECTS(src) \
-    .shadow_color = (src).shadow_color, .shadow_offset_x = (src).shadow_offset_x, \
-    .shadow_offset_y = (src).shadow_offset_y, .shadow_blur = (src).shadow_blur, \
-    .shadow_layers = (src).shadow_layers, .glow_color = (src).glow_color, \
-    .glow_spread = (src).glow_spread, .glow_rings = (src).glow_rings
-
-// Forward the gradient stop fields from a source (a widget opt or container
-// common opt) into a WLX_Box_Style designated initializer.
-#define WLX_BOX_STYLE_GRADIENT(src) \
-    .gradient_top = (src).gradient_top, .gradient_bottom = (src).gradient_bottom
-
-// Forward the absolute pixel corner radius and per-corner mask from a source (a
-// widget opt or container common opt) into a WLX_Box_Style designated initializer.
-#define WLX_BOX_STYLE_CORNER(src) \
-    .corner_radius = (src).corner_radius, \
-    .rounded_corners = (src).rounded_corners
-
-// The visual colours a widget's border fields carry, for its resolver's
-// WLX_RESOLVE_VISUAL_STATE list (`o` points at the options), so the
-// disabled and opacity treatment reaches every one of them.
-#define WLX_BORDER_VISUAL_COLORS(o) \
-    &(o)->border_color, &(o)->shadow_color, &(o)->glow_color, \
-    &(o)->gradient_top, &(o)->gradient_bottom
-
-// The stroke group's colours, for the same treatment.
-#define WLX_STROKE_VISUAL_COLORS(o) \
-    &(o)->border_color, &(o)->shadow_color, &(o)->glow_color
-
-// Record one vertical gradient fill for the replay.
-static inline void wlx_draw_box_gradient(WLX_Context *ctx, WLX_Rect rect,
-        WLX_Color top, WLX_Color bottom, float roundness, int segs) {
-    wlx_cmd_record_gradient_v(ctx, rect, top, bottom, roundness, segs);
-}
-
-// Convert an absolute pixel corner radius to the normalized roundness fraction
-// the backends consume (they map roundness back to roundness * min(w,h)/2). The
-// result is clamped to [0, 1] so it never overshoots min/2. Returns a negative
-// value to signal "no override" when px <= 0 or the rect is degenerate (min <= 0).
-static inline float wlx_corner_radius_to_roundness(WLX_Rect rect, float px) {
-    if (px <= 0.0f) return -1.0f;
-    float m = (rect.w < rect.h) ? rect.w : rect.h;
-    if (m <= 0.0f) return -1.0f;
-    float f = 2.0f * px / m;
-    return (f > 1.0f) ? 1.0f : f;
-}
-
-// Solid rounded fill with an optional per-corner mask. Callers pass roundness > 0;
-// `corners` is a WLX_CORNERS_* mask (0 means all four corners). When the mask omits
-// a corner, that corner is squared off by overdrawing its r x r corner box with the
-// fill color, so no backend rounded-corner-mask op is needed. When the mask is all
-// corners this emits exactly one rounded fill, identical to the prior path.
-static inline void wlx_draw_rect_rounded_corners(WLX_Context *ctx, WLX_Rect rect,
-        float roundness, int segments, WLX_Color color, int corners) {
-    wlx_draw_rect_rounded(ctx, rect, roundness, segments, color);
-    if (corners == 0 || corners == WLX_CORNERS_ALL) return;
-    float m = (rect.w < rect.h) ? rect.w : rect.h;
-    float r = ceilf(roundness * m * 0.5f);
-    if (r <= 0.0f) return;
-    if (r > rect.w) r = rect.w;
-    if (r > rect.h) r = rect.h;
-    if (!(corners & WLX_CORNER_TOP_LEFT))
-        wlx_draw_rect(ctx, (WLX_Rect){ rect.x, rect.y, r, r }, color);
-    if (!(corners & WLX_CORNER_TOP_RIGHT))
-        wlx_draw_rect(ctx, (WLX_Rect){ rect.x + rect.w - r, rect.y, r, r }, color);
-    if (!(corners & WLX_CORNER_BOTTOM_RIGHT))
-        wlx_draw_rect(ctx, (WLX_Rect){ rect.x + rect.w - r, rect.y + rect.h - r, r, r }, color);
-    if (!(corners & WLX_CORNER_BOTTOM_LEFT))
-        wlx_draw_rect(ctx, (WLX_Rect){ rect.x, rect.y + rect.h - r, r, r }, color);
-}
-
-// The rect a fill takes under a border: under an opaque border, the rect
-// inset by half the border width, with the corner radius reduced by as
-// much, so the fill stops at the border's centre line. Outlines lie inside
-// their rect, so a full fill would end on the border's outer edge, and an
-// anti-aliased renderer blends the fill through that shared edge (a fringe
-// around the border on the web's canvas). A translucent border shows what
-// is beneath it, and one under 1 unit is drawn faded (the sub-pixel outline
-// rule), so under those the fill stays whole; so it does under a border
-// too thick for its rect, which fills the rect. Updates *roundness to the
-// returned rect's.
-static inline WLX_Rect wlx_fill_rect_under_border(WLX_Rect rect, float *roundness,
-        float border_width, WLX_Color border) {
-    if (border.a != 255 || border_width < 1.0f) return rect;
-    if (rect.w - 2.0f * border_width <= 0.0f || rect.h - 2.0f * border_width <= 0.0f) return rect;
-    float half = border_width * 0.5f;
-    float side = rect.w < rect.h ? rect.w : rect.h;
-    float ratio = *roundness < 0.0f ? 0.0f : (*roundness > 1.0f ? 1.0f : *roundness);
-    float r = ratio * side * 0.5f;
-    float inner_r = r > half ? r - half : 0.0f;
-    // A full pill or circle stays one exactly, so a square rect keeps the
-    // circle path.
-    *roundness = ratio >= 1.0f ? 1.0f : 2.0f * inner_r / (side - border_width);
-    return (WLX_Rect){ rect.x + half, rect.y + half,
-                       rect.w - border_width, rect.h - border_width };
-}
-
-static inline void wlx_draw_box(WLX_Context *ctx, WLX_Rect rect, WLX_Box_Style style)
-{
-    bool has_fill = !wlx_color_is_zero(style.fill);
-    // A gradient fill replaces the solid fill (never the border). gradient_top
-    // is the enable gate; a zero gradient_bottom is treated as gradient_top so a
-    // single-stop caller gets a uniform fill through the gradient path.
-    bool has_gradient = !wlx_color_is_zero(style.gradient_top);
-    WLX_Color grad_bottom = wlx_color_is_zero(style.gradient_bottom)
-                          ? style.gradient_top : style.gradient_bottom;
-    int segs = style.rounded_segments > 0 ? style.rounded_segments : ctx->theme->rounded_segments;
-
-    // An absolute pixel corner radius overrides the fractional roundness once,
-    // here, where the rect is finally known. The resolved fraction then feeds
-    // every downstream consumer of style.roundness unchanged (shadow, glow,
-    // gradient, fill, and the per-side/equal-sides border branches), and the
-    // recorded command still carries a plain fraction - no backend change.
-    if (style.corner_radius > 0.0f) {
-        float f = wlx_corner_radius_to_roundness(rect, style.corner_radius);
-        if (f >= 0.0f) style.roundness = f;
-    }
-
-    // Soft effects ride behind the element: emit them before any fill/border
-    // (and before the early returns below) so an effect-only box still emits,
-    // and so the effect commands precede the fill in the buffer. Numeric knobs
-    // resolve to the theme value, then to a hard fallback. Colors already carry
-    // effective opacity from the resolver / caller. Each records a command for
-    // the replay.
-    if (!wlx_color_is_zero(style.shadow_color)) {
-        float blur   = style.shadow_blur   > 0 ? style.shadow_blur
-                     : (ctx->theme->shadow.blur   > 0 ? ctx->theme->shadow.blur   : 8.0f);
-        int   layers = style.shadow_layers > 0 ? style.shadow_layers
-                     : (ctx->theme->shadow.layers > 0 ? ctx->theme->shadow.layers : 4);
-        wlx_cmd_record_shadow(ctx, rect, style.shadow_color, style.shadow_offset_x,
-                              style.shadow_offset_y, blur, layers, style.roundness, segs);
-    }
-    if (!wlx_color_is_zero(style.glow_color)) {
-        float spread = style.glow_spread > 0 ? style.glow_spread
-                     : (ctx->theme->glow.spread > 0 ? ctx->theme->glow.spread : 4.0f);
-        int   rings  = style.glow_rings  > 0 ? style.glow_rings
-                     : (ctx->theme->glow.rings  > 0 ? ctx->theme->glow.rings  : 3);
-        wlx_cmd_record_glow(ctx, rect, style.glow_color, spread, rings, style.roundness, segs);
-    }
-
-    if (style.per_side && !style.sides.all_equal) {
-        if (has_gradient) {
-            wlx_draw_box_gradient(ctx, rect, style.gradient_top, grad_bottom, style.roundness, segs);
-        } else if (has_fill) {
-            if (style.roundness > 0) wlx_draw_rect_rounded_corners(ctx, rect, style.roundness, segs, style.fill, style.rounded_corners);
-            else                     wlx_draw_rect(ctx, rect, style.fill);
-        }
-        wlx_draw_box_edges(ctx, rect, style.sides);
-        return;
-    }
-
-    if (style.per_side) {
-        // Equal sides: collapse the resolved per-side values back into the
-        // uniform border so explicit-but-equal sides still drive this path.
-        style.border       = style.sides.top.color;
-        style.border_width = style.sides.top.width;
-    }
-
-    bool has_border = style.border_width > 0 && !wlx_color_is_zero(style.border);
-    if (!has_fill && !has_border && !has_gradient) return;
-
-    WLX_Rect fill_rect = rect;
-    float fill_roundness = style.roundness;
-    if (has_border) {
-        fill_rect = wlx_fill_rect_under_border(rect, &fill_roundness,
-                                               style.border_width, style.border);
-    }
-    if (has_gradient) {
-        // The stops move in with the fill's edges, so every row inside
-        // keeps the colour the whole-rect gradient gave it.
-        float t = rect.h > 0.0f ? (fill_rect.y - rect.y) / rect.h : 0.0f;
-        WLX_Color top = wlx_color_lerp(style.gradient_top, grad_bottom, t);
-        WLX_Color bottom = wlx_color_lerp(style.gradient_top, grad_bottom, 1.0f - t);
-        wlx_draw_box_gradient(ctx, fill_rect, top, bottom, fill_roundness, segs);
-    }
-    if (style.roundness > 0) {
-        if (has_fill && !has_gradient) {
-            wlx_draw_rect_rounded_corners(ctx, fill_rect, fill_roundness, segs,
-                                          style.fill, style.rounded_corners);
-        }
-        if (has_border) wlx_draw_rect_rounded_lines(ctx, rect, style.roundness, segs, style.border_width, style.border);
-    } else {
-        if (has_fill && !has_gradient) wlx_draw_rect(ctx, fill_rect, style.fill);
-        if (has_border) wlx_draw_rect_lines(ctx, rect, style.border_width, style.border);
-    }
-}
-
-// Draw a placed slot's decor: the pending style when one carries a fill or
-// a border, else the layout's slot decor.
-static void wlx_layout_draw_slot_decor(WLX_Context *ctx, WLX_Layout *l, WLX_Rect slot_rect) {
-    WLX_Pending_Slot_Style p = wlx_layout_take_pending(l);
-    bool has_override = !wlx_color_is_zero(p.back_color) || p.border_width > 0;
-    WLX_Box_Style box = {0};
-    box.fill         = has_override ? p.back_color   : l->slot_back_color;
-    box.border_width = has_override ? p.border_width : l->slot_border_width;
-    box.border       = wlx_container_border_color(ctx, box.fill,
-        has_override ? p.border_color : l->slot_border_color, box.border_width > 0);
-    wlx_draw_box(ctx, slot_rect, box);
 }
 
 // Internal common options extracted from any layout opt type.
@@ -9379,9 +9852,6 @@ static inline bool wlx_has_content_sizes(const WLX_Slot_Size *sizes, size_t coun
     }
     return false;
 }
-
-static WLX_State wlx_get_state_salted(WLX_Context *ctx, size_t state_size, WLX_Id salt,
-                                      const char *file, int line);
 
 // Salt of the state that holds a grid's CONTENT column widths. The grid's
 // CONTENT row heights keep the call site's own state, so a grid with both
@@ -10290,15 +10760,6 @@ WLXDEF void wlx_set_cull_offscreen(WLX_Context *ctx, bool enabled) {
     ctx->cull_offscreen = enabled;
 }
 
-WLXDEF void wlx_set_error_handler(WLX_Context *ctx, WLX_Error_Fn fn, void *user) {
-    ctx->error_handler = fn;
-    ctx->error_user    = user;
-}
-
-WLXDEF int wlx_error_count(const WLX_Context *ctx) {
-    return ctx->error_count;
-}
-
 // Resolve a WLX_Slot_Size to pixels and set it as the next slot size in the
 // innermost dynamic layout.  FLEX/AUTO are greedy (take all remaining space).
 WLXDEF void wlx_layout_auto_slot(WLX_Context *ctx, WLX_Slot_Size size) {
@@ -10409,146 +10870,6 @@ WLXDEF void wlx_slot_style_impl(WLX_Context *ctx, WLX_Slot_Style_Opt opt, const 
         return;
     l->pending_style = (WLX_Pending_Slot_Style){
         opt.back_color, opt.border_color, opt.border_width };
-}
-
-WLXDEF WLX_Rect wlx_get_align_rect(WLX_Rect parent_rect, float width, float height, WLX_Align align) {
-    if (wlx_is_negative_unset(width) && wlx_is_negative_unset(height))
-        return parent_rect;
-
-    WLX_Rect r = parent_rect;
-
-    if (!wlx_is_negative_unset(width) && parent_rect.w > width)
-        r.w = width;
-    if (!wlx_is_negative_unset(height) && parent_rect.h > height)
-        r.h = height;
-
-    // Compute horizontal position
-    switch (align) {
-        // center horizontally
-        case WLX_CENTER: case WLX_TOP: case WLX_BOTTOM:
-        case WLX_TOP_CENTER: case WLX_BOTTOM_CENTER:
-            if (width > 0 && parent_rect.w > width)
-                r.x = parent_rect.x + (parent_rect.w - width) / 2.0f;
-            break;
-        // align right
-        case WLX_RIGHT: case WLX_TOP_RIGHT: case WLX_BOTTOM_RIGHT:
-            if (width > 0 && parent_rect.w > width)
-                r.x = parent_rect.x + (parent_rect.w - width);
-            break;
-        // align left (or no alignment) - r.x already equals parent_rect.x
-        default:
-            break;
-    }
-
-    // Compute vertical position
-    switch (align) {
-        // center vertically
-        case WLX_CENTER: case WLX_LEFT: case WLX_RIGHT:
-            if (height > 0 && parent_rect.h > height)
-                r.y = parent_rect.y + (parent_rect.h - height) / 2.0f;
-            break;
-        // align bottom
-        case WLX_BOTTOM: case WLX_BOTTOM_LEFT: case WLX_BOTTOM_RIGHT:
-        case WLX_BOTTOM_CENTER:
-            if (height > 0 && parent_rect.h > height)
-                r.y = parent_rect.y + (parent_rect.h - height);
-            break;
-        // align top (or no alignment) - r.y already equals parent_rect.y
-        default:
-            break;
-    }
-
-    return r;
-}
-
-// ---------------------------------------------------------------------------
-// ID stack for loop disambiguation
-// ---------------------------------------------------------------------------
-// The stack stores running hashes, not the pushed values: each push folds
-// its value into the hash below it through wlx_id_mix, so the hash of the
-// whole stack is its top entry and reading it is O(1). The nonzero seed
-// makes a push of 0 differ from no push, and the per-push mix makes stacks
-// of different depth differ even when they share a suffix ([0, b] vs [b]).
-#define WLX_ID_STACK_SEED 0x9e3779b97f4a7c15ull
-
-static inline WLX_Id wlx_id_stack_hash(WLX_Context *ctx) {
-    size_t n = ctx->arena.id_stack.count;
-    return n > 0 ? wlx_pool_id_stack(ctx)[n - 1] : (WLX_Id)WLX_ID_STACK_SEED;
-}
-
-// Combine a call-site hash with the id stack hash. The final mix removes the
-// structure of both inputs (the site hash puts adjacent lines one apart; an
-// unmixed combine let a line step be undone by a pushed value about 64
-// lower), so no relation between a line step and a pushed value makes two
-// sites meet.
-static inline WLX_Id wlx_combine_id_hash(WLX_Id base, WLX_Id stack) {
-    return wlx_id_mix(base ^ stack);
-}
-
-WLXDEF void wlx_push_id(WLX_Context *ctx, WLX_Id id) {
-    // Read the top first: the push grows the stack before it evaluates
-    // the value.
-    WLX_Id top = wlx_id_stack_hash(ctx);
-    wlx_pool_push(&ctx->arena.id_stack, WLX_Id, wlx_combine_id_hash(id, top));
-}
-
-WLXDEF void wlx_pop_id(WLX_Context *ctx) {
-    if (!WLX_CONTRACT(ctx, ctx->arena.id_stack.count > 0, WLX_ERR_UNBALANCED_END,
-            "wlx_pop_id without a matching wlx_push_id"))
-        return;
-    ctx->arena.id_stack.count--;
-}
-
-WLXDEF void wlx_push_opacity(WLX_Context *ctx, float opacity) {
-    float parent = wlx_get_opacity(ctx);
-    wlx_pool_push(&ctx->arena.opacity_stack, float, parent * opacity);
-}
-
-WLXDEF void wlx_pop_opacity(WLX_Context *ctx) {
-    if (!WLX_CONTRACT(ctx, ctx->arena.opacity_stack.count > 0, WLX_ERR_UNBALANCED_END,
-            "wlx_pop_opacity without a matching wlx_push_opacity"))
-        return;
-    ctx->arena.opacity_stack.count--;
-}
-
-WLXDEF float wlx_get_opacity(const WLX_Context *ctx) {
-    if (ctx->arena.opacity_stack.count == 0) return 1.0f;
-    return wlx_pool_opacity_stack(ctx)[ctx->arena.opacity_stack.count - 1];
-}
-
-// ---------------------------------------------------------------------------
-// Unified interaction handler
-// ---------------------------------------------------------------------------
-// Handles all common widget interaction patterns through composable flags.
-// Use exactly ONE of WLX_INTERACT_CLICK, WLX_INTERACT_FOCUS, or WLX_INTERACT_DRAG
-// to select the primary interaction mode. Combine with WLX_INTERACT_HOVER and
-// WLX_INTERACT_KEYBOARD as needed.
-//
-// ID model:
-//   Both interaction IDs and persistent state IDs = mix(hash(file, line) ^ id_stack_hash).
-//   Use wlx_push_id()/wlx_pop_id() when the same source line is reached
-//   multiple times (loops, reusable widget functions).
-//
-// Modes:
-//   CLICK - Button-like: activate on mouse click, fire "clicked" on release while hovering.
-//   FOCUS - Input-like: click to focus, click elsewhere or press Enter to unfocus.
-//   DRAG  - Slider-like: activate on mouse down, stay active while held, deactivate on release.
-//
-// The site half of a widget id. A NULL file (a struct-form caller that
-// passed no site) is reported and hashed as an empty path, so the call goes
-// on with a fixed id instead of dereferencing NULL.
-static inline WLX_Id wlx_site_hash(WLX_Context *ctx, const char *file, int line) {
-    if (!WLX_CONTRACT(ctx, file != NULL, WLX_ERR_BAD_ARGUMENT,
-            "a NULL call site reached an id derivation: pass __FILE__, __LINE__ to the _impl entry"))
-        file = "";
-    return wlx_hash_id(file, line);
-}
-
-// A widget's id, for its interaction and its persistent state alike: the
-// call site mixed with the id stack.
-static inline WLX_Id wlx_widget_id(WLX_Context *ctx, const char *file, int line) {
-    WLX_Id id = wlx_combine_id_hash(wlx_site_hash(ctx, file, line), wlx_id_stack_hash(ctx));
-    return (id == 0) ? 1 : id;  // reserve 0 for "no widget"
 }
 
 static inline WLX_Id wlx_interaction_make_id(WLX_Context *ctx, const char *file, int line) {
@@ -10849,281 +11170,6 @@ WLXDEF WLX_Interaction wlx_get_interaction_impl(WLX_Context *ctx, WLX_Rect rect,
     return wlx_get_interaction_for(ctx, rect, flags, false, file, line);
 }
 
-// ---------------------------------------------------------------------------
-// State map helpers (open-addressing hashmap)
-// ---------------------------------------------------------------------------
-
-// Find slot for `id` - returns pointer to the slot (empty or matching)
-static WLX_State_Map_Slot *wlx_state_map_find(WLX_State_Map *map, WLX_Id id) {
-    size_t mask = map->capacity - 1;
-    size_t idx = id & mask;
-    for (;;) {
-        WLX_State_Map_Slot *slot = &map->slots[idx];
-        if (slot->id == 0 || slot->id == id) return slot;
-        idx = (idx + 1) & mask;
-    }
-}
-
-// The live entry for `id`, or NULL when the map holds none (an empty map,
-// which find cannot probe, included).
-static WLX_State_Map_Slot *wlx_state_map_lookup(WLX_State_Map *map, WLX_Id id) {
-    if (map->capacity == 0 || id == 0) return NULL;
-    WLX_State_Map_Slot *slot = wlx_state_map_find(map, id);
-    return slot->id == id ? slot : NULL;
-}
-
-// Free every entry's data block, the reclaimed blocks kept for reuse and
-// the tables themselves, leaving the map empty.
-static void wlx_state_map_destroy(WLX_State_Map *map) {
-    for (size_t i = 0; i < map->capacity; i++) {
-        if (map->slots[i].id != 0) wlx_free(map->slots[i].data);
-    }
-    for (size_t i = 0; i < map->free_class_count; i++) {
-        void *block = map->free_classes[i].head;
-        while (block != NULL) {
-            void *next;
-            memcpy(&next, block, sizeof(void *));
-            wlx_free(block);
-            block = next;
-        }
-    }
-    wlx_free(map->free_classes);
-    wlx_free(map->slots);
-    wlx_zero_struct(*map);
-}
-
-// Grow and rehash when load factor exceeded
-static void wlx_state_map_grow(WLX_State_Map *map) {
-    size_t old_cap = map->capacity;
-    WLX_State_Map_Slot *old_slots = map->slots;
-
-    map->capacity = (old_cap == 0) ? WLX_STATE_MAP_INIT_CAP : old_cap * 2;
-    map->slots = (WLX_State_Map_Slot *)wlx_calloc(map->capacity, sizeof(WLX_State_Map_Slot));
-    WLX_HARD_ASSERT(map->slots != NULL, "Unable to allocate more RAM");
-    // count stays the same
-
-    for (size_t i = 0; i < old_cap; i++) {
-        if (old_slots[i].id != 0) {
-            WLX_State_Map_Slot *dst = wlx_state_map_find(map, old_slots[i].id);
-            *dst = old_slots[i];
-        }
-    }
-    wlx_free(old_slots);
-}
-
-// Every data block is at least pointer-sized so a reclaimed one can carry
-// its free-list link; nothing observes the block's true size.
-static inline size_t wlx_state_block_bytes(size_t data_size) {
-    return data_size < sizeof(void *) ? sizeof(void *) : data_size;
-}
-
-// A zeroed reclaimed block of the requested size, or NULL when none is kept.
-static void *wlx_state_block_take(WLX_State_Map *map, size_t data_size) {
-#if WLX_STATE_RECYCLE
-    for (size_t i = 0; i < map->free_class_count; i++) {
-        WLX_State_Free_Class *c = &map->free_classes[i];
-        if (c->size != data_size || c->head == NULL) continue;
-        void *block = c->head;
-        memcpy(&c->head, block, sizeof(void *));
-        memset(block, 0, wlx_state_block_bytes(data_size));
-        return block;
-    }
-#else
-    WLX_UNUSED(map); WLX_UNUSED(data_size);
-#endif
-    return NULL;
-}
-
-// Keep a reclaimed block for the next insert of its size (or free it when
-// recycling is off, or when the class table cannot grow).
-static void wlx_state_block_give(WLX_State_Map *map, void *block, size_t data_size) {
-#if WLX_STATE_RECYCLE
-    WLX_State_Free_Class *c = NULL;
-    for (size_t i = 0; i < map->free_class_count; i++) {
-        if (map->free_classes[i].size == data_size) { c = &map->free_classes[i]; break; }
-    }
-    if (c == NULL) {
-        if (map->free_class_count == map->free_class_cap) {
-            size_t new_cap = map->free_class_cap == 0 ? 8 : map->free_class_cap * 2;
-            WLX_State_Free_Class *grown = (WLX_State_Free_Class *)wlx_realloc(
-                map->free_classes, new_cap * sizeof(WLX_State_Free_Class));
-            if (grown == NULL) { wlx_free(block); return; }
-            map->free_classes = grown;
-            map->free_class_cap = new_cap;
-        }
-        c = &map->free_classes[map->free_class_count++];
-        c->size = data_size;
-        c->head = NULL;
-    }
-    memcpy(block, &c->head, sizeof(void *));
-    c->head = block;
-#else
-    WLX_UNUSED(map); WLX_UNUSED(data_size);
-    wlx_free(block);
-#endif
-}
-
-// Insert-or-find: returns pointer to the slot
-static WLX_State_Map_Slot *wlx_state_map_get(WLX_State_Map *map, WLX_Id id, size_t data_size) {
-    if (map->capacity == 0 || (float)(map->count + 1) > (float)map->capacity * WLX_STATE_MAP_MAX_LOAD) {
-        wlx_state_map_grow(map);
-    }
-    WLX_State_Map_Slot *slot = wlx_state_map_find(map, id);
-    if (slot->id == 0) {
-        // New entry
-        slot->id = id;
-        slot->data = wlx_state_block_take(map, data_size);
-        if (slot->data == NULL) slot->data = wlx_calloc(1, wlx_state_block_bytes(data_size));
-        WLX_HARD_ASSERT(slot->data != NULL, "Unable to allocate more RAM");
-        slot->data_size = data_size;
-        map->count++;
-    }
-    return slot;
-}
-
-// Reclaim every entry whose age (frames since its last request, modulo
-// 2^32) is at least min_age. Deletion is by backward shift: the hole is
-// filled from later members of its probe cluster whose home slot lies at
-// or before the hole, so no tombstone is left and find is unchanged. The
-// walk starts just past an empty slot, so no cluster wraps across its
-// starting point, and re-examines a slot after a shift into it. Data
-// blocks never move; only slots do. Returns the number reclaimed.
-static size_t wlx_state_map_sweep(WLX_State_Map *map, uint32_t frame_index, uint32_t min_age) {
-    size_t cap = map->capacity;
-    if (cap == 0 || map->count == 0) return 0;
-    size_t mask = cap - 1;
-    size_t start = 0;
-    while (map->slots[start].id != 0) start++;  // the load factor keeps one empty
-    size_t evicted = 0;
-    size_t visited = 0;
-    size_t i = (start + 1) & mask;
-    while (visited < cap) {
-        WLX_State_Map_Slot *s = &map->slots[i];
-        if (s->id == 0 || (uint32_t)(frame_index - s->last_seen) < min_age) {
-            i = (i + 1) & mask;
-            visited++;
-            continue;
-        }
-        wlx_state_block_give(map, s->data, s->data_size);
-        map->count--;
-        evicted++;
-        size_t hole = i;
-        for (size_t j = (i + 1) & mask; map->slots[j].id != 0; j = (j + 1) & mask) {
-            size_t home = (size_t)(map->slots[j].id & mask);
-            // Movable when the hole lies on the probe path from home to j.
-            if (((hole - home) & mask) <= ((j - home) & mask)) {
-                map->slots[hole] = map->slots[j];
-                hole = j;
-            }
-        }
-        wlx_zero_struct(map->slots[hole]);
-        // Slot i is re-examined: a later entry may have shifted into it.
-    }
-    return evicted;
-}
-
-// The sweep plus what follows it: the trigger re-armed to twice the
-// survivors (never below the threshold), so a live set above the threshold
-// does not sweep every frame and each sweep is paid for by as many inserts.
-// Retire every editor line index and undo journal whose widget no longer
-// has a state entry: the buffers are freed and the item zeroed in place
-// (id 0 marks it free for the next widget), so nothing moves and no pointer
-// taken earlier in the frame moves either. Under WLX_DEBUG the content
-// oscillation companions of reclaimed layouts go too. A cache item can lose
-// its entry only through the sweep, so this runs only after one that evicted.
-static void wlx_state_caches_retire(WLX_Context *ctx) {
-    for (size_t i = 0; i < ctx->editor_indices.count; i++) {
-        WLX_Editor_Line_Index *idx = &ctx->editor_indices.items[i];
-        if (idx->id != 0 && wlx_state_map_lookup(&ctx->states, idx->id) == NULL)
-            wlx_editor_index_release(idx);
-    }
-    for (size_t i = 0; i < ctx->text_undo.count; i++) {
-        WLX_Text_Undo_Journal *j = &ctx->text_undo.items[i];
-        if (j->id != 0 && wlx_state_map_lookup(&ctx->states, j->id) == NULL)
-            wlx_text_undo_journal_release(j);
-    }
-    WLX_DBG(companions_retire, ctx);
-}
-
-static size_t wlx_state_reclaim(WLX_Context *ctx, uint32_t min_age) {
-    size_t evicted = wlx_state_map_sweep(&ctx->states, ctx->frame_index, min_age);
-    size_t twice = ctx->states.count * 2;
-    size_t floor = (size_t)WLX_STATE_EVICT_THRESHOLD;
-    ctx->states.trigger = twice > floor ? twice : floor;
-    if (evicted != 0) wlx_state_caches_retire(ctx);
-    return evicted;
-}
-
-WLXDEF size_t wlx_state_prune(WLX_Context *ctx, uint32_t max_age) {
-    if (max_age == 0) max_age = 1;
-    return wlx_state_reclaim(ctx, max_age);
-}
-
-// The automatic sweep, at wlx_begin before any widget of the frame (nothing
-// is live to point into the map) and before the frame index advances, and
-// only under pressure: the map holds more than its trigger (the threshold,
-// or twice the survivors of the last sweep).
-static void wlx_state_frame_sweep(WLX_Context *ctx) {
-#if WLX_STATE_EVICT_THRESHOLD != 0
-    size_t trigger = ctx->states.trigger != 0
-        ? ctx->states.trigger : (size_t)WLX_STATE_EVICT_THRESHOLD;
-    if (ctx->states.count > trigger) wlx_state_reclaim(ctx, WLX_STATE_MIN_AGE);
-#else
-    (void)ctx;
-#endif
-}
-
-// ---------------------------------------------------------------------------
-// Generic persistent state
-// ---------------------------------------------------------------------------
-// Uses wlx_hash_id(file, line) combined with the ID stack - no sequential counter.
-// This makes state IDs fully stable across frames. The ID stack (wlx_push_id/
-// wlx_pop_id) provides disambiguation when the same source line is hit multiple
-// times (e.g. widgets generated in a loop). Interaction IDs use the same
-// derivation, so the same rule applies to them.
-static WLX_State wlx_get_state_for_id(WLX_Context *ctx, WLX_Id id, size_t state_size,
-                                      const char *file, int line);
-
-WLXDEF WLX_State wlx_get_state_impl(WLX_Context *ctx, size_t state_size, const char *file, int line) {
-    return wlx_get_state_for_id(ctx, wlx_widget_id(ctx, file, line), state_size, file, line);
-}
-
-// A second persistent block for the same call site: the site's id mixed
-// with a salt, so it never meets the block wlx_get_state_impl hands out
-// there. It ages and is reclaimed like any other state.
-static WLX_State wlx_get_state_salted(WLX_Context *ctx, size_t state_size, WLX_Id salt,
-                                      const char *file, int line) {
-    WLX_Id id = wlx_id_mix(wlx_widget_id(ctx, file, line) ^ salt);
-    if (id == 0) id = 1;  // 0 is "no widget"
-    return wlx_get_state_for_id(ctx, id, state_size, file, line);
-}
-
-static WLX_State wlx_get_state_for_id(WLX_Context *ctx, WLX_Id id, size_t state_size,
-                                      const char *file, int line) {
-#ifdef WLX_DEBUG
-    size_t count_before = ctx->states.count;
-#else
-    WLX_UNUSED(file); WLX_UNUSED(line);
-#endif
-    WLX_State_Map_Slot *slot = wlx_state_map_get(&ctx->states, id, state_size);
-    WLX_HARD_ASSERT(slot->data_size == state_size,
-        "state id collision: two call sites resolved to the same id with different state sizes");
-#ifdef WLX_DEBUG
-    // A new slot's last_seen is not set, so only a slot that existed before
-    // this request can carry an earlier request of this frame.
-    if (ctx->states.count == count_before && slot->last_seen == ctx->frame_index) {
-        wlx_dbg_warn_once(ctx, file, line,
-            "wollix: state requested twice in one frame for one id; both "
-            "requests share one block\n"
-            "  hint: wrap each repeat in wlx_push_id(ctx, i) / wlx_pop_id(ctx), "
-            "or give its container an .id");
-    }
-#endif
-    slot->last_seen = ctx->frame_index;
-    return (WLX_State){ .id = id, .data = slot->data };
-}
-
-static inline void wlx_resolve_roundness(const WLX_Theme *theme, float *roundness, int *segments);
 static void wlx_resolve_opt_widget(const WLX_Context *ctx, WLX_Widget_Opt *opt);
 
 WLXDEF void wlx_widget_impl(WLX_Context *ctx, WLX_Widget_Opt opt, const char *file, int line)
