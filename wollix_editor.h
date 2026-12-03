@@ -264,8 +264,11 @@ WLXDEF WLX_Editor_Opt wlx_editor_opt_defaults(void);
 //                                               backward from the last row
 //
 // The anchor rule: every gesture writes its scroll motion into the anchor
-// at its own site, through wlx_editor_anchor_set_scroll_y; the wrapped
-// window build's bottom clamp is the one write made mid-build.
+// at its own site - pixel motion through wlx_editor_anchor_set_scroll_y,
+// wrapped row motion through wlx_editor_anchor_scroll_rows. Placements
+// write (line, row, y_frac) whole: the wrapped caret-follow, the thumb's
+// track-end anchor and the frame's anchor clamp. The wrapped window
+// build's bottom clamp is the one write made mid-build.
 // ============================================================================
 
 // ----------------------------------------------------------------------------
@@ -1063,14 +1066,17 @@ static void wlx_editor_anchor_scroll_rows(const WLX_Editor_Call *f, float delta_
 }
 
 // Decompose a pixel (wrapped: pseudo) scroll into the anchor - the
-// inverse of the derivations above, and the only way scroll motion
-// reaches the anchor. Each gesture that moves the scroll (wheel, thumb
-// drag, mouse auto-scroll, linear caret-follow) calls it at its own
-// site, and the linear scroll-limits clamp calls it when normalization
-// changes the derived value, so the scroll anchor stays the one
-// authoritative scroll state and the frame's scroll_y is a derived
-// view. The fractional hard line converts to a row of that line under
-// wrap. See the scroll dataflow diagram in docs/TEXT_PIPELINE_MAP.md.
+// inverse of the derivations above, and the way pixel scroll motion
+// reaches the anchor. Each gesture that moves the scroll in pixels (the
+// unwrapped wheel, the thumb drag, the unwrapped mouse auto-scroll, the
+// linear caret-follow) calls it at its own site, and the linear
+// scroll-limits clamp calls it when normalization changes the derived
+// value, so the scroll anchor stays the one authoritative scroll state
+// and the frame's scroll_y is a derived view. Wrapped row motion (the
+// wheel, a drag's auto-scroll) steps the anchor through
+// wlx_editor_anchor_scroll_rows instead. The fractional hard line
+// converts to a row of that line under wrap. See the scroll dataflow
+// diagram in docs/TEXT_PIPELINE_MAP.md.
 static void wlx_editor_anchor_set_scroll_y(const WLX_Editor_Call *f, float scroll_y)
 {
     WLX_Editor_State *state = f->state;
