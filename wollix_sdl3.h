@@ -1428,6 +1428,68 @@ static inline void wlx_sdl3_measure_text_slice(
     WLX_SDL3_SCOPE_END(text_measure_ns);
 }
 
+#ifdef SDL_TTF_VERSION
+// The shaped run's cluster pens at the unit ends, filled until a cluster
+// the pen rule cannot place (see wlx_sdl3_measure_text_advances); returns
+// the units filled.
+static inline size_t wlx_sdl3_fill_cluster_advances(TTF_Text *ttext, TTF_Font *variant,
+        const char *text, size_t len, const size_t *unit_ends, size_t unit_count,
+        float *out_advances) {
+    size_t filled = 0;
+    // Walk the shaped clusters once: TTF_GetTextSubString(0)
+    // finds the first cluster, TTF_GetNextTextSubString steps
+    // by cluster_index. (TTF_GetTextSubStringsForRange is a
+    // per-line merge, not per-cluster, so it cannot serve
+    // intra-line advances.)
+    int run_w = 0, run_h = 0;
+    int outline = TTF_GetFontOutline(variant);
+    TTF_SubString cluster;
+    if (TTF_GetTextSize(ttext, &run_w, &run_h)
+        && TTF_GetTextSubString(ttext, 0, &cluster)) {
+        float prev = 0.0f;
+        for (size_t u = 0; u < unit_count; u++) {
+            size_t e = unit_ends[u];
+            bool walk_ok = true;
+            while (!(cluster.flags & TTF_SUBSTRING_TEXT_END)
+                && (size_t)cluster.offset < e) {
+                TTF_SubString next;
+                if (!TTF_GetNextTextSubString(ttext, &cluster, &next)
+                    || next.cluster_index == cluster.cluster_index) {
+                    walk_ok = false;
+                    break;
+                }
+                cluster = next;
+            }
+            if (!walk_ok) break;
+            float pen = (float)run_w;
+            if (!(cluster.flags & TTF_SUBSTRING_TEXT_END) && (size_t)cluster.offset < len) {
+                if ((cluster.flags & TTF_SUBSTRING_DIRECTION_MASK) == TTF_DIRECTION_RTL) break;
+                // The cluster's first codepoint, decoded from a
+                // zero-padded copy: the run is not terminated.
+                char cp_bytes[5] = {0};
+                size_t avail = len - (size_t)cluster.offset;
+                memcpy(cp_bytes, text + cluster.offset, avail < 4 ? avail : 4);
+                uint32_t cp = 0;
+                (void)wlx_utf8_decode(cp_bytes, &cp);
+                int minx = 0, maxx = 0;
+                if (!TTF_GetGlyphMetrics(variant, cp, &minx, &maxx, NULL, NULL, NULL)) break;
+                // An inked glyph must be the codepoint's own:
+                // the same ink width (a blank glyph's rect is
+                // its advance box instead).
+                if (maxx > minx && cluster.rect.w + 2 * outline != maxx - minx) break;
+                pen = (float)(cluster.rect.x - minx);
+            }
+            float advance = pen / g_wlx_sdl3.scale;
+            if (advance < prev) break;
+            out_advances[u] = advance;
+            prev = advance;
+            filled = u + 1;
+        }
+    }
+    return filled;
+}
+#endif
+
 // Cumulative advances at each requested unit end of one run, read from the
 // shaped TTF_Text cluster geometry (requires SDL_ttf >= 3.3.0, the same
 // floor as the font-variant machinery this reuses). The run resolves one
@@ -1480,56 +1542,8 @@ static inline size_t wlx_sdl3_measure_text_advances(const char *text, size_t len
                 transient = true;
             }
             if (ttext != NULL) {
-                // Walk the shaped clusters once: TTF_GetTextSubString(0)
-                // finds the first cluster, TTF_GetNextTextSubString steps
-                // by cluster_index. (TTF_GetTextSubStringsForRange is a
-                // per-line merge, not per-cluster, so it cannot serve
-                // intra-line advances.)
-                int run_w = 0, run_h = 0;
-                int outline = TTF_GetFontOutline(variant);
-                TTF_SubString cluster;
-                if (TTF_GetTextSize(ttext, &run_w, &run_h)
-                    && TTF_GetTextSubString(ttext, 0, &cluster)) {
-                    float prev = 0.0f;
-                    for (size_t u = 0; u < unit_count; u++) {
-                        size_t e = unit_ends[u];
-                        bool walk_ok = true;
-                        while (!(cluster.flags & TTF_SUBSTRING_TEXT_END)
-                            && (size_t)cluster.offset < e) {
-                            TTF_SubString next;
-                            if (!TTF_GetNextTextSubString(ttext, &cluster, &next)
-                                || next.cluster_index == cluster.cluster_index) {
-                                walk_ok = false;
-                                break;
-                            }
-                            cluster = next;
-                        }
-                        if (!walk_ok) break;
-                        float pen = (float)run_w;
-                        if (!(cluster.flags & TTF_SUBSTRING_TEXT_END) && (size_t)cluster.offset < len) {
-                            if ((cluster.flags & TTF_SUBSTRING_DIRECTION_MASK) == TTF_DIRECTION_RTL) break;
-                            // The cluster's first codepoint, decoded from a
-                            // zero-padded copy: the run is not terminated.
-                            char cp_bytes[5] = {0};
-                            size_t avail = len - (size_t)cluster.offset;
-                            memcpy(cp_bytes, text + cluster.offset, avail < 4 ? avail : 4);
-                            uint32_t cp = 0;
-                            (void)wlx_utf8_decode(cp_bytes, &cp);
-                            int minx = 0, maxx = 0;
-                            if (!TTF_GetGlyphMetrics(variant, cp, &minx, &maxx, NULL, NULL, NULL)) break;
-                            // An inked glyph must be the codepoint's own:
-                            // the same ink width (a blank glyph's rect is
-                            // its advance box instead).
-                            if (maxx > minx && cluster.rect.w + 2 * outline != maxx - minx) break;
-                            pen = (float)(cluster.rect.x - minx);
-                        }
-                        float advance = pen / g_wlx_sdl3.scale;
-                        if (advance < prev) break;
-                        out_advances[u] = advance;
-                        prev = advance;
-                        filled = u + 1;
-                    }
-                }
+                filled = wlx_sdl3_fill_cluster_advances(ttext, variant, text, len,
+                    unit_ends, unit_count, out_advances);
                 if (transient) TTF_DestroyText(ttext);
             }
         }
