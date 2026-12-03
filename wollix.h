@@ -18557,6 +18557,87 @@ typedef struct {
     float max_scroll_x;            // single-line: max(0, row width + caret room - band w)
 } WLX_Inputbox_Lines;
 
+// The multiline field's vertical scroll: the range content taller than
+// the band leaves, the wheel and the scrollbar thumb drag, then the
+// records re-anchored to the virtual rect scroll_y above the band.
+static void wlx_inputbox_scroll_y(WLX_Context *ctx, const WLX_Inputbox_Opt *opt,
+    WLX_Inputbox_State *state, WLX_Interaction inter, int font_size, WLX_Inputbox_Lines *r)
+{
+    r->max_scroll = 0.0f;
+    if (opt->multiline && r->content_h > r->text_rect.h) r->max_scroll = r->content_h - r->text_rect.h;
+    state->scroll_y = wlx_clampf(state->scroll_y, 0.0f, r->max_scroll);
+
+    // Wheel scrolling: a hovered field with scrollable overflow owns the
+    // wheel; the consume helper leaves the delta to the enclosing panel
+    // when nothing can move.
+    if (inter.hover && !inter.disabled) {
+        wlx_wheel_consume(ctx, &state->scroll_y, r->max_scroll,
+            WLX_WHEEL_SCROLL_SPEED);
+    }
+
+    // Scrollbar thumb drag on raw mouse primitives. Runs before the
+    // caret mouse block below, which skips presses on the bar strip so
+    // a thumb press never places the caret or starts a selection.
+    if (r->sb_visible && !inter.disabled) {
+        WLX_Rect sb_rect = wlx_scrollbar_rect(r->sb_track, r->content_h, state->scroll_y, r->sb_w);
+        state->scroll_y = wlx_thumb_drag_update(ctx, r->sb_track, sb_rect, true,
+            r->max_scroll, state->scroll_y, &state->caret.vbar, NULL);
+    } else {
+        state->caret.vbar = (WLX_Thumb_Drag){0};
+    }
+
+    if (r->max_scroll > 0.0f) {
+        WLX_Rect virt_rect = { r->text_rect.x, r->text_rect.y - state->scroll_y, r->text_rect.w, r->content_h };
+        wlx_text_align_lines(virt_rect, opt->content_align, r->line_array.line_h,
+            WLX_VMETRIC_LINE_HEIGHT, font_size, r->lines, r->line_count);
+    }
+}
+
+// A single-line row wider than the band scrolls horizontally: the
+// content extent is the row's measured width plus the caret room
+// past its last glyph, so the scroll range reaches the row end with
+// the caret there inside the band (the caret-follow keeps the same
+// room past the caret). The record was built at an
+// unbounded width, so it is placed here: against the band while
+// the row fits (the band alignment applies untouched; scroll_x
+// clamps to zero) and against a virtual rect scroll_x pixels left
+// of the band while it overflows (the horizontal alignment yields
+// to the scroll; the vertical placement is unchanged). An unfocused
+// field shows the start of its text.
+static void wlx_inputbox_place_row(WLX_Context *ctx, const WLX_Inputbox_Opt *opt,
+    WLX_Inputbox_State *state, WLX_Interaction inter, int font_size, WLX_Inputbox_Lines *r)
+{
+    r->max_scroll_x = 0.0f;
+    if (!opt->multiline) {
+        float caret_margin = WLX_TEXT_CARET_ROOM;
+        float content_w = (r->line_count > 0 ? r->lines[0].measured_w : 0.0f) + caret_margin;
+        if (content_w > r->text_rect.w) r->max_scroll_x = content_w - r->text_rect.w;
+        if (!inter.focused) state->scroll_x = 0.0f;
+        // The horizontal wheel moves a hovered, focused row with
+        // scrollable overflow (an unfocused row is pinned at its start,
+        // so it leaves the delta to the enclosing panel, as the consume
+        // helper does whenever nothing can move).
+        if (inter.hover && inter.focused && !inter.disabled) {
+            wlx_wheel_consume_x(ctx, &state->scroll_x, r->max_scroll_x,
+                WLX_WHEEL_SCROLL_SPEED);
+        }
+        state->scroll_x = wlx_clampf(state->scroll_x, 0.0f, r->max_scroll_x);
+        WLX_Rect row_rect = r->text_rect;
+        if (r->max_scroll_x > 0.0f && r->line_count > 0) {
+            // Exactly as wide as the row's alignment width, so the
+            // horizontal alignment has no slack to apply: the row starts
+            // at the virtual rect's left edge, scroll_x pixels left of
+            // the band, whatever content_align says.
+            row_rect.x = r->text_rect.x - state->scroll_x;
+            row_rect.w = r->lines[0].advance_w;
+        }
+        wlx_text_align_lines(row_rect, opt->content_align, r->line_array.line_h,
+            WLX_VMETRIC_LINE_HEIGHT, font_size, r->lines, r->line_count);
+    } else {
+        state->scroll_x = 0.0f;
+    }
+}
+
 static WLX_Inputbox_Lines wlx_inputbox_build_lines(WLX_Context *ctx,
     const WLX_Inputbox_Opt *opt, WLX_Inputbox_State *state, WLX_Interaction inter,
     const char *disp_text, size_t disp_len, WLX_Text_Style ts, WLX_Rect text_rect,
@@ -18638,82 +18719,14 @@ static WLX_Inputbox_Lines wlx_inputbox_build_lines(WLX_Context *ctx,
     }
     state->sb_was_visible = sb_visible;
 
-    float max_scroll = 0.0f;
-    if (opt->multiline && content_h > text_rect.h) max_scroll = content_h - text_rect.h;
-    state->scroll_y = wlx_clampf(state->scroll_y, 0.0f, max_scroll);
-
-    // Wheel scrolling: a hovered field with scrollable overflow owns the
-    // wheel; the consume helper leaves the delta to the enclosing panel
-    // when nothing can move.
-    if (inter.hover && !inter.disabled) {
-        wlx_wheel_consume(ctx, &state->scroll_y, max_scroll,
-            WLX_WHEEL_SCROLL_SPEED);
-    }
-
-    // Scrollbar thumb drag on raw mouse primitives. Runs before the
-    // caret mouse block below, which skips presses on the bar strip so
-    // a thumb press never places the caret or starts a selection.
-    if (sb_visible && !inter.disabled) {
-        WLX_Rect sb_rect = wlx_scrollbar_rect(sb_track, content_h, state->scroll_y, sb_w);
-        state->scroll_y = wlx_thumb_drag_update(ctx, sb_track, sb_rect, true,
-            max_scroll, state->scroll_y, &state->caret.vbar, NULL);
-    } else {
-        state->caret.vbar = (WLX_Thumb_Drag){0};
-    }
-
-    if (max_scroll > 0.0f) {
-        WLX_Rect virt_rect = { text_rect.x, text_rect.y - state->scroll_y, text_rect.w, content_h };
-        wlx_text_align_lines(virt_rect, opt->content_align, line_array.line_h,
-            WLX_VMETRIC_LINE_HEIGHT, ts.font_size, lines, line_count);
-    }
-
-    // A single-line row wider than the band scrolls horizontally: the
-    // content extent is the row's measured width plus the caret room
-    // past its last glyph, so the scroll range reaches the row end with
-    // the caret there inside the band (the caret-follow keeps the same
-    // room past the caret). The record was built at an
-    // unbounded width, so it is placed here: against the band while
-    // the row fits (the band alignment applies untouched; scroll_x
-    // clamps to zero) and against a virtual rect scroll_x pixels left
-    // of the band while it overflows (the horizontal alignment yields
-    // to the scroll; the vertical placement is unchanged). An unfocused
-    // field shows the start of its text.
-    float max_scroll_x = 0.0f;
-    if (!opt->multiline) {
-        float caret_margin = WLX_TEXT_CARET_ROOM;
-        float content_w = (line_count > 0 ? lines[0].measured_w : 0.0f) + caret_margin;
-        if (content_w > text_rect.w) max_scroll_x = content_w - text_rect.w;
-        if (!inter.focused) state->scroll_x = 0.0f;
-        // The horizontal wheel moves a hovered, focused row with
-        // scrollable overflow (an unfocused row is pinned at its start,
-        // so it leaves the delta to the enclosing panel, as the consume
-        // helper does whenever nothing can move).
-        if (inter.hover && inter.focused && !inter.disabled) {
-            wlx_wheel_consume_x(ctx, &state->scroll_x, max_scroll_x,
-                WLX_WHEEL_SCROLL_SPEED);
-        }
-        state->scroll_x = wlx_clampf(state->scroll_x, 0.0f, max_scroll_x);
-        WLX_Rect row_rect = text_rect;
-        if (max_scroll_x > 0.0f && line_count > 0) {
-            // Exactly as wide as the row's alignment width, so the
-            // horizontal alignment has no slack to apply: the row starts
-            // at the virtual rect's left edge, scroll_x pixels left of
-            // the band, whatever content_align says.
-            row_rect.x = text_rect.x - state->scroll_x;
-            row_rect.w = lines[0].advance_w;
-        }
-        wlx_text_align_lines(row_rect, opt->content_align, line_array.line_h,
-            WLX_VMETRIC_LINE_HEIGHT, ts.font_size, lines, line_count);
-    } else {
-        state->scroll_x = 0.0f;
-    }
-
-    return (WLX_Inputbox_Lines){
+    WLX_Inputbox_Lines r = {
         .lines = lines, .line_count = line_count, .line_array = line_array,
         .text_rect = text_rect, .sb_track = sb_track, .sb_w = sb_w,
-        .sb_visible = sb_visible, .content_h = content_h, .max_scroll = max_scroll,
-        .max_scroll_x = max_scroll_x,
+        .sb_visible = sb_visible, .content_h = content_h,
     };
+    wlx_inputbox_scroll_y(ctx, opt, state, inter, ts.font_size, &r);
+    wlx_inputbox_place_row(ctx, opt, state, inter, ts.font_size, &r);
+    return r;
 }
 
 // Pointer and line-based caret input for a focused inputbox, resolved
