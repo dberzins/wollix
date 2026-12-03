@@ -8885,6 +8885,26 @@ static inline void wlx_grid_col_content_attach(WLX_Context *ctx, WLX_Layout *l,
 #endif
 }
 
+// Pushes a begin's finished record as the innermost open layout, with the
+// scope its open pushed, and opens its debug shadow. Only a counted linear
+// layout passes its slot sizes (the shadow's FLEX/FILL check); an auto
+// layout and the grids pass none and inherit their parent's vert_bounded.
+static inline void wlx_layout_push(WLX_Context *ctx, WLX_Layout *l, WLX_Layout_Call call,
+    const WLX_Slot_Size *sizes, size_t count, WLX_Orient orient, const char *file, int line)
+{
+    l->pushed_scope = call.pushed_scope;
+    wlx_pool_push(&ctx->arena.layouts, WLX_Layout, *l);
+#ifdef WLX_DEBUG
+    WLX_DBG(layout_begin, ctx, -1, sizes, count, (int)orient, file, line);
+#else
+    WLX_UNUSED(sizes);
+    WLX_UNUSED(count);
+    WLX_UNUSED(orient);
+    WLX_UNUSED(file);
+    WLX_UNUSED(line);
+#endif
+}
+
 WLXDEF void wlx_layout_begin_impl(WLX_Context *ctx, size_t count, WLX_Orient orient, WLX_Layout_Opt opt,
                                    const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_layout_begin", "wlx_layout_opt_defaults", file, line);
@@ -8930,9 +8950,7 @@ WLXDEF void wlx_layout_begin_impl(WLX_Context *ctx, size_t count, WLX_Orient ori
         l.slot_sizes_scratch_off = (size_t)((uint8_t *)sizes_keep - wlx_pool_scratch(ctx));
     }
 
-    l.pushed_scope = call.pushed_scope;
-    wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
-    WLX_DBG(layout_begin, ctx, -1, opt.sizes, count, (int)orient, file, line);
+    wlx_layout_push(ctx, &l, call, opt.sizes, count, orient, file, line);
 
     // Opt-in clip on the pushed layout (see wlx_layout_clip_begin).
     if (opt.clip) wlx_layout_clip_begin(ctx);
@@ -9040,10 +9058,7 @@ WLXDEF void wlx_layout_begin_auto_impl(WLX_Context *ctx, WLX_Orient orient, floa
     wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), call);
     l.viewport = (orient == WLX_HORZ) ? call.viewport_horz : call.viewport_vert;
 
-    l.pushed_scope = call.pushed_scope;
-    wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
-    // layout_begin: auto layouts have no sizes array - inherit parent vert_bounded only
-    WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, file, line);
+    wlx_layout_push(ctx, &l, call, NULL, 0, WLX_VERT, file, line);
 
     // Opt-in clip on the pushed layout, same path as the counted begin.
     if (opt.clip) wlx_layout_clip_begin(ctx);
@@ -9186,10 +9201,7 @@ WLXDEF void wlx_grid_begin_impl(WLX_Context *ctx, size_t rows, size_t cols, WLX_
     }
     wlx_grid_note_row_kinds(ctx, &l, opt.row_sizes, rows);
 
-    l.pushed_scope = call.pushed_scope;
-    wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
-    // layout_begin: grid layouts - inherit parent vert_bounded, no per-slot FLEX/FILL check
-    WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, file, line);
+    wlx_layout_push(ctx, &l, call, NULL, 0, WLX_VERT, file, line);
 }
 
 WLXDEF void wlx_grid_begin_auto_impl(WLX_Context *ctx, size_t cols, float row_px, WLX_Grid_Auto_Opt opt,
@@ -9214,10 +9226,7 @@ WLXDEF void wlx_grid_begin_auto_impl(WLX_Context *ctx, size_t cols, float row_px
     l.line = line;
     wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), call);
     wlx_grid_col_content_attach(ctx, &l, &col_content);
-    l.pushed_scope = call.pushed_scope;
-    wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
-    // layout_begin: grid auto - inherit parent vert_bounded
-    WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, file, line);
+    wlx_layout_push(ctx, &l, call, NULL, 0, WLX_VERT, file, line);
 }
 
 WLXDEF void wlx_grid_begin_auto_tile_impl(WLX_Context *ctx, float tile_w, float tile_h, WLX_Grid_Auto_Opt opt,
@@ -9242,10 +9251,7 @@ WLXDEF void wlx_grid_begin_auto_tile_impl(WLX_Context *ctx, float tile_w, float 
     l.file = file;
     l.line = line;
     wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), call);
-    l.pushed_scope = call.pushed_scope;
-    wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
-    // layout_begin: grid auto tile - inherit parent vert_bounded
-    WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, file, line);
+    wlx_layout_push(ctx, &l, call, NULL, 0, WLX_VERT, file, line);
 }
 
 // Scope-pop half of a layout call: pops the layout from the stack
