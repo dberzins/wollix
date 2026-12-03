@@ -18937,6 +18937,13 @@ static void wlx_inputbox_caret_resolve(WLX_Context *ctx, const WLX_Inputbox_Opt 
     }
     wlx_text_edit_caret_latch(&state->caret, inter.focused);
 
+    // The composition anchor: the caret's visual line and the caret's
+    // offset in it, for the platform's input method. Placement, not
+    // drawing, so the caret's placement records it.
+    wlx_text_edit_anchor(ctx, inter, opt->read_only, il->text_rect, cursor_x, cursor_y,
+        ib->line_h, (opt->multiline ? WLX_TEXT_FIELD_MULTILINE : 0u)
+            | (opt->password ? WLX_TEXT_FIELD_PASSWORD : 0u));
+
     *out_cursor_x = cursor_x;
     *out_cursor_y = cursor_y;
 }
@@ -19011,11 +19018,6 @@ static void wlx_inputbox_draw_content(WLX_Context *ctx, const WLX_Inputbox_Opt *
     if (cursor_height < 1.0f) cursor_height = 1.0f;
     float caret_y = caret_top;
     if (inter.focused) wlx_text_edit_request_blink_edge(ctx, &state->caret);
-
-    // The composition anchor: the caret's visual line and the caret's
-    // offset in it, for the platform's input method.
-    wlx_text_edit_anchor(ctx, inter, opt->read_only, text_rect, cursor_x, cursor_y, line_h,
-        (opt->multiline ? WLX_TEXT_FIELD_MULTILINE : 0u) | (opt->password ? WLX_TEXT_FIELD_PASSWORD : 0u));
 
     // Draw cursor if focused and inside the text rect on both axes. The
     // top and left checks run on the unclamped caret: a caret line
