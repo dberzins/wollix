@@ -6971,6 +6971,21 @@ static void wlx_offsets_redistribute(float *offsets, size_t count, float adjuste
 }
 #endif
 
+static inline void wlx_offsets_equal(float *offsets, size_t count, float total,
+                                     float total_gap, float gap, float scale)
+{
+    // Equal division - subtract gap from distributable total, then snap
+    // each boundary to the device-pixel grid to prevent sub-pixel gaps.
+    float slot_total = total - total_gap;
+    if (slot_total < 0.0f) slot_total = 0.0f;
+    float slot_w = slot_total / (float)count;
+    float offset = 0.0f;
+    for (size_t i = 0; i <= count; i++) {
+        offsets[i] = wlx_snap_unit(offset, scale);
+        if (i < count) offset += slot_w + (i < count - 1 ? gap : 0.0f);
+    }
+}
+
 // Core offset math - fills offsets[0..count] given a total extent and
 // optional per-slot sizes.  Used by both 1D layouts (single axis) and
 // grid layouts (row axis + column axis).
@@ -6992,16 +7007,7 @@ static inline void wlx_compute_offsets_ctx(WLX_Context *ctx,
     float total_gap = gap * (float)(count > 1 ? count - 1 : 0);
 
     if (sizes == NULL) {
-        // Equal division - subtract gap from distributable total, then snap
-        // each boundary to the device-pixel grid to prevent sub-pixel gaps.
-        float slot_total = total - total_gap;
-        if (slot_total < 0.0f) slot_total = 0.0f;
-        float slot_w = slot_total / (float)count;
-        float offset = 0.0f;
-        for (size_t i = 0; i <= count; i++) {
-            offsets[i] = wlx_snap_unit(offset, scale);
-            if (i < count) offset += slot_w + (i < count - 1 ? gap : 0.0f);
-        }
+        wlx_offsets_equal(offsets, count, total, total_gap, gap, scale);
         return;
     }
 
