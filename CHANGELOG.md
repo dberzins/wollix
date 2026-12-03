@@ -177,6 +177,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **The web host honours text spacing.** `WLX_Text_Style.spacing` was
+  ignored on the web in both draw and measure, so tracked text was set
+  differently there than on Raylib and SDL3: the dashboard's labels
+  (+1 px) were tighter and its display figures (-1 px) looser. The module's text imports now carry it, and the host
+  applies it as canvas `letterSpacing`.
+  - **The gap rule:** one gap between characters, as Raylib's adapter
+    does, so a measure adds `n - 1` gaps for `n` characters.
+  - **Batched advances:** spaced text gets none from the host; the core
+    measures each prefix through the spaced measure instead.
+  - **Older browsers:** one without `letterSpacing` still ignores spacing.
+  - Serve `web/wollix_wasm.js` with a module built from this release: the
+    text imports take one more argument.
 - **A slider that clamps its value returns `true`.** A value outside
   `[min_value, max_value]` was clamped and written back, but the call
   returned `false`, so the caller never learned its value had changed.

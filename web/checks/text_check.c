@@ -315,6 +315,35 @@ float *check_widths(uint32_t face, int32_t size) {
     return g_widths;
 }
 
+// The spacing a whole-string measure adds, against Raylib's model of one gap
+// between characters: for each ASCII string below, its width at `spacing`
+// less its width at 0 must be (n - 1) * spacing for its n characters.
+// Returns the worst difference, in px, in face `face` at `size` px. The
+// measurement cache is cleared first, so every width is the host's answer.
+static const char *const SPACING_SET[] = {
+    "a", "ab", "Hello, world", "0123456789", "AVATAR office fi", "x y  z", "ERROR [main]",
+};
+
+__attribute__((export_name("check_spacing")))
+float check_spacing(uint32_t face, int32_t size, int32_t spacing) {
+    if (face >= CHECK_FACES) return -1.0f;
+    wlx_wasm_text_cache_clear();
+    float worst = 0.0f;
+    for (uint32_t i = 0; i < CHECK_COUNT(SPACING_SET); i++) {
+        size_t n = strlen(SPACING_SET[i]);
+        float w0 = 0.0f, ws = 0.0f, h = 0.0f;
+        WLX_Text_Style style = { .font = g_faces[face], .font_size = size,
+                                 .color = { 0, 0, 0, 255 }, .spacing = 0 };
+        g_ctx.backend.measure_text(SPACING_SET[i], n, style, &w0, &h, g_ctx.backend.user);
+        style.spacing = spacing;
+        g_ctx.backend.measure_text(SPACING_SET[i], n, style, &ws, &h, g_ctx.backend.user);
+        float d = (ws - w0) - (float)(n - 1) * (float)spacing;
+        if (d < 0.0f) d = -d;
+        if (d > worst) worst = d;
+    }
+    return worst;
+}
+
 // One width, for a driver that wants to measure a string itself.
 __attribute__((export_name("check_measure")))
 float check_measure(uint32_t face, int32_t size, const char *text, uint32_t len) {

@@ -23,7 +23,9 @@ WLX_Input_State wlx_wasm_input_state;
 static int g_tc_host_calls = 0;
 
 // A width that differs with every part of the key: length, last byte, font
-// handle and size (spacing reaches the host only through the key).
+// handle and size. Spacing is passed to the host as well (last seen below);
+// the width ignores it, so the key alone tells two spacings apart.
+static int g_tc_measure_spacing = 99;
 static float tc_host_width(const char *text, uint32_t len, uintptr_t font, int font_size) {
     float last = (text != NULL && len > 0) ? (float)(unsigned char)text[len - 1] / 256.0f : 0.0f;
     return (float)len * 10.0f + last + (float)font * 1000.0f + (float)font_size / 4.0f;
@@ -40,8 +42,9 @@ static void tc_next_frame(void) {
 }
 
 void wlx_wasm_import_measure_text_slice(const char *text, uint32_t len, uintptr_t font,
-                                        int font_size, float *out_w, float *out_h) {
+                                        int font_size, int spacing, float *out_w, float *out_h) {
     g_tc_host_calls++;
+    g_tc_measure_spacing = spacing;
     *out_w = tc_host_width(text, len, font, font_size);
     *out_h = (float)font_size;
 }
@@ -207,11 +210,58 @@ TEST(wasm_text_cache_clear_zeroes_the_cache_counters) {
 }
 #endif
 
+// The host's draw and batched advances, for the spacing tests: the draw
+// keeps the spacing it was given; the advances count their calls.
+static int g_tc_draw_spacing = 99;
+static int g_tc_advances_calls = 0;
+void wlx_wasm_import_draw_text_slice(const char *text, uint32_t len, float x, float y,
+                                     uintptr_t font, int font_size, int spacing, uint32_t rgba) {
+    (void)text; (void)len; (void)x; (void)y; (void)font; (void)font_size; (void)rgba;
+    g_tc_draw_spacing = spacing;
+}
+uint32_t wlx_wasm_import_measure_text_advances(const char *text, uint32_t len, uintptr_t font,
+        int font_size, const size_t *unit_ends, uint32_t unit_count, float *out_advances) {
+    (void)text; (void)len; (void)font; (void)font_size;
+    g_tc_advances_calls++;
+    for (uint32_t i = 0; i < unit_count; i++) out_advances[i] = (float)unit_ends[i] * 10.0f;
+    return unit_count;
+}
+
+// The text pair carries the style's spacing to the host, which applies it
+// (canvas letterSpacing): the draw and the measure both receive it.
+TEST(wasm_text_pair_passes_spacing_to_the_host) {
+    tc_reset();
+    wlx_wasm_draw_text_slice("ab", 2, 1.0f, 2.0f, tc_style(0, 14, 3), NULL);
+    ASSERT_EQ_INT(3, g_tc_draw_spacing);
+    (void)tc_measure("ab", 2, tc_style(0, 14, -1));
+    ASSERT_EQ_INT(-1, g_tc_measure_spacing);
+    ASSERT_EQ_INT(1, g_tc_host_calls);
+}
+
+// Spaced text fills no batched advances and makes no host call: the core
+// measures each prefix whole through the spaced measure instead. At spacing
+// 0 the host answers the batch.
+TEST(wasm_advances_under_spacing_fill_nothing) {
+    tc_reset();
+    g_tc_advances_calls = 0;
+    size_t ends[3] = { 1, 2, 3 };
+    float adv[3] = { -1.0f, -1.0f, -1.0f };
+    ASSERT_EQ_INT(0, (int)wlx_wasm_measure_text_advances("abc", 3, tc_style(0, 14, 2),
+                                                         ends, 3, adv, NULL));
+    ASSERT_EQ_INT(0, g_tc_advances_calls);
+    ASSERT_EQ_F(-1.0f, adv[0], 0.0f);
+    ASSERT_EQ_INT(3, (int)wlx_wasm_measure_text_advances("abc", 3, tc_style(0, 14, 0),
+                                                         ends, 3, adv, NULL));
+    ASSERT_EQ_INT(1, g_tc_advances_calls);
+}
+
 SUITE(wasm_text_cache) {
     RUN_TEST(wasm_text_cache_hit_makes_no_host_call);
     RUN_TEST(wasm_text_cache_key_tells_apart_every_part);
     RUN_TEST(wasm_text_cache_clear_drops_every_entry);
     RUN_TEST(wasm_text_cache_null_measures_as_the_empty_span);
+    RUN_TEST(wasm_text_pair_passes_spacing_to_the_host);
+    RUN_TEST(wasm_advances_under_spacing_fill_nothing);
     RUN_TEST(wasm_text_cache_clears_when_the_text_environment_changes);
     RUN_TEST(wasm_frame_hook_counts_each_frame_for_the_cache);
     RUN_TEST(wasm_text_cache_keeps_a_space_in_many_sizes);

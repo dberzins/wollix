@@ -266,15 +266,18 @@ WLX_WASM_IMPORT("draw_line")
 extern void wlx_wasm_import_draw_line(
     float x1, float y1, float x2, float y2, float thick, uint32_t rgba);
 
+// The text pair carries the style's spacing in units: the host applies it
+// as canvas letterSpacing, one gap between characters, as Raylib's adapter
+// does (a measure adds n - 1 gaps for n characters).
 WLX_WASM_IMPORT("draw_text_slice")
 extern void wlx_wasm_import_draw_text_slice(
     const char *text, uint32_t len, float x, float y, uintptr_t font,
-    int font_size, uint32_t rgba);
+    int font_size, int spacing, uint32_t rgba);
 
 WLX_WASM_IMPORT("measure_text_slice")
 extern void wlx_wasm_import_measure_text_slice(
     const char *text, uint32_t len, uintptr_t font, int font_size,
-    float *out_w, float *out_h);
+    int spacing, float *out_w, float *out_h);
 
 // Batched cumulative advances: the host fills out[i] with the canvas width
 // of the run prefix [0, unit_ends[i]) for each of unit_count strictly
@@ -620,7 +623,7 @@ static inline void wlx_wasm_draw_text_slice(
     WLX_WASM_SCOPE_BEGIN();
     WLX_WASM_PERF_INC(draw_text_calls);
     wlx_wasm_import_draw_text_slice(
-        text, (uint32_t)len, x, y, style.font, style.font_size,
+        text, (uint32_t)len, x, y, style.font, style.font_size, style.spacing,
         wlx_wasm_pack_color(style.color));
     WLX_WASM_SCOPE_END(text_draw_ns);
 }
@@ -641,18 +644,23 @@ static inline void wlx_wasm_measure_text_slice(
         return;
     }
     wlx_wasm_import_measure_text_slice(
-        text, (uint32_t)len, style.font, style.font_size,
+        text, (uint32_t)len, style.font, style.font_size, style.spacing,
         out_w, out_h);
     wlx_wasm_text_cache_store(&key, slot, *out_w, *out_h);
     WLX_WASM_SCOPE_END(text_measure_ns);
 }
 
+// Text with nonzero spacing fills no advances and makes no call into the
+// host: the core then measures each prefix whole through measure_text, which
+// applies the spacing, so the advances and the measures cannot disagree. The
+// host's batched answer (width tables, word splits) is for spacing 0.
 static inline size_t wlx_wasm_measure_text_advances(
         const char *text, size_t len, WLX_Text_Style style,
         const size_t *unit_ends, size_t unit_count, float *out_advances, void *user) {
     WLX_UNUSED(user);
     if (text == NULL || unit_ends == NULL || out_advances == NULL || unit_count == 0)
         return 0;
+    if (style.spacing != 0) return 0;
     WLX_WASM_SCOPE_BEGIN();
     WLX_WASM_PERF_INC(measure_text_calls);
     uint32_t filled = wlx_wasm_import_measure_text_advances(

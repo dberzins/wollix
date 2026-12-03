@@ -535,6 +535,27 @@ function probeCtxFilterSupported() {
         lastFont = null;
     }
 
+    // Text spacing. Canvas letterSpacing adds a gap after every character,
+    // the last one included; the core's spacing is the gap between
+    // characters (Raylib's adapter: a measure adds n - 1 gaps for n
+    // characters), so a spaced measure is one gap shorter than the canvas
+    // says. Spaced text sets letterSpacing for its one call and puts 0 back,
+    // so every other measure here (the width tables, classifyFace, the
+    // batched advances, which the module asks for at spacing 0 only) runs
+    // without it. A browser without letterSpacing ignores spacing in draw
+    // and measure alike.
+    const letterSpacingSupported = typeof CanvasRenderingContext2D !== "undefined"
+        && "letterSpacing" in CanvasRenderingContext2D.prototype;
+    function withSpacing(spacing, fn) {
+        if (spacing === 0 || !letterSpacingSupported) return fn(0);
+        ctx.letterSpacing = `${spacing}px`;
+        try {
+            return fn(spacing);
+        } finally {
+            ctx.letterSpacing = "0px";
+        }
+    }
+
     // A face: the CSS family list its text is drawn in, whether its glyph
     // widths add up (classifyFace), and its width tables by font size.
     // Handle 0 is the default face, the browser's sans-serif; a registered
@@ -744,7 +765,7 @@ function probeCtxFilterSupported() {
             ctx.stroke();
         },
 
-        draw_text_slice(textPtr, len, x, y, font, fontSize, rgba) {
+        draw_text_slice(textPtr, len, x, y, font, fontSize, spacing, rgba) {
             if (textPtr === 0 || len === 0) return;
             const mem = new Uint8Array(memory.buffer);
             const text = decoder.decode(mem.subarray(textPtr, textPtr + len));
@@ -752,10 +773,10 @@ function probeCtxFilterSupported() {
             ctx.fillStyle = cssColor(rgba);
             setFont(fontString(faceFor(font), fontSize));
             ctx.textBaseline = "top";
-            ctx.fillText(text, x, y);
+            withSpacing(spacing, () => ctx.fillText(text, x, y));
         },
 
-        measure_text_slice(textPtr, len, font, fontSize, outWPtr, outHPtr) {
+        measure_text_slice(textPtr, len, font, fontSize, spacing, outWPtr, outHPtr) {
             const f32 = new Float32Array(memory.buffer);
             const wIdx = outWPtr >> 2;
             const hIdx = outHPtr >> 2;
@@ -767,7 +788,7 @@ function probeCtxFilterSupported() {
             const mem = new Uint8Array(memory.buffer);
             const text = decoder.decode(mem.subarray(textPtr, textPtr + len));
             setFont(fontString(faceFor(font), fontSize));
-            f32[wIdx] = ctx.measureText(text).width;
+            f32[wIdx] = withSpacing(spacing, (gap) => ctx.measureText(text).width - gap);
             f32[hIdx] = fontSize > 0 ? fontSize : 16;
         },
 

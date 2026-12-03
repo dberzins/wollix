@@ -83,12 +83,11 @@ splits. An unshaped backend (Raylib, the SDL3 debug font) draws a ZWJ
 sequence as its parts and a combining mark beside its base, yet the caret
 still steps over the whole cluster and one Backspace removes all of it.
 
-Text spacing is backend-dependent. Raylib honors nonzero `.spacing` in both
-draw and measure. SDL3 custom-font spacing remains gated in this slice: the
-installed SDL_ttf exposes `TTF_SetFontCharSpacing`, but the backend still
-keeps natural spacing until safe font-variant handling and explicit SDL3
-spacing support land. SDL3 debug font and WASM ignore spacing in both draw
-and measure.
+Text spacing is backend-dependent; see the support matrix in
+[API_REFERENCE.md](API_REFERENCE.md#wlx_text_style). Raylib, SDL3's custom
+fonts (on the font-variant path) and the web host honor nonzero `.spacing`
+in both draw and measure: one gap between characters, so a measure adds
+`n - 1` gaps for `n` characters. The SDL3 debug font ignores it.
 
 For backend authors, the text pair `draw_text` and `measure_text` takes
 byte spans `(text, len)`: widgets measure and draw through spans, and a

@@ -412,7 +412,7 @@ Text spacing support matrix for this slice:
 | Raylib | Supported | The draw (`DrawTextEx`'s placement) and `MeasureTextEx` both honor `style.spacing` |
 | SDL3 custom fonts | Supported on variant path | Backend-owned font variants apply `TTF_SetFontCharSpacing` once per `(font, size, spacing, content scale)` variant. If variant creation fails and the backend falls back to the shared base font, spacing is ignored. |
 | SDL3 debug font | Unsupported | Ignores spacing in both draw and measure |
-| WASM | Unsupported | Ignores spacing in both draw and measure |
+| WASM | Supported | The host applies it as canvas `letterSpacing` in both draw and measure, as one gap between characters (a measure is one gap shorter than the canvas reports, matching Raylib's `n - 1` gaps). The batched `measure_text_advances` fills nothing for spaced text, so the core measures each prefix through `measure_text`. A browser without `letterSpacing` ignores spacing in both |
 
 ### `WLX_Vertical_Metric`
 

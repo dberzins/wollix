@@ -15,6 +15,9 @@ Scenarios:
                in wollix_wasm.h (which the compiler holds to the struct),
                every WLX_Input_State field asserted, and WLX_KEY,
                WLX_KEY_COUNT and WLX_MOD against the enums in wollix.h
+  spacing      whole-string measures at spacing 3 and -1 against spacing 0:
+               the difference must be one gap between characters, n - 1 for
+               n characters (Raylib's model), per face, at 14 px
   accuracy     measure_text_advances against whole-prefix measures at every
                unit end of three text sets (text_check.c), per face and size
   page-move    Page Down through a 10 MiB log in a read-only wlx_editor: the
@@ -113,6 +116,7 @@ BOUNDS = {
     "zoom": (0.001, True),           # the canvas transform's scale against the ratio
     "unchanged": (0, True),          # measure crossings in a resting frame
     "scale": (0.01, True),           # px, widths at ratio 2 against ratio 1
+    "spacing": (0.01, True),         # px, a spaced measure against (n - 1) gaps
 }
 
 # Installed by the page before the host loads: counts every import call per
@@ -515,6 +519,18 @@ def accuracy_rows(report, browser, rows):
             report.line("accuracy", browser, detail, r["worst"])
 
 
+def spacing_scenario(report, chrome):
+    """Run on the accuracy page, which has the faces loaded."""
+    for face in FACES:
+        for spacing in (3, -1):
+            worst = chrome.cdp.js("window.__wc.ex.check_spacing(%d, 14, %d)" % (face, spacing))
+            if worst < 0:
+                report.failure("spacing", "chrome", "face %d: the check could not measure" % face)
+            else:
+                report.line("spacing", "chrome", "face %d 14 px, spacing %d: worst %.4f px "
+                            "from (n - 1) gaps" % (face, spacing, worst), worst)
+
+
 def editor_scenarios(report, chrome, base_url, face):
     c = chrome.cdp
     chrome.open("%s?scenario=editor&face=%d" % (base_url, face))
@@ -867,6 +883,7 @@ def main():
         print("web_check: %s; module %s" % (chrome.version, os.path.relpath(module, ROOT)))
         chrome.open("%s?scenario=accuracy&faces=%s" % (base_url, ",".join(map(str, FACES))))
         accuracy_rows(report, "chrome", chrome.cdp.js("window.__wc.result.accuracy"))
+        spacing_scenario(report, chrome)
         for face in FACES:
             editor_scenarios(report, chrome, base_url, face)
             scale_scenario(report, chrome, base_url, face)
