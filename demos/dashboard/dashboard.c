@@ -229,8 +229,8 @@ typedef struct {
 } Dashboard_Log_Entry;
 typedef struct {
     Dashboard_Log_Entry entry[DASHBOARD_LOG_CAP];
-    int      head;      // next write slot
-    int      count;     // live entries (saturates at DASHBOARD_LOG_CAP)
+    size_t   head;      // next write slot
+    size_t   count;     // live entries (saturates at DASHBOARD_LOG_CAP)
     uint64_t next_seq;  // next entry id
     int      unread;    // entries since the bell was last acknowledged
 } Dashboard_Log;
@@ -250,9 +250,9 @@ static void dashboard_log_emit(Dashboard_Log_Severity sev, const char *msg) {
 }
 
 // Entry `i` counting back from the newest (0 = most recent), or NULL past the end.
-static const Dashboard_Log_Entry *dashboard_log_at(int i) {
-    if (i < 0 || i >= g_dashboard_log.count) return NULL;
-    int idx = (g_dashboard_log.head - 1 - i + 2 * DASHBOARD_LOG_CAP) % DASHBOARD_LOG_CAP;
+static const Dashboard_Log_Entry *dashboard_log_at(size_t i) {
+    if (i >= g_dashboard_log.count) return NULL;
+    size_t idx = (g_dashboard_log.head + DASHBOARD_LOG_CAP - 1 - i) % DASHBOARD_LOG_CAP;
     return &g_dashboard_log.entry[idx];
 }
 
@@ -1097,7 +1097,7 @@ static void dashboard_terminal_logs(WLX_Context *ctx, const Dashboard_Tokens *tk
                     WLX_List_Clipper logclip = wlx_list_clipper_begin(ctx,
                         g_dashboard_log.count, ROW_H, .id = "logrows", .overscan = ROW_H);
                         
-                        for (int i = logclip.first; i < logclip.last; i++) {
+                        for (size_t i = logclip.first; i < logclip.last; i++) {
                             const Dashboard_Log_Entry *e = dashboard_log_at(i);
                             if (!e) break;
                             WLX_Color tagcol = e->sev == DASH_LOG_OK   ? c_ok

@@ -1224,6 +1224,34 @@ TEST(list_clipper_outside_scroll_panel_reports) {
     wlx_context_destroy(&ctx);
 }
 
+// A negative int count converted to size_t lands past PTRDIFF_MAX. The
+// clipper reports it at the caller's line and builds no rows, where an
+// offsets array would otherwise be read at that index; the height helper
+// returns 0 without reading the array.
+TEST(list_clipper_count_past_ptrdiff_max_reports) {
+    WLX_Context ctx;
+    es_init(&ctx);
+    float offs[3] = { 0.0f, 20.0f, 40.0f };
+    int negative = -1;
+    size_t count = (size_t)negative;
+    ASSERT_EQ_F(wlx_list_clipper_height(count, 20.0f, offs), 0.0f, 0.0f);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0);
+    wlx_scroll_panel_begin(&ctx, 400.0f);
+    int line = __LINE__ + 1;
+    WLX_List_Clipper clip = wlx_list_clipper_begin(&ctx, count, 20.0f, .item_offsets = offs);
+    ASSERT_EQ_INT(1, es_count);
+    ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
+    ASSERT_EQ_INT(line, es_last.line);
+    ASSERT_TRUE(clip.first == 0 && clip.last == 0 && clip.count == 0);
+    wlx_list_clipper_end(&ctx, &clip);
+    wlx_scroll_panel_end(&ctx);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    ASSERT_EQ_INT(1, es_count);
+    wlx_context_destroy(&ctx);
+}
+
 // Inside an overlay, a scroll panel of the base layer is not the clipper's
 // viewport: the clipper reports as outside any panel and builds the
 // rows that fit its parent (100 px of 20 px rows: 0 to 5), instead of
@@ -1562,6 +1590,7 @@ SUITE(error_surface) {
     RUN_TEST(slot_style_entries_report_the_call_site);
     RUN_TEST(layout_entry_contracts_pinned);
     RUN_TEST(list_clipper_outside_scroll_panel_reports);
+    RUN_TEST(list_clipper_count_past_ptrdiff_max_reports);
     RUN_TEST(list_clipper_in_overlay_reports);
     RUN_TEST(auto_grid_cell_grows_rows);
     RUN_TEST(null_call_site_reports_and_runs);

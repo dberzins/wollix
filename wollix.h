@@ -1391,7 +1391,7 @@ WLXDEF void wlx_set_error_handler(WLX_Context *ctx, WLX_Error_Fn fn, void *user)
 
 // Contract errors reported on this context since it was zeroed, in every
 // build, with or without a handler, never throttled.
-WLXDEF int wlx_error_count(const WLX_Context *ctx);
+WLXDEF size_t wlx_error_count(const WLX_Context *ctx);
 
 // A WLX_DEBUG build's warnings: heuristics (a widget hit twice without an
 // id push, a clipped widget, an option struct not built from its defaults)
@@ -3330,10 +3330,10 @@ typedef struct {
 } WLX_List_Clipper_Opt;
 
 typedef struct {
-    int          first;         // first visible item index (inclusive)
-    int          last;          // one-past-last visible item index (exclusive)
+    size_t       first;         // first visible item index (inclusive)
+    size_t       last;          // one-past-last visible item index (exclusive)
     // Internal bookkeeping - do not rely on these fields.
-    int          count;
+    size_t       count;
     float        row_height;
     const float *offsets;
     float        before;
@@ -3345,10 +3345,12 @@ typedef struct {
 
 // Total content height for a list. Pass the result to wlx_scroll_panel_begin so
 // the panel height and the clipper spacers agree exactly. item_offsets may be
-// NULL for fixed pitch (returns item_count * row_height).
-WLXDEF float wlx_list_clipper_height(int item_count, float row_height, const float *item_offsets);
+// NULL for fixed pitch (returns item_count * row_height). A count past
+// PTRDIFF_MAX (a negative int converted) is an empty list: 0 here, and a
+// report and no rows from wlx_list_clipper_begin.
+WLXDEF float wlx_list_clipper_height(size_t item_count, float row_height, const float *item_offsets);
 
-WLXDEF WLX_List_Clipper wlx_list_clipper_begin_impl(WLX_Context *ctx, int item_count,
+WLXDEF WLX_List_Clipper wlx_list_clipper_begin_impl(WLX_Context *ctx, size_t item_count,
     float row_height, WLX_List_Clipper_Opt opt, const char *file, int line);
 #define wlx_list_clipper_begin(ctx, item_count, row_height, ...) \
     wlx_list_clipper_begin_impl((ctx), (item_count), (row_height), \
@@ -3358,7 +3360,7 @@ WLXDEF void wlx_list_clipper_end(WLX_Context *ctx, WLX_List_Clipper *clip);
 // Height of item i: in variable mode offsets[i+1]-offsets[i], else row_height.
 // In variable mode call wlx_layout_auto_slot_px(ctx, wlx_list_clipper_item_height(&c, i))
 // before building row i so its slot matches its offset span.
-WLXDEF float wlx_list_clipper_item_height(const WLX_List_Clipper *clip, int i);
+WLXDEF float wlx_list_clipper_item_height(const WLX_List_Clipper *clip, size_t i);
 
 typedef struct {
     WLX_Slot_Size first_size;       // default: WLX_SLOT_PX(280)
@@ -4435,7 +4437,7 @@ typedef struct WLX_Context {
     // NDEBUG, aborts; under NDEBUG it returns and the call degrades.
     WLX_Error_Fn error_handler;
     void        *error_user;
-    int          error_count;                       // reports since the context was zeroed
+    size_t       error_count;                       // reports since the context was zeroed
     WLX_Id       error_sites[WLX_ERROR_SITES_MAX];  // sites the default sink has printed
     int          error_sites_count;
     bool         error_sites_full;                  // the suppression line went out
@@ -5167,7 +5169,7 @@ WLXDEF void wlx_set_error_handler(WLX_Context *ctx, WLX_Error_Fn fn, void *user)
     ctx->error_user    = user;
 }
 
-WLXDEF int wlx_error_count(const WLX_Context *ctx) {
+WLXDEF size_t wlx_error_count(const WLX_Context *ctx) {
     return ctx->error_count;
 }
 
@@ -19959,8 +19961,8 @@ WLXDEF void wlx_menu_end(WLX_Context *ctx)
 // panel and the titled panel.
 // ----------------------------------------------------------------------------
 
-WLXDEF float wlx_list_clipper_height(int item_count, float row_height, const float *item_offsets) {
-    if (item_count <= 0) return 0.0f;
+WLXDEF float wlx_list_clipper_height(size_t item_count, float row_height, const float *item_offsets) {
+    if (item_count == 0 || item_count > (size_t)PTRDIFF_MAX) return 0.0f;
     if (item_offsets != NULL) return item_offsets[item_count];
     if (row_height < 1.0f) row_height = 1.0f;
     return (float)item_count * row_height;
@@ -19976,11 +19978,15 @@ static inline void wlx_list_clipper_spacer(WLX_Context *ctx, float px) {
     wlx_layout_end(ctx);
 }
 
-WLXDEF WLX_List_Clipper wlx_list_clipper_begin_impl(WLX_Context *ctx, int item_count,
+WLXDEF WLX_List_Clipper wlx_list_clipper_begin_impl(WLX_Context *ctx, size_t item_count,
         float row_height, WLX_List_Clipper_Opt opt, const char *file, int line) {
     // No from_defaults check: every default of WLX_List_Clipper_Opt is
     // zero, so a zero-initialised struct is the defaults.
-    if (item_count < 0) item_count = 0;
+    if (!WLX_CONTRACT_AT(ctx, item_count <= (size_t)PTRDIFF_MAX, WLX_ERR_BAD_ARGUMENT,
+            "wlx_list_clipper_begin: item_count exceeds PTRDIFF_MAX (a negative int?); no rows are built",
+            file, line)) {
+        item_count = 0;
+    }
     if (row_height < 1.0f) row_height = 1.0f;
 
     // Outside a scroll panel there is no viewport to clip against: reported,
@@ -20001,7 +20007,7 @@ WLXDEF WLX_List_Clipper wlx_list_clipper_begin_impl(WLX_Context *ctx, int item_c
     float bottom = off + vp.h + opt.overscan;
     if (top < 0.0f) top = 0.0f;
 
-    int first = 0, last = item_count;
+    size_t first = 0, last = item_count;
     float before = 0.0f, after = 0.0f;
     float total = wlx_list_clipper_height(item_count, row_height, opt.item_offsets);
 
@@ -20015,12 +20021,14 @@ WLXDEF WLX_List_Clipper wlx_list_clipper_begin_impl(WLX_Context *ctx, int item_c
             before = o[first];
             after  = total - o[last];
         } else {
-            first = (int)floorf(top / row_height);
-            last  = (int)ceilf(bottom / row_height);
-            if (first < 0) first = 0;
-            if (first > item_count) first = item_count;
-            if (last < first) last = first;
-            if (last > item_count) last = item_count;
+            // Clamped before the conversion, compared in double so a
+            // count past 2^24 stays exact: first into [0, item_count]
+            // (top is never negative), last into [first, item_count].
+            float first_f = floorf(top / row_height);
+            float last_f  = ceilf(bottom / row_height);
+            first = first_f < (double)item_count ? (size_t)first_f : item_count;
+            last  = !(last_f > (double)first) ? first
+                  : last_f < (double)item_count ? (size_t)last_f : item_count;
             before = (float)first * row_height;
             after  = total - (float)last * row_height;
         }
@@ -20049,9 +20057,9 @@ WLXDEF void wlx_list_clipper_end(WLX_Context *ctx, WLX_List_Clipper *clip) {
     wlx_layout_end(ctx);  // close the content auto layout
 }
 
-WLXDEF float wlx_list_clipper_item_height(const WLX_List_Clipper *clip, int i) {
+WLXDEF float wlx_list_clipper_item_height(const WLX_List_Clipper *clip, size_t i) {
     assert(clip != NULL);
-    if (clip->offsets != NULL && i >= 0 && i < clip->count) {
+    if (clip->offsets != NULL && i < clip->count) {
         return clip->offsets[i + 1] - clip->offsets[i];
     }
     return clip->row_height;

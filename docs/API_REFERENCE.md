@@ -1410,7 +1410,7 @@ typedef struct {
 
     WLX_Error_Fn error_handler;  // contract-error handler; set through wlx_set_error_handler
     void        *error_user;
-    int          error_count;    // read through wlx_error_count
+    size_t       error_count;    // read through wlx_error_count
 
     const WLX_Theme *theme;    // NULL → &wlx_theme_dark
 } WLX_Context;
@@ -1505,7 +1505,7 @@ because the layout stack and the command ranges would be left open.
 ### `wlx_error_count`
 
 ```c
-int wlx_error_count(const WLX_Context *ctx);
+size_t wlx_error_count(const WLX_Context *ctx);
 ```
 
 Reports since the context was zeroed, in every build, with or without a
@@ -3600,10 +3600,10 @@ unrelated layout.
 ## List Clipper — `wlx_list_clipper`
 
 ```c
-float wlx_list_clipper_height(int item_count, float row_height, const float *item_offsets);
+float wlx_list_clipper_height(size_t item_count, float row_height, const float *item_offsets);
 #define wlx_list_clipper_begin(ctx, item_count, row_height, ...options)
 void  wlx_list_clipper_end(WLX_Context *ctx, WLX_List_Clipper *clip);
-float wlx_list_clipper_item_height(const WLX_List_Clipper *clip, int i);
+float wlx_list_clipper_item_height(const WLX_List_Clipper *clip, size_t i);
 ```
 
 Virtualizes a long list inside a scroll panel: only the rows within the
@@ -3617,7 +3617,7 @@ panel it is a contract error (see [Error Reporting](#error-reporting)).
 float h = wlx_list_clipper_height(count, ROW_H, NULL);   // fixed pitch
 wlx_scroll_panel_begin(ctx, h, .id = "log");
     WLX_List_Clipper c = wlx_list_clipper_begin(ctx, count, ROW_H, .id = "rows");
-    for (int i = c.first; i < c.last; i++) {
+    for (size_t i = c.first; i < c.last; i++) {
         // build row i
     }
     wlx_list_clipper_end(ctx, &c);
@@ -3632,15 +3632,17 @@ wlx_scroll_panel_end(ctx);
 | `item_offsets` | `const float *` | `NULL` | Variable-height mode: prefix sums, length `item_count + 1`, monotonic with `[0] == 0`. `NULL` selects fixed pitch (`row_height`). |
 | `overscan` | `float` | `0` | Extra units of rows built above/below the viewport |
 
-**Result struct:** `WLX_List_Clipper` exposes `int first` and `int last` — the
-visible item range `[first, last)`. Remaining fields are internal.
+**Result struct:** `WLX_List_Clipper` exposes `size_t first` and `size_t last` — the
+visible item range `[first, last)`. Remaining fields are internal. A count
+past `PTRDIFF_MAX` (a negative `int` converted) is reported as
+`WLX_ERR_BAD_ARGUMENT` and builds no rows.
 
 For variable-height rows, set each visible row's slot before building it:
 
 ```c
 WLX_List_Clipper c = wlx_list_clipper_begin(ctx, count, fallback_h,
     .id = "rows", .item_offsets = offsets);
-for (int i = c.first; i < c.last; i++) {
+for (size_t i = c.first; i < c.last; i++) {
     wlx_layout_auto_slot_px(ctx, wlx_list_clipper_item_height(&c, i));
     // build row i
 }

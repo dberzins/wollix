@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed (Breaking)
 
+- **List counts and the error count are `size_t`.** A count, or an
+  index that can never be "none", is a `size_t`; a value that carries a
+  "none" or "next" sentinel stays `int` (a dropdown's `selected`, a
+  grid cell's `-1`).
+  - `wlx_list_clipper_begin` and `wlx_list_clipper_height` take a
+    `size_t item_count`, and `wlx_list_clipper_item_height` a `size_t`
+    index.
+  - `WLX_List_Clipper`'s `first`, `last` and `count` are `size_t`.
+  - `wlx_error_count` returns `size_t`.
+  - A negative `int` count used to be read as an empty list. Converted
+    to `size_t`, it is now past `PTRDIFF_MAX`: `wlx_list_clipper_begin`
+    reports `WLX_ERR_BAD_ARGUMENT` and builds no rows, and
+    `wlx_list_clipper_height` returns 0.
+  - **Migration:** loop with `for (size_t i = c.first; i < c.last; i++)`,
+    and keep counts you pass in a `size_t`. An `int` loop variable is a
+    sign-compare warning under `-Wextra`.
 - **Getters drop `get_`, and shared constants drop a widget's name.**
   A call that only reads current state is named for what it returns
   (`wlx_last_rect`, `wlx_frame_time`); one that creates or claims

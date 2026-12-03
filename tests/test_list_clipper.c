@@ -19,7 +19,7 @@ static void lc_close(WLX_Context *ctx) {
 // Build the visible rows as empty nested layouts (no draw). Exercises the
 // spacer + row interaction under WLX_DEBUG.
 static void lc_build_rows(WLX_Context *ctx, const WLX_List_Clipper *c) {
-    for (int i = c->first; i < c->last; i++) {
+    for (size_t i = c->first; i < c->last; i++) {
         wlx_layout_begin(ctx, 1, WLX_VERT);
         wlx_layout_end(ctx);
     }
@@ -89,7 +89,7 @@ TEST(clipper_range_scrolled_and_position) {
     ASSERT_EQ_INT(c.last, (int)ceilf((off + vp.h) / 20.0f)); // 40
 
     // The first built row should sit at the viewport top: y = vp.y - off + before.
-    for (int i = c.first; i < c.last; i++) {
+    for (size_t i = c.first; i < c.last; i++) {
         wlx_layout_begin(&ctx, 1, WLX_VERT);
         if (i == c.first) {
             WLX_Layout *row = &wlx_pool_layouts(&ctx)[ctx.arena.layouts.count - 1];
@@ -184,7 +184,7 @@ TEST(clipper_variable_range_top) {
     ASSERT_EQ_F(wlx_list_clipper_item_height(&c, 0), 50.0f, 0.01f);
     ASSERT_EQ_F(wlx_list_clipper_item_height(&c, 1), 10.0f, 0.01f);
     ASSERT_EQ_F(wlx_list_clipper_item_height(&c, 2), 140.0f, 0.01f);
-    for (int i = c.first; i < c.last; i++) {
+    for (size_t i = c.first; i < c.last; i++) {
         wlx_layout_auto_slot_px(&ctx, wlx_list_clipper_item_height(&c, i));
         wlx_layout_begin(&ctx, 1, WLX_VERT);
         wlx_layout_end(&ctx);
