@@ -18729,6 +18729,63 @@ static WLX_Inputbox_Lines wlx_inputbox_build_lines(WLX_Context *ctx,
     return r;
 }
 
+// UP/DOWN move the caret to the adjacent visual line, aiming at a
+// sticky column: the first vertical move latches the caret x and
+// later moves keep aiming at it across shorter lines, until a
+// horizontal caret change invalidates it. UP on the first line
+// clamps to the line start, DOWN on the last line to the line end
+// (and the clamp drops the latched column). SHIFT extends the
+// selection; without it the anchor follows the caret.
+static void wlx_inputbox_caret_vertical(WLX_Context *ctx, const WLX_Inputbox_Opt *opt,
+    WLX_Inputbox_State *state, const char *buffer, const WLX_Inputbox_Band *ib,
+    const WLX_Inputbox_Lines *il, WLX_Text_Style ts, bool shift)
+{
+    const char *disp_text = ib->disp_text;
+    size_t disp_len = ib->disp_len;
+    size_t buf_len = ib->buf_len;
+    WLX_Text_Line_Record *lines = il->lines;
+    size_t line_count = il->line_count;
+    WLX_Rect text_rect = il->text_rect;
+    bool up_hit   = opt->multiline && wlx_is_key_actuated(ctx, WLX_KEY_UP);
+    bool down_hit = opt->multiline && wlx_is_key_actuated(ctx, WLX_KEY_DOWN);
+    if (up_hit != down_hit && line_count > 0) {
+        size_t disp_cursor = wlx_text_normalize_cursor_offset(disp_text, il->line_array.text_length,
+            wlx_inputbox_display_offset(buffer, buf_len, state->caret.cursor_pos, opt->password));
+
+        size_t line_idx = line_count - 1;
+        for (size_t i = 0; i < line_count; i++) {
+            if (wlx_text_caret_on_row(&lines[i], disp_cursor, disp_len)) { line_idx = i; break; }
+        }
+
+        if (!state->caret.preferred_x_valid) {
+            float caret_x = text_rect.x;
+            float caret_y = text_rect.y;
+            wlx_text_resolve_cursor_from_lines(ctx, text_rect, disp_text, disp_len, ts,
+                lines, line_count, disp_cursor, &caret_x, &caret_y);
+            state->caret.preferred_x = caret_x;
+            state->caret.preferred_x_valid = true;
+        }
+
+        size_t target_disp;
+        if (up_hit && line_idx == 0) {
+            target_disp = lines[0].cursor_start;
+            state->caret.preferred_x_valid = false;
+        } else if (down_hit && line_idx == line_count - 1) {
+            target_disp = lines[line_idx].cursor_end;
+            state->caret.preferred_x_valid = false;
+        } else {
+            size_t target_idx = up_hit ? line_idx - 1 : line_idx + 1;
+            target_disp = wlx_text_offset_at_point_from_lines(ctx, disp_text, disp_len, ts,
+                lines, line_count, state->caret.preferred_x,
+                lines[target_idx].origin_y + lines[target_idx].line_h * 0.5f);
+        }
+
+        state->caret.cursor_pos = wlx_inputbox_plain_offset(buffer, buf_len, target_disp, opt->password);
+        if (!shift) state->caret.selection_anchor = state->caret.cursor_pos;
+        state->caret.cursor_blink_time = 0.0f;
+    }
+}
+
 // Pointer and line-based caret input for a focused inputbox, resolved
 // against the frame's line records (the same records the caret and draw
 // use, so the jump targets always match what is on screen): the pointer
@@ -18812,51 +18869,7 @@ static void wlx_inputbox_caret_input(WLX_Context *ctx, const WLX_Inputbox_Opt *o
         state->caret.preferred_x_valid = false;
     }
 
-    // UP/DOWN move the caret to the adjacent visual line, aiming at a
-    // sticky column: the first vertical move latches the caret x and
-    // later moves keep aiming at it across shorter lines, until a
-    // horizontal caret change invalidates it. UP on the first line
-    // clamps to the line start, DOWN on the last line to the line end
-    // (and the clamp drops the latched column). SHIFT extends the
-    // selection; without it the anchor follows the caret.
-    bool up_hit   = opt->multiline && wlx_is_key_actuated(ctx, WLX_KEY_UP);
-    bool down_hit = opt->multiline && wlx_is_key_actuated(ctx, WLX_KEY_DOWN);
-    if (up_hit != down_hit && line_count > 0) {
-        size_t disp_cursor = wlx_text_normalize_cursor_offset(disp_text, il->line_array.text_length,
-            wlx_inputbox_display_offset(buffer, buf_len, state->caret.cursor_pos, opt->password));
-
-        size_t line_idx = line_count - 1;
-        for (size_t i = 0; i < line_count; i++) {
-            if (wlx_text_caret_on_row(&lines[i], disp_cursor, disp_len)) { line_idx = i; break; }
-        }
-
-        if (!state->caret.preferred_x_valid) {
-            float caret_x = text_rect.x;
-            float caret_y = text_rect.y;
-            wlx_text_resolve_cursor_from_lines(ctx, text_rect, disp_text, disp_len, ts,
-                lines, line_count, disp_cursor, &caret_x, &caret_y);
-            state->caret.preferred_x = caret_x;
-            state->caret.preferred_x_valid = true;
-        }
-
-        size_t target_disp;
-        if (up_hit && line_idx == 0) {
-            target_disp = lines[0].cursor_start;
-            state->caret.preferred_x_valid = false;
-        } else if (down_hit && line_idx == line_count - 1) {
-            target_disp = lines[line_idx].cursor_end;
-            state->caret.preferred_x_valid = false;
-        } else {
-            size_t target_idx = up_hit ? line_idx - 1 : line_idx + 1;
-            target_disp = wlx_text_offset_at_point_from_lines(ctx, disp_text, disp_len, ts,
-                lines, line_count, state->caret.preferred_x,
-                lines[target_idx].origin_y + lines[target_idx].line_h * 0.5f);
-        }
-
-        state->caret.cursor_pos = wlx_inputbox_plain_offset(buffer, buf_len, target_disp, opt->password);
-        if (!shift) state->caret.selection_anchor = state->caret.cursor_pos;
-        state->caret.cursor_blink_time = 0.0f;
-    }
+    wlx_inputbox_caret_vertical(ctx, opt, state, buffer, ib, il, ts, shift);
 }
 
 // Resolve the caret from the shared line records so it cannot drift from
