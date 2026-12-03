@@ -105,7 +105,7 @@ static int short_names_frame(void) {
     grid_begin(&ctx, 2, 2);
         grid_cell(&ctx, 1, 1);
         label(&ctx, "g11");
-        grid_cell_style(&ctx, .back_color = WLX_RGBA(4, 5, 6, 255));
+        slot_style(&ctx, .back_color = WLX_RGBA(4, 5, 6, 255));
         label(&ctx, "g00");
     grid_end(&ctx);
     grid_begin_auto(&ctx, 2, 10);

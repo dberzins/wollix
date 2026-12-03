@@ -1,5 +1,5 @@
 // test_layout_math.c - tests for wlx_compute_offsets, wlx_get_align_rect,
-// wlx_rect_intersect, wlx_rect_inset, wlx_point_in_rect, wlx_resolve_widget_rect.
+// wlx_rect_intersect, wlx_rect_inset, wlx_rect_contains, wlx_resolve_widget_rect.
 // Included from test_main.c (single TU build).
 
 #define EPS 0.01f
@@ -553,29 +553,29 @@ TEST(resolve_padding_zero_is_explicit) {
 }
 
 // ============================================================================
-// wlx_point_in_rect
+// wlx_rect_contains
 // ============================================================================
 
 TEST(point_in_rect_inside) {
-    ASSERT_TRUE(wlx_point_in_rect(50, 50, 0, 0, 100, 100));
+    ASSERT_TRUE(wlx_rect_contains(wlx_rect(0, 0, 100, 100), 50, 50));
 }
 
 TEST(point_in_rect_top_left_edge) {
     // Left and top edges are inclusive
-    ASSERT_TRUE(wlx_point_in_rect(0, 0, 0, 0, 100, 100));
+    ASSERT_TRUE(wlx_rect_contains(wlx_rect(0, 0, 100, 100), 0, 0));
 }
 
 TEST(point_in_rect_right_edge_exclusive) {
     // Right edge is exclusive (px < x + w)
-    ASSERT_FALSE(wlx_point_in_rect(100, 50, 0, 0, 100, 100));
+    ASSERT_FALSE(wlx_rect_contains(wlx_rect(0, 0, 100, 100), 100, 50));
 }
 
 TEST(point_in_rect_bottom_edge_exclusive) {
-    ASSERT_FALSE(wlx_point_in_rect(50, 100, 0, 0, 100, 100));
+    ASSERT_FALSE(wlx_rect_contains(wlx_rect(0, 0, 100, 100), 50, 100));
 }
 
 TEST(point_in_rect_outside) {
-    ASSERT_FALSE(wlx_point_in_rect(200, 200, 0, 0, 100, 100));
+    ASSERT_FALSE(wlx_rect_contains(wlx_rect(0, 0, 100, 100), 200, 200));
 }
 
 // ============================================================================
@@ -1220,7 +1220,7 @@ SUITE(layout_math) {
     RUN_TEST(rect_inset_negative);
     RUN_TEST(rect_inset_too_large);
 
-    // wlx_point_in_rect
+    // wlx_rect_contains
     RUN_TEST(point_in_rect_inside);
     RUN_TEST(point_in_rect_top_left_edge);
     RUN_TEST(point_in_rect_right_edge_exclusive);

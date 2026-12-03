@@ -458,7 +458,7 @@ TEST(fuzz_rect_intersect_commutative) {
 }
 
 // ============================================================================
-// Fuzz: wlx_point_in_rect boundary invariants
+// Fuzz: wlx_rect_contains boundary invariants
 // ============================================================================
 
 static void fuzz_point_in_rect_boundary_round(unsigned int seed) {
@@ -471,17 +471,17 @@ static void fuzz_point_in_rect_boundary_round(unsigned int seed) {
         int rh = fuzz_randi(1, 800);
 
         // Top-left corner is always inside (inclusive)
-        ASSERT_TRUE(wlx_point_in_rect(rx, ry, rx, ry, rw, rh));
+        ASSERT_TRUE(wlx_rect_contains(wlx_rect(rx, ry, rw, rh), rx, ry));
 
         // Bottom-right edge is always outside (exclusive)
-        ASSERT_FALSE(wlx_point_in_rect(rx + rw, ry + rh, rx, ry, rw, rh));
+        ASSERT_FALSE(wlx_rect_contains(wlx_rect(rx, ry, rw, rh), rx + rw, ry + rh));
 
         // Just inside the right/bottom edges
-        ASSERT_TRUE(wlx_point_in_rect(rx + rw - 1, ry + rh - 1, rx, ry, rw, rh));
+        ASSERT_TRUE(wlx_rect_contains(wlx_rect(rx, ry, rw, rh), rx + rw - 1, ry + rh - 1));
 
         // Just outside each edge
-        ASSERT_FALSE(wlx_point_in_rect(rx - 1, ry, rx, ry, rw, rh));
-        ASSERT_FALSE(wlx_point_in_rect(rx, ry - 1, rx, ry, rw, rh));
+        ASSERT_FALSE(wlx_rect_contains(wlx_rect(rx, ry, rw, rh), rx - 1, ry));
+        ASSERT_FALSE(wlx_rect_contains(wlx_rect(rx, ry, rw, rh), rx, ry - 1));
     }
 }
 

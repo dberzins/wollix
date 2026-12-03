@@ -9,6 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed (Breaking)
 
+- **The layout constructors are internal; one slot-style call; a plain
+  `wlx_split_end`.**
+  - **Internal now:** `wlx_create_layout`, `wlx_create_layout_auto`,
+    `wlx_create_grid`, `wlx_create_grid_auto` and `wlx_get_slot_rect`
+    were public, though only the begin / end calls build on them. Open
+    layouts with the begin macros.
+  - **`wlx_point_in_rect` is removed.** It converted its ints and called
+    `wlx_rect_contains`.
+  - **`wlx_grid_cell_style` is merged into `wlx_slot_style`,** which now
+    styles the next slot of a linear layout or the next cell of a grid.
+    Only "no layout open" is reported; a layout of either kind is
+    valid.
+  - **One rule for the pending style:** a new style replaces any pending
+    one. `wlx_grid_cell` sets the next cell's style the same way, so a
+    cell placed without a style now clears an earlier `wlx_slot_style`
+    (it used to keep it).
+  - **`wlx_split_end` is a plain function,** not a macro over
+    `wlx_split_end_impl`. C callers do not change.
+  - **Migration:**
+    - open layouts with the begin macros;
+    - `wlx_point_in_rect(px, py, x, y, w, h)` becomes
+      `wlx_rect_contains(wlx_rect(x, y, w, h), px, py)`;
+    - rename `wlx_grid_cell_style` to `wlx_slot_style`, and style a cell
+      after its `wlx_grid_cell` (or pass the style to `wlx_grid_cell`);
+    - a C++ caller of `wlx_split_end_impl` calls `wlx_split_end`.
 - **`wlx_begin_immediate` is removed; every frame records and replays.**
   The opt-out sent draws straight to the backend during the frame. It
   skipped the replay that the slot offsets, the scissor clamps, the

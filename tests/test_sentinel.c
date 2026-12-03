@@ -48,14 +48,14 @@ TEST(sentinel_explicit_zero_is_zero) {
     wlx_layout_begin_s(&ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(50), WLX_SLOT_PX(50)),
                        .padding = 0, .gap = 0);
     WLX_Layout *la = &wlx_pool_layouts(&ctx)[ctx.arena.layouts.count - 1];
-    WLX_Rect a0 = wlx_get_slot_rect(&ctx, la, -1, 1);
-    WLX_Rect a1 = wlx_get_slot_rect(&ctx, la, -1, 1);
+    WLX_Rect a0 = wlx_layout_slot_rect(&ctx, la, -1, 1);
+    WLX_Rect a1 = wlx_layout_slot_rect(&ctx, la, -1, 1);
     wlx_layout_end(&ctx);
     wlx_layout_begin_s(&ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(50), WLX_SLOT_PX(50)),
                        .padding = 0, .gap = 5);
     WLX_Layout *lb = &wlx_pool_layouts(&ctx)[ctx.arena.layouts.count - 1];
-    WLX_Rect b0 = wlx_get_slot_rect(&ctx, lb, -1, 1);
-    WLX_Rect b1 = wlx_get_slot_rect(&ctx, lb, -1, 1);
+    WLX_Rect b0 = wlx_layout_slot_rect(&ctx, lb, -1, 1);
+    WLX_Rect b1 = wlx_layout_slot_rect(&ctx, lb, -1, 1);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
     wlx_context_destroy(&ctx);
@@ -249,7 +249,7 @@ static WLX_Rect sentinel_overlay_body(WLX_Overlay_Opt opt) {
     test_ctx_init(&ctx, 400, 300);
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_overlay_begin_impl(&ctx, 1, (WLX_Rect){ 10, 10, 200, 150 }, opt, __FILE__, __LINE__);
-    WLX_Rect r = wlx_get_slot_rect(&ctx, sentinel_top_layout(&ctx), -1, 1);
+    WLX_Rect r = wlx_layout_slot_rect(&ctx, sentinel_top_layout(&ctx), -1, 1);
     wlx_overlay_end(&ctx);
     test_frame_end(&ctx);
     wlx_context_destroy(&ctx);
@@ -313,7 +313,7 @@ static int sentinel_gap_rects(Sentinel_Gap_Kind kind, float gap, WLX_Rect out[3]
         wlx_layout_end(&ctx);
     } else {
         WLX_Layout *top = sentinel_top_layout(&ctx);
-        for (int i = 0; i < 3; i++) out[i] = wlx_get_slot_rect(&ctx, top, -1, 1);
+        for (int i = 0; i < 3; i++) out[i] = wlx_layout_slot_rect(&ctx, top, -1, 1);
         if (kind == SENTINEL_GAP_OVERLAY) wlx_overlay_end(&ctx);
         else if (kind == SENTINEL_GAP_LAYOUT || kind == SENTINEL_GAP_AUTO) wlx_layout_end(&ctx);
         else wlx_grid_end(&ctx);
@@ -432,7 +432,7 @@ TEST(split_explicit_auto_honoured) {
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     wlx_split_begin(&ctx);
     WLX_Layout *h = sentinel_horz_layout(&ctx);
-    WLX_Rect d0 = wlx_get_slot_rect(&ctx, h, 0, 1);
+    WLX_Rect d0 = wlx_layout_slot_rect(&ctx, h, 0, 1);
     test_frame_end(&ctx);
     ASSERT_EQ_F(d0.w, 280.0f, 0.0001f);
 
@@ -440,8 +440,8 @@ TEST(split_explicit_auto_honoured) {
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     wlx_split_begin(&ctx, .first_size = WLX_SLOT_AUTO);
     h = sentinel_horz_layout(&ctx);
-    WLX_Rect a0 = wlx_get_slot_rect(&ctx, h, 0, 1);
-    WLX_Rect a1 = wlx_get_slot_rect(&ctx, h, 1, 1);
+    WLX_Rect a0 = wlx_layout_slot_rect(&ctx, h, 0, 1);
+    WLX_Rect a1 = wlx_layout_slot_rect(&ctx, h, 1, 1);
     test_frame_end(&ctx);
     ASSERT_EQ_F(a0.w, a1.w, 0.0001f);
     ASSERT_TRUE(a0.w > 280.0f);

@@ -129,7 +129,6 @@ off by default. All public `wlx_*` functions remain available regardless.
 | `widget(...)` | `wlx_widget(...)` |
 | `image(...)` | `wlx_image(...)` |
 | `slot_style(...)` | `wlx_slot_style(...)` |
-| `grid_cell_style(...)` | `wlx_grid_cell_style(...)` |
 | `last_rect(ctx)` | `wlx_last_rect(ctx)` |
 | `push_id(ctx, id)` | `wlx_push_id(ctx, id)` |
 | `pop_id(ctx)` | `wlx_pop_id(ctx)` |
@@ -1665,7 +1664,7 @@ sites the default prints one suppression line and stays silent.
 | An id still pushed at `wlx_end` (once every layout is closed) | `WLX_ERR_UNBALANCED_END` | Reported once; the next `wlx_begin` resets the id stack |
 | A widget with no layout open | `WLX_ERR_NO_LAYOUT` | The widget takes the root rect (`ctx->rect`), as a root container does |
 | `wlx_menu_item` or `wlx_submenu_begin` outside a menu body | `WLX_ERR_NO_LAYOUT` | Returns `false`: the item is not drawn and takes no slot; the submenu is closed |
-| `wlx_layout_auto_slot`, `wlx_grid_auto_row_px`, `wlx_grid_cell`, `wlx_slot_style`, `wlx_grid_cell_style` with no layout open, or inside a layout of the wrong kind | `WLX_ERR_NO_LAYOUT` / `WLX_ERR_BAD_ARGUMENT` | Returns |
+| `wlx_layout_auto_slot`, `wlx_grid_auto_row_px`, `wlx_grid_cell` with no layout open, or inside a layout of the wrong kind; `wlx_slot_style` with no layout open | `WLX_ERR_NO_LAYOUT` / `WLX_ERR_BAD_ARGUMENT` | Returns |
 | `wlx_list_clipper_begin` outside a scroll panel | `WLX_ERR_BAD_ARGUMENT` | The parent rect stands in for the viewport at offset 0: the rows that fit it are built |
 | A slot, row or column count of `0` or above `WLX_MAX_SLOT_COUNT` (a negative `int`, converted) | `WLX_ERR_BAD_ARGUMENT` | Clamped to 1 |
 | A `.span`, or a `wlx_grid_cell` `row_span` / `col_span`, above `WLX_MAX_SLOT_COUNT` (a negative `int` or `WLX_UNSET`, converted) | `WLX_ERR_BAD_ARGUMENT` | Takes one slot (one cell); a span of `0` takes one slot without a report |
@@ -2074,7 +2073,7 @@ void wlx_layout_auto_slot(WLX_Context *ctx, WLX_Slot_Size size);
 Resolve a `WLX_Slot_Size` to pixels and set it as the **next** slot size in the
 enclosing dynamic layout. Call immediately before the widget that should receive
 this size. The resolved pixel value is consumed automatically when the next
-child calls `wlx_get_slot_rect()`.
+child takes its slot.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -2262,36 +2261,28 @@ row not grown yet grows the grid to it; only the columns and
 | `border_color` | `WLX_Color` | `{0}` | One-shot border color for this cell only |
 | `border_width` | `float` | `0` | One-shot border thickness for this cell only |
 
-### `wlx_grid_cell_style`
-
-```c
-#define wlx_grid_cell_style(ctx, ...options)
-```
-
-Set a one-shot style override for the **next** grid cell. Call immediately before
-the widget that should receive the override. The override is consumed and reset
-after that cell's slot rect is computed; subsequent cells revert to the uniform
-decoration (or no decoration if none is set).
-
-**Options** (`WLX_Slot_Style_Opt`): decoration fields only (`row_span`/`col_span` are ignored).
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `back_color` | `WLX_Color` | `{0}` | Background fill for this cell |
-| `border_color` | `WLX_Color` | `{0}` | Border color for this cell |
-| `border_width` | `float` | `0` | Border thickness in units |
-
 ### `wlx_slot_style`
 
 ```c
 #define wlx_slot_style(ctx, ...options)
 ```
 
-Set a one-shot style override for the **next** slot in the enclosing linear
-layout. Call immediately before the widget that should receive the override.
-The override is consumed and reset after that slot's rect is computed.
+Set a one-shot style override for the **next** slot of the enclosing layout:
+the next slot of a linear layout, or the next cell of a grid. Call
+immediately before the widget that should receive the override. The override
+is consumed and reset after that slot's rect is computed; later slots revert
+to the uniform decoration (or none if none is set). A new style replaces any
+pending one, all three fields, zero included; `wlx_grid_cell` sets the next
+cell's style the same way, so a cell placed without a style clears an
+earlier `wlx_slot_style`.
 
-**Options** (`WLX_Slot_Style_Opt`): same fields as `wlx_grid_cell_style` (`row_span`/`col_span` are ignored).
+**Options** (`WLX_Slot_Style_Opt`): decoration fields only (`row_span`/`col_span` are ignored).
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `back_color` | `WLX_Color` | `{0}` | Background fill for this slot |
+| `border_color` | `WLX_Color` | `{0}` | Border color for this slot |
+| `border_width` | `float` | `0` | Border thickness in units |
 
 ### `wlx_grid_auto_row_px`
 
@@ -2710,15 +2701,6 @@ bool wlx_rect_contains(WLX_Rect r, float px, float py);
 Returns `true` if point `(px, py)` is inside rect `r`. Float-precision; the
 canonical point-in-rect query (internal hit tests route through it).
 
-### `wlx_point_in_rect`
-
-```c
-bool wlx_point_in_rect(int px, int py, int x, int y, int w, int h);
-```
-
-Returns `true` if point `(px, py)` is inside the rectangle `(x, y, w, h)`.
-Legacy int-based shim over `wlx_rect_contains`.
-
 ---
 
 ## Utility Functions
@@ -2757,40 +2739,6 @@ static inline bool wlx_color_is_zero(WLX_Color c);
 
 Returns `true` if all four color components are zero (the sentinel meaning
 "use theme default").
-
-### Low-Level Layout Constructors
-
-These create `WLX_Layout` values without pushing them onto the stack. Rarely
-needed — prefer the `wlx_layout_begin` / `wlx_grid_begin` macros. A negative
-`gap` reads as `0`, as it does on every begin.
-
-```c
-WLX_Layout wlx_create_layout(WLX_Context *ctx, WLX_Rect r, size_t count, WLX_Orient orient, float gap);
-WLX_Layout wlx_create_layout_auto(WLX_Context *ctx, WLX_Rect r, WLX_Orient orient, float slot_px);
-WLX_Layout wlx_create_grid(WLX_Context *ctx, WLX_Rect r, size_t rows, size_t cols,
-                           const WLX_Slot_Size *row_sizes, const WLX_Slot_Size *col_sizes, float gap);
-WLX_Layout wlx_create_grid_auto(WLX_Context *ctx, WLX_Rect r,
-                                size_t cols, float row_px, const WLX_Slot_Size *col_sizes, float gap);
-```
-
-`wlx_create_layout_auto` and `wlx_create_grid_auto` grow at the tail of a
-per-frame offset buffer shared with every auto layout, auto grid and list
-clipper: do not take a slot from one while a dynamic layout created or
-begun after it is still in use, or the later layout's slots shift. The
-begin / end forms keep this order by construction.
-
-### `wlx_get_slot_rect`
-
-```c
-WLX_Rect wlx_get_slot_rect(WLX_Context *ctx, WLX_Layout *l, int pos, size_t span);
-```
-
-Compute the rect for slot `pos` (spanning `span` slots) in layout `l`. A slot
-past the layout's count is a contract error: reported (see
-[Error Reporting](#error-reporting)), and the rect returned is zero-size
-at the layout's far edge with the layout's cursor unchanged. A `span` of 0
-takes one slot; a `span` above `WLX_MAX_SLOT_COUNT` is reported and takes
-one slot.
 
 ### `wlx_get_parent_rect`
 
@@ -4314,7 +4262,6 @@ line`:
 | `wlx_grid_begin_auto_impl(ctx, cols, row_px, opt, file, line)` | `WLX_Grid_Auto_Opt` |
 | `wlx_grid_begin_auto_tile_impl(ctx, tile_w, tile_h, opt, file, line)` | `WLX_Grid_Auto_Opt` |
 | `wlx_grid_cell_impl(ctx, row, col, opt, file, line)` | `WLX_Slot_Style_Opt` |
-| `wlx_grid_cell_style_impl(ctx, opt, file, line)` | `WLX_Slot_Style_Opt` |
 | `wlx_slot_style_impl(ctx, opt, file, line)` | `WLX_Slot_Style_Opt` |
 | `wlx_widget_impl(ctx, opt, file, line)` | `WLX_Widget_Opt` |
 | `wlx_label_impl(ctx, text, opt, file, line)` | `WLX_Label_Opt` |
@@ -4340,8 +4287,7 @@ line`:
 | `wlx_menu_button_begin_impl(ctx, label, open, opt, file, line)` | `WLX_Menu_Button_Opt` |
 | `wlx_menu_item_impl(ctx, text, opt, file, line)` | `WLX_Menu_Item_Opt` |
 
-`wlx_get_state_impl(ctx, size, file, line)` and `wlx_split_end_impl(ctx)`
-take no options. The `_end` calls, the interaction and input queries, the
+`wlx_get_state_impl(ctx, size, file, line)` takes no options. The `_end` calls, the interaction and input queries, the
 theme and utility functions are plain functions and need no substitute.
 
 **Literal helpers.** `WLX_RGBA`, every `WLX_SLOT_*` macro and

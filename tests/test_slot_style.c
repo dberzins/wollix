@@ -1,5 +1,5 @@
 // test_slot_style.c - tests for uniform slot/cell decoration and per-slot/cell
-// style overrides (wlx_slot_style, wlx_grid_cell, wlx_grid_cell_style, WLX_Slot_Style_Opt).
+// style overrides (wlx_slot_style, wlx_grid_cell, WLX_Slot_Style_Opt).
 // Included from test_main.c (single TU build).
 
 // ============================================================================
@@ -204,8 +204,9 @@ TEST(slot_style_linear_uniform) {
     wlx_context_destroy(&ctx);
 }
 
-// wlx_grid_cell_style: override applies to exactly one cell, others keep uniform.
-TEST(slot_style_grid_cell_style) {
+// wlx_slot_style in a grid: the override applies to exactly the next cell,
+// the others keep the uniform decor.
+TEST(slot_style_in_a_grid_styles_one_cell) {
     ss_reset();
     WLX_Context ctx;
     ss_ctx_init(&ctx, 300, 100);
@@ -220,7 +221,7 @@ TEST(slot_style_grid_cell_style) {
         // cell (0,0): uniform
         wlx_widget(&ctx, .back_color = WGT_C);
         // cell (0,1): override
-        wlx_grid_cell_style(&ctx, .back_color = SLOT_OVR);
+        wlx_slot_style(&ctx, .back_color = SLOT_OVR);
         wlx_widget(&ctx, .back_color = WGT_C);
         // cell (0,2): override consumed, back to uniform
         wlx_widget(&ctx, .back_color = WGT_C);
@@ -304,7 +305,7 @@ TEST(slot_style_override_consumed_after_one) {
         // cell (0,0): no decoration
         wlx_widget(&ctx, .back_color = WGT_C);
         // cell (0,1): override fires
-        wlx_grid_cell_style(&ctx, .back_color = SLOT_OVR);
+        wlx_slot_style(&ctx, .back_color = SLOT_OVR);
         wlx_widget(&ctx, .back_color = WGT_C);
         // cell (0,2): override consumed — no decoration
         wlx_widget(&ctx, .back_color = WGT_C);
@@ -317,6 +318,36 @@ TEST(slot_style_override_consumed_after_one) {
 }
 
 // Override beats uniform: cell with override uses override_color, not uniform.
+// One rule for the pending style: wlx_grid_cell sets the next cell's style
+// as wlx_slot_style does, replacing any pending one. A cell placed without a
+// style after a wlx_slot_style clears it, so that cell takes the uniform
+// decor; a style passed to wlx_grid_cell itself applies.
+TEST(slot_style_grid_cell_replaces_a_pending_style) {
+    ss_reset();
+    WLX_Context ctx;
+    ss_ctx_init(&ctx, 300, 100);
+    test_frame_begin(&ctx, 0, 0, false, false);
+
+    const WLX_Slot_Size rows[] = { WLX_SLOT_PX(50) };
+    const WLX_Slot_Size cols[] = {
+        WLX_SLOT_PX(50), WLX_SLOT_PX(50), WLX_SLOT_PX(50)
+    };
+    wlx_grid_begin(&ctx, 1, 3, .row_sizes = rows, .col_sizes = cols,
+        .slot_back_color = SLOT_BG);
+        wlx_slot_style(&ctx, .back_color = SLOT_OVR);
+        wlx_grid_cell(&ctx, 0, 1);                       // no style: clears it
+        wlx_widget(&ctx, .back_color = WGT_C);
+        wlx_slot_style(&ctx, .back_color = SLOT_BG);
+        wlx_grid_cell(&ctx, 0, 2, .back_color = SLOT_OVR); // its own style wins
+        wlx_widget(&ctx, .back_color = WGT_C);
+    wlx_grid_end(&ctx);
+    test_frame_end(&ctx);
+
+    ASSERT_EQ_INT(ss_count_rects(SLOT_OVR), 1);
+    ASSERT_EQ_INT(ss_count_rects(SLOT_BG),  1);
+    wlx_context_destroy(&ctx);
+}
+
 TEST(slot_style_override_wins_over_uniform) {
     ss_reset();
     WLX_Context ctx;
@@ -328,7 +359,7 @@ TEST(slot_style_override_wins_over_uniform) {
     wlx_grid_begin(&ctx, 1, 2, .row_sizes = rows, .col_sizes = cols,
         .slot_back_color = SLOT_BG);
         // cell (0,0): override — must NOT draw SLOT_BG for this cell
-        wlx_grid_cell_style(&ctx, .back_color = SLOT_OVR);
+        wlx_slot_style(&ctx, .back_color = SLOT_OVR);
         wlx_widget(&ctx, .back_color = WGT_C);
         // cell (0,1): uniform
         wlx_widget(&ctx, .back_color = WGT_C);
@@ -352,9 +383,10 @@ SUITE(slot_style) {
     RUN_TEST(slot_style_grid_layout_border_only);
     RUN_TEST(slot_style_grid_layout_and_cell_borders);
     RUN_TEST(slot_style_linear_uniform);
-    RUN_TEST(slot_style_grid_cell_style);
+    RUN_TEST(slot_style_in_a_grid_styles_one_cell);
     RUN_TEST(slot_style_grid_cell_opt_decoration);
     RUN_TEST(slot_style_linear_slot_style);
     RUN_TEST(slot_style_override_consumed_after_one);
+    RUN_TEST(slot_style_grid_cell_replaces_a_pending_style);
     RUN_TEST(slot_style_override_wins_over_uniform);
 }

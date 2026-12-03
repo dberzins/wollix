@@ -152,13 +152,13 @@ TEST(slot_overrun_reports_and_collapses) {
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin(&ctx, 2, WLX_VERT); int lb = __LINE__;
     WLX_Layout *top = es_top_mut(&ctx);
-    WLX_Rect a = wlx_get_slot_rect(&ctx, top, -1, 1);
-    WLX_Rect b = wlx_get_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect a = wlx_layout_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect b = wlx_layout_slot_rect(&ctx, top, -1, 1);
     ASSERT_EQ_INT(0, es_count);
     ASSERT_EQ_F(150.0f, a.h, 0.001f);
     ASSERT_EQ_F(150.0f, b.y, 0.001f);
     // The third fetch overruns: reported once, collapsed at the far edge, index unchanged.
-    WLX_Rect c = wlx_get_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect c = wlx_layout_slot_rect(&ctx, top, -1, 1);
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_SLOT_OVERRUN, (int)es_last.code);
     ASSERT_TRUE(es_last.file == NULL);                  // a direct fetch has no caller site
@@ -251,11 +251,11 @@ TEST(dynamic_grid_column_overrun_grows_no_row) {
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_grid_begin_auto(&ctx, 2, 30.0f);
     WLX_Layout *top = es_top_mut(&ctx);
-    (void)wlx_get_slot_rect(&ctx, top, -1, 1);
-    (void)wlx_get_slot_rect(&ctx, top, -1, 1);   // the cursor sits at (1, 0)
+    (void)wlx_layout_slot_rect(&ctx, top, -1, 1);
+    (void)wlx_layout_slot_rect(&ctx, top, -1, 1);   // the cursor sits at (1, 0)
     ASSERT_EQ_INT(0, es_count);
     ASSERT_EQ_INT(1, (int)top->grid.rows);
-    WLX_Rect r = wlx_get_slot_rect(&ctx, top, -1, 3);   // a span wider than the grid
+    WLX_Rect r = wlx_layout_slot_rect(&ctx, top, -1, 3);   // a span wider than the grid
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_GRID_BOUNDS, (int)es_last.code);
     ASSERT_EQ_INT(1, (int)top->grid.rows);              // no phantom row
@@ -264,7 +264,7 @@ TEST(dynamic_grid_column_overrun_grows_no_row) {
     ASSERT_EQ_INT(1, (int)top->grid.cursor_row);
     ASSERT_EQ_INT(0, (int)top->grid.cursor_col);
     // A row that does fit still grows on demand.
-    (void)wlx_get_slot_rect(&ctx, top, -1, 2);
+    (void)wlx_layout_slot_rect(&ctx, top, -1, 2);
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(2, (int)top->grid.rows);
     wlx_grid_end(&ctx);
@@ -327,7 +327,7 @@ TEST(positional_slot_past_count_reports) {
     es_init(&ctx);
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin(&ctx, 2, WLX_VERT);
-    WLX_Rect r = wlx_get_slot_rect(&ctx, es_top_mut(&ctx), 5, 1);
+    WLX_Rect r = wlx_layout_slot_rect(&ctx, es_top_mut(&ctx), 5, 1);
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_SLOT_OVERRUN, (int)es_last.code);
     ASSERT_TRUE(strstr(es_last.message, "position") != NULL);
@@ -347,7 +347,7 @@ TEST(grid_cell_out_of_range_is_ignored) {
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_GRID_BOUNDS, (int)es_last.code);
     ASSERT_FALSE(es_top(&ctx)->grid.cell_set);
-    WLX_Rect r = wlx_get_slot_rect(&ctx, es_top_mut(&ctx), -1, 1);   // the cursor stood at (0, 0)
+    WLX_Rect r = wlx_layout_slot_rect(&ctx, es_top_mut(&ctx), -1, 1);   // the cursor stood at (0, 0)
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 0, 200, 150 }), r, 0.001f);
     wlx_grid_end(&ctx);
@@ -361,10 +361,10 @@ TEST(grid_auto_advance_past_last_row_collapses) {
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_grid_begin(&ctx, 2, 2);
     WLX_Layout *top = es_top_mut(&ctx);
-    for (int i = 0; i < 4; i++) (void)wlx_get_slot_rect(&ctx, top, -1, 1);
+    for (int i = 0; i < 4; i++) (void)wlx_layout_slot_rect(&ctx, top, -1, 1);
     ASSERT_EQ_INT(0, es_count);
     ASSERT_EQ_INT(2, (int)top->grid.cursor_row);
-    WLX_Rect fifth = wlx_get_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect fifth = wlx_layout_slot_rect(&ctx, top, -1, 1);
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_GRID_BOUNDS, (int)es_last.code);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 300, 400, 0 }), fifth, 0.001f);
@@ -471,7 +471,7 @@ TEST(dynamic_positional_access_reports) {
     es_init(&ctx);
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin_auto(&ctx, WLX_VERT, 20.0f);
-    WLX_Rect r = wlx_get_slot_rect(&ctx, es_top_mut(&ctx), 0, 1);
+    WLX_Rect r = wlx_layout_slot_rect(&ctx, es_top_mut(&ctx), 0, 1);
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 0, 400, 20 }), r, 0.001f);   // taken in sequence
@@ -488,13 +488,12 @@ TEST(layout_entries_without_layout_report_and_return) {
     wlx_layout_auto_slot_px(&ctx, 10.0f);
     wlx_grid_cell(&ctx, 0, 0);
     wlx_slot_style(&ctx, .border_width = 1.0f);
-    wlx_grid_cell_style(&ctx, .border_width = 1.0f);
-    ASSERT_EQ_INT(4, es_count);
+    ASSERT_EQ_INT(3, es_count);
     ASSERT_EQ_INT(WLX_ERR_NO_LAYOUT, (int)es_last.code);
     // Inside a linear layout the grid-only entries report a bad argument.
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     wlx_grid_cell(&ctx, 0, 0);
-    ASSERT_EQ_INT(5, es_count);
+    ASSERT_EQ_INT(4, es_count);
     ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
@@ -560,7 +559,7 @@ TEST(non_positive_pixel_sizes_clamp) {
     // Variable-size mode with no size set before the child: 1 px, reported.
     wlx_layout_begin_auto(&ctx, WLX_VERT, 0.0f);
     ASSERT_EQ_INT(5, es_count);
-    WLX_Rect r = wlx_get_slot_rect(&ctx, es_top_mut(&ctx), -1, 1);
+    WLX_Rect r = wlx_layout_slot_rect(&ctx, es_top_mut(&ctx), -1, 1);
     ASSERT_EQ_INT(6, es_count);
     ASSERT_EQ_F(1.0f, r.h, 0.001f);
     wlx_layout_end(&ctx);
@@ -757,14 +756,14 @@ TEST(span_wrapped_reports_and_takes_one_slot) {
     // Fixed layout: index stays sequential.
     wlx_layout_begin(&ctx, 3, WLX_VERT);
     WLX_Layout *top = es_top_mut(&ctx);
-    (void)wlx_get_slot_rect(&ctx, top, -1, 1);
-    WLX_Rect b = wlx_get_slot_rect(&ctx, top, -1, (size_t)-1);
+    (void)wlx_layout_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect b = wlx_layout_slot_rect(&ctx, top, -1, (size_t)-1);
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 100, 400, 100 }), b, 0.001f);
     ASSERT_EQ_INT(2, (int)top->index);
     ASSERT_EQ_INT(1, (int)top->fetch_first);
-    WLX_Rect c = wlx_get_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect c = wlx_layout_slot_rect(&ctx, top, -1, 1);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 200, 400, 100 }), c, 0.001f);
     ASSERT_EQ_INT(1, es_count);
     wlx_layout_end(&ctx);
@@ -772,13 +771,13 @@ TEST(span_wrapped_reports_and_takes_one_slot) {
     // Grid auto-advance: the cursor moves one cell on.
     wlx_grid_begin(&ctx, 2, 2);
     top = es_top_mut(&ctx);
-    (void)wlx_get_slot_rect(&ctx, top, -1, 1);
-    WLX_Rect g = wlx_get_slot_rect(&ctx, top, -1, (size_t)WLX_UNSET);
+    (void)wlx_layout_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect g = wlx_layout_slot_rect(&ctx, top, -1, (size_t)WLX_UNSET);
     ASSERT_EQ_INT(2, es_count);
     ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
     ASSERT_EQ_RECT(((WLX_Rect){ 200, 0, 200, 150 }), g, 0.001f);
     ASSERT_EQ_INT(1, (int)top->fetch_first);
-    WLX_Rect h = wlx_get_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect h = wlx_layout_slot_rect(&ctx, top, -1, 1);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 150, 200, 150 }), h, 0.001f);
     ASSERT_EQ_INT(2, es_count);
     wlx_grid_end(&ctx);
@@ -795,7 +794,7 @@ TEST(span_wrapped_reports_and_takes_one_slot) {
     ASSERT_EQ_INT(lw, es_last.line);
     ASSERT_EQ_INT(2, (int)top->count);
     ASSERT_EQ_INT(2, (int)top->index);
-    WLX_Rect d = wlx_get_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect d = wlx_layout_slot_rect(&ctx, top, -1, 1);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 40, 400, 20 }), d, 0.001f);
     ASSERT_EQ_INT(3, es_count);
     wlx_layout_end(&ctx);
@@ -814,13 +813,13 @@ TEST(span_zero_takes_one_slot) {
 
     wlx_layout_begin(&ctx, 2, WLX_VERT);
     WLX_Layout *top = es_top_mut(&ctx);
-    WLX_Rect a = wlx_get_slot_rect(&ctx, top, -1, 0);
+    WLX_Rect a = wlx_layout_slot_rect(&ctx, top, -1, 0);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 0, 400, 150 }), a, 0.001f);
-    WLX_Rect b = wlx_get_slot_rect(&ctx, top, -1, 0);   // the last slot
+    WLX_Rect b = wlx_layout_slot_rect(&ctx, top, -1, 0);   // the last slot
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 150, 400, 150 }), b, 0.001f);
     ASSERT_EQ_INT(2, (int)top->index);
     ASSERT_EQ_INT(0, es_count);
-    WLX_Rect over = wlx_get_slot_rect(&ctx, top, -1, 0);   // the layout is full
+    WLX_Rect over = wlx_layout_slot_rect(&ctx, top, -1, 0);   // the layout is full
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_SLOT_OVERRUN, (int)es_last.code);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 300, 400, 0 }), over, 0.001f);
@@ -828,8 +827,8 @@ TEST(span_zero_takes_one_slot) {
 
     wlx_grid_begin(&ctx, 2, 2);
     top = es_top_mut(&ctx);
-    WLX_Rect g0 = wlx_get_slot_rect(&ctx, top, -1, 0);
-    WLX_Rect g1 = wlx_get_slot_rect(&ctx, top, -1, 0);
+    WLX_Rect g0 = wlx_layout_slot_rect(&ctx, top, -1, 0);
+    WLX_Rect g1 = wlx_layout_slot_rect(&ctx, top, -1, 0);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 0, 200, 150 }), g0, 0.001f);
     ASSERT_EQ_RECT(((WLX_Rect){ 200, 0, 200, 150 }), g1, 0.001f);
     ASSERT_EQ_INT(1, es_count);
@@ -837,8 +836,8 @@ TEST(span_zero_takes_one_slot) {
 
     wlx_layout_begin_auto(&ctx, WLX_VERT, 20);
     top = es_top_mut(&ctx);
-    WLX_Rect d0 = wlx_get_slot_rect(&ctx, top, -1, 0);
-    WLX_Rect d1 = wlx_get_slot_rect(&ctx, top, -1, 0);
+    WLX_Rect d0 = wlx_layout_slot_rect(&ctx, top, -1, 0);
+    WLX_Rect d1 = wlx_layout_slot_rect(&ctx, top, -1, 0);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 0, 400, 20 }), d0, 0.001f);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 20, 400, 20 }), d1, 0.001f);
     ASSERT_EQ_INT(2, (int)top->count);
@@ -865,18 +864,18 @@ TEST(grid_cell_span_wrapped_reports) {
     ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
     ASSERT_TRUE(top->grid.cell_set);
     ASSERT_EQ_INT(1, (int)top->grid.next_col_span);
-    WLX_Rect a = wlx_get_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect a = wlx_layout_slot_rect(&ctx, top, -1, 1);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 0, 200, 150 }), a, 0.001f);
 
     wlx_grid_cell(&ctx, 0, 1, .col_span = (size_t)-1);
     ASSERT_EQ_INT(2, es_count);
     ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
-    WLX_Rect b = wlx_get_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect b = wlx_layout_slot_rect(&ctx, top, -1, 1);
     ASSERT_EQ_RECT(((WLX_Rect){ 200, 0, 200, 150 }), b, 0.001f);
 
     wlx_grid_cell(&ctx, 1, 0, .row_span = (size_t)-1);
     ASSERT_EQ_INT(3, es_count);
-    WLX_Rect c = wlx_get_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect c = wlx_layout_slot_rect(&ctx, top, -1, 1);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 150, 200, 150 }), c, 0.001f);
     ASSERT_EQ_INT(1, (int)top->grid.cursor_row);
     ASSERT_EQ_INT(1, (int)top->grid.cursor_col);
@@ -1096,32 +1095,33 @@ TEST(grid_auto_row_px_wrong_kind_reports_once) {
     wlx_context_destroy(&ctx);
 }
 
-// The slot-style entries and wlx_grid_cell take the call site like every
-// option-taking entry: their reports name the caller's line.
+// wlx_slot_style and wlx_grid_cell take the call site like every
+// option-taking entry: their reports name the caller's line. wlx_slot_style
+// is valid in a grid and in a linear layout alike, so neither reports.
 TEST(slot_style_entries_report_the_call_site) {
     WLX_Context ctx;
     es_init(&ctx);
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_grid_begin(&ctx, 1, 1);
+    wlx_slot_style(&ctx, .back_color = WLX_RGBA(1, 2, 3, 255));   // a grid: valid
+    ASSERT_EQ_INT(0, es_count);
     int l1 = __LINE__ + 1;
-    wlx_slot_style(&ctx, .back_color = WLX_RGBA(1, 2, 3, 255));   // wrong kind: a grid
-    ASSERT_EQ_INT(1, es_count);
-    ASSERT_TRUE(es_same_file(es_last.file));
-    ASSERT_EQ_INT(l1, es_last.line);
-    int l2 = __LINE__ + 1;
     wlx_grid_cell(&ctx, 5, 0);                                     // outside the grid
-    ASSERT_EQ_INT(2, es_count);
+    ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_GRID_BOUNDS, (int)es_last.code);
     ASSERT_TRUE(es_same_file(es_last.file));
-    ASSERT_EQ_INT(l2, es_last.line);
+    ASSERT_EQ_INT(l1, es_last.line);
     wlx_grid_end(&ctx);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
-    int l3 = __LINE__ + 1;
-    wlx_grid_cell_style(&ctx, .back_color = WLX_RGBA(1, 2, 3, 255));   // wrong kind: linear
-    ASSERT_EQ_INT(3, es_count);
-    ASSERT_TRUE(es_same_file(es_last.file));
-    ASSERT_EQ_INT(l3, es_last.line);
+    wlx_slot_style(&ctx, .back_color = WLX_RGBA(1, 2, 3, 255));   // linear: valid
+    ASSERT_EQ_INT(1, es_count);
     wlx_layout_end(&ctx);
+    int l2 = __LINE__ + 1;
+    wlx_slot_style(&ctx, .back_color = WLX_RGBA(1, 2, 3, 255));   // no layout open
+    ASSERT_EQ_INT(2, es_count);
+    ASSERT_EQ_INT(WLX_ERR_NO_LAYOUT, (int)es_last.code);
+    ASSERT_TRUE(es_same_file(es_last.file));
+    ASSERT_EQ_INT(l2, es_last.line);
     test_frame_end(&ctx);
     wlx_context_destroy(&ctx);
 }
@@ -1161,43 +1161,38 @@ TEST(layout_entry_contracts_pinned) {
     l = __LINE__ + 1;
     wlx_slot_style(&ctx, .border_width = 1.0f);
     ES_EXPECT_REPORT(4, WLX_ERR_NO_LAYOUT, "wlx_slot_style called with no layout open", true, l);
-    l = __LINE__ + 1;
-    wlx_grid_cell_style(&ctx, .border_width = 1.0f);
-    ES_EXPECT_REPORT(5, WLX_ERR_NO_LAYOUT, "wlx_grid_cell_style called with no layout open", true, l);
 
-    // The wrong kind: a fixed linear layout, then a fixed grid.
+    // The wrong kind: a fixed linear layout. wlx_slot_style has no wrong
+    // kind: it styles the next slot of a linear layout or the next cell of
+    // a grid, and reports nothing in either.
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     wlx_layout_auto_slot_px(&ctx, 10.0f);
-    ES_EXPECT_REPORT(6, WLX_ERR_BAD_ARGUMENT,
+    ES_EXPECT_REPORT(5, WLX_ERR_BAD_ARGUMENT,
         "wlx_layout_auto_slot is only valid inside a wlx_layout_begin_auto block", false, 0);
     wlx_grid_auto_row_px(&ctx, 10.0f);
-    ES_EXPECT_REPORT(7, WLX_ERR_BAD_ARGUMENT,
+    ES_EXPECT_REPORT(6, WLX_ERR_BAD_ARGUMENT,
         "wlx_grid_auto_row_px is only valid inside a wlx_grid_begin_auto block", false, 0);
     l = __LINE__ + 1;
     wlx_grid_cell(&ctx, 0, 0);
-    ES_EXPECT_REPORT(8, WLX_ERR_BAD_ARGUMENT,
+    ES_EXPECT_REPORT(7, WLX_ERR_BAD_ARGUMENT,
         "wlx_grid_cell is only valid inside a wlx_grid_begin block", true, l);
-    l = __LINE__ + 1;
-    wlx_grid_cell_style(&ctx, .border_width = 1.0f);
-    ES_EXPECT_REPORT(9, WLX_ERR_BAD_ARGUMENT,
-        "wlx_grid_cell_style is only valid inside a grid layout", true, l);
+    wlx_slot_style(&ctx, .border_width = 1.0f);
+    ASSERT_EQ_INT(7, es_count);
     wlx_layout_end(&ctx);
     wlx_grid_begin(&ctx, 1, 1);
-    l = __LINE__ + 1;
     wlx_slot_style(&ctx, .border_width = 1.0f);
-    ES_EXPECT_REPORT(10, WLX_ERR_BAD_ARGUMENT,
-        "wlx_slot_style is only valid inside a linear layout", true, l);
+    ASSERT_EQ_INT(7, es_count);
     wlx_grid_end(&ctx);
 
     // A negative auto slot size: the constructor reports without a site,
     // the begin form at the caller's line; both take 1 px.
     WLX_Layout made = wlx_create_layout_auto(&ctx, ctx.rect, WLX_VERT, -1.0f);
-    ES_EXPECT_REPORT(11, WLX_ERR_BAD_ARGUMENT,
+    ES_EXPECT_REPORT(8, WLX_ERR_BAD_ARGUMENT,
         "auto layout slot size is negative (0 means variable-size mode); using 1 px", false, 0);
     ASSERT_EQ_F(made.linear.slot_size, 1.0f, 0.0001f);
     l = __LINE__ + 1;
     wlx_layout_begin_auto(&ctx, WLX_VERT, -1.0f);
-    ES_EXPECT_REPORT(12, WLX_ERR_BAD_ARGUMENT,
+    ES_EXPECT_REPORT(9, WLX_ERR_BAD_ARGUMENT,
         "wlx_layout_begin_auto: slot size is negative (0 means variable-size mode); using 1 px",
         true, l);
     ASSERT_EQ_F(es_top(&ctx)->linear.slot_size, 1.0f, 0.0001f);

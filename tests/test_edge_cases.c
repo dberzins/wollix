@@ -277,30 +277,30 @@ TEST(edge_align_negative_dims) {
 }
 
 // ============================================================================
-// wlx_point_in_rect edge cases
+// wlx_rect_contains edge cases
 // ============================================================================
 
 TEST(edge_point_zero_size_rect) {
     // Zero-dimension rect -> nothing is inside
-    ASSERT_FALSE(wlx_point_in_rect(50, 50, 50, 50, 0, 0));
-    ASSERT_FALSE(wlx_point_in_rect(50, 50, 50, 50, 0, 10));
-    ASSERT_FALSE(wlx_point_in_rect(50, 50, 50, 50, 10, 0));
+    ASSERT_FALSE(wlx_rect_contains(wlx_rect(50, 50, 0, 0), 50, 50));
+    ASSERT_FALSE(wlx_rect_contains(wlx_rect(50, 50, 0, 10), 50, 50));
+    ASSERT_FALSE(wlx_rect_contains(wlx_rect(50, 50, 10, 0), 50, 50));
 }
 
 TEST(edge_point_negative_coords) {
     // Rect at negative coordinates
-    ASSERT_TRUE(wlx_point_in_rect(-10, -10, -20, -20, 40, 40));
-    ASSERT_FALSE(wlx_point_in_rect(-21, -21, -20, -20, 40, 40));
-    ASSERT_TRUE(wlx_point_in_rect(19, 19, -20, -20, 40, 40));
-    ASSERT_FALSE(wlx_point_in_rect(20, 20, -20, -20, 40, 40));  // exclusive
+    ASSERT_TRUE(wlx_rect_contains(wlx_rect(-20, -20, 40, 40), -10, -10));
+    ASSERT_FALSE(wlx_rect_contains(wlx_rect(-20, -20, 40, 40), -21, -21));
+    ASSERT_TRUE(wlx_rect_contains(wlx_rect(-20, -20, 40, 40), 19, 19));
+    ASSERT_FALSE(wlx_rect_contains(wlx_rect(-20, -20, 40, 40), 20, 20));  // exclusive
 }
 
 TEST(edge_point_unit_rect) {
     // 1x1 rect -> only the top-left pixel is inside
-    ASSERT_TRUE(wlx_point_in_rect(5, 5, 5, 5, 1, 1));
-    ASSERT_FALSE(wlx_point_in_rect(6, 5, 5, 5, 1, 1));
-    ASSERT_FALSE(wlx_point_in_rect(5, 6, 5, 5, 1, 1));
-    ASSERT_FALSE(wlx_point_in_rect(4, 5, 5, 5, 1, 1));
+    ASSERT_TRUE(wlx_rect_contains(wlx_rect(5, 5, 1, 1), 5, 5));
+    ASSERT_FALSE(wlx_rect_contains(wlx_rect(5, 5, 1, 1), 6, 5));
+    ASSERT_FALSE(wlx_rect_contains(wlx_rect(5, 5, 1, 1), 5, 6));
+    ASSERT_FALSE(wlx_rect_contains(wlx_rect(5, 5, 1, 1), 4, 5));
 }
 
 // ============================================================================
@@ -464,7 +464,7 @@ SUITE(edge_cases) {
     RUN_TEST(edge_align_child_equals_parent);
     RUN_TEST(edge_align_negative_dims);
 
-    // wlx_point_in_rect
+    // wlx_rect_contains
     RUN_TEST(edge_point_zero_size_rect);
     RUN_TEST(edge_point_negative_coords);
     RUN_TEST(edge_point_unit_rect);

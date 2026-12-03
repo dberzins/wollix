@@ -120,9 +120,7 @@ Rule U for `border_width` and `roundness`.
 spacing on every container (layouts, grids, the overlay body, the split and
 the panel): `0` and any value above it are used as written, and a negative
 value (`WLX_UNSET`, a computed gap that went below zero)
-reads as `0`, silently, as the other non-negative Rule U fields do. The
-direct constructors (`wlx_create_layout`, `wlx_create_grid`,
-`wlx_create_grid_auto`) apply the same rule.
+reads as `0`, silently, as the other non-negative Rule U fields do.
 
 ```c
 wlx_layout_begin(ctx, 3, WLX_VERT, .roundness = 0.3f, .back_color = bg);

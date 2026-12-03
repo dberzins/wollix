@@ -1216,7 +1216,7 @@ typedef struct {
 } WLX_Layout_Grid;
 
 // A one-shot style for the next slot or cell (wlx_slot_style,
-// wlx_grid_cell_style, wlx_grid_cell): taken, and cleared, by the next
+// wlx_grid_cell): taken, and cleared, by the next
 // slot fetch, which draws it in place of the layout's slot decor.
 typedef struct {
     WLX_Color back_color;
@@ -2725,13 +2725,6 @@ static inline bool wlx_backend_is_ready(const WLX_Context *ctx) {
 
 WLXDEF WLX_Rect wlx_rect(float x, float y, float w, float h);
 WLXDEF WLX_Rect wlx_rect_intersect(WLX_Rect a, WLX_Rect b);
-WLXDEF WLX_Layout wlx_create_layout(WLX_Context *ctx, WLX_Rect r, size_t count, WLX_Orient orient, float gap);
-WLXDEF WLX_Layout wlx_create_layout_auto(WLX_Context *ctx, WLX_Rect r, WLX_Orient orient, float slot_px);
-WLXDEF WLX_Layout wlx_create_grid(WLX_Context *ctx, WLX_Rect r, size_t rows, size_t cols,
-    const WLX_Slot_Size *row_sizes, const WLX_Slot_Size *col_sizes, float gap);
-WLXDEF WLX_Layout wlx_create_grid_auto(WLX_Context *ctx, WLX_Rect r,
-    size_t cols, float row_px, const WLX_Slot_Size *col_sizes, float gap);
-WLXDEF WLX_Rect wlx_get_slot_rect(WLX_Context *ctx, WLX_Layout *l, int pos, size_t span);
 
 WLXDEF WLX_Rect wlx_get_align_rect(WLX_Rect parent_rect, float width, float height, WLX_Align align);
 
@@ -2781,9 +2774,8 @@ WLXDEF void wlx_clipboard_set_text(WLX_Context *ctx, const char *text, size_t le
 // it immediately.
 WLXDEF size_t wlx_clipboard_get_copy(WLX_Context *ctx, char *out, size_t out_size);
 // Float-precision point-in-rect test on a WLX_Rect; the canonical geometry
-// query. wlx_point_in_rect is the legacy int-based shim around it.
+// query.
 WLXDEF bool wlx_rect_contains(WLX_Rect r, float px, float py);
-WLXDEF bool wlx_point_in_rect(int px, int py, int x, int y, int w, int h);
 
 // ---------------------------------------------------------------------------
 // Identity model
@@ -3402,9 +3394,6 @@ WLXDEF void wlx_slot_style_impl(WLX_Context *ctx, WLX_Slot_Style_Opt opt, const 
 #define wlx_slot_style(ctx, ...) \
     wlx_slot_style_impl((ctx), wlx_default_slot_style_opt(__VA_ARGS__), __FILE__, __LINE__)
 
-WLXDEF void wlx_grid_cell_style_impl(WLX_Context *ctx, WLX_Slot_Style_Opt opt, const char *file, int line);
-#define wlx_grid_cell_style(ctx, ...) \
-    wlx_grid_cell_style_impl((ctx), wlx_default_slot_style_opt(__VA_ARGS__), __FILE__, __LINE__)
 
 WLXDEF void wlx_layout_end(WLX_Context *ctx);
 
@@ -4764,14 +4753,12 @@ typedef struct {
 
 WLXDEF void wlx_split_begin_impl(WLX_Context *ctx, WLX_Split_Opt opt, const char *file, int line);
 WLXDEF void wlx_split_next_impl(WLX_Context *ctx, WLX_Split_Next_Opt opt, const char *file, int line);
-WLXDEF void wlx_split_end_impl(WLX_Context *ctx);
+WLXDEF void wlx_split_end(WLX_Context *ctx);
 
 #define wlx_split_begin(ctx, ...) \
     wlx_split_begin_impl((ctx), wlx_default_split_opt(__VA_ARGS__), __FILE__, __LINE__)
 #define wlx_split_next(ctx, ...) \
     wlx_split_next_impl((ctx), wlx_default_split_next_opt(__VA_ARGS__), __FILE__, __LINE__)
-#define wlx_split_end(ctx) \
-    wlx_split_end_impl((ctx))
 
 // ============================================================================
 // Compound widget: Panel (titled layout with auto-counted CONTENT slots)
@@ -4907,7 +4894,6 @@ WLXDEF WLX_Panel_Opt        wlx_panel_opt_defaults(void);
 #define widget(ctx, ...) wlx_widget((ctx), __VA_ARGS__)
 #define image(ctx, texture, ...) wlx_image((ctx), (texture), __VA_ARGS__)
 #define slot_style(ctx, ...) wlx_slot_style((ctx), __VA_ARGS__)
-#define grid_cell_style(ctx, ...) wlx_grid_cell_style((ctx), __VA_ARGS__)
 #define last_rect(ctx) wlx_last_rect((ctx))
 #define push_id(ctx, id) wlx_push_id((ctx), (id))
 #define pop_id(ctx) wlx_pop_id((ctx))
@@ -4930,6 +4916,17 @@ WLXDEF WLX_Panel_Opt        wlx_panel_opt_defaults(void);
 #ifndef WOLLIX_IMPLEMENTATION_DONE
 #define WOLLIX_IMPLEMENTATION_DONE
 #include <math.h>
+
+// The layout constructors and the slot getter the begin / end functions build
+// on. They are internal: an application opens layouts with the begin macros
+// and takes a slot's rect with wlx_slot_rect.
+static WLX_Layout wlx_create_layout(WLX_Context *ctx, WLX_Rect r, size_t count, WLX_Orient orient, float gap);
+static WLX_Layout wlx_create_layout_auto(WLX_Context *ctx, WLX_Rect r, WLX_Orient orient, float slot_px);
+static WLX_Layout wlx_create_grid(WLX_Context *ctx, WLX_Rect r, size_t rows, size_t cols,
+    const WLX_Slot_Size *row_sizes, const WLX_Slot_Size *col_sizes, float gap);
+static WLX_Layout wlx_create_grid_auto(WLX_Context *ctx, WLX_Rect r,
+    size_t cols, float row_px, const WLX_Slot_Size *col_sizes, float gap);
+static WLX_Rect wlx_layout_slot_rect(WLX_Context *ctx, WLX_Layout *l, int pos, size_t span);
 
 // The innermost open layout record, and the one enclosing it; NULL when the
 // stack holds fewer layouts. Records live in the frame's layout pool and stay
@@ -6096,7 +6093,7 @@ static inline WLX_Rect wlx_get_widget_cell_rect(WLX_Context *ctx, int pos, size_
     } else {
         ctx->site_file = file;
         ctx->site_line = line;
-        rect = wlx_get_slot_rect(ctx, wlx_layout_top(ctx), pos, span);
+        rect = wlx_layout_slot_rect(ctx, wlx_layout_top(ctx), pos, span);
         ctx->site_file = NULL;
         ctx->site_line = 0;
     }
@@ -7175,7 +7172,7 @@ static inline float wlx_layout_gap(float gap) {
     return wlx_is_negative_unset(gap) ? 0.0f : gap;
 }
 
-WLXDEF WLX_Layout wlx_create_layout(WLX_Context *ctx, WLX_Rect r, size_t count, WLX_Orient orient, float gap) {
+static WLX_Layout wlx_create_layout(WLX_Context *ctx, WLX_Rect r, size_t count, WLX_Orient orient, float gap) {
     gap = wlx_layout_gap(gap);
     count = wlx_contract_count(ctx, count,
         "layout slot count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", NULL, 0);
@@ -7203,10 +7200,10 @@ WLXDEF WLX_Layout wlx_create_layout(WLX_Context *ctx, WLX_Rect r, size_t count, 
 
 // Create a dynamic (auto-sizing) layout.  The slot sizes buffer holds only the
 // initial sentinel offset[0] = 0.  Each child widget appends one boundary via
-// wlx_get_slot_rect() so no upfront count is required.
+// wlx_layout_slot_rect() so no upfront count is required.
 //
 // slot_px  - fixed pixel size per slot along the layout axis. (Must be >= 0)
-WLXDEF WLX_Layout wlx_create_layout_auto(WLX_Context *ctx, WLX_Rect r, WLX_Orient orient, float slot_px) {
+static WLX_Layout wlx_create_layout_auto(WLX_Context *ctx, WLX_Rect r, WLX_Orient orient, float slot_px) {
     slot_px = wlx_contract_nonneg_px(ctx, slot_px,
         "auto layout slot size is negative (0 means variable-size mode); using 1 px", NULL, 0);
 
@@ -7232,7 +7229,7 @@ WLXDEF WLX_Layout wlx_create_layout_auto(WLX_Context *ctx, WLX_Rect r, WLX_Orien
     return l;
 }
 
-WLXDEF WLX_Layout wlx_create_grid(WLX_Context *ctx, WLX_Rect r,
+static WLX_Layout wlx_create_grid(WLX_Context *ctx, WLX_Rect r,
     size_t rows, size_t cols, const WLX_Slot_Size *row_sizes, const WLX_Slot_Size *col_sizes, float gap)
 {
     gap = wlx_layout_gap(gap);
@@ -7268,7 +7265,7 @@ WLXDEF WLX_Layout wlx_create_grid(WLX_Context *ctx, WLX_Rect r,
     };
 }
 
-WLXDEF WLX_Layout wlx_create_grid_auto(WLX_Context *ctx, WLX_Rect r,
+static WLX_Layout wlx_create_grid_auto(WLX_Context *ctx, WLX_Rect r,
     size_t cols, float row_px, const WLX_Slot_Size *col_sizes, float gap)
 {
     gap = wlx_layout_gap(gap);
@@ -7563,7 +7560,7 @@ static int wlx_layout_grow_dynamic(WLX_Context *ctx, WLX_Layout *l, int pos, siz
     return pos;
 }
 
-WLXDEF WLX_Rect wlx_get_slot_rect(WLX_Context *ctx, WLX_Layout *l, int pos, size_t span) {
+static WLX_Rect wlx_layout_slot_rect(WLX_Context *ctx, WLX_Layout *l, int pos, size_t span) {
     assert(l != NULL);
     l->slot_clamped = false;
 
@@ -7688,12 +7685,6 @@ static inline const char *wlx_clipboard_cstr(char **buf, size_t *cap,
 
 WLXDEF bool wlx_rect_contains(WLX_Rect r, float px, float py) {
     return px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h;
-}
-
-WLXDEF bool wlx_point_in_rect(int px, int py, int x, int y, int w, int h) {
-    return wlx_rect_contains(
-        (WLX_Rect){ (float)x, (float)y, (float)w, (float)h },
-        (float)px, (float)py);
 }
 
 WLXDEF void wlx_context_init(WLX_Context *ctx) {
@@ -9140,7 +9131,7 @@ static inline WLX_Layout_Frame wlx_layout_frame_begin(
     } else {
         ctx->site_file = file;
         ctx->site_line = line;
-        r = wlx_get_slot_rect(ctx,
+        r = wlx_layout_slot_rect(ctx,
             wlx_layout_top(ctx), co.pos, co.span);
         ctx->site_file = NULL;
         ctx->site_line = 0;
@@ -10265,28 +10256,22 @@ WLXDEF void wlx_grid_cell_impl(WLX_Context *ctx, int row, int col, WLX_Slot_Styl
     l->grid.next_row_span = rs;
     l->grid.next_col_span = cs;
 
-    if (!wlx_color_is_zero(opt.back_color) || opt.border_width > 0) {
-        l->pending_style = (WLX_Pending_Slot_Style){
-            opt.back_color, opt.border_color, opt.border_width };
-    }
-}
-
-WLXDEF void wlx_slot_style_impl(WLX_Context *ctx, WLX_Slot_Style_Opt opt, const char *file, int line) {
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_slot_style", "wlx_slot_style_opt_defaults", file, line);
-    WLX_Layout *l = wlx_contract_layout(ctx, WLX_LAYOUT_LINEAR, false,
-        "wlx_slot_style called with no layout open",
-        "wlx_slot_style is only valid inside a linear layout", file, line);
-    if (l == NULL) return;
+    // The cell's style is the next cell's one-shot style, as wlx_slot_style
+    // sets it: it replaces any pending one, so a cell placed without a style
+    // clears an earlier wlx_slot_style.
     l->pending_style = (WLX_Pending_Slot_Style){
         opt.back_color, opt.border_color, opt.border_width };
 }
 
-WLXDEF void wlx_grid_cell_style_impl(WLX_Context *ctx, WLX_Slot_Style_Opt opt, const char *file, int line) {
-    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_grid_cell_style", "wlx_slot_style_opt_defaults", file, line);
-    WLX_Layout *l = wlx_contract_layout(ctx, WLX_LAYOUT_GRID, false,
-        "wlx_grid_cell_style called with no layout open",
-        "wlx_grid_cell_style is only valid inside a grid layout", file, line);
-    if (l == NULL) return;
+// A one-shot style for the next slot of the open layout: the next slot of a
+// linear layout, the next cell of a grid. It replaces any style still
+// pending, all three fields, zero included.
+WLXDEF void wlx_slot_style_impl(WLX_Context *ctx, WLX_Slot_Style_Opt opt, const char *file, int line) {
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_slot_style", "wlx_slot_style_opt_defaults", file, line);
+    WLX_Layout *l = wlx_layout_top(ctx);
+    if (!WLX_CONTRACT_AT(ctx, l != NULL, WLX_ERR_NO_LAYOUT,
+            "wlx_slot_style called with no layout open", file, line))
+        return;
     l->pending_style = (WLX_Pending_Slot_Style){
         opt.back_color, opt.border_color, opt.border_width };
 }
@@ -19511,7 +19496,7 @@ WLXDEF void wlx_split_next_impl(WLX_Context *ctx, WLX_Split_Next_Opt opt,
         file, line);
 }
 
-WLXDEF void wlx_split_end_impl(WLX_Context *ctx) {
+WLXDEF void wlx_split_end(WLX_Context *ctx) {
     wlx_split_track_end(ctx);
 
     // Close second pane scroll panel
