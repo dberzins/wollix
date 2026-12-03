@@ -4253,7 +4253,7 @@ typedef struct {
 // Frame-transient bookkeeping for one open wlx_menu_begin/end pair. Defined
 // with the menu implementation (it embeds WLX_Menu_Opt, which is declared
 // with the menu API); the context holds a heap-backed stack of them.
-typedef struct WLX_Menu_Frame WLX_Menu_Frame;
+typedef struct WLX_Menu_Call WLX_Menu_Call;
 
 // Distinct contract-error sites the default handler prints before it goes
 // quiet (a site is the error code plus the caller and layout locations).
@@ -4372,7 +4372,7 @@ typedef struct WLX_Context {
     // entries, allocated on the first menu push (never reallocated, so
     // frame pointers stay valid for the frame) and freed in
     // wlx_context_destroy. NULL until a menu opens.
-    WLX_Menu_Frame *menu_stack;
+    WLX_Menu_Call *menu_stack;
     int menu_stack_count;
 
     // Open wlx_split_begin/end pairs this frame, and per level whether its
@@ -6371,7 +6371,7 @@ static inline void wlx_rearm_enclosing_scissor(WLX_Context *ctx) {
 // a scissor on its content rect, intersected with the active clip so nested
 // clips never widen the visible region (e.g. inside a scroll panel). The
 // chrome (background or border) was already recorded by
-// wlx_layout_frame_begin, so it is never cropped. wlx_layout_end owns the
+// wlx_layout_open, so it is never cropped. wlx_layout_end owns the
 // matching release via clip_active. Shared by the counted and the
 // auto-counted begin.
 static inline void wlx_layout_clip_begin(WLX_Context *ctx) {
@@ -8606,13 +8606,13 @@ typedef struct {
     float viewport_horz;           // horizontal viewport dimension for FILL resolution
     float viewport_vert;           // vertical viewport dimension for FILL resolution
     bool pushed_scope;          // true when co.id was non-NULL and a scope id was pushed
-} WLX_Layout_Frame;
+} WLX_Layout_Call;
 
 // Common prologue for all layout-begin entry points: selects the slot rect or
 // root rect, closes any open sibling range, opens a new command range, draws
 // the container decoration, resolves padding, insets the rect, and captures
 // the active viewport dimensions for WLX_SIZE_FILL resolution.
-static inline WLX_Layout_Frame wlx_layout_frame_begin(
+static inline WLX_Layout_Call wlx_layout_open(
     WLX_Context *ctx, WLX_Layout_Common_Opt co,
     const char *file, int line)
 {
@@ -8697,7 +8697,7 @@ static inline WLX_Layout_Frame wlx_layout_frame_begin(
     r = wlx_rect_inset_sides(r, p.top, p.right, p.bottom, p.left);
     WLX_Rect vp = wlx_layer_viewport(ctx);
     float viewport_horz = vp.w, viewport_vert = vp.h;
-    return (WLX_Layout_Frame){
+    return (WLX_Layout_Call){
         .rect            = r,
         .padding         = p,
         .cmd_range_idx   = cmd_range_idx,
@@ -8711,7 +8711,7 @@ static inline WLX_Layout_Frame wlx_layout_frame_begin(
 // index) from co and frame to the already-created layout l.
 // Viewport assignment is left to each entry point since it depends on orient.
 static inline void wlx_layout_apply_common(
-    WLX_Layout *l, WLX_Layout_Common_Opt co, WLX_Layout_Frame frame)
+    WLX_Layout *l, WLX_Layout_Common_Opt co, WLX_Layout_Call frame)
 {
     l->padding           = co.padding;
     l->padding_top       = frame.padding.top;
@@ -8902,7 +8902,7 @@ WLXDEF void wlx_layout_begin_impl(WLX_Context *ctx, size_t count, WLX_Orient ori
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_layout_begin", "wlx_layout_opt_defaults", file, line);
     count = wlx_contract_count(ctx, count,
         "wlx_layout_begin: slot count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", file, line);
-    WLX_Layout_Frame frame = wlx_layout_frame_begin(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
+    WLX_Layout_Call frame = wlx_layout_open(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
 
     WLX_Layout l = wlx_create_layout(ctx, frame.rect, count, orient, opt.gap);
     l.file = file;
@@ -9046,7 +9046,7 @@ WLXDEF void wlx_overlay_begin_impl(WLX_Context *ctx, size_t count, WLX_Rect rect
 WLXDEF void wlx_layout_begin_auto_impl(WLX_Context *ctx, WLX_Orient orient, float slot_px, WLX_Layout_Opt opt,
                                        const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_layout_begin_auto", "wlx_layout_opt_defaults", file, line);
-    WLX_Layout_Frame frame = wlx_layout_frame_begin(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
+    WLX_Layout_Call frame = wlx_layout_open(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
 
     slot_px = wlx_contract_nonneg_px(ctx, slot_px,
         "wlx_layout_begin_auto: slot size is negative (0 means variable-size mode); using 1 px",
@@ -9157,7 +9157,7 @@ WLXDEF void wlx_grid_begin_impl(WLX_Context *ctx, size_t rows, size_t cols, WLX_
         "wlx_grid_begin: row count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", file, line);
     cols = wlx_contract_count(ctx, cols,
         "wlx_grid_begin: column count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", file, line);
-    WLX_Layout_Frame frame = wlx_layout_frame_begin(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
+    WLX_Layout_Call frame = wlx_layout_open(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
 
     // --- CONTENT row pre-resolution ---
     WLX_Content_Slot_State *cstate = NULL;
@@ -9214,7 +9214,7 @@ WLXDEF void wlx_grid_begin_auto_impl(WLX_Context *ctx, size_t cols, float row_px
         "wlx_grid_begin_auto: column count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", file, line);
     row_px = wlx_contract_positive_px(ctx, row_px,
         "wlx_grid_begin_auto: row size must be positive; using 1 px", file, line);
-    WLX_Layout_Frame frame = wlx_layout_frame_begin(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
+    WLX_Layout_Call frame = wlx_layout_open(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
 
     // --- CONTENT column pre-resolution ---
     // The column count is fixed, so a CONTENT column works as in a fixed
@@ -9243,7 +9243,7 @@ WLXDEF void wlx_grid_begin_auto_tile_impl(WLX_Context *ctx, float tile_w, float 
     tile_h = wlx_contract_positive_px(ctx, tile_h,
         "wlx_grid_begin_auto_tile: tile height must be positive; using 1 px", file, line);
 
-    WLX_Layout_Frame frame = wlx_layout_frame_begin(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
+    WLX_Layout_Call frame = wlx_layout_open(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
 
     size_t cols = (opt.gap > 0.0f)
         ? (size_t)((frame.rect.w + opt.gap) / (tile_w + opt.gap))
@@ -9263,9 +9263,9 @@ WLXDEF void wlx_grid_begin_auto_tile_impl(WLX_Context *ctx, float tile_w, float 
     WLX_DBG(layout_begin, ctx, -1, NULL, 0, 0, file, line);
 }
 
-// Scope-pop half of the layout frame lifecycle: pops the layout from the stack
+// Scope-pop half of a layout call: pops the layout from the stack
 // and pops the scope id if one was pushed at begin.
-static inline void wlx_layout_frame_end(WLX_Context *ctx, WLX_Layout *l) {
+static inline void wlx_layout_pop(WLX_Context *ctx, WLX_Layout *l) {
     bool pop_scope = l->pushed_scope;
     ctx->arena.layouts.count -= 1;
     wlx_scope_pop(ctx, pop_scope);
@@ -9497,7 +9497,7 @@ static void wlx_layout_close(WLX_Context *ctx) {
         wlx_rearm_enclosing_scissor(ctx);
     }
 
-    wlx_layout_frame_end(ctx, l);
+    wlx_layout_pop(ctx, l);
 }
 
 // Close the overlay: end the body scissor inside the overlay's own range,
@@ -9740,7 +9740,7 @@ WLXDEF void wlx_slot_style_impl(WLX_Context *ctx, WLX_Slot_Style_Opt opt, const 
 // Widget prologue
 //
 // What every widget does first: its cell and rect in the slot, its intrinsic
-// width, its report to the parent, and the widget frame.
+// width, its report to the parent, and the widget call's open and close.
 // ============================================================================
 
 static inline WLX_Rect wlx_get_widget_cell_rect(WLX_Context *ctx, int pos, size_t span,
@@ -9952,14 +9952,14 @@ static inline WLX_Widget_Rect wlx_widget_begin(WLX_Context *ctx, WLX_Widget_Layo
 //     build inner frames / faces with id = NULL, and pop it last. The rule
 //     is: whoever pushes the scope pops it; an inner frame under an
 //     externally owned scope never pushes one.
-// Store the returned frame and pass it to end: wlx_widget_frame_end(ctx, frame).
+// Store the returned frame and pass it to end: wlx_widget_close(ctx, frame).
 typedef struct {
     WLX_Rect slot_rect;
     WLX_Rect rect;
     bool pushed_scope;
-} WLX_Widget_Frame;
+} WLX_Widget_Call;
 
-static inline WLX_Widget_Frame wlx_widget_frame_begin(
+static inline WLX_Widget_Call wlx_widget_open(
     WLX_Context *ctx, const char *id, WLX_Widget_Layout ly,
     const char *file, int line)
 {
@@ -9970,10 +9970,10 @@ static inline WLX_Widget_Frame wlx_widget_frame_begin(
     WLX_Widget_Rect wg = wlx_widget_begin(ctx, ly, file, line);
     WLX_DBG(widget_begin, ctx, wg.slot_rect, ly.height, ly.overflow, file, line);
     ctx->last_widget_rect = wg.rect;
-    return (WLX_Widget_Frame){ .slot_rect = wg.slot_rect, .rect = wg.rect, .pushed_scope = pushed };
+    return (WLX_Widget_Call){ .slot_rect = wg.slot_rect, .rect = wg.rect, .pushed_scope = pushed };
 }
 
-static inline void wlx_widget_frame_end(WLX_Context *ctx, WLX_Widget_Frame frame)
+static inline void wlx_widget_close(WLX_Context *ctx, WLX_Widget_Call frame)
 {
     wlx_scope_pop(ctx, frame.pushed_scope);
 }
@@ -16654,8 +16654,8 @@ WLXDEF void wlx_widget_impl(WLX_Context *ctx, WLX_Widget_Opt opt, const char *fi
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_widget", "wlx_widget_opt_defaults", file, line);
     wlx_resolve_opt_widget(ctx, &opt);
 
-    // Prologue: compute widget frame and interaction state
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
+    // Prologue: open the widget call and resolve its interaction
+    WLX_Widget_Call frame = wlx_widget_open(ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
     WLX_Rect wr = frame.rect;
 
     // wlx_widget intentionally does not carry .disabled (the coverage
@@ -16679,8 +16679,8 @@ WLXDEF void wlx_widget_impl(WLX_Context *ctx, WLX_Widget_Opt opt, const char *fi
 
     wlx_draw_box(ctx, wr, WLX_WIDGET_CHROME(ctx, opt, opt.back_color, inter.hover, inter.disabled));
 
-    // Epilogue: close widget frame
-    wlx_widget_frame_end(ctx, frame);
+    // Epilogue: close the widget call
+    wlx_widget_close(ctx, frame);
 }
 
 // wlx_widget's slot handling with nothing drawn and no interaction: the
@@ -16695,8 +16695,8 @@ WLXDEF WLX_Rect wlx_slot_rect_impl(WLX_Context *ctx, WLX_Slot_Rect_Opt opt, cons
         .width = opt.width, .height = opt.height,
         .align = WLX_LEFT, .overflow = false, .given_only = true,
     };
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, NULL, ly, file, line);
-    wlx_widget_frame_end(ctx, frame);
+    WLX_Widget_Call frame = wlx_widget_open(ctx, NULL, ly, file, line);
+    wlx_widget_close(ctx, frame);
     return frame.rect;
 }
 
@@ -16745,8 +16745,8 @@ WLXDEF void wlx_label_impl(WLX_Context *ctx, const char *text, WLX_Label_Opt opt
             + WLX_INTRINSIC_PAD_LR(ctx, opt);
     }
 
-    // Prologue: compute widget frame and interaction state
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, wly, file, line);
+    // Prologue: open the widget call and resolve its interaction
+    WLX_Widget_Call frame = wlx_widget_open(ctx, opt.id, wly, file, line);
     WLX_Rect wr = frame.rect;
 
     WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, opt, wr);
@@ -16808,8 +16808,8 @@ WLXDEF void wlx_label_impl(WLX_Context *ctx, const char *text, WLX_Label_Opt opt
         .vmetric         = opt.vertical_metric,
     });
 
-    // Epilogue: close widget frame
-    wlx_widget_frame_end(ctx, frame);
+    // Epilogue: close the widget call
+    wlx_widget_close(ctx, frame);
 }
 
 static void wlx_resolve_opt_button(const WLX_Context *ctx, WLX_Button_Opt *opt) {
@@ -16823,7 +16823,7 @@ static void wlx_resolve_opt_button(const WLX_Context *ctx, WLX_Button_Opt *opt) 
         &opt->front_color, &opt->back_color, &opt->texture_tint, WLX_BORDER_VISUAL_COLORS(opt));
 }
 
-// The button face for an already-resolved WLX_Button_Opt: widget frame,
+// The button face for an already-resolved WLX_Button_Opt: widget call,
 // HOVER|CLICK|KEYBOARD query, hover tint, per-side border, box, text/image
 // content, frame end. Shared by wlx_button, the dropdown face and the
 // menu-button face, so a face feature lands once. It never resolves -
@@ -16837,7 +16837,7 @@ static WLX_Interaction wlx_button_face(WLX_Context *ctx,
     WLX_Widget_Layout wly, const char *id, WLX_Rect *out_rect,
     const char *file, int line)
 {
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, id, wly, file, line);
+    WLX_Widget_Call frame = wlx_widget_open(ctx, id, wly, file, line);
     WLX_Rect wr = frame.rect;
     WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, *opt, wr);
 
@@ -16886,7 +16886,7 @@ static WLX_Interaction wlx_button_face(WLX_Context *ctx,
         .vmetric         = WLX_VMETRIC_LINE_HEIGHT,
     });
 
-    wlx_widget_frame_end(ctx, frame);
+    wlx_widget_close(ctx, frame);
     if (out_rect != NULL) *out_rect = wr;
     return inter;
 }
@@ -17014,7 +17014,7 @@ typedef struct {
 // An open glyph widget, between wlx_glyph_widget_begin and _end. The widget
 // draws its glyph in row.glyph and acts on inter.
 typedef struct {
-    WLX_Widget_Frame frame;
+    WLX_Widget_Call frame;
     WLX_Rect         content;   // the widget rect less its content padding
     WLX_Glyph_Row    row;
     WLX_Interaction  inter;
@@ -17032,7 +17032,7 @@ static WLX_Glyph_Widget wlx_glyph_widget_begin(WLX_Context *ctx, const char *id,
     const char *label, size_t label_len, const char *file, int line)
 {
     WLX_Glyph_Widget gw = {0};
-    gw.frame = wlx_widget_frame_begin(ctx, id, wly, file, line);
+    gw.frame = wlx_widget_open(ctx, id, wly, file, line);
     WLX_Rect wr = gw.frame.rect;
     wlx_clamp_resolved_padding(&padding, wr.w, wr.h);
     gw.content = wlx_rect_inset_sides(wr, padding.top, padding.right, padding.bottom, padding.left);
@@ -17061,7 +17061,7 @@ static void wlx_glyph_widget_end(WLX_Context *ctx, const WLX_Glyph_Widget *gw) {
         wlx_draw_text_fitted_slice(ctx, text_rect, gw->label, gw->label_len, gw->ts,
             (WLX_Text_Prepare_Opt){ .align = WLX_ALIGN_NONE, .wrap = gw->wrap });
     }
-    wlx_widget_frame_end(ctx, gw->frame);
+    wlx_widget_close(ctx, gw->frame);
 }
 
 // True when both checkbox state textures are drawable. Texture mode is
@@ -17401,8 +17401,8 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
     }
     wlx_resolve_opt_slider(ctx, &opt);
 
-    // Prologue: compute widget frame and interaction state
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
+    // Prologue: open the widget call and resolve its interaction
+    WLX_Widget_Call frame = wlx_widget_open(ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
     WLX_Rect wr = frame.rect;
 
     WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, opt, wr);
@@ -17597,8 +17597,8 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
         wlx_draw_text_fitted(ctx, value_rect, value_str, ts, WLX_LEFT, false);
     }
 
-    // Epilogue: close widget frame
-    wlx_widget_frame_end(ctx, frame);
+    // Epilogue: close the widget call
+    wlx_widget_close(ctx, frame);
     return changed;
 }
 
@@ -17671,8 +17671,8 @@ WLXDEF void wlx_progress_impl(WLX_Context *ctx, float value, WLX_Progress_Opt op
 
     wlx_resolve_opt_progress(ctx, &opt);
 
-    // Prologue: compute widget frame (no interaction for progress bar)
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
+    // Prologue: open the widget call (no interaction for a progress bar)
+    WLX_Widget_Call frame = wlx_widget_open(ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
     WLX_Rect wr = frame.rect;
 
     WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, opt, wr);
@@ -17712,7 +17712,7 @@ WLXDEF void wlx_progress_impl(WLX_Context *ctx, float value, WLX_Progress_Opt op
                 .rounded_segments = opt.rounded_segments,
             });
         }
-        wlx_widget_frame_end(ctx, frame);
+        wlx_widget_close(ctx, frame);
         return;
     }
 
@@ -17728,7 +17728,7 @@ WLXDEF void wlx_progress_impl(WLX_Context *ctx, float value, WLX_Progress_Opt op
         });
     }
 
-    wlx_widget_frame_end(ctx, frame);
+    wlx_widget_close(ctx, frame);
 }
 
 static void wlx_resolve_opt_separator(const WLX_Context *ctx, WLX_Separator_Opt *opt) {
@@ -17748,8 +17748,8 @@ WLXDEF void wlx_separator_impl(WLX_Context *ctx, WLX_Separator_Opt opt, const ch
         wly.intrinsic_w = opt.thickness;
     }
 
-    // Prologue: compute widget frame (no interaction for separator)
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, wly, file, line);
+    // Prologue: open the widget call (no interaction for a separator)
+    WLX_Widget_Call frame = wlx_widget_open(ctx, opt.id, wly, file, line);
     WLX_Rect wr = frame.rect;
 
     float t = opt.thickness;
@@ -17762,8 +17762,8 @@ WLXDEF void wlx_separator_impl(WLX_Context *ctx, WLX_Separator_Opt opt, const ch
         wlx_draw_line(ctx, cx, wr.y, cx, wr.y + wr.h, t, opt.back_color);
     }
 
-    // Epilogue: close widget frame
-    wlx_widget_frame_end(ctx, frame);
+    // Epilogue: close the widget call
+    wlx_widget_close(ctx, frame);
 }
 
 static void wlx_resolve_opt_image(const WLX_Context *ctx, WLX_Image_Opt *opt) {
@@ -17781,7 +17781,7 @@ WLXDEF void wlx_image_impl(WLX_Context *ctx, WLX_Texture texture, WLX_Image_Opt 
         wly.intrinsic_w = (opt.src.w > 0.0f) ? opt.src.w : (float)texture.width;
     }
 
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, wly, file, line);
+    WLX_Widget_Call frame = wlx_widget_open(ctx, opt.id, wly, file, line);
     WLX_Rect wr = frame.rect;
 
     // An unloaded texture is reported and draws nothing. The widget still
@@ -17789,7 +17789,7 @@ WLXDEF void wlx_image_impl(WLX_Context *ctx, WLX_Texture texture, WLX_Image_Opt 
     if (!WLX_CONTRACT_AT(ctx, texture.width > 0 && texture.height > 0, WLX_ERR_BAD_ARGUMENT,
             "wlx_image: the texture is unloaded (width or height <= 0); nothing is drawn",
             file, line)) {
-        wlx_widget_frame_end(ctx, frame);
+        wlx_widget_close(ctx, frame);
         return;
     }
 
@@ -17808,7 +17808,7 @@ WLXDEF void wlx_image_impl(WLX_Context *ctx, WLX_Texture texture, WLX_Image_Opt 
 
     wlx_draw_texture(ctx, texture, s, dst, opt.tint);
 
-    wlx_widget_frame_end(ctx, frame);
+    wlx_widget_close(ctx, frame);
 }
 
 // ----------------------------------------------------------------------------
@@ -18942,8 +18942,8 @@ WLXDEF bool wlx_inputbox_impl(WLX_Context *ctx, const char *label, char *buffer,
     float min_h = (float)opt.font_size + rp.top + rp.bottom + WLX_TEXT_FIELD_MIN_HEIGHT_SLACK;
     if (!wlx_is_negative_unset(opt.height) && opt.height < min_h) opt.height = min_h;
 
-    // Prologue: compute widget frame and interaction state
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
+    // Prologue: open the widget call and resolve its interaction
+    WLX_Widget_Call frame = wlx_widget_open(ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
     WLX_Rect wr = frame.rect;
 
     // Scale the resolved padding so the content rect never has negative
@@ -19033,8 +19033,8 @@ WLXDEF bool wlx_inputbox_impl(WLX_Context *ctx, const char *label, char *buffer,
             input_rect, border_inset, cursor_x, cursor_y);
     }
 
-    // Epilogue: close widget frame
-    wlx_widget_frame_end(ctx, frame);
+    // Epilogue: close the widget call
+    wlx_widget_close(ctx, frame);
     return changed;
 }
 
@@ -19095,20 +19095,20 @@ static inline void wlx_scroll_panel_begin_content_layout(
     WLX_DBG(layout_begin, ctx, !state->auto_height, NULL, 0, 0, NULL, 0);
 }
 
-// Prologue result for wlx_scroll_panel_begin_impl, analogous to WLX_Layout_Frame.
-// Returned by wlx_scroll_panel_frame_begin; passed by value through begin_impl.
+// Prologue result for wlx_scroll_panel_begin_impl, analogous to WLX_Layout_Call.
+// Returned by wlx_scroll_panel_open; passed by value through begin_impl.
 typedef struct {
     WLX_Rect                rect;           // resolved panel widget rect
     WLX_Scroll_Panel_State *state;          // persistent state for this panel
     float                   content_height; // resolved content height for this frame
     float                   max_scroll;     // content_height - rect.h, clamped >= 0
-} WLX_Scroll_Panel_Frame;
+} WLX_Scroll_Panel_Call;
 
 // Common prologue for wlx_scroll_panel_begin_impl: pushes id, resolves opt, resolves
 // rects, fetches and initialises persistent state, contributes to parent, saves and
 // updates auto-scroll context, detects hover, and pushes onto the scroll-panel stack.
 // opt is modified in-place by wlx_resolve_opt_scroll_panel before returning.
-static inline WLX_Scroll_Panel_Frame wlx_scroll_panel_frame_begin(
+static inline WLX_Scroll_Panel_Call wlx_scroll_panel_open(
     WLX_Context *ctx, float content_height, WLX_Scroll_Panel_Opt *opt,
     const char *file, int line)
 {
@@ -19180,7 +19180,7 @@ static inline WLX_Scroll_Panel_Frame wlx_scroll_panel_frame_begin(
     // Push onto scroll panel stack so wlx_scroll_panel_end can handle wheel events.
     wlx_pool_push(&ctx->arena.scroll_panels, WLX_Scroll_Panel_State *, state);
 
-    return (WLX_Scroll_Panel_Frame){
+    return (WLX_Scroll_Panel_Call){
         .rect           = wr,
         .state          = state,
         .content_height = ch,
@@ -19191,7 +19191,7 @@ static inline WLX_Scroll_Panel_Frame wlx_scroll_panel_frame_begin(
 WLXDEF void wlx_scroll_panel_begin_impl(WLX_Context *ctx, float content_height, WLX_Scroll_Panel_Opt opt, const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_scroll_panel_begin", "wlx_scroll_panel_opt_defaults", file, line);
     // Prologue: resolve opt, rects, state, contribute to parent, push scroll panel stack.
-    WLX_Scroll_Panel_Frame frame = wlx_scroll_panel_frame_begin(ctx, content_height, &opt, file, line);
+    WLX_Scroll_Panel_Call frame = wlx_scroll_panel_open(ctx, content_height, &opt, file, line);
 
     // Scrollbar geometry.
     bool sb_visible = opt.show_scrollbar && frame.content_height > frame.rect.h;
@@ -19234,9 +19234,9 @@ WLXDEF void wlx_scroll_panel_begin_impl(WLX_Context *ctx, float content_height, 
         file, line);
 }
 
-// Scope-pop half of the scroll panel frame lifecycle: pops the scope id if one
+// Scope-pop half of a scroll panel call: pops the scope id if one
 // was pushed at begin.
-static inline void wlx_scroll_panel_frame_end(WLX_Context *ctx, WLX_Scroll_Panel_State *state) {
+static inline void wlx_scroll_panel_pop(WLX_Context *ctx, WLX_Scroll_Panel_State *state) {
     wlx_scope_pop(ctx, state->pushed_scope);
 }
 
@@ -19311,7 +19311,7 @@ static void wlx_scroll_panel_close(WLX_Context *ctx) {
     wlx_end_scissor(ctx);
     wlx_rearm_enclosing_scissor(ctx);
 
-    wlx_scroll_panel_frame_end(ctx, state_sp);
+    wlx_scroll_panel_pop(ctx, state_sp);
 }
 
 // ----------------------------------------------------------------------------
@@ -19660,7 +19660,7 @@ WLXDEF bool wlx_tooltip_for_impl(WLX_Context *ctx, WLX_Rect anchor,
 
 // One open wlx_menu_begin/end pair. Item calls read row geometry and styling
 // from the innermost entry; the submenu inherits from its parent entry.
-struct WLX_Menu_Frame {
+struct WLX_Menu_Call {
     bool           *open;
     WLX_Menu_State *state;
     WLX_Rect        rect;          // panel rect: x, y from the caller; w, h from style + item count
@@ -19721,7 +19721,7 @@ static bool wlx_menu_frame_push(WLX_Context *ctx, bool *open,
             file, line))
         return wlx_menu_closed(ctx, state, scope_pushed);
     if (ctx->menu_stack == NULL) {
-        ctx->menu_stack = (WLX_Menu_Frame *)wlx_calloc(WLX_MENU_STACK_MAX, sizeof(WLX_Menu_Frame));
+        ctx->menu_stack = (WLX_Menu_Call *)wlx_calloc(WLX_MENU_STACK_MAX, sizeof(WLX_Menu_Call));
         if (ctx->menu_stack == NULL) return wlx_menu_closed(ctx, state, scope_pushed);
     }
 
@@ -19733,7 +19733,7 @@ static bool wlx_menu_frame_push(WLX_Context *ctx, bool *open,
     wlx_overlay_begin_impl(ctx, 1, rect, lopt, file, line);
     wlx_layout_begin_auto_impl(ctx, WLX_VERT, style->row_height, wlx_default_layout_opt(), file, line);
 
-    WLX_Menu_Frame *mf = &ctx->menu_stack[ctx->menu_stack_count++];
+    WLX_Menu_Call *mf = &ctx->menu_stack[ctx->menu_stack_count++];
     mf->open              = open;
     mf->state             = state;
     mf->rect              = rect;
@@ -19844,7 +19844,7 @@ WLXDEF bool wlx_menu_button_begin_impl(WLX_Context *ctx, const char *label,
     }
     // A menu button is one widget: after wlx_menu_end the last-rect query
     // reports the face, not the final item row (the dropdown rule).
-    WLX_Menu_Frame *mf = &ctx->menu_stack[ctx->menu_stack_count - 1];
+    WLX_Menu_Call *mf = &ctx->menu_stack[ctx->menu_stack_count - 1];
     mf->restore_last_rect = true;
     mf->anchor_rect = wr;
     return true;
@@ -19852,7 +19852,7 @@ WLXDEF bool wlx_menu_button_begin_impl(WLX_Context *ctx, const char *label,
 
 // Every unset field falls back to the parent frame's resolved value, so a
 // submenu matches its parent's styling without repeating options.
-static void wlx_resolve_opt_submenu(const WLX_Menu_Frame *parent, WLX_Menu_Opt *opt) {
+static void wlx_resolve_opt_submenu(const WLX_Menu_Call *parent, WLX_Menu_Opt *opt) {
     const WLX_Menu_Opt *ps = &parent->style;
     if (wlx_is_negative_unset(opt->width))        opt->width = ps->width;
     if (opt->row_height <= 0.0f)  opt->row_height = ps->row_height;
@@ -19890,7 +19890,7 @@ WLXDEF bool wlx_submenu_begin_impl(WLX_Context *ctx, bool *open,
     if (!WLX_CONTRACT_AT(ctx, ctx->menu_stack_count > 0, WLX_ERR_NO_LAYOUT,
             "wlx_submenu_begin outside a menu body; the submenu is closed", file, line))
         return false;
-    WLX_Menu_Frame *parent = &ctx->menu_stack[ctx->menu_stack_count - 1];
+    WLX_Menu_Call *parent = &ctx->menu_stack[ctx->menu_stack_count - 1];
     wlx_resolve_opt_submenu(parent, &opt);
 
     // A submenu never survives its parent's close: an ancestor leaf
@@ -19929,7 +19929,7 @@ WLXDEF bool wlx_menu_item_impl(WLX_Context *ctx, const char *text,
     if (!WLX_CONTRACT_AT(ctx, ctx->menu_stack_count > 0, WLX_ERR_NO_LAYOUT,
             "wlx_menu_item outside wlx_menu_begin/wlx_menu_end; nothing is drawn", file, line))
         return false;
-    WLX_Menu_Frame *mf = &ctx->menu_stack[ctx->menu_stack_count - 1];
+    WLX_Menu_Call *mf = &ctx->menu_stack[ctx->menu_stack_count - 1];
     mf->row_cursor++;
 
     WLX_Button_Opt ropt = wlx_popup_row_opt(&mf->style, opt.disabled, opt.front_color,
@@ -19956,7 +19956,7 @@ WLXDEF void wlx_menu_end(WLX_Context *ctx)
     if (!WLX_CONTRACT(ctx, ctx->menu_stack_count > 0, WLX_ERR_UNBALANCED_END,
             "wlx_menu_end without a matching menu begin; ignored"))
         return;
-    WLX_Menu_Frame *mf = &ctx->menu_stack[--ctx->menu_stack_count];
+    WLX_Menu_Call *mf = &ctx->menu_stack[--ctx->menu_stack_count];
     mf->state->item_count = mf->row_cursor;
 
     wlx_layout_end(ctx);

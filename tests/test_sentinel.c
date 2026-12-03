@@ -631,7 +631,7 @@ TEST(widget_zero_size_contributes_its_minimum) {
 // A submenu takes its parent's width when unset and a literal 0 as 0, as
 // the menu does.
 TEST(submenu_width_rule_u) {
-    WLX_Menu_Frame parent;
+    WLX_Menu_Call parent;
     memset(&parent, 0, sizeof parent);
     parent.style = wlx_default_menu_opt(.width = 150.0f, .row_height = 20.0f,
                                         .item_padding = 4.0f);

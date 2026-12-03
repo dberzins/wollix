@@ -328,7 +328,7 @@ typedef struct {
 // the band); state and
 // wrap_inputs are pointees the phases mutate under their own rules -
 // draw phases must treat both as read-only. Everything else is frozen.
-typedef struct WLX_Editor_Frame {
+typedef struct WLX_Editor_Call {
     WLX_Context *ctx;
     const WLX_Editor_Opt *opt;
     WLX_Editor_State *state;
@@ -347,7 +347,7 @@ typedef struct WLX_Editor_Frame {
     bool wrap_geom;
     size_t line_count;
     float content_h;
-} WLX_Editor_Frame;
+} WLX_Editor_Call;
 
 // The frame's scroll transition: derived by the scroll-limits phase,
 // mutated by the wheel and thumb gestures, mouse auto-scroll, linear
@@ -1040,7 +1040,7 @@ static float wlx_editor_pseudo_scroll_y(const WLX_Editor_State *state,
 // authoritative scroll state and the frame's scroll_y is a derived
 // view. The fractional hard line converts to a row of that line under
 // wrap. See the scroll dataflow diagram in docs/TEXT_PIPELINE_MAP.md.
-static void wlx_editor_anchor_set_scroll_y(const WLX_Editor_Frame *f, float scroll_y)
+static void wlx_editor_anchor_set_scroll_y(const WLX_Editor_Call *f, float scroll_y)
 {
     WLX_Editor_State *state = f->state;
     if (f->line_h <= 0.0f) return;
@@ -1072,7 +1072,7 @@ static void wlx_editor_anchor_set_scroll_y(const WLX_Editor_Frame *f, float scro
 // the last row, touching at most a band of hard lines, each row count
 // budget-bounded. A document shorter than the band anchors at the top
 // with y_frac 0. Every output pointer is optional.
-static void wlx_editor_wrap_bottom_anchor(const WLX_Editor_Frame *f,
+static void wlx_editor_wrap_bottom_anchor(const WLX_Editor_Call *f,
     size_t *out_line, size_t *out_row, float *out_y_frac, size_t *out_rows)
 {
     WLX_Editor_State *state = f->state;
@@ -1107,7 +1107,7 @@ static void wlx_editor_wrap_bottom_anchor(const WLX_Editor_Frame *f,
 
 // Pseudo scroll of the wrapped bottom anchor: the vertical thumb's range
 // end. Exact at wrap factor one, where it is line_count * line_h - band.h.
-static float wlx_editor_wrap_bottom_pseudo(const WLX_Editor_Frame *f)
+static float wlx_editor_wrap_bottom_pseudo(const WLX_Editor_Call *f)
 {
     size_t line = 0, row = 0, rows = 1;
     float y_frac = 0.0f;
@@ -1165,7 +1165,7 @@ typedef struct {
 // extends the selection. wrap_inputs non-NULL switches vertical motion to
 // visual rows with a row-relative sticky column. Returns true when the
 // caret or the selection changed.
-static bool wlx_editor_handle_motion_keys(const WLX_Editor_Frame *f,
+static bool wlx_editor_handle_motion_keys(const WLX_Editor_Call *f,
     float motion_w, size_t page_lines)
 {
     WLX_Context *ctx = f->ctx;
@@ -1558,7 +1558,7 @@ static void wlx_editor_geom_env_sync(WLX_Editor_State *state, WLX_Text_Geom_Stor
 //        flag flips at a long line's end.
 //
 // See docs/EDITOR_MODEL.md section 5 for why the split exists.
-static void wlx_editor_scroll_limits(WLX_Editor_Frame *f, WLX_Editor_Scroll *scr)
+static void wlx_editor_scroll_limits(WLX_Editor_Call *f, WLX_Editor_Scroll *scr)
 {
     const WLX_Editor_Opt *opt = f->opt;
     WLX_Editor_State *state = f->state;
@@ -1637,7 +1637,7 @@ static void wlx_editor_scroll_limits(WLX_Editor_Frame *f, WLX_Editor_Scroll *scr
 // decomposes it into the anchor right here at its site; a wrapped drag
 // to the track end anchors past the last row instead and lets the
 // window build's structural backfill land the exact bottom anchor.
-static void wlx_editor_scroll_resolve(const WLX_Editor_Frame *f, WLX_Editor_Scroll *scr)
+static void wlx_editor_scroll_resolve(const WLX_Editor_Call *f, WLX_Editor_Scroll *scr)
 {
     WLX_Context *ctx = f->ctx;
     const WLX_Editor_Opt *opt = f->opt;
@@ -1762,13 +1762,13 @@ static void wlx_editor_scroll_resolve(const WLX_Editor_Frame *f, WLX_Editor_Scro
 // and drags work anywhere in the document. The hooks close over the frame
 // and its scroll transition.
 typedef struct {
-    const WLX_Editor_Frame *f;
+    const WLX_Editor_Call *f;
     WLX_Editor_Scroll *scr;
 } WLX_Editor_Mouse_User;
 
 static size_t wlx_editor_mouse_hit(void *user, float x, float y) {
     WLX_Editor_Mouse_User *u = (WLX_Editor_Mouse_User *)user;
-    const WLX_Editor_Frame *f = u->f;
+    const WLX_Editor_Call *f = u->f;
     WLX_Rect band = f->eb.band;
     if (f->wrap_geom) {
         return wlx_editor_wrap_hit(f->wrap_inputs, f->idx, f->state->first_line,
@@ -1791,7 +1791,7 @@ static void wlx_editor_mouse_word_bounds(void *user, size_t hit, size_t *start, 
 
 static bool wlx_editor_mouse_auto_scroll(void *user, float over_x, float over_y, float dt) {
     WLX_Editor_Mouse_User *u = (WLX_Editor_Mouse_User *)user;
-    const WLX_Editor_Frame *f = u->f;
+    const WLX_Editor_Call *f = u->f;
     WLX_Editor_State *state = f->state;
     bool room = false;
     if (f->wrap_geom) {
@@ -1829,7 +1829,7 @@ static bool wlx_editor_mouse_auto_scroll(void *user, float over_x, float over_y,
 // on-demand single-line records, never from the (not yet built) window,
 // so motion and hit-tests work anywhere in the document. Returns true
 // when the caret or the selection changed.
-static bool wlx_editor_caret_input(const WLX_Editor_Frame *f, WLX_Editor_Scroll *scr)
+static bool wlx_editor_caret_input(const WLX_Editor_Call *f, WLX_Editor_Scroll *scr)
 {
     WLX_Context *ctx = f->ctx;
     WLX_Editor_State *state = f->state;
@@ -1917,7 +1917,7 @@ static bool wlx_editor_caret_input(const WLX_Editor_Frame *f, WLX_Editor_Scroll 
 // caret's row. Revealing the top and bottom-aligning undid each other
 // there on every caret move. (A drag that is auto-scrolling skips this
 // follow at the call site.)
-static void wlx_editor_caret_follow_wrapped(const WLX_Editor_Frame *f)
+static void wlx_editor_caret_follow_wrapped(const WLX_Editor_Call *f)
 {
     const WLX_Text_Build_Inputs *wrap_inputs = f->wrap_inputs;
     const WLX_Editor_Line_Index *idx = f->idx;
@@ -1982,7 +1982,7 @@ static void wlx_editor_caret_follow_wrapped(const WLX_Editor_Frame *f)
 // measure of the caret's line against scroll_x. A band shorter than a row
 // shows the top of the caret's line, as the wrapped follow does: aligning
 // the line's top and its bottom undid each other on every caret move.
-static void wlx_editor_caret_follow_linear(const WLX_Editor_Frame *f,
+static void wlx_editor_caret_follow_linear(const WLX_Editor_Call *f,
     WLX_Editor_Scroll *scr)
 {
     WLX_Editor_State *state = f->state;
@@ -2039,7 +2039,7 @@ static void wlx_editor_caret_follow_linear(const WLX_Editor_Frame *f,
 // reads the corrected one, so the correction must happen here and nowhere
 // later. Returns the row count; *out_lines receives the frame's records
 // and *scroll_y the final pseudo scroll for the trailing scrollbar draw.
-static size_t wlx_editor_window_build_wrapped(const WLX_Editor_Frame *f,
+static size_t wlx_editor_window_build_wrapped(const WLX_Editor_Call *f,
     WLX_Editor_Scroll *scr, WLX_Text_Line_Record **out_lines)
 {
     WLX_Context *ctx = f->ctx;
@@ -2127,7 +2127,7 @@ static size_t wlx_editor_window_build_wrapped(const WLX_Editor_Frame *f,
 // the track at scroll_x 0 with no room to drag. Grows the sticky max-seen
 // width and rewrites the reach flag from the built records. Returns the
 // record count; *out_lines receives the frame's records.
-static size_t wlx_editor_window_build_linear(const WLX_Editor_Frame *f,
+static size_t wlx_editor_window_build_linear(const WLX_Editor_Call *f,
     WLX_Text_Line_Record **out_lines)
 {
     WLX_Context *ctx = f->ctx;
@@ -2417,7 +2417,7 @@ static void wlx_text_draw_record_spans(const WLX_Text_Span_Draw_Args *a)
 // advances of the covering entry found here (measuring only without
 // one). A passive consumer: reads via find only, never moves a measure
 // origin, retains no colour.
-static void wlx_editor_draw_window(const WLX_Editor_Frame *f,
+static void wlx_editor_draw_window(const WLX_Editor_Call *f,
     const WLX_Text_Line_Record *lines, size_t count)
 {
     WLX_Context *ctx = f->ctx;
@@ -2466,7 +2466,7 @@ static void wlx_editor_draw_window(const WLX_Editor_Frame *f,
 // A composition string in progress, over the selection band and under
 // the text: underlined, its selected clause in the selection colour, on
 // the visible window records only.
-static void wlx_editor_draw_preedit(const WLX_Editor_Frame *f,
+static void wlx_editor_draw_preedit(const WLX_Editor_Call *f,
     const WLX_Text_Line_Record *lines, size_t win_count)
 {
     WLX_Text_Preedit_Ranges pr;
@@ -2484,7 +2484,7 @@ static void wlx_editor_draw_preedit(const WLX_Editor_Frame *f,
 // Gutter numbers: the index position of each visible record,
 // right-aligned inside the gutter padding, dimmed against the text. An
 // empty document still numbers its one empty line.
-static void wlx_editor_draw_gutter(const WLX_Editor_Frame *f,
+static void wlx_editor_draw_gutter(const WLX_Editor_Call *f,
     const WLX_Text_Line_Record *lines, size_t win_count)
 {
     WLX_Context *ctx = f->ctx;
@@ -2539,7 +2539,7 @@ static void wlx_editor_draw_gutter(const WLX_Editor_Frame *f,
 // scroll. The placement is a passive consumer: it must never move a
 // settled origin, or a caret parked outside the horizontal view would
 // ping-pong the origin against the window build every frame.
-static void wlx_editor_caret_place(const WLX_Editor_Frame *f,
+static void wlx_editor_caret_place(const WLX_Editor_Call *f,
     const WLX_Text_Line_Record *lines, size_t win_count, float *out_x, float *out_top)
 {
     const WLX_Editor_State *state = f->state;
@@ -2578,7 +2578,7 @@ static void wlx_editor_caret_place(const WLX_Editor_Frame *f,
 // focused editor places its caret every frame and records the
 // composition anchor from that placement; the caret itself is drawn on
 // blink-on frames when it lies inside the band.
-static void wlx_editor_draw_carets_and_bars(const WLX_Editor_Frame *f,
+static void wlx_editor_draw_carets_and_bars(const WLX_Editor_Call *f,
     const WLX_Text_Line_Record *lines, size_t win_count,
     const WLX_Editor_Scroll *scr)
 {
@@ -2654,8 +2654,8 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
     float min_h = (float)opt.font_size + rp.top + rp.bottom + WLX_TEXT_FIELD_MIN_HEIGHT_SLACK;
     if (!wlx_is_negative_unset(opt.height) && opt.height < min_h) opt.height = min_h;
 
-    // Prologue: compute widget frame and interaction state
-    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
+    // Prologue: open the widget call and resolve its interaction
+    WLX_Widget_Call frame = wlx_widget_open(ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
     WLX_Rect wr = frame.rect;
     wlx_clamp_resolved_padding(&rp, wr.w, wr.h);
 
@@ -2788,7 +2788,7 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
         // The frame: every input above is now fixed for the rest of the
         // widget, so the downstream phases read one struct. The scroll
         // transition rides beside it, phase by phase.
-        WLX_Editor_Frame f = {
+        WLX_Editor_Call f = {
             .ctx = ctx, .opt = &opt, .state = state, .idx = idx, .geom = geom,
             .doc = doc, .doc_len = doc_len, .ts = ts, .line_h = line_h,
             .tab_advance = tab_advance, .input_rect = input_rect, .inter = inter,
@@ -2880,8 +2880,8 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
         wlx_editor_draw_carets_and_bars(&f, lines, win_count, &scr);
     }
 
-    // Epilogue: close widget frame
-    wlx_widget_frame_end(ctx, frame);
+    // Epilogue: close the widget call
+    wlx_widget_close(ctx, frame);
     return changed;
 }
 

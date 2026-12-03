@@ -672,7 +672,7 @@ TEST(menu_stack_allocated_once_and_freed) {
 
     _mn_open = true;
     _mn_frame(&ctx, 300, 200, false, false);  // menu body built: stack allocated
-    WLX_Menu_Frame *stack = ctx.menu_stack;
+    WLX_Menu_Call *stack = ctx.menu_stack;
     ASSERT_TRUE(stack != NULL);
     ASSERT_TRUE(ctx.menu_stack_count == 0);   // balanced after the frame
 

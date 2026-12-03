@@ -224,7 +224,7 @@ individual sites are authoritative — this list is the overview.
 Phases 1-12 below are the staged prologue with explicit dataflow
 (each stage feeds the next; the frame cannot exist earlier). After
 stage 12 the fixed inputs are gathered into a read-mostly
-`WLX_Editor_Frame`, and the downstream phases (13-20) take the frame.
+`WLX_Editor_Call`, and the downstream phases (13-20) take the frame.
 Those that read or write the scroll transition (scroll limits, scroll
 resolve, caret input, linear caret-follow, the wrapped window build,
 carets and bars) also take `WLX_Editor_Scroll`, which travels beside the
