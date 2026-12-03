@@ -10513,6 +10513,23 @@ static void wlx_frame_check_balance(WLX_Context *ctx) {
     }
 }
 
+// The flat replay: every range on layer 0, the common case, in one walk.
+static void wlx_replay_flat(WLX_Context *ctx, const float *cmd_dx, const float *cmd_dy)
+{
+    // The backend scissor is one state: the last BEGIN or END replayed
+    // decides whether it is on.
+    bool scissor_on = false;
+    for (size_t i = 0; i < ctx->arena.commands.count; i++) {
+        WLX_Cmd *c = &wlx_pool_commands(ctx)[i];
+        if (c->type == WLX_CMD_SCISSOR_BEGIN)    scissor_on = true;
+        else if (c->type == WLX_CMD_SCISSOR_END) scissor_on = false;
+        wlx_replay_dispatch_cmd(ctx, c, cmd_dx[i], cmd_dy[i]);
+    }
+    // A clip still open at wlx_end (a layout or scroll panel the frame
+    // left open, already reported) is released, as the layered passes do.
+    if (scissor_on && ctx->backend.end_scissor) ctx->backend.end_scissor(ctx->backend.user);
+}
+
 // The layered replay: one ascending pass per layer, so higher layers draw
 // over everything below. Each pass ends any clip it left open and skips
 // ends that belong to another layer's scope, so no pass crops the next.
@@ -10620,18 +10637,7 @@ WLXDEF void wlx_end(WLX_Context *ctx) {
     // another layer's scope.
     WLX_PERF_HOOK(dispatch_begin, ctx);
     if (max_layer == 0) {
-        // The backend scissor is one state: the last BEGIN or END replayed
-        // decides whether it is on.
-        bool scissor_on = false;
-        for (size_t i = 0; i < ctx->arena.commands.count; i++) {
-            WLX_Cmd *c = &wlx_pool_commands(ctx)[i];
-            if (c->type == WLX_CMD_SCISSOR_BEGIN)    scissor_on = true;
-            else if (c->type == WLX_CMD_SCISSOR_END) scissor_on = false;
-            wlx_replay_dispatch_cmd(ctx, c, cmd_dx[i], cmd_dy[i]);
-        }
-        // A clip still open at wlx_end (a layout or scroll panel the frame
-        // left open, already reported) is released, as the layered passes do.
-        if (scissor_on && ctx->backend.end_scissor) ctx->backend.end_scissor(ctx->backend.user);
+        wlx_replay_flat(ctx, cmd_dx, cmd_dy);
     } else {
         wlx_replay_layered(ctx, cmd_dx, cmd_dy, cmd_layer, cmd_count, max_layer);
     }
