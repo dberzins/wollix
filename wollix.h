@@ -17455,6 +17455,68 @@ static void wlx_resolve_opt_slider(const WLX_Context *ctx, WLX_Slider_Opt *opt) 
 // PageUp / PageDown move a focused slider this many steps.
 static const int WLX_SLIDER_PAGE_STEPS = 10;
 
+// The slider's geometry: [label] [track with thumb] [value text]. The
+// value area is sized by its widest string, so the geometry never depends
+// on the current value (a CONTENT slot would oscillate with it).
+typedef struct {
+    WLX_Text_Style ts;          // the label and value text style
+    float label_w;              // the label's width and its gap; 0 without a label
+    float value_w;              // the value area's width and its gap; 0 without show_value
+    float track_x, track_y, track_w;
+    float half_thumb;
+    float usable_x, usable_w;   // the thumb centre's range (half a thumb in from each end)
+    float thumb_y, thumb_h;
+} WLX_Slider_Geom;
+
+static WLX_Slider_Geom wlx_slider_layout(WLX_Context *ctx, const WLX_Slider_Opt *opt,
+    const char *label, size_t label_len, WLX_Rect content_rect)
+{
+    WLX_Slider_Geom g = {0};
+    float padding = (float)opt->font_size * WLX_TEXT_GAP_EM;
+    g.ts = (WLX_Text_Style){ .font = opt->font, .font_size = opt->font_size, .color = opt->label_color, .spacing = opt->spacing };
+
+    if (label != NULL && opt->font_size > 0) {
+        float label_h = 0;
+        wlx_measure_text_slice(ctx, label, label_len, g.ts, &g.label_w, &label_h);
+        g.label_w += padding;
+    }
+
+    if (opt->show_value) {
+        // Fixed-width value area: measure worst-case string so geometry
+        // never depends on the current value (prevents CONTENT oscillation)
+        float abs_bound = fabsf(opt->min_value);
+        float abs_bound2 = fabsf(opt->max_value);
+        if (abs_bound2 > abs_bound) abs_bound = abs_bound2;
+        char worst_case[32];
+        snprintf(worst_case, sizeof(worst_case), "%.2f", -abs_bound);
+        float tmp_h = 0;
+        wlx_measure_text(ctx, worst_case, g.ts, &g.value_w, &tmp_h);
+        g.value_w += padding;
+    }
+
+    // Track area
+    g.track_x = content_rect.x + g.label_w;
+    g.track_w = content_rect.w - g.label_w - g.value_w;
+    if (g.track_w < opt->thumb_width) g.track_w = opt->thumb_width;
+    g.track_y = content_rect.y + (content_rect.h - opt->track_height) / 2.0f;
+
+    // Usable range for the thumb center (half thumb on each side)
+    g.half_thumb = opt->thumb_width / 2.0f;
+    g.usable_x = g.track_x + g.half_thumb;
+    g.usable_w = g.track_w - opt->thumb_width;
+    if (g.usable_w < 1) g.usable_w = 1;
+
+    float thumb_min_h = opt->track_height + 4.0f;
+    float thumb_max_h = content_rect.h - 4.0f;
+    if (thumb_max_h < opt->track_height) thumb_max_h = opt->track_height;
+    g.thumb_h = opt->thumb_width;
+    if (g.thumb_h < thumb_min_h) g.thumb_h = thumb_min_h;
+    if (g.thumb_h > thumb_max_h) g.thumb_h = thumb_max_h;
+    if (g.thumb_h < 1.0f) g.thumb_h = 1.0f;
+    g.thumb_y = roundf(content_rect.y + (content_rect.h - g.thumb_h) / 2.0f);
+    return g;
+}
+
 WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, WLX_Slider_Opt opt, const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_slider", "wlx_slider_opt_defaults", file, line);
     float stand_in = 0.0f;   // see wlx_inputbox: a missing pointer runs disabled on a stand-in
@@ -17472,45 +17534,18 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
     WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, opt, wr);
 
     bool changed = false;
-
-    // Layout: [label] [track with thumb] [value text]
-    float label_width = 0;
-    float value_text_width = 0;
-    float padding = (float)opt.font_size * WLX_TEXT_GAP_EM;
-    WLX_Text_Style ts = { .font = opt.font, .font_size = opt.font_size, .color = opt.label_color, .spacing = opt.spacing };
-
     size_t label_len = (label != NULL) ? strlen(label) : 0;
-    if (label != NULL && opt.font_size > 0) {
-        float label_h = 0;
-        wlx_measure_text_slice(ctx, label, label_len, ts, &label_width, &label_h);
-        label_width += padding;
-    }
-
     char value_str[32] = {0};
-    if (opt.show_value) {
-        // Fixed-width value area: measure worst-case string so geometry
-        // never depends on the current value (prevents CONTENT oscillation)
-        float abs_bound = fabsf(opt.min_value);
-        float abs_bound2 = fabsf(opt.max_value);
-        if (abs_bound2 > abs_bound) abs_bound = abs_bound2;
-        char worst_case[32];
-        snprintf(worst_case, sizeof(worst_case), "%.2f", -abs_bound);
-        float tmp_h = 0;
-        wlx_measure_text(ctx, worst_case, ts, &value_text_width, &tmp_h);
-        value_text_width += padding;
-    }
-
-    // Track area
-    float track_x = content_rect.x + label_width;
-    float track_w = content_rect.w - label_width - value_text_width;
-    if (track_w < opt.thumb_width) track_w = opt.thumb_width;
-    float track_y = content_rect.y + (content_rect.h - opt.track_height) / 2.0f;
-
-    // Usable range for the thumb center (half thumb on each side)
-    float half_thumb = opt.thumb_width / 2.0f;
-    float usable_x = track_x + half_thumb;
-    float usable_w = track_w - opt.thumb_width;
-    if (usable_w < 1) usable_w = 1;
+    WLX_Slider_Geom g = wlx_slider_layout(ctx, &opt, label, label_len, content_rect);
+    WLX_Text_Style ts = g.ts;
+    float label_width = g.label_w;
+    float value_text_width = g.value_w;
+    float track_x = g.track_x;
+    float track_w = g.track_w;
+    float track_y = g.track_y;
+    float half_thumb = g.half_thumb;
+    float usable_x = g.usable_x;
+    float usable_w = g.usable_w;
 
     // A reversed range is a caller error no correct program makes: reported,
     // and every value takes max_value. A value outside the range is state,
@@ -17530,14 +17565,8 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
     float t = (*value - opt.min_value) / range;
 
     float thumb_cx = roundf(usable_x + t * usable_w);
-    float thumb_min_h = opt.track_height + 4.0f;
-    float thumb_max_h = content_rect.h - 4.0f;
-    if (thumb_max_h < opt.track_height) thumb_max_h = opt.track_height;
-    float thumb_h = opt.thumb_width;
-    if (thumb_h < thumb_min_h) thumb_h = thumb_min_h;
-    if (thumb_h > thumb_max_h) thumb_h = thumb_max_h;
-    if (thumb_h < 1.0f) thumb_h = 1.0f;
-    float thumb_y = roundf(content_rect.y + (content_rect.h - thumb_h) / 2.0f);
+    float thumb_h = g.thumb_h;
+    float thumb_y = g.thumb_y;
 
     // Interaction via unified handler (drag mode for continuous value updates)
     WLX_Rect hit_rect = { track_x, content_rect.y, track_w, content_rect.h };
