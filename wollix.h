@@ -12837,6 +12837,39 @@ static void wlx_text_geom_set_origin(const WLX_Text_Measure_Args *args,
     if (e->origin_x < 0.0f) e->origin_x = 0.0f;
 }
 
+// The window's advance with its target inside measured coverage: pick the
+// covering unit boundary (space-preferring backscan), an exact stitch.
+static size_t wlx_text_geom_advance_in_coverage(const char *text, size_t line_start,
+    const WLX_Text_Geom_Entry *e, float target_x, float view_x, size_t new_rel)
+{
+    float target_rel = target_x - e->origin_x;
+    size_t lo = 0, hi = e->units;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (e->advances[mid] < target_rel) lo = mid + 1; else hi = mid;
+    }
+    size_t pick = lo < e->units ? lo : e->units - 1;
+    // The backscan window is in bytes back from the picked unit
+    // end, as at the re-entry snap (a unit is a byte on ASCII).
+    size_t pick_end = (size_t)e->unit_ends[pick];
+    for (size_t k = pick + 1; k > 0; k--) {
+        size_t end_rel = (size_t)e->unit_ends[k - 1];
+        if (pick_end - end_rel > (size_t)WLX_EDITOR_ORIGIN_BACKSCAN) break;
+        size_t end_abs = line_start + end_rel;
+        if (end_abs > 0 && text[end_abs - 1] == ' ') { pick = k - 1; break; }
+    }
+    // Never anchor right of the view's left edge: the retreat rule
+    // would pull such an origin back on the next frame, and the two
+    // rules would then trade the origin (and a full re-measure) back
+    // and forth every frame. The covering boundary can overshoot by
+    // one unit; step back to the last one the view starts at or
+    // after, and hold the origin when even that overshoots.
+    while (pick > 0 && e->origin_x + e->advances[pick] > view_x) pick--;
+    if (e->origin_x + e->advances[pick] <= view_x)
+        new_rel = e->unit_ends[pick];
+    return new_rel;
+}
+
 // Make a no-wrap entry's measured coverage serve the current view,
 // moving its measure origin only when the view has left what the
 // current origin can reach. Runs before every replay; it is the single
@@ -12908,33 +12941,8 @@ static void wlx_text_geom_window_linear(const WLX_Text_Build_Inputs *inputs,
         size_t new_rel = e->origin_rel;
         float est_x = target_x;
         if (target_x <= cov_right) {
-            // Target inside measured coverage: pick the covering unit
-            // boundary (space-preferring backscan), an exact stitch.
-            float target_rel = target_x - e->origin_x;
-            size_t lo = 0, hi = e->units;
-            while (lo < hi) {
-                size_t mid = lo + (hi - lo) / 2;
-                if (e->advances[mid] < target_rel) lo = mid + 1; else hi = mid;
-            }
-            size_t pick = lo < e->units ? lo : e->units - 1;
-            // The backscan window is in bytes back from the picked unit
-            // end, as at the re-entry snap (a unit is a byte on ASCII).
-            size_t pick_end = (size_t)e->unit_ends[pick];
-            for (size_t k = pick + 1; k > 0; k--) {
-                size_t end_rel = (size_t)e->unit_ends[k - 1];
-                if (pick_end - end_rel > (size_t)WLX_EDITOR_ORIGIN_BACKSCAN) break;
-                size_t end_abs = line_start + end_rel;
-                if (end_abs > 0 && text[end_abs - 1] == ' ') { pick = k - 1; break; }
-            }
-            // Never anchor right of the view's left edge: the retreat rule
-            // would pull such an origin back on the next frame, and the two
-            // rules would then trade the origin (and a full re-measure) back
-            // and forth every frame. The covering boundary can overshoot by
-            // one unit; step back to the last one the view starts at or
-            // after, and hold the origin when even that overshoots.
-            while (pick > 0 && e->origin_x + e->advances[pick] > view_x) pick--;
-            if (e->origin_x + e->advances[pick] <= view_x)
-                new_rel = e->unit_ends[pick];
+            new_rel = wlx_text_geom_advance_in_coverage(text, line_start, e,
+                target_x, view_x, new_rel);
         } else {
             // Target beyond coverage: byte-walk the gap and estimate its
             // width from the average advance.
