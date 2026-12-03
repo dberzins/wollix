@@ -171,6 +171,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **`wlx_slot_rect` and `wlx_rect_divide`: a slot of your own.**
+  - **`wlx_slot_rect(ctx, ...)`** takes the next slot as a widget does and
+    returns its rect, drawing nothing. `pos`, `span` and the slot
+    paddings apply, and a set `width` / `height` places a sized rect in
+    the slot. In a CONTENT slot it reports only the size it is given.
+    It replaces opening a layout, calling `wlx_widget` and reading
+    `wlx_last_rect` to get a rect to draw in.
+  - **`wlx_rect_divide(r, orient, count, sizes, gap, out)`** divides a
+    rect as a layout of the same slots would, with no context: for
+    drawing that splits a rect itself, such as a chart's bars. CONTENT
+    and FILL resolve as FLEX(1), and `sizes == NULL` divides equally.
 - **The slider works from the keyboard.** Every enabled slider is now a
   Tab stop and draws the focus ring. While it holds the ring, Left/Down
   and Right/Up move it by one step, PageDown/PageUp by ten, and Home/End

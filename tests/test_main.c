@@ -93,6 +93,9 @@ static int test_span_assert_hits = 0;
 // Slot and grid cell decoration / style overrides
 #include "test_slot_style.c"
 
+// wlx_slot_rect and wlx_rect_divide
+#include "test_slot_rect.c"
+
 // Per-side border colors and widths: resolver sentinels + all_equal, per-side
 // hover/disabled tint, and widget + container command-replay (incl. uniform
 // no-regression for sharp and rounded borders).
@@ -366,6 +369,7 @@ int main(void) {
     RUN_SUITE(layout_clip);
     RUN_SUITE(progress_bounds);
     RUN_SUITE(slot_style);
+    RUN_SUITE(slot_rect);
     RUN_SUITE(per_side_border);
     RUN_SUITE(sentinel);
     RUN_SUITE(backend_contract);

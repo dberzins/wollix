@@ -2713,6 +2713,24 @@ WLX_Rect wlx_rect(float x, float y, float w, float h);
 
 Construct a `WLX_Rect`.
 
+### `wlx_rect_divide`
+
+```c
+void wlx_rect_divide(WLX_Rect r, WLX_Orient orient, size_t count,
+                     const WLX_Slot_Size *sizes, float gap, WLX_Rect *out);
+```
+
+Divides `r` into `count` rects along `orient`, as a layout of the same
+slots divides its own rect, into the caller's `out` (`count` entries).
+`PX`, `PERCENT`, `FLEX` and min / max resolve as in a layout, with `gap`
+between slots (negative reads as 0). `CONTENT` and `FILL` resolve as
+`FLEX(1)`, since there is no content to measure and no viewport.
+`sizes == NULL` divides equally. Boundaries land on whole units, as a
+layout's do at content scale 1. It takes no context and no frame buffer,
+so it can be called at any time. Above `WLX_OFFSET_STACK_LIMIT` (64)
+sized slots it takes one heap buffer, freed before it returns; equal
+division never allocates.
+
 ### `wlx_rect_intersect`
 
 ```c
@@ -2972,6 +2990,30 @@ wlx_widget(ctx,
 
 The fill field is `back_color` since v0.6 (consistent with every other
 widget); the deprecated `color` alias was removed in v0.7.
+
+## `wlx_slot_rect`
+
+```c
+#define wlx_slot_rect(ctx, ...options)
+// WLX_Rect wlx_slot_rect_impl(WLX_Context *ctx, WLX_Slot_Rect_Opt opt, const char *file, int line);
+```
+
+Takes the next slot as a widget takes it and returns its rect, drawing
+nothing: for drawing or hit-testing an application does itself in a slot.
+The slot placement fields apply (`pos`, `span`, `padding` and the per-side
+paddings), and a size is reported to the parent layout. A set `width` or
+`height` places a sized rect inside the slot, as a widget's is placed. In a
+`WLX_SLOT_CONTENT` slot the call reports only the size it is given: a set
+height sizes the slot, and an unset one reports nothing, so the slot falls
+to the floor of a CONTENT slot with nothing measured (1 px, or its min).
+`wlx_widget` with no height would offer last frame's cell instead.
+
+**Option struct:** `WLX_Slot_Rect_Opt`, the placement fields plus:
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `width` | `float` | `WLX_UNSET` | Width of the rect inside the slot. Unset = the slot's width; in a HORZ CONTENT slot, unset reports no width |
+| `height` | `float` | `WLX_UNSET` | Height of the rect inside the slot. Unset = the slot's height; in a VERT CONTENT slot, unset reports no height |
 
 ---
 

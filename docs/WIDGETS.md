@@ -2918,6 +2918,39 @@ wlx_widget(ctx,
 
 ---
 
+## A slot of your own: `wlx_slot_rect` and `wlx_rect_divide`
+
+`wlx_slot_rect` takes the next slot as a widget would and returns its
+rect, drawing nothing. `wlx_rect_divide` splits a rect as a layout of the
+same slots would, with no context. Together they give an application a
+region of its own inside a layout: here a strip of four clickable cells,
+each labelled with `wlx_draw_text`.
+
+```c
+static int picked = -1;
+static const char *names[4] = { "One", "Two", "Three", "Four" };
+
+WLX_Rect strip = wlx_slot_rect(ctx, .height = 24);   // sizes a CONTENT slot to 24
+WLX_Rect cells[4];
+wlx_rect_divide(strip, WLX_HORZ, 4, NULL, 4.0f, cells);
+for (int i = 0; i < 4; i++) {
+    wlx_push_id(ctx, (WLX_Id)i + 1);
+    WLX_Interaction it = wlx_get_interaction(ctx, cells[i],
+        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK, __FILE__, __LINE__);
+    wlx_pop_id(ctx);
+    if (it.clicked) picked = i;
+    wlx_draw_text(ctx, names[i], cells[i].x + 4.0f, cells[i].y + 4.0f,
+        (WLX_Text_Style){ .font_size = 14, .color = (WLX_Color){ 230, 230, 230, 255 } });
+}
+```
+
+In a `WLX_SLOT_CONTENT` slot, `wlx_slot_rect` reports only the size it is
+given, so the slot holds what the call asks for and nothing more. See
+[`wlx_slot_rect`](API_REFERENCE.md#wlx_slot_rect) and
+[`wlx_rect_divide`](API_REFERENCE.md#wlx_rect_divide).
+
+---
+
 ## `wlx_image`
 
 Displays a `WLX_Texture` inside a layout slot. Supports four scale modes

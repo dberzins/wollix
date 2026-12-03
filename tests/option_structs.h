@@ -10,6 +10,7 @@
 
 #define OPTION_STRUCTS(X) \
     X(slot_style,   WLX_Slot_Style_Opt,   ) \
+    X(slot_rect,    WLX_Slot_Rect_Opt,    G(LAYOUT_SLOT)) \
     X(grid,         WLX_Grid_Opt,         G(LAYOUT_SLOT) G(CONTAINER_DECOR) G(SLOT_DECOR)) \
     X(grid_auto,    WLX_Grid_Auto_Opt,    G(LAYOUT_SLOT) G(CONTAINER_DECOR) G(SLOT_DECOR)) \
     X(layout,       WLX_Layout_Opt,       G(LAYOUT_SLOT) G(CONTAINER_DECOR) G(SLOT_DECOR)) \

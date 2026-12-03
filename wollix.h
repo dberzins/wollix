@@ -3593,6 +3593,42 @@ typedef struct {
 WLXDEF void wlx_widget_impl(WLX_Context *ctx, WLX_Widget_Opt opt, const char *file, int line);
 #define wlx_widget(ctx, ...) wlx_widget_impl((ctx), wlx_default_widget_opt(__VA_ARGS__), __FILE__, __LINE__)
 
+// The next slot's rect, for drawing an application does itself: the slot is
+// taken as a widget takes it (pos, span and the slot padding apply, and a
+// size is reported to the parent layout), and nothing is drawn. width and
+// height (Rule U) place a sized rect inside the slot as a widget's are
+// placed, and are the size a CONTENT slot receives; in a CONTENT slot an
+// unset one reports nothing, so the slot holds only what the caller gives.
+typedef struct {
+    WLX_LAYOUT_SLOT_FIELDS;
+    float width;    // WLX_UNSET: the slot's width
+    float height;   // WLX_UNSET: the slot's height
+    bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
+} WLX_Slot_Rect_Opt;
+
+#define wlx_default_slot_rect_opt(...) \
+    (WLX_Slot_Rect_Opt){ .from_defaults = true, \
+        WLX_LAYOUT_SLOT_DEFAULTS, \
+        .width = WLX_UNSET, .height = WLX_UNSET, \
+        __VA_ARGS__ \
+    }
+
+WLXDEF WLX_Rect wlx_slot_rect_impl(WLX_Context *ctx, WLX_Slot_Rect_Opt opt, const char *file, int line);
+#define wlx_slot_rect(ctx, ...) \
+    wlx_slot_rect_impl((ctx), wlx_default_slot_rect_opt(__VA_ARGS__), __FILE__, __LINE__)
+
+// Divide a rect into `count` slots along `orient`, as a layout of the same
+// slots divides its own: PX, PERCENT, FLEX and min / max resolve as there,
+// with `gap` between slots (negative reads as 0). CONTENT and FILL resolve
+// as FLEX(1), since there is no content to measure and no viewport;
+// `sizes == NULL` divides equally. Boundaries land on whole units (a layout's
+// at content scale 1). No context and no frame buffer: the rects go to the
+// caller's `out` (count of them). Pure and safe to call any time; above
+// WLX_OFFSET_STACK_LIMIT sized slots it takes one heap buffer, freed before
+// it returns.
+WLXDEF void wlx_rect_divide(WLX_Rect r, WLX_Orient orient, size_t count,
+    const WLX_Slot_Size *sizes, float gap, WLX_Rect *out);
+
 // Shared image public types. Used by image-capable widgets such as wlx_image,
 // wlx_button, and wlx_label. STRETCH matches the raw draw_texture behavior;
 // FIT preserves aspect with letterbox/pillarbox; FILL preserves aspect by
@@ -4827,6 +4863,7 @@ WLXDEF void wlx_panel_end(WLX_Context *ctx);
 // function can never disagree: each function returns the macro's expansion.
 
 WLXDEF WLX_Slot_Style_Opt   wlx_slot_style_opt_defaults(void);
+WLXDEF WLX_Slot_Rect_Opt    wlx_slot_rect_opt_defaults(void);
 WLXDEF WLX_Grid_Opt         wlx_grid_opt_defaults(void);
 WLXDEF WLX_Grid_Auto_Opt    wlx_grid_auto_opt_defaults(void);
 WLXDEF WLX_Layout_Opt       wlx_layout_opt_defaults(void);
@@ -6159,6 +6196,9 @@ typedef struct {
     // measure: a pure function of content, so the contribution never depends
     // on the width being computed.
     float intrinsic_w;
+    // A CONTENT track receives only a height that is set (wlx_slot_rect): an
+    // unset one reports nothing, where a widget offers last frame's cell.
+    bool given_only;
 } WLX_Widget_Layout;
 
 // Extract a WLX_Widget_Layout from any widget opt struct that uses the
@@ -6409,6 +6449,7 @@ static inline void wlx_widget_report(WLX_Context *ctx, WLX_Widget_Layout ly, WLX
         if (h_track) {
             float own = (has_h && ly.height > ly.min_h) ? ly.height : ly.min_h;
             h_contrib = (has_h || own + pad_y > cell.h) ? own + pad_y : cell.h;
+            if (ly.given_only && !has_h) h_contrib = 0.0f;
         }
 
         // Width: explicit size wins, else the widget's intrinsic width; no
@@ -7116,6 +7157,94 @@ static inline void wlx_compute_slot_offsets(WLX_Context *ctx, WLX_Layout *l, con
     assert(l->count > 0);
     float total = wlx_layout_main_extent(l);
     wlx_compute_offsets_ctx(ctx, wlx_layout_offsets(ctx, l), l->count, total, l->viewport, sizes, l->gap);
+}
+
+// The rects of `count` slots from their boundaries, as a linear layout cuts
+// its slots: each spans its two boundaries less the gap that follows it.
+static void wlx_rects_from_offsets(WLX_Rect r, WLX_Orient orient, size_t count,
+    const float *offsets, float gap, WLX_Rect *out)
+{
+    for (size_t i = 0; i < count; i++) {
+        float trailing = (i + 1 < count) ? gap : 0.0f;
+        float len = offsets[i + 1] - offsets[i] - trailing;
+        out[i] = (orient == WLX_HORZ)
+            ? (WLX_Rect){ r.x + offsets[i], r.y, len, r.h }
+            : (WLX_Rect){ r.x, r.y + offsets[i], r.w, len };
+    }
+}
+
+// Equal division slot by slot, accumulating the boundaries exactly as the
+// offsets math's equal path does, so the rects match a layout's; no buffer.
+static void wlx_rect_divide_equal(WLX_Rect r, WLX_Orient orient, size_t count,
+    float extent, float gap, WLX_Rect *out)
+{
+    float total_gap = gap * (float)(count - 1);
+    float slot = extent - total_gap;
+    if (slot < 0.0f) slot = 0.0f;
+    slot /= (float)count;
+    float offset = 0.0f;
+    float a = wlx_snap_unit(offset, 1.0f);
+    for (size_t i = 0; i < count; i++) {
+        offset += slot + (i < count - 1 ? gap : 0.0f);
+        float b = wlx_snap_unit(offset, 1.0f);
+        float trailing = (i + 1 < count) ? gap : 0.0f;
+        out[i] = (orient == WLX_HORZ)
+            ? (WLX_Rect){ r.x + a, r.y, b - a - trailing, r.h }
+            : (WLX_Rect){ r.x, r.y + a, r.w, b - a - trailing };
+        a = b;
+    }
+}
+
+WLXDEF void wlx_rect_divide(WLX_Rect r, WLX_Orient orient, size_t count,
+    const WLX_Slot_Size *sizes, float gap, WLX_Rect *out)
+{
+    if (count == 0 || out == NULL) return;
+    if (count > WLX_MAX_SLOT_COUNT) count = WLX_MAX_SLOT_COUNT;
+    if (wlx_is_negative_unset(gap)) gap = 0.0f;
+    float extent = (orient == WLX_HORZ) ? r.w : r.h;
+    if (sizes == NULL) {
+        wlx_rect_divide_equal(r, orient, count, extent, gap, out);
+        return;
+    }
+
+    // CONTENT and FILL have nothing to resolve against here: they take a
+    // FLEX(1) share (AUTO, which keeps their min and max).
+    bool remap = false;
+    for (size_t i = 0; i < count; i++) {
+        if (sizes[i].kind == WLX_SIZE_CONTENT || sizes[i].kind == WLX_SIZE_FILL) { remap = true; break; }
+    }
+
+    // Boundaries (count + 1) and the mapped sizes: on the stack up to
+    // WLX_OFFSET_STACK_LIMIT slots, one heap block above. Without memory the
+    // slots divide equally.
+    float offsets_buf[WLX_OFFSET_STACK_LIMIT + 1];
+    WLX_Slot_Size sizes_buf[WLX_OFFSET_STACK_LIMIT];
+    float *offsets = offsets_buf;
+    WLX_Slot_Size *mapped = sizes_buf;
+    void *block = NULL;
+    if (count > WLX_OFFSET_STACK_LIMIT) {
+        block = wlx_alloc(count * sizeof(WLX_Slot_Size) + (count + 1) * sizeof(float));
+        if (block == NULL) {
+            wlx_rect_divide_equal(r, orient, count, extent, gap, out);
+            return;
+        }
+        mapped = (WLX_Slot_Size *)block;
+        offsets = (float *)((uint8_t *)block + count * sizeof(WLX_Slot_Size));
+    }
+    const WLX_Slot_Size *use = sizes;
+    if (remap) {
+        for (size_t i = 0; i < count; i++) {
+            mapped[i] = sizes[i];
+            if (sizes[i].kind == WLX_SIZE_CONTENT || sizes[i].kind == WLX_SIZE_FILL) {
+                mapped[i].kind = WLX_SIZE_AUTO;
+                mapped[i].value = 1.0f;
+            }
+        }
+        use = mapped;
+    }
+    wlx_compute_offsets(offsets, count, extent, extent, use, gap);
+    wlx_rects_from_offsets(r, orient, count, offsets, gap, out);
+    if (block != NULL) wlx_free(block);
 }
 
 // Create a layout and allocate its offsets from the context slot sizes buffer.
@@ -11023,6 +11152,23 @@ WLXDEF void wlx_widget_impl(WLX_Context *ctx, WLX_Widget_Opt opt, const char *fi
 
     // Epilogue: close widget frame
     wlx_widget_frame_end(ctx, frame);
+}
+
+// wlx_widget's slot handling with nothing drawn and no interaction: the
+// frame takes the slot and reports the given size.
+WLXDEF WLX_Rect wlx_slot_rect_impl(WLX_Context *ctx, WLX_Slot_Rect_Opt opt, const char *file, int line)
+{
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_slot_rect", "wlx_slot_rect_opt_defaults", file, line);
+    WLX_Widget_Layout ly = {
+        .pos = opt.pos, .span = opt.span, .padding = opt.padding,
+        .padding_top = opt.padding_top, .padding_right = opt.padding_right,
+        .padding_bottom = opt.padding_bottom, .padding_left = opt.padding_left,
+        .width = opt.width, .height = opt.height,
+        .align = WLX_LEFT, .overflow = false, .given_only = true,
+    };
+    WLX_Widget_Frame frame = wlx_widget_frame_begin(ctx, NULL, ly, file, line);
+    wlx_widget_frame_end(ctx, frame);
+    return frame.rect;
 }
 
 // ============================================================================
@@ -20739,6 +20885,7 @@ static void wlx_frame_check_destroy(WLX_Context *ctx) {
 // ============================================================================
 
 WLXDEF WLX_Slot_Style_Opt wlx_slot_style_opt_defaults(void) { return wlx_default_slot_style_opt(); }
+WLXDEF WLX_Slot_Rect_Opt wlx_slot_rect_opt_defaults(void) { return wlx_default_slot_rect_opt(); }
 WLXDEF WLX_Grid_Opt wlx_grid_opt_defaults(void) { return wlx_default_grid_opt(); }
 WLXDEF WLX_Grid_Auto_Opt wlx_grid_auto_opt_defaults(void) { return wlx_default_grid_auto_opt(); }
 WLXDEF WLX_Layout_Opt wlx_layout_opt_defaults(void) { return wlx_default_layout_opt(); }
