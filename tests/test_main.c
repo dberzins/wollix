@@ -327,6 +327,7 @@ static int test_span_assert_hits = 0;
 // coverage self-check; one time-seeded round per mode adds coverage.
 #include "test_fuzz_text.c"
 #include "test_opt_defaults_marker.c"
+#include "test_option_copy.c"
 // Contract errors: the handler, the record, the layout begin site, and the
 // clamps each entry documents for release builds.
 #include "test_error_surface.c"
@@ -441,6 +442,7 @@ int main(void) {
     RUN_SUITE(tooltip);
     RUN_SUITE(menu);
     RUN_SUITE(opt_defaults_marker);
+    RUN_SUITE(option_copy);
     RUN_SUITE(error_surface);
     RUN_SUITE(debug_sink);
     RUN_SUITE(content_scale);
