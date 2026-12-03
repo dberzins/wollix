@@ -1169,17 +1169,8 @@ typedef struct {
     bool pre_probe_ok;         // the index matched the pre-edit bytes
 } WLX_Editor_Edit;
 
-// Keyboard caret/selection vocabulary for a focused editor beyond the
-// shared wlx_text_edit_handle_keys set: HOME/END on the caret's line, its
-// visual row under .wrap (the command modifier stretches to the document
-// ends), UP/DOWN and
-// PageUp/PageDown with a sticky column (content-space x, resolved through
-// on-demand line records so motion works across window edges). SHIFT
-// extends the selection. wrap_inputs non-NULL switches vertical motion to
-// visual rows with a row-relative sticky column. Returns true when the
-// caret or the selection changed.
-static bool wlx_editor_handle_motion_keys(const WLX_Editor_Call *f,
-    float motion_w, size_t page_lines)
+static bool wlx_editor_motion_vertical(const WLX_Editor_Call *f,
+    float motion_w, size_t page_lines, bool shift)
 {
     WLX_Context *ctx = f->ctx;
     WLX_Editor_State *state = f->state;
@@ -1191,35 +1182,7 @@ static bool wlx_editor_handle_motion_keys(const WLX_Editor_Call *f,
     float view_w = f->eb.band.w;
     const WLX_Text_Build_Inputs *wrap_inputs =
         f->mode == WLX_EDITOR_MODE_WRAPPED ? f->wrap_inputs : NULL;
-    bool shift = wlx_mod_down(ctx, WLX_MOD_SHIFT);
     bool moved = false;
-
-    // HOME/END jump within the caret's line: under .wrap its visual row,
-    // through the caret rule the textarea shares (END to the row's last
-    // caret position, before a soft break), otherwise its document line
-    // (by index arithmetic, no window dependency). The command modifier
-    // jumps to the document ends.
-    bool home_hit = wlx_is_key_actuated(ctx, WLX_KEY_HOME);
-    bool end_hit  = wlx_is_key_actuated(ctx, WLX_KEY_END);
-    if (home_hit || end_hit) {
-        if (wlx_mod_command_down(ctx)) {
-            state->caret.cursor_pos = end_hit ? len : 0;
-        } else if (wrap_inputs != NULL && idx->count > 0) {
-            size_t line = wlx_line_index_line_of(idx, state->caret.cursor_pos);
-            WLX_Text_Line_Record rec;
-            (void)wlx_editor_wrap_caret_row(wrap_inputs, idx, line, state->caret.cursor_pos, &rec);
-            state->caret.cursor_pos = end_hit
-                ? wlx_text_row_last_caret(doc, len, &rec) : rec.cursor_start;
-        } else {
-            size_t line = wlx_line_index_line_of(idx, state->caret.cursor_pos);
-            state->caret.cursor_pos = end_hit
-                ? wlx_editor_line_text_end(doc, len, idx, line)
-                : idx->offsets[line];
-        }
-        if (!shift) state->caret.selection_anchor = state->caret.cursor_pos;
-        state->caret.preferred_x_valid = false;
-        moved = true;
-    }
 
     // Vertical motion: UP/DOWN step one line, PageUp/PageDown step a
     // viewport of lines, both aiming at the sticky column. The first
@@ -1298,6 +1261,59 @@ static bool wlx_editor_handle_motion_keys(const WLX_Editor_Call *f,
         if (!shift) state->caret.selection_anchor = state->caret.cursor_pos;
         moved = true;
     }
+    return moved;
+}
+
+// Keyboard caret/selection vocabulary for a focused editor beyond the
+// shared wlx_text_edit_handle_keys set: HOME/END on the caret's line, its
+// visual row under .wrap (the command modifier stretches to the document
+// ends), UP/DOWN and
+// PageUp/PageDown with a sticky column (content-space x, resolved through
+// on-demand line records so motion works across window edges). SHIFT
+// extends the selection. wrap_inputs non-NULL switches vertical motion to
+// visual rows with a row-relative sticky column. Returns true when the
+// caret or the selection changed.
+static bool wlx_editor_handle_motion_keys(const WLX_Editor_Call *f,
+    float motion_w, size_t page_lines)
+{
+    WLX_Context *ctx = f->ctx;
+    WLX_Editor_State *state = f->state;
+    const WLX_Line_Index *idx = f->idx;
+    const char *doc = f->doc;
+    size_t len = f->doc_len;
+    const WLX_Text_Build_Inputs *wrap_inputs =
+        f->mode == WLX_EDITOR_MODE_WRAPPED ? f->wrap_inputs : NULL;
+    bool shift = wlx_mod_down(ctx, WLX_MOD_SHIFT);
+    bool moved = false;
+
+    // HOME/END jump within the caret's line: under .wrap its visual row,
+    // through the caret rule the textarea shares (END to the row's last
+    // caret position, before a soft break), otherwise its document line
+    // (by index arithmetic, no window dependency). The command modifier
+    // jumps to the document ends.
+    bool home_hit = wlx_is_key_actuated(ctx, WLX_KEY_HOME);
+    bool end_hit  = wlx_is_key_actuated(ctx, WLX_KEY_END);
+    if (home_hit || end_hit) {
+        if (wlx_mod_command_down(ctx)) {
+            state->caret.cursor_pos = end_hit ? len : 0;
+        } else if (wrap_inputs != NULL && idx->count > 0) {
+            size_t line = wlx_line_index_line_of(idx, state->caret.cursor_pos);
+            WLX_Text_Line_Record rec;
+            (void)wlx_editor_wrap_caret_row(wrap_inputs, idx, line, state->caret.cursor_pos, &rec);
+            state->caret.cursor_pos = end_hit
+                ? wlx_text_row_last_caret(doc, len, &rec) : rec.cursor_start;
+        } else {
+            size_t line = wlx_line_index_line_of(idx, state->caret.cursor_pos);
+            state->caret.cursor_pos = end_hit
+                ? wlx_editor_line_text_end(doc, len, idx, line)
+                : idx->offsets[line];
+        }
+        if (!shift) state->caret.selection_anchor = state->caret.cursor_pos;
+        state->caret.preferred_x_valid = false;
+        moved = true;
+    }
+
+    if (wlx_editor_motion_vertical(f, motion_w, page_lines, shift)) moved = true;
 
     size_t normalized = wlx_text_normalize_cursor_offset(doc, len, state->caret.cursor_pos);
     if (normalized != state->caret.cursor_pos) moved = true;
