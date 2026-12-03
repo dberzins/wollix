@@ -7842,6 +7842,63 @@ static inline void wlx_interaction_blur(WLX_Context *ctx, WLX_Interaction *resul
     result->just_unfocused = true;
 }
 
+// Keyboard focus traversal. The ring is keyboard-modal: a pointer
+// press drops it, and Escape drops it when no widget is active (a
+// focused field's own Escape blur runs in its handler). Tab walks
+// the previous frame's focusable candidates on the highest layer
+// that has any, in declaration order (Shift reverses, both ends
+// wrap), unless the active widget holds Tab for itself (editor), a
+// composition was held last frame (the frame is the input method's;
+// wlx_begin has rolled that owner into text_entry.composing_prev_id),
+// or the frame has a fresh press.
+static void wlx_arbitrate_focus_ring(WLX_Context *ctx, const WLX_Candidate_List *prev) {
+    if (ctx->input.mouse_clicked) {
+        ctx->interaction.focus_id = 0;
+    }
+    if (wlx_is_key_pressed(ctx, WLX_KEY_ESCAPE) && ctx->interaction.active_id == 0) {
+        ctx->interaction.focus_id = 0;
+    }
+    // The input method's Tab is no widget's either: a text field that
+    // takes focus by this frame's press must not insert it.
+    if (ctx->text_entry.composing_prev_id != 0 && wlx_is_key_actuated(ctx, WLX_KEY_TAB)) {
+        ctx->interaction.tab_consumed = true;
+    }
+    bool tab_walks = ctx->interaction.arbitrate
+            && wlx_is_key_actuated(ctx, WLX_KEY_TAB)
+            && !(ctx->interaction.active_id != 0 && ctx->interaction.active_consumes_tab);
+    // A fresh press wins the frame: the press owner alone decides focus
+    // (walked as well, the Tab's target would acquire and blur in its own
+    // query, so whichever was queried last decided), and the ring stays
+    // dropped. The Tab goes with the walk it would have made: a field the
+    // press focuses must not insert it, while an editor the press landed
+    // on with focus kept still holds it.
+    if (tab_walks && ctx->input.mouse_clicked) {
+        ctx->interaction.tab_consumed = true;
+    }
+    if (tab_walks
+            && ctx->text_entry.composing_prev_id == 0
+            && !ctx->input.mouse_clicked) {
+        // Start from the keyboard-focused widget, else from a mouse-focused
+        // field, so Tab continues from where the user is.
+        WLX_Id start_id = ctx->interaction.focus_id != 0
+            ? ctx->interaction.focus_id : ctx->interaction.active_id;
+        WLX_Id next_id = wlx_focus_next_stop(prev, start_id, wlx_mod_down(ctx, WLX_MOD_SHIFT));
+        if (next_id != 0) {
+            ctx->interaction.focus_id = next_id;
+            ctx->interaction.focus_gained_id = next_id;
+            ctx->interaction.tab_consumed = true;
+            // A typing-focus holder that lost the ring releases now, so it
+            // reports just_unfocused and the target can take active_id the
+            // same frame.
+            if (ctx->interaction.active_id != 0
+                    && ctx->interaction.active_is_focus
+                    && ctx->interaction.active_id != next_id) {
+                wlx_interaction_release_focus_holder(ctx);
+            }
+        }
+    }
+}
+
 // Frame-begin ownership arbitration from the previous frame's candidate
 // list: the topmost candidate under the pointer (highest layer, then latest
 // query) owns hover and the cursor shape, a fresh left or right press
@@ -7931,60 +7988,7 @@ static void wlx_frame_arbitrate(WLX_Context *ctx)
         ctx->interaction.right_press_owner = 0;
     }
 
-    // Keyboard focus traversal. The ring is keyboard-modal: a pointer
-    // press drops it, and Escape drops it when no widget is active (a
-    // focused field's own Escape blur runs in its handler). Tab walks
-    // the previous frame's focusable candidates on the highest layer
-    // that has any, in declaration order (Shift reverses, both ends
-    // wrap), unless the active widget holds Tab for itself (editor), a
-    // composition was held last frame (the frame is the input method's;
-    // wlx_begin has rolled that owner into text_entry.composing_prev_id),
-    // or the frame has a fresh press.
-    if (ctx->input.mouse_clicked) {
-        ctx->interaction.focus_id = 0;
-    }
-    if (wlx_is_key_pressed(ctx, WLX_KEY_ESCAPE) && ctx->interaction.active_id == 0) {
-        ctx->interaction.focus_id = 0;
-    }
-    // The input method's Tab is no widget's either: a text field that
-    // takes focus by this frame's press must not insert it.
-    if (ctx->text_entry.composing_prev_id != 0 && wlx_is_key_actuated(ctx, WLX_KEY_TAB)) {
-        ctx->interaction.tab_consumed = true;
-    }
-    bool tab_walks = ctx->interaction.arbitrate
-            && wlx_is_key_actuated(ctx, WLX_KEY_TAB)
-            && !(ctx->interaction.active_id != 0 && ctx->interaction.active_consumes_tab);
-    // A fresh press wins the frame: the press owner alone decides focus
-    // (walked as well, the Tab's target would acquire and blur in its own
-    // query, so whichever was queried last decided), and the ring stays
-    // dropped. The Tab goes with the walk it would have made: a field the
-    // press focuses must not insert it, while an editor the press landed
-    // on with focus kept still holds it.
-    if (tab_walks && ctx->input.mouse_clicked) {
-        ctx->interaction.tab_consumed = true;
-    }
-    if (tab_walks
-            && ctx->text_entry.composing_prev_id == 0
-            && !ctx->input.mouse_clicked) {
-        // Start from the keyboard-focused widget, else from a mouse-focused
-        // field, so Tab continues from where the user is.
-        WLX_Id start_id = ctx->interaction.focus_id != 0
-            ? ctx->interaction.focus_id : ctx->interaction.active_id;
-        WLX_Id next_id = wlx_focus_next_stop(prev, start_id, wlx_mod_down(ctx, WLX_MOD_SHIFT));
-        if (next_id != 0) {
-            ctx->interaction.focus_id = next_id;
-            ctx->interaction.focus_gained_id = next_id;
-            ctx->interaction.tab_consumed = true;
-            // A typing-focus holder that lost the ring releases now, so it
-            // reports just_unfocused and the target can take active_id the
-            // same frame.
-            if (ctx->interaction.active_id != 0
-                    && ctx->interaction.active_is_focus
-                    && ctx->interaction.active_id != next_id) {
-                wlx_interaction_release_focus_holder(ctx);
-            }
-        }
-    }
+    wlx_arbitrate_focus_ring(ctx, prev);
 }
 
 static inline WLX_Id wlx_interaction_make_id(WLX_Context *ctx, const char *file, int line) {
