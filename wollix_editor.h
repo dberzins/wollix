@@ -2651,6 +2651,24 @@ static void wlx_editor_draw_carets_and_bars(const WLX_Editor_Call *f,
 // wlx_editor_impl, which runs the stages above, and the defaults function.
 // ----------------------------------------------------------------------------
 
+// The retained geometry's environment: the text style, tab advance, band
+// width, line height and layout mode the stored geometry was measured under.
+static WLX_Text_Geom_Env wlx_editor_geom_env(const WLX_Context *ctx, WLX_Text_Style ts,
+    float tab_advance, float band_w, float line_h, WLX_Editor_Mode mode)
+{
+    WLX_Text_Geom_Env genv;
+    memset(&genv, 0, sizeof(genv));
+    genv.font = ts.font;
+    genv.font_size = ts.font_size;
+    genv.spacing = ts.spacing;
+    genv.tab_advance = tab_advance;
+    genv.band_w = band_w;
+    genv.line_h = line_h;
+    genv.wrap = mode != WLX_EDITOR_MODE_LINEAR;
+    genv.env_generation = ctx->text_env_generation;
+    return genv;
+}
+
 // Caret input and caret-follow: the pointer and the keys move the caret,
 // then a caret change drags the view after it.
 static void wlx_editor_caret_stage(const WLX_Editor_Call *f, WLX_Editor_Scroll *scr,
@@ -2774,19 +2792,9 @@ static void wlx_editor_run(WLX_Context *ctx, const WLX_Editor_Opt *opt,
     WLX_Rect band = eb.band;
     float win_band_h = eb.win_band_h;
 
-    // The retained geometry's environment, at the final band
-    // (wlx_editor_geom_env_sync).
+    // The retained geometry's environment, at the final band.
     if (geom != NULL) {
-        WLX_Text_Geom_Env genv;
-        memset(&genv, 0, sizeof(genv));
-        genv.font = ts.font;
-        genv.font_size = ts.font_size;
-        genv.spacing = ts.spacing;
-        genv.tab_advance = tab_advance;
-        genv.band_w = band.w;
-        genv.line_h = line_h;
-        genv.wrap = mode != WLX_EDITOR_MODE_LINEAR;
-        genv.env_generation = ctx->text_env_generation;
+        WLX_Text_Geom_Env genv = wlx_editor_geom_env(ctx, ts, tab_advance, band.w, line_h, mode);
         wlx_editor_geom_env_sync(state, geom, &genv, win_band_h);
     }
 
