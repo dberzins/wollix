@@ -19027,6 +19027,44 @@ static void wlx_inputbox_draw_content(WLX_Context *ctx, const WLX_Inputbox_Opt *
     }
 }
 
+// Reserve an interior band for an optional leading/trailing icon and draw
+// the glyph centered vertically within the field interior. The band insets
+// the text and caret below so they never overlap the icon. Centering is on
+// the field interior, independent of opt.content_align - a glyph is not text and
+// must not follow a multi-line text band. icon_band stays 0 when no texture
+// is set, so a text-only field keeps its original geometry exactly.
+static float wlx_inputbox_draw_icon(WLX_Context *ctx, const WLX_Inputbox_Opt *opt,
+    WLX_Rect input_rect, float border_inset, bool icon_leading)
+{
+    float icon_band = 0.0f;
+    if (wlx_widget_has_image(opt->texture)) {
+        float icon_interior_h = input_rect.h - border_inset * 2.0f;
+        if (icon_interior_h < 0.0f) icon_interior_h = 0.0f;
+
+        float icon_sz = wlx_widget_auto_image_size(
+            opt->image_size, WLX_IMAGE_PLACEMENT_LEFT, input_rect,
+            (float)opt->font_size, true);
+        if (icon_sz > icon_interior_h) icon_sz = icon_interior_h;
+
+        if (icon_sz > 0.0f) {
+            float icon_x = icon_leading
+                ? input_rect.x + WLX_TEXT_FIELD_INSET
+                : input_rect.x + input_rect.w - WLX_TEXT_FIELD_INSET - icon_sz;
+            float icon_y = input_rect.y + (input_rect.h - icon_sz) * 0.5f;
+            WLX_Rect icon_cell = { icon_x, icon_y, icon_sz, icon_sz };
+
+            WLX_Rect icon_src = wlx_widget_image_src(opt->texture, opt->texture_src);
+            WLX_Rect fit_src, fit_dst;
+            wlx_resolve_image_fit(icon_cell, icon_src, WLX_IMAGE_SCALE_FIT, WLX_CENTER,
+                                  &fit_src, &fit_dst);
+            wlx_draw_texture(ctx, opt->texture, fit_src, fit_dst, opt->texture_tint);
+
+            icon_band = icon_sz + opt->image_text_gap;
+        }
+    }
+    return icon_band;
+}
+
 WLXDEF bool wlx_inputbox_impl(WLX_Context *ctx, const char *label, char *buffer, size_t buffer_size,
     WLX_Inputbox_Opt opt, const char *file, int line)
 {
@@ -19092,39 +19130,9 @@ WLXDEF bool wlx_inputbox_impl(WLX_Context *ctx, const char *label, char *buffer,
         opt.content_align, opt.label_wrap, inter.hover, inter.focused, inter.disabled, &chrome);
     WLX_Rect input_rect = field.input_rect;
 
-    // Reserve an interior band for an optional leading/trailing icon and draw
-    // the glyph centered vertically within the field interior. The band insets
-    // the text and caret below so they never overlap the icon. Centering is on
-    // the field interior, independent of opt.content_align - a glyph is not text and
-    // must not follow a multi-line text band. icon_band stays 0 when no texture
-    // is set, so a text-only field keeps its original geometry exactly.
-    float icon_band = 0.0f;
     bool icon_leading = (opt.image_placement != WLX_IMAGE_PLACEMENT_RIGHT);
-    if (wlx_widget_has_image(opt.texture)) {
-        float icon_interior_h = input_rect.h - field.border_inset * 2.0f;
-        if (icon_interior_h < 0.0f) icon_interior_h = 0.0f;
-
-        float icon_sz = wlx_widget_auto_image_size(
-            opt.image_size, WLX_IMAGE_PLACEMENT_LEFT, input_rect,
-            (float)opt.font_size, true);
-        if (icon_sz > icon_interior_h) icon_sz = icon_interior_h;
-
-        if (icon_sz > 0.0f) {
-            float icon_x = icon_leading
-                ? input_rect.x + WLX_TEXT_FIELD_INSET
-                : input_rect.x + input_rect.w - WLX_TEXT_FIELD_INSET - icon_sz;
-            float icon_y = input_rect.y + (input_rect.h - icon_sz) * 0.5f;
-            WLX_Rect icon_cell = { icon_x, icon_y, icon_sz, icon_sz };
-
-            WLX_Rect icon_src = wlx_widget_image_src(opt.texture, opt.texture_src);
-            WLX_Rect fit_src, fit_dst;
-            wlx_resolve_image_fit(icon_cell, icon_src, WLX_IMAGE_SCALE_FIT, WLX_CENTER,
-                                  &fit_src, &fit_dst);
-            wlx_draw_texture(ctx, opt.texture, fit_src, fit_dst, opt.texture_tint);
-
-            icon_band = icon_sz + opt.image_text_gap;
-        }
-    }
+    float icon_band = wlx_inputbox_draw_icon(ctx, &opt, input_rect, field.border_inset,
+        icon_leading);
 
     // Draw text content
     if (opt.font_size > 0) {
