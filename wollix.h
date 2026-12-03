@@ -17559,6 +17559,81 @@ static bool wlx_slider_input(WLX_Context *ctx, const WLX_Slider_Opt *opt,
     return changed;
 }
 
+// Draws the slider: its label, the track with its border and the filled
+// part under the thumb, the thumb with its effects, and the value text.
+static void wlx_slider_draw(WLX_Context *ctx, const WLX_Slider_Opt *opt,
+    const WLX_Slider_Geom *g, WLX_Rect content_rect, const char *label, size_t label_len,
+    float value, float thumb_cx, WLX_Interaction inter)
+{
+    bool is_active = inter.active;
+    bool is_hover = inter.hover && !inter.disabled;
+
+    // Draw label
+    if (label != NULL && opt->font_size > 0) {
+        WLX_Rect label_rect = { content_rect.x, content_rect.y, g->label_w, content_rect.h };
+        wlx_draw_text_fitted_slice(ctx, label_rect, label, label_len, g->ts,
+            (WLX_Text_Prepare_Opt){ .align = opt->content_align });
+    }
+
+    // Draw track
+    WLX_Color color_track = wlx_color_hover_tint(
+        opt->track_color, is_hover || is_active, inter.disabled, opt->hover_brightness);
+    WLX_Rect track_rect = { g->track_x, g->track_y, g->track_w, opt->track_height };
+    WLX_Rect track_fill = track_rect;
+    float track_fill_roundness = opt->roundness;
+    if (opt->border_width > 0) {
+        track_fill = wlx_fill_rect_under_border(track_rect, &track_fill_roundness,
+                                                opt->border_width, opt->border_color);
+    }
+    wlx_draw_rect_rounded(ctx, track_fill, track_fill_roundness, opt->rounded_segments, color_track);
+
+    // Draw track border
+    if (opt->border_width > 0) {
+        wlx_draw_rect_rounded_lines(ctx, track_rect, opt->roundness, opt->rounded_segments, opt->border_width, opt->border_color);
+    }
+
+    // Draw filled portion of track (extends under the thumb so the
+    // rounded right corner is hidden; the thumb is taller than the track)
+    float fill_w = thumb_cx - g->track_x;
+    if (fill_w > 0) {
+        WLX_Color fill_color = wlx_color_brightness(opt->thumb_color, opt->fill_inactive_brightness);
+        WLX_Rect fill_rect = { g->track_x, g->track_y, fill_w, opt->track_height };
+        wlx_draw_rect_rounded(ctx, fill_rect, opt->roundness, opt->rounded_segments, fill_color);
+    }
+
+    // Draw thumb: active takes priority over hover; both gate disabled
+    // through the helper for parity with other widgets.
+    WLX_Color color_thumb = opt->thumb_color;
+    if (is_active) {
+        color_thumb = wlx_color_hover_tint(
+            color_thumb, true, inter.disabled, opt->hover_brightness);
+    } else {
+        color_thumb = wlx_color_hover_tint(
+            color_thumb, is_hover, inter.disabled, opt->thumb_hover_brightness);
+    }
+    WLX_Rect thumb_rect = { thumb_cx - g->half_thumb, g->thumb_y, opt->thumb_width, g->thumb_h };
+    // Soft effect rides behind the thumb: emit before the thumb fill so the
+    // glow/shadow sits under it. Gated on a non-zero effect color.
+    if (!wlx_color_is_zero(opt->glow_color) || !wlx_color_is_zero(opt->shadow_color)) {
+        wlx_draw_box(ctx, thumb_rect, (WLX_Box_Style){
+            .roundness        = opt->roundness,
+            .rounded_segments = opt->rounded_segments,
+            WLX_BOX_STYLE_EFFECTS(*opt),
+        });
+    }
+    wlx_draw_rect_rounded(ctx, thumb_rect, opt->roundness, opt->rounded_segments, color_thumb);
+
+    // Draw value text (fixed-width area, clipped per-glyph)
+    if (opt->show_value && opt->font_size > 0) {
+        char value_str[32] = {0};
+        snprintf(value_str, sizeof(value_str), "%.2f", value);
+        float vt_x = g->track_x + g->track_w;
+        WLX_Rect value_rect = { vt_x, content_rect.y, g->value_w, content_rect.h };
+        wlx_draw_text_fitted(ctx, value_rect, value_str, g->ts, WLX_LEFT, false);
+    }
+
+}
+
 WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, WLX_Slider_Opt opt, const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_slider", "wlx_slider_opt_defaults", file, line);
     float stand_in = 0.0f;   // see wlx_inputbox: a missing pointer runs disabled on a stand-in
@@ -17577,17 +17652,7 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
 
     bool changed = false;
     size_t label_len = (label != NULL) ? strlen(label) : 0;
-    char value_str[32] = {0};
     WLX_Slider_Geom g = wlx_slider_layout(ctx, &opt, label, label_len, content_rect);
-    WLX_Text_Style ts = g.ts;
-    float label_width = g.label_w;
-    float value_text_width = g.value_w;
-    float track_x = g.track_x;
-    float track_w = g.track_w;
-    float track_y = g.track_y;
-    float half_thumb = g.half_thumb;
-    float usable_x = g.usable_x;
-    float usable_w = g.usable_w;
 
     // A reversed range is a caller error no correct program makes: reported,
     // and every value takes max_value. A value outside the range is state,
@@ -17604,14 +17669,9 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
 
     float range = opt.max_value - opt.min_value;
     if (range <= 0) range = 1;
-    float t = (*value - opt.min_value) / range;
-
-    float thumb_cx = roundf(usable_x + t * usable_w);
-    float thumb_h = g.thumb_h;
-    float thumb_y = g.thumb_y;
 
     // Interaction via unified handler (drag mode for continuous value updates)
-    WLX_Rect hit_rect = { track_x, content_rect.y, track_w, content_rect.h };
+    WLX_Rect hit_rect = { g.track_x, content_rect.y, g.track_w, content_rect.h };
 
     // A Tab stop (DRAG + KEYBOARD): the slider takes the focus ring, and
     // its keys act while it holds it.
@@ -17625,75 +17685,9 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
 
     if (wlx_slider_input(ctx, &opt, &g, inter, range, value)) changed = true;
     // The thumb follows the value the input left.
-    t = (*value - opt.min_value) / range;
-    thumb_cx = roundf(usable_x + t * usable_w);
-
-    bool is_active = inter.active;
-    bool is_hover = inter.hover && !inter.disabled;
-
-    // Draw label
-    if (label != NULL && opt.font_size > 0) {
-        WLX_Rect label_rect = { content_rect.x, content_rect.y, label_width, content_rect.h };
-        wlx_draw_text_fitted_slice(ctx, label_rect, label, label_len, ts,
-            (WLX_Text_Prepare_Opt){ .align = opt.content_align });
-    }
-
-    // Draw track
-    WLX_Color color_track = wlx_color_hover_tint(
-        opt.track_color, is_hover || is_active, inter.disabled, opt.hover_brightness);
-    WLX_Rect track_rect = { track_x, track_y, track_w, opt.track_height };
-    WLX_Rect track_fill = track_rect;
-    float track_fill_roundness = opt.roundness;
-    if (opt.border_width > 0) {
-        track_fill = wlx_fill_rect_under_border(track_rect, &track_fill_roundness,
-                                                opt.border_width, opt.border_color);
-    }
-    wlx_draw_rect_rounded(ctx, track_fill, track_fill_roundness, opt.rounded_segments, color_track);
-
-    // Draw track border
-    if (opt.border_width > 0) {
-        wlx_draw_rect_rounded_lines(ctx, track_rect, opt.roundness, opt.rounded_segments, opt.border_width, opt.border_color);
-    }
-
-    // Draw filled portion of track (extends under the thumb so the
-    // rounded right corner is hidden; the thumb is taller than the track)
-    float fill_w = thumb_cx - track_x;
-    if (fill_w > 0) {
-        WLX_Color fill_color = wlx_color_brightness(opt.thumb_color, opt.fill_inactive_brightness);
-        WLX_Rect fill_rect = { track_x, track_y, fill_w, opt.track_height };
-        wlx_draw_rect_rounded(ctx, fill_rect, opt.roundness, opt.rounded_segments, fill_color);
-    }
-
-    // Draw thumb: active takes priority over hover; both gate disabled
-    // through the helper for parity with other widgets.
-    WLX_Color color_thumb = opt.thumb_color;
-    if (is_active) {
-        color_thumb = wlx_color_hover_tint(
-            color_thumb, true, inter.disabled, opt.hover_brightness);
-    } else {
-        color_thumb = wlx_color_hover_tint(
-            color_thumb, is_hover, inter.disabled, opt.thumb_hover_brightness);
-    }
-    WLX_Rect thumb_rect = { thumb_cx - half_thumb, thumb_y, opt.thumb_width, thumb_h };
-    // Soft effect rides behind the thumb: emit before the thumb fill so the
-    // glow/shadow sits under it. Gated on a non-zero effect color.
-    if (!wlx_color_is_zero(opt.glow_color) || !wlx_color_is_zero(opt.shadow_color)) {
-        wlx_draw_box(ctx, thumb_rect, (WLX_Box_Style){
-            .roundness        = opt.roundness,
-            .rounded_segments = opt.rounded_segments,
-            WLX_BOX_STYLE_EFFECTS(opt),
-        });
-    }
-    wlx_draw_rect_rounded(ctx, thumb_rect, opt.roundness, opt.rounded_segments, color_thumb);
-
-    // Draw value text (fixed-width area, clipped per-glyph)
-    if (opt.show_value && opt.font_size > 0) {
-        // Recalculate value string in case it changed during drag
-        snprintf(value_str, sizeof(value_str), "%.2f", *value);
-        float vt_x = track_x + track_w;
-        WLX_Rect value_rect = { vt_x, content_rect.y, value_text_width, content_rect.h };
-        wlx_draw_text_fitted(ctx, value_rect, value_str, ts, WLX_LEFT, false);
-    }
+    float t = (*value - opt.min_value) / range;
+    float thumb_cx = roundf(g.usable_x + t * g.usable_w);
+    wlx_slider_draw(ctx, &opt, &g, content_rect, label, label_len, *value, thumb_cx, inter);
 
     // Epilogue: close the widget call
     wlx_widget_close(ctx, call);
