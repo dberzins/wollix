@@ -13184,6 +13184,23 @@ static bool wlx_text_geom_replay_linear(const WLX_Text_Build_Inputs *inputs,
     return true;
 }
 
+// Opens the entry's next wrapped row at its current unit count, growing
+// the row table as needed; false on allocation failure.
+static bool wlx_text_geom_open_row(WLX_Text_Geom_Entry *e)
+{
+    if (e->rows == e->row_cap) {
+        size_t new_cap = e->row_cap == 0 ? 8 : e->row_cap * 2;
+        WLX_HARD_ASSERT(new_cap <= SIZE_MAX / sizeof(uint32_t),
+            "geom entry size overflow");
+        uint32_t *grown = (uint32_t *)wlx_realloc(e->row_units, new_cap * sizeof(uint32_t));
+        if (grown == NULL) return false;
+        e->row_units = grown;
+        e->row_cap = new_cap;
+    }
+    e->row_units[e->rows++] = (uint32_t)e->units;
+    return true;
+}
+
 // Build a wrapped line's full retained geometry in one pass: the same
 // per-row growing-prefix scan the wrapped build runs, for every row of
 // the hard line up to the per-line unit budget. Units arrive through
@@ -13235,16 +13252,7 @@ static bool wlx_text_geom_ensure_wrap(const WLX_Text_Build_Inputs *inputs,
             || wlx_text_at_line_break(text, length, row_start)) {
             break;
         }
-        if (e->rows == e->row_cap) {
-            size_t new_cap = e->row_cap == 0 ? 8 : e->row_cap * 2;
-            WLX_HARD_ASSERT(new_cap <= SIZE_MAX / sizeof(uint32_t),
-                "geom entry size overflow");
-            uint32_t *grown = (uint32_t *)wlx_realloc(e->row_units, new_cap * sizeof(uint32_t));
-            if (grown == NULL) return false;
-            e->row_units = grown;
-            e->row_cap = new_cap;
-        }
-        e->row_units[e->rows++] = (uint32_t)e->units;
+        if (!wlx_text_geom_open_row(e)) return false;
 
         size_t pos = row_start;
         size_t row_first_unit = e->units;
