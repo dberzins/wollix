@@ -13765,6 +13765,39 @@ static WLX_Text_Record_Tail wlx_text_record_tail(const WLX_Text_Build_Inputs *in
 // replayed and measured builds make identical fit decisions.
 // ----------------------------------------------------------------------------
 
+// Retained geometry replay: the editor's per-line store answers the
+// scan without backend measures when it holds this line at the needed
+// reach; misses and extensions measure through the scan below and
+// land in the store for the frames that follow. The separator and
+// tail-skip logic after the scan is shared by every producer.
+static bool wlx_text_build_scan(const WLX_Text_Build_Inputs *inputs,
+    WLX_Text_Build_Cursor *cursor, size_t source_offset, WLX_Text_Scan *scan)
+{
+    size_t length = inputs->length;
+    bool have_line = false;
+    if (inputs->geom != NULL && wlx_text_mode_editor(inputs->mode) && length > 0) {
+        if (!wlx_text_mode_wraps(inputs->mode)) {
+            if (inputs->known_line_next > source_offset
+                && inputs->known_line_next <= length) {
+#ifdef WLX_DEBUG
+                assert(wlx_text_hard_line_start_at(inputs->text ? inputs->text : "", length, source_offset)
+                    && "geom store: no-wrap records must start at hard line starts");
+#endif
+                WLX_Text_Geom_Entry *ge = wlx_text_geom_acquire(inputs->geom,
+                    source_offset, inputs->known_line_next);
+                if (ge != NULL) {
+                    have_line = wlx_text_geom_replay_linear(inputs, ge, scan);
+                    if (!have_line) wlx_text_geom_drop(ge);
+                }
+            }
+        } else {
+            have_line = wlx_text_geom_wrap_step(inputs, cursor, source_offset, scan);
+        }
+    }
+    if (!have_line) have_line = wlx_text_scan_measure(inputs, cursor, source_offset, scan);
+    return have_line;
+}
+
 // Produce the next line record at source_offset (a hard line start or
 // a wrap/truncation continuation) and report where the following
 // record begins. Advance sources are tried in order: retained-store
@@ -13819,33 +13852,8 @@ static WLX_Text_Build_Step wlx_text_build_step(const WLX_Text_Build_Inputs *inpu
 
     bool truncate_continue = inputs->mode == WLX_TEXT_BUILD_EDITOR_LINE;
 
-    // Retained geometry replay: the editor's per-line store answers the
-    // scan without backend measures when it holds this line at the needed
-    // reach; misses and extensions measure through the scan below and
-    // land in the store for the frames that follow. The separator and
-    // tail-skip logic after the scan is shared by every producer.
     WLX_Text_Scan scan;
-    bool have_line = false;
-    if (inputs->geom != NULL && wlx_text_mode_editor(inputs->mode) && length > 0) {
-        if (!wlx_text_mode_wraps(inputs->mode)) {
-            if (inputs->known_line_next > source_offset
-                && inputs->known_line_next <= length) {
-#ifdef WLX_DEBUG
-                assert(wlx_text_hard_line_start_at(text, length, source_offset)
-                    && "geom store: no-wrap records must start at hard line starts");
-#endif
-                WLX_Text_Geom_Entry *ge = wlx_text_geom_acquire(inputs->geom,
-                    source_offset, inputs->known_line_next);
-                if (ge != NULL) {
-                    have_line = wlx_text_geom_replay_linear(inputs, ge, &scan);
-                    if (!have_line) wlx_text_geom_drop(ge);
-                }
-            }
-        } else {
-            have_line = wlx_text_geom_wrap_step(inputs, cursor, source_offset, &scan);
-        }
-    }
-    if (!have_line) have_line = wlx_text_scan_measure(inputs, cursor, source_offset, &scan);
+    bool have_line = wlx_text_build_scan(inputs, cursor, source_offset, &scan);
     size_t visible_end = scan.visible_end;
 
     if (!have_line) return step;
