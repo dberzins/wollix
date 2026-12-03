@@ -347,7 +347,7 @@ TEST(frame_digest_folds_every_backend_argument) {
         ctx.backend.draw_circle = _fd_r_circle;
         ctx.backend.draw_ring = _fd_r_ring;
         ctx.backend.draw_line = _fd_r_line;
-        ctx.backend.draw_text_slice = _fd_r_text;
+        ctx.backend.draw_text = _fd_r_text;
         ctx.backend.draw_texture = _fd_r_texture;
         ctx.backend.begin_scissor = _fd_r_sc_begin;
         ctx.backend.end_scissor = _fd_r_sc_end;

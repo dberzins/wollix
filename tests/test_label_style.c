@@ -15,7 +15,8 @@ static float          _ls_text_xs[LS_MAX_DRAWS];
 static float          _ls_text_ys[LS_MAX_DRAWS];
 static WLX_Text_Style _ls_text_styles[LS_MAX_DRAWS];
 
-static void ls_rec_draw_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
+static void ls_rec_draw_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style style, void *user) {
+    (void)text_len;
     (void)user;
     (void)text;
     if (_ls_text_count < LS_MAX_DRAWS) {
@@ -30,11 +31,12 @@ static void ls_rec_draw_text(const char *text, float x, float y, WLX_Text_Style 
 // line_h_mult > 1, LINE_HEIGHT centering differs from FONT_SIZE centering.
 static float _ls_line_h_mult = 1.0f;
 
-static void ls_measure_text_with_mult(const char *text, WLX_Text_Style style,
+static void ls_measure_text_with_mult(const char *text, size_t text_len, WLX_Text_Style style,
                                        float *out_w, float *out_h, void *user) {
+    (void)text;
     (void)user;
     int fs = style.font_size > 0 ? style.font_size : 10;
-    size_t len = text ? strlen(text) : 0;
+    size_t len = text_len;
     if (out_w) *out_w = (float)len * (float)fs * 0.5f;
     if (out_h) *out_h = (float)fs * _ls_line_h_mult;
 }

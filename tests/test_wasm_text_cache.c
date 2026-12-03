@@ -124,22 +124,16 @@ TEST(wasm_text_cache_clear_drops_every_entry) {
     ASSERT_EQ_INT(4, g_tc_host_calls);
 }
 
-// The C-string measure takes the slice path and shares its entries.
-TEST(wasm_text_cache_c_string_and_slice_share_an_entry) {
+// A NULL text measures as the empty span, whatever length it comes with,
+// through the host once and from the same entry after.
+TEST(wasm_text_cache_null_measures_as_the_empty_span) {
     tc_reset();
     WLX_Text_Style s = tc_style(0, 14, 0);
-    float w = -1.0f, h = -1.0f;
-    wlx_wasm_measure_text("abc", s, &w, &h, NULL);
-    ASSERT_EQ_INT(1, g_tc_host_calls);
-    ASSERT_EQ_F(tc_measure("abc", 3, s), w, 0.0f);
-    ASSERT_EQ_INT(1, g_tc_host_calls);
-
-    // A NULL string measures as the empty one, through the host once.
-    wlx_wasm_measure_text(NULL, s, &w, &h, NULL);
+    float w = tc_measure(NULL, 5, s);
     ASSERT_EQ_F(tc_host_width(NULL, 0, 0, 14), w, 0.0f);
-    ASSERT_EQ_F(w, tc_measure(NULL, 5, s), 0.0f);
+    ASSERT_EQ_INT(1, g_tc_host_calls);
     ASSERT_EQ_F(w, tc_measure("", 0, s), 0.0f);
-    ASSERT_EQ_INT(2, g_tc_host_calls);
+    ASSERT_EQ_INT(1, g_tc_host_calls);
 }
 
 // A change of the core's text environment (a style transform, a content
@@ -217,7 +211,7 @@ SUITE(wasm_text_cache) {
     RUN_TEST(wasm_text_cache_hit_makes_no_host_call);
     RUN_TEST(wasm_text_cache_key_tells_apart_every_part);
     RUN_TEST(wasm_text_cache_clear_drops_every_entry);
-    RUN_TEST(wasm_text_cache_c_string_and_slice_share_an_entry);
+    RUN_TEST(wasm_text_cache_null_measures_as_the_empty_span);
     RUN_TEST(wasm_text_cache_clears_when_the_text_environment_changes);
     RUN_TEST(wasm_frame_hook_counts_each_frame_for_the_cache);
     RUN_TEST(wasm_text_cache_keeps_a_space_in_many_sizes);

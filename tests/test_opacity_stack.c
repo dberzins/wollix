@@ -184,7 +184,7 @@ static float pvs_frame_time(void *user) { (void)user; return pvs_dt; }
 
 static void pvs_ctx_init(WLX_Context *ctx, WLX_Theme *theme, float theme_opacity) {
     test_ctx_init(ctx, 400, 300);
-    ctx->backend.draw_text_slice = pvs_capture_text;
+    ctx->backend.draw_text = pvs_capture_text;
     ctx->backend.draw_rect = pvs_capture_rect;
     ctx->backend.get_frame_time = pvs_frame_time;
     pvs_dt = 0.0f;

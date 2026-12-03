@@ -1,4 +1,4 @@
-// test_backend_contract.c - the WLX_Backend v2 contract: one scripted frame
+// test_backend_contract.c - the WLX_Backend v3 contract: one scripted frame
 // set reaches every callback with the table's instance pointer, and the
 // context-level style transform is applied at the backend boundary only.
 // Included from test_main.c (single TU build) after test_cmd_replay.c.
@@ -7,13 +7,14 @@
 // The recording table: every callback, one log
 // ============================================================================
 
-// One bit per v2 callback, in table order. A callback added to WLX_Backend
-// fails bc_full_table until it is listed here and the script reaches it.
+// One bit per callback, in table order: the required group, then the
+// optional one. A callback added to WLX_Backend fails bc_full_table until it
+// is listed here and the script reaches it.
 enum {
     BC_DRAW_RECT, BC_DRAW_RECT_LINES, BC_DRAW_RECT_ROUNDED, BC_DRAW_RECT_ROUNDED_LINES,
-    BC_DRAW_CIRCLE, BC_DRAW_RING, BC_DRAW_LINE, BC_DRAW_TEXT, BC_MEASURE_TEXT,
-    BC_DRAW_TEXTURE, BC_BEGIN_SCISSOR, BC_END_SCISSOR, BC_GET_FRAME_TIME,
-    BC_DRAW_TEXT_SLICE, BC_MEASURE_TEXT_SLICE, BC_MEASURE_TEXT_ADVANCES,
+    BC_DRAW_LINE, BC_DRAW_TEXT, BC_MEASURE_TEXT, BC_DRAW_TEXTURE, BC_BEGIN_SCISSOR,
+    BC_END_SCISSOR, BC_GET_FRAME_TIME,
+    BC_DRAW_CIRCLE, BC_DRAW_RING, BC_MEASURE_TEXT_ADVANCES,
     BC_DRAW_SHADOW, BC_DRAW_GLOW, BC_DRAW_GRADIENT_V, BC_CLIPBOARD_GET,
     BC_CLIPBOARD_SET, BC_SET_CURSOR, BC_GET_CONTENT_SCALE, BC_SET_TEXT_INPUT_AREA,
     BC_CALLBACK_COUNT
@@ -30,7 +31,7 @@ typedef struct {
 } BC_Call;
 
 static uint32_t _bc_hits;           // bit per callback reached
-static void    *_bc_expect_user;    // the `user` every v2 callback must see
+static void    *_bc_expect_user;    // the `user` every callback must see
 static int      _bc_bad_user;       // calls that saw another one
 static char     _bc_copied[256];   // what clipboard_set last received
 
@@ -83,13 +84,6 @@ static void bcf_draw_line(float x1, float y1, float x2, float y2, float t, WLX_C
     BC_Call *c = bc_note(BC_DRAW_LINE, u); c->f[0] = x1; c->f[1] = y1; c->f[2] = x2; c->f[3] = y2; c->f[4] = t;
     c->i[0] = bc_rgba(col);
 }
-static void bcf_draw_text(const char *t, float x, float y, WLX_Text_Style st, void *u) {
-    BC_Call *c = bc_note(BC_DRAW_TEXT, u); bc_text_args(c, t, t ? strlen(t) : 0, st); c->f[0] = x; c->f[1] = y;
-}
-static void bcf_measure_text(const char *t, WLX_Text_Style st, float *w, float *h, void *u) {
-    BC_Call *c = bc_note(BC_MEASURE_TEXT, u); bc_text_args(c, t, t ? strlen(t) : 0, st);
-    mock_measure_text(t, st, w, h, NULL);
-}
 static void bcf_draw_texture(WLX_Texture tex, WLX_Rect s, WLX_Rect d, WLX_Color tint, void *u) {
     BC_Call *c = bc_note(BC_DRAW_TEXTURE, u);
     c->f[0] = s.x; c->f[1] = s.y; c->f[2] = s.w; c->f[3] = s.h;
@@ -99,11 +93,11 @@ static void bcf_draw_texture(WLX_Texture tex, WLX_Rect s, WLX_Rect d, WLX_Color 
 static void bcf_begin_scissor(WLX_Rect r, void *u) { bc_rect_args(bc_note(BC_BEGIN_SCISSOR, u), r); }
 static void bcf_end_scissor(void *u) { (void)bc_note(BC_END_SCISSOR, u); }
 static float bcf_get_frame_time(void *u) { (void)bc_note(BC_GET_FRAME_TIME, u); return 1.0f / 60.0f; }
-static void bcf_draw_text_slice(const char *t, size_t n, float x, float y, WLX_Text_Style st, void *u) {
-    BC_Call *c = bc_note(BC_DRAW_TEXT_SLICE, u); bc_text_args(c, t, n, st); c->f[0] = x; c->f[1] = y;
+static void bcf_draw_text(const char *t, size_t n, float x, float y, WLX_Text_Style st, void *u) {
+    BC_Call *c = bc_note(BC_DRAW_TEXT, u); bc_text_args(c, t, n, st); c->f[0] = x; c->f[1] = y;
 }
-static void bcf_measure_text_slice(const char *t, size_t n, WLX_Text_Style st, float *w, float *h, void *u) {
-    BC_Call *c = bc_note(BC_MEASURE_TEXT_SLICE, u); bc_text_args(c, t, n, st);
+static void bcf_measure_text(const char *t, size_t n, WLX_Text_Style st, float *w, float *h, void *u) {
+    BC_Call *c = bc_note(BC_MEASURE_TEXT, u); bc_text_args(c, t, n, st);
     int fs = st.font_size > 0 ? st.font_size : 10;
     if (w) *w = (float)n * (float)fs * 0.5f;
     if (h) *h = (float)fs;
@@ -143,7 +137,7 @@ static void bcf_set_text_input_area(const WLX_Text_Input_Area *a, void *u) {
     c->f[4] = a->cursor; c->i[0] = a->active; c->i[1] = a->multiline; c->i[2] = a->password;
 }
 
-// A v2 table of all 24 recording callbacks.
+// A table of all 22 recording callbacks.
 static WLX_Backend bc_full_table(void *user) {
     WLX_Backend b;
     memset(&b, 0, sizeof(b));
@@ -153,8 +147,6 @@ static WLX_Backend bc_full_table(void *user) {
     b.draw_rect_lines         = bcf_draw_rect_lines;
     b.draw_rect_rounded       = bcf_draw_rect_rounded;
     b.draw_rect_rounded_lines = bcf_draw_rect_rounded_lines;
-    b.draw_circle             = bcf_draw_circle;
-    b.draw_ring               = bcf_draw_ring;
     b.draw_line               = bcf_draw_line;
     b.draw_text               = bcf_draw_text;
     b.measure_text            = bcf_measure_text;
@@ -162,8 +154,8 @@ static WLX_Backend bc_full_table(void *user) {
     b.begin_scissor           = bcf_begin_scissor;
     b.end_scissor             = bcf_end_scissor;
     b.get_frame_time          = bcf_get_frame_time;
-    b.draw_text_slice         = bcf_draw_text_slice;
-    b.measure_text_slice      = bcf_measure_text_slice;
+    b.draw_circle             = bcf_draw_circle;
+    b.draw_ring               = bcf_draw_ring;
     b.measure_text_advances   = bcf_measure_text_advances;
     b.draw_shadow             = bcf_draw_shadow;
     b.draw_glow               = bcf_draw_glow;
@@ -269,9 +261,8 @@ static void bc_script(WLX_Context *ctx) {
     bc_frame(ctx, false, WLX_KEY_V, cmd);
 }
 
-// Every callback is reached, and every one receives the table's `user`.
-// The script runs twice: with the slice pair, then without it, which is
-// the only way the core calls the NUL-terminated pair.
+// Every callback is reached, and every one receives the table's `user`:
+// one script reaches all 22.
 TEST(backend_full_table_reaches_every_callback) {
     ASSERT_EQ_INT(bc_member_count(sizeof(WLX_Backend), offsetof(WLX_Backend, draw_rect)),
                   BC_CALLBACK_COUNT);
@@ -284,21 +275,9 @@ TEST(backend_full_table_reaches_every_callback) {
 
     _bc_hits = 0;
     bc_script(&ctx);
-    uint32_t legacy = (1u << BC_DRAW_TEXT) | (1u << BC_MEASURE_TEXT);
-    uint32_t all = (1u << BC_CALLBACK_COUNT) - 1u;
-    ASSERT_EQ_INT(_bc_hits & legacy, 0);              // the slice pair is preferred
-    ASSERT_EQ_INT(_bc_hits, all & ~legacy);
+    ASSERT_EQ_INT(_bc_hits, (1u << BC_CALLBACK_COUNT) - 1u);
     ASSERT_EQ_STR(_bc_copied, "field");               // select all and copy ran
     ASSERT_EQ_STR(_bc_field, "pasted");               // and so did paste
-    wlx_context_destroy(&ctx);
-
-    test_ctx_init(&ctx, BC_ROOT_W, BC_ROOT_H);
-    ctx.backend = bc_full_table(&instance);
-    ctx.backend.draw_text_slice = NULL;
-    ctx.backend.measure_text_slice = NULL;
-    _bc_hits = 0;
-    bc_script(&ctx);
-    ASSERT_EQ_INT(_bc_hits & legacy, legacy);
     ASSERT_EQ_INT(_bc_bad_user, 0);
     wlx_context_destroy(&ctx);
     _bc_expect_user = NULL;
@@ -310,14 +289,15 @@ TEST(backend_full_table_reaches_every_callback) {
 // ============================================================================
 
 static int _st_draw_fs = 0, _st_measure_fs = 0, _st_advances_fs = 0;
-static void st_draw_text(const char *text, float x, float y, WLX_Text_Style st, void *user) {
+static void st_draw_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style st, void *user) {
+    (void)text_len;
     (void)text; (void)x; (void)y; (void)user;
     _st_draw_fs = st.font_size;
 }
-static void st_measure_text(const char *text, WLX_Text_Style st, float *w, float *h, void *user) {
+static void st_measure_text(const char *text, size_t text_len, WLX_Text_Style st, float *w, float *h, void *user) {
     (void)user;
     _st_measure_fs = st.font_size;
-    mock_measure_text(text, st, w, h, NULL);
+    mock_measure_text(text, text_len, st, w, h, NULL);
 }
 static size_t st_measure_advances(const char *text, size_t len, WLX_Text_Style st,
         const size_t *ends, size_t n, float *adv, void *user) {

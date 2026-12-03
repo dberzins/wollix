@@ -24,7 +24,8 @@ static float hs_text_x0, hs_text_y0;
 static int   hs_caret_draws;
 static float hs_caret_x, hs_caret_y1, hs_caret_y2;
 
-static void hs_draw_text(const char *t, float x, float y, WLX_Text_Style s, void *u) {
+static void hs_draw_text(const char *t, size_t t_len, float x, float y, WLX_Text_Style s, void *u) {
+    (void)t_len;
     (void)t; (void)s; (void)u;
     if (hs_text_draws == 0) { hs_text_x0 = x; hs_text_y0 = y; }
     hs_text_draws++;

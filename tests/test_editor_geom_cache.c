@@ -28,7 +28,7 @@ static void gc_counting_measure(const char *text, size_t len, WLX_Text_Style sty
 
 static void gc_ctx_init(WLX_Context *ctx, float w, float h) {
     test_ctx_init(ctx, w, h);
-    ctx->backend.measure_text_slice = gc_counting_measure;
+    ctx->backend.measure_text = gc_counting_measure;
     gc_calls = 0;
 }
 

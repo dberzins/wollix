@@ -10,12 +10,12 @@
 static int _modes_text_draw_count = 0;
 static char _modes_text_drawn[64];
 
-static void modes_capture_draw_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
+static void modes_capture_draw_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style style, void *user) {
     (void)user;
     (void)x; (void)y; (void)style;
     _modes_text_draw_count++;
     const char *source = text ? text : "";
-    size_t len = strlen(source);
+    size_t len = text_len;
     if (len >= sizeof(_modes_text_drawn)) len = sizeof(_modes_text_drawn) - 1;
     memcpy(_modes_text_drawn, source, len);
     _modes_text_drawn[len] = '\0';

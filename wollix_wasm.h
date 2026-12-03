@@ -266,19 +266,6 @@ WLX_WASM_IMPORT("draw_line")
 extern void wlx_wasm_import_draw_line(
     float x1, float y1, float x2, float y2, float thick, uint32_t rgba);
 
-WLX_WASM_IMPORT("draw_text")
-extern void wlx_wasm_import_draw_text(
-    const char *text, float x, float y, uintptr_t font, int font_size,
-    uint32_t rgba);
-
-// Still provided by the host for modules built against an older adapter.
-// This adapter measures C strings through measure_text_slice, so both
-// measure callbacks share the measurement cache.
-WLX_WASM_IMPORT("measure_text")
-extern void wlx_wasm_import_measure_text(
-    const char *text, uintptr_t font, int font_size,
-    float *out_w, float *out_h);
-
 WLX_WASM_IMPORT("draw_text_slice")
 extern void wlx_wasm_import_draw_text_slice(
     const char *text, uint32_t len, float x, float y, uintptr_t font,
@@ -463,7 +450,7 @@ static inline void wlx_perf_wasm_present_end(void) {
 // Measurement cache
 // ============================================================================
 //
-// Whole-string measures (measure_text, measure_text_slice) are answered from
+// Whole-string measures (the measure_text callback) are answered from
 // a table when the same bytes were measured before in the same font, size
 // and spacing, so a frame that repeats an earlier one makes no measuring
 // call into the host. The table is the core's cache index (WLX_Cache_Index)
@@ -627,17 +614,6 @@ static inline void wlx_wasm_draw_line(
     WLX_WASM_SCOPE_END(geometry_ns);
 }
 
-static inline void wlx_wasm_draw_text(
-        const char *text, float x, float y, WLX_Text_Style style, void *user) {
-    WLX_UNUSED(user);
-    WLX_WASM_SCOPE_BEGIN();
-    WLX_WASM_PERF_INC(draw_text_calls);
-    wlx_wasm_import_draw_text(
-        text, x, y, style.font, style.font_size,
-        wlx_wasm_pack_color(style.color));
-    WLX_WASM_SCOPE_END(text_draw_ns);
-}
-
 static inline void wlx_wasm_draw_text_slice(
         const char *text, size_t len, float x, float y, WLX_Text_Style style, void *user) {
     WLX_UNUSED(user);
@@ -669,13 +645,6 @@ static inline void wlx_wasm_measure_text_slice(
         out_w, out_h);
     wlx_wasm_text_cache_store(&key, slot, *out_w, *out_h);
     WLX_WASM_SCOPE_END(text_measure_ns);
-}
-
-// The C-string measure takes the slice path, so both share the cache.
-static inline void wlx_wasm_measure_text(
-        const char *text, WLX_Text_Style style, float *out_w, float *out_h, void *user) {
-    wlx_wasm_measure_text_slice(text, text != NULL ? strlen(text) : 0, style,
-                                out_w, out_h, user);
 }
 
 static inline size_t wlx_wasm_measure_text_advances(
@@ -841,14 +810,12 @@ static inline WLX_Backend wlx_backend_wasm(void) {
         .draw_circle             = wlx_wasm_draw_circle,
         .draw_ring               = wlx_wasm_draw_ring,
         .draw_line               = wlx_wasm_draw_line,
-        .draw_text         = wlx_wasm_draw_text,
-        .measure_text      = wlx_wasm_measure_text,
+        .draw_text         = wlx_wasm_draw_text_slice,
+        .measure_text      = wlx_wasm_measure_text_slice,
         .draw_texture      = wlx_wasm_draw_texture,
         .begin_scissor     = wlx_wasm_begin_scissor,
         .end_scissor       = wlx_wasm_end_scissor,
         .get_frame_time    = wlx_wasm_get_frame_time,
-        .draw_text_slice    = wlx_wasm_draw_text_slice,
-        .measure_text_slice = wlx_wasm_measure_text_slice,
         .measure_text_advances = wlx_wasm_measure_text_advances,
         .clipboard_get     = wlx_wasm_clipboard_get,
         .clipboard_set     = wlx_wasm_clipboard_set,

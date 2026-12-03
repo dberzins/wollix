@@ -52,9 +52,6 @@ static void ime_capture_text_slice(const char *text, size_t len, float x, float 
     d->y = y;
 }
 
-static void ime_capture_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
-    ime_capture_text_slice(text, text ? strlen(text) : 0, x, y, style, user);
-}
 
 static void ime_capture_line(float x1, float y1, float x2, float y2, float thick,
     WLX_Color color, void *user)
@@ -110,8 +107,8 @@ static void ime_reset_options(void);
 
 static void ime_ctx_init(WLX_Context *ctx) {
     test_ctx_init(ctx, 400, 100);
-    ctx->backend.draw_text_slice = ime_capture_text_slice;
-    ctx->backend.draw_text = ime_capture_text;
+    ctx->backend.draw_text = ime_capture_text_slice;
+    ctx->backend.draw_text = ime_capture_text_slice;
     ctx->backend.draw_line = ime_capture_line;
     test_reset_mock_tia();
     ime_reset_options();

@@ -9,6 +9,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed (Breaking)
 
+- **Backend contract v3: one text pair, taking byte spans.**
+  `WLX_BACKEND_CONTRACT_VERSION` is 3. `WLX_Backend.draw_text` and
+  `measure_text` now take `(text, len)` byte spans, and are required.
+  - **Removed:** the NUL-terminated pair, the `draw_text_slice` /
+    `measure_text_slice` member names, and the core's fallback that
+    copied spans for a table without the span pair.
+  - **What a callback receives:**
+    - a span is never NUL-terminated at `len`, and never `NULL` (an empty
+      span is `("", 0)`);
+    - `measure_text` always receives both output pointers.
+  - **Member order:** the table lists its required callbacks first, then
+    the optional ones.
+  - **`wlx_begin` refuses a version 2 table** in every build. The core's
+    own text functions keep their names: `wlx_draw_text` /
+    `wlx_measure_text` take a C string, `wlx_draw_text_slice` /
+    `wlx_measure_text_slice` take a span.
+  - **The web host** (`web/wollix_wasm.js`) no longer provides the
+    NUL-terminated `draw_text` / `measure_text` imports. Serve it with a
+    module built from this release.
+  - **Migration:**
+    - a table that set `draw_text_slice` / `measure_text_slice` renames
+      them to `draw_text` / `measure_text` and drops the NUL-terminated
+      pair;
+    - a table with only the NUL-terminated pair wraps each callback under
+      the span signature, copying the span into a NUL-terminated buffer
+      first (`WLX_CStr_Tmp` does this: a stack buffer, a heap one for
+      long spans);
+    - either way, set `.contract_version = WLX_BACKEND_CONTRACT_VERSION`.
 - **Option structs declare only fields their widget reads.** Several
   fields did nothing, and the docs said so case by case. They are
   deleted, and the toggle's roundness now works.

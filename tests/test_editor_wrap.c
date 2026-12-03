@@ -1010,7 +1010,7 @@ TEST(editor_wrap_caret_col0_draws_at_row_start) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
     ctx.backend.draw_line = _ew_capture_draw_line;
-    ctx.backend.measure_text_slice = ew_poison_measure;
+    ctx.backend.measure_text = ew_poison_measure;
 
     static char buf[512];
     size_t len = ew_fill_long_first(buf, sizeof(buf), 200, 5);

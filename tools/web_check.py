@@ -540,8 +540,7 @@ def editor_scenarios(report, chrome, base_url, face):
     mark = c.js("window.__wc.frames.length")
     c.wait(3.0)
     frames = c.js("window.__wc.frames.slice(%d)" % mark)
-    crossings = [f["c"].get("measure_text", 0) + f["c"].get("measure_text_slice", 0)
-                 for f in frames]
+    crossings = [f["c"].get("measure_text_slice", 0) for f in frames]
     if not frames:
         report.failure("unchanged", "chrome", "face %d: no frame ran at rest (the caret "
                        "should blink)" % face)

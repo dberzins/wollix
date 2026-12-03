@@ -78,7 +78,7 @@ static void crec_draw_line(float x1, float y1, float x2, float y2, float thick, 
         _crec_log[_crec_count++] = (CRec_Entry){ WLX_CMD_LINE, r, c, NULL, y1 };
 }
 
-static void crec_draw_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
+static void crec_draw_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style style, void *user) {
     (void)user;
     (void)style;
     WLX_Rect r = { x, y, 0, 0 };
@@ -86,7 +86,7 @@ static void crec_draw_text(const char *text, float x, float y, WLX_Text_Style st
         char *dst = _crec_text_storage[_crec_count];
         size_t i = 0;
         if (text != NULL) {
-            for (; i < CREC_TEXT_STORAGE_CAP - 1 && text[i] != '\0'; i++) {
+            for (; i < CREC_TEXT_STORAGE_CAP - 1 && i < text_len; i++) {
                 dst[i] = text[i];
             }
         }
@@ -648,8 +648,8 @@ TEST(replay_nested_layout_parentage) {
 // Suite
 // ============================================================================
 
-// Slice-aware replay: recorded text commands store byte length and replay
-// prefers draw_text_slice when available.
+// Replay with the stored length: recorded text commands keep their byte
+// length, and the replay passes it to draw_text.
 // ============================================================================
 
 // Slice-recording backend for replay tests
@@ -770,10 +770,10 @@ TEST(record_text_span_empty_text_no_scratch) {
     wlx_context_destroy(&ctx);
 }
 
-// replay_text_cmd_uses_slice_callback: when draw_text_slice is set on the
-// backend, replaying a recorded text command calls that callback with the
-// stored byte length instead of calling draw_text.
-TEST(replay_text_cmd_uses_slice_callback) {
+// replay_text_cmd_passes_the_stored_length: replaying a recorded text
+// command calls draw_text with the stored byte length (here a recorder
+// installed before the replay, in place of the suite's own).
+TEST(replay_text_cmd_passes_the_stored_length) {
     WLX_Context ctx;
     crec_ctx_init(&ctx, 400, 300);
     crec_reset_slice();
@@ -783,15 +783,15 @@ TEST(replay_text_cmd_uses_slice_callback) {
     WLX_Text_Style ts = { .font_size = 10 };
     wlx_draw_text(&ctx, "World", 0.0f, 0.0f, ts);
 
-    // Set slice callback before replay (wlx_end triggers replay)
-    ctx.backend.draw_text_slice = crec_draw_text_slice;
+    // Install the length recorder before the replay (wlx_end replays)
+    ctx.backend.draw_text = crec_draw_text_slice;
     wlx_end(&ctx);
 
-    // draw_text_slice should have been called with len=5
+    // It received the stored length, 5
     ASSERT_EQ_INT(1, _crec_slice_call_count);
     ASSERT_EQ_INT((int)_crec_slice_len_captured, 5);
     ASSERT_EQ_STR(_crec_slice_text_captured, "World");
-    // draw_text (crec_draw_text) should not have been called for text
+    // The suite's own recorder was not called for the text
     int text_idx = crec_find_text("World", 0);
     ASSERT_EQ_INT(text_idx, -1);
     wlx_context_destroy(&ctx);
@@ -812,5 +812,5 @@ SUITE(cmd_replay) {
     RUN_TEST(replay_text_cmd_stores_byte_length);
     RUN_TEST(record_text_span_drops_trailing_nul);
     RUN_TEST(record_text_span_empty_text_no_scratch);
-    RUN_TEST(replay_text_cmd_uses_slice_callback);
+    RUN_TEST(replay_text_cmd_passes_the_stored_length);
 }

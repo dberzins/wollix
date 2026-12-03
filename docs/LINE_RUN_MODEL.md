@@ -259,7 +259,7 @@ Two measurement strategies fill those cumulative advances:
   strategy on ordinary fitted text (labels, buttons, inputbox,
   textarea): after each unit, measure the whole prefix
   `[line_start, next_unit_end)` through the backend, one
-  `measure_text_slice` call per unit, of growing length. It works on
+  `measure_text` call per unit, of growing length. It works on
   every backend, is never removed, and is parity-tested against the
   batched path.
 - **Batched advances** — when the backend provides the optional
@@ -561,21 +561,21 @@ is documented in [EDITOR_MODEL.md §8](EDITOR_MODEL.md#8-tab-expansion).
 
 ## 14. Backend Contract
 
-The pipeline reaches the platform through two callbacks on `WLX_Backend`:
+The pipeline reaches the platform through two required callbacks on
+`WLX_Backend`, the text pair (each also takes the table's trailing
+`void *user`):
 
 ```c
-void (*measure_text_slice)(const char *text, size_t len,
-                           WLX_Text_Style style, float *out_w, float *out_h);
-void (*draw_text_slice)(const char *text, size_t len,
-                        float x, float y, WLX_Text_Style style);
+void (*measure_text)(const char *text, size_t len,
+                     WLX_Text_Style style, float *out_w, float *out_h, void *user);
+void (*draw_text)(const char *text, size_t len,
+                  float x, float y, WLX_Text_Style style, void *user);
 ```
 
-These are the preferred contract; all in-tree backends (Raylib, SDL3,
-WASM) implement them. The legacy NUL-terminated `draw_text` /
-`measure_text` remain for backwards compatibility — when only they exist,
-the core synthesizes temporary NUL-terminated copies (stack buffer for
-short runs, heap beyond that). New backends should implement the slice
-callbacks first and can treat the legacy pair as a thin adapter.
+Both take byte spans that are not NUL-terminated at `len`, and
+`measure_text` always receives both output pointers. A backend whose
+platform needs NUL-terminated text copies the span itself (Raylib's
+adapter does, through `WLX_CStr_Tmp`).
 
 A third, **optional** text callback batches measurement:
 
@@ -607,9 +607,9 @@ One line's traffic on each measurement path, and the shared emission:
 sequenceDiagram
     participant Core as core (line build)
     participant Backend
-    note over Core,Backend: fallback path - measure_text_slice only
+    note over Core,Backend: fallback path - measure_text only
     loop per accepted unit
-        Core->>Backend: measure_text_slice(growing line prefix)
+        Core->>Backend: measure_text(growing line prefix)
         Backend-->>Core: w, h
     end
     note over Core,Backend: batched path - measure_text_advances present, editor builds
@@ -617,9 +617,8 @@ sequenceDiagram
     Backend-->>Core: cumulative advance at every unit end
     note over Core,Backend: emission, both paths
     loop per visible line
-        Core->>Backend: draw_text_slice(line bytes, x, y)
+        Core->>Backend: draw_text(line bytes, x, y)
     end
-    note over Core,Backend: legacy-only backends: the core synthesizes NUL-terminated copies for measure_text / draw_text
 ```
 
 What the model asks of a backend:

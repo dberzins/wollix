@@ -14,9 +14,10 @@
 // A measurer with a fractional advance: 7.25 px a character, 16 px tall,
 // as a web or Raylib font reports. "Total" is 36.25 px.
 static float _cf_char_w = 7.25f;
-static void _cf_measure(const char *text, WLX_Text_Style style, float *out_w, float *out_h, void *user) {
+static void _cf_measure(const char *text, size_t text_len, WLX_Text_Style style, float *out_w, float *out_h, void *user) {
+    (void)text;
     (void)user; (void)style;
-    size_t len = text ? strlen(text) : 0;
+    size_t len = text_len;
     if (out_w) *out_w = (float)len * _cf_char_w;
     if (out_h) *out_h = 16.0f;
 }
@@ -24,9 +25,9 @@ static void _cf_measure(const char *text, WLX_Text_Style style, float *out_w, fl
 // The text draws of the frame, in order.
 static int  _cf_draws;
 static char _cf_text[6][32];
-static void _cf_draw_text(const char *text, float x, float y, WLX_Text_Style st, void *user) {
+static void _cf_draw_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style st, void *user) {
     (void)x; (void)y; (void)st; (void)user;
-    if (_cf_draws < 6) snprintf(_cf_text[_cf_draws], sizeof _cf_text[0], "%s", text);
+    if (_cf_draws < 6) snprintf(_cf_text[_cf_draws], sizeof _cf_text[0], "%.*s", (int)text_len, text);
     _cf_draws++;
 }
 

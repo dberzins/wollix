@@ -234,9 +234,9 @@ See also: [SENTINEL.md](SENTINEL.md)
 
 ## Text Slice Pattern
 
-**Where it lives:** `wlx_draw_text_slice()`, `wlx_measure_text_slice()`,
-`wlx_draw_text_span()`, and `wlx_span_measure_text()` in `wollix.h`;
-`WLX_Backend.draw_text_slice` / `WLX_Backend.measure_text_slice`.
+**Where it lives:** `wlx_draw_text_slice()` and `wlx_measure_text_slice()`
+in `wollix.h`; `WLX_Backend.draw_text` / `WLX_Backend.measure_text`, which
+take `(text, len)` spans.
 
 **What it does:**
 
@@ -245,11 +245,11 @@ See also: [SENTINEL.md](SENTINEL.md)
   allocating NUL-terminated copies.
 - Public C-string helpers (`wlx_draw_text`, `wlx_measure_text`) call `strlen`
   exactly once and forward to the slice path.
-- Internal code calls `wlx_measure_text_slice` / `wlx_draw_text_span` directly
-  and never re-computes length.
-- New backends implement `draw_text_slice` / `measure_text_slice` first.
-  The core falls back to `draw_text` / `measure_text` via a temporary
-  NUL-terminated copy only when the slice callbacks are absent.
+- Internal code calls `wlx_measure_text_slice` / `wlx_draw_text_slice`
+  directly and never re-computes length.
+- A backend's text pair takes spans too. One whose platform needs
+  NUL-terminated text copies the span itself (`WLX_CStr_Tmp`); it never
+  reads past `len`.
 
 **Canonical usage (internal call site):**
 
@@ -259,7 +259,7 @@ float w, h;
 wlx_measure_text_slice(ctx, text, len, style, &w, &h);
 
 // Draw a byte span (immediate or deferred).
-wlx_draw_text_span(ctx, text, len, x, y, style);
+wlx_draw_text_slice(ctx, text, len, x, y, style);
 ```
 
 **Canonical public C-string entry (one-strlen shim):**
@@ -277,8 +277,7 @@ static inline void wlx_measure_text(WLX_Context *ctx, const char *text,
 
 - Calling `strlen` more than once per public entry on the same string.
 - Using `wlx_draw_text` / `wlx_measure_text` inside internal helpers where a
-  slice length is already known; use `wlx_draw_text_span` /
+  slice length is already known; use `wlx_draw_text_slice` /
   `wlx_measure_text_slice` instead.
-- Implementing only `draw_text` / `measure_text` in a new backend without also
-  providing `draw_text_slice` / `measure_text_slice`; the slice callbacks are
-  the preferred path and should be set first.
+- Reading a backend text span as a C string (`strlen`, `%s`, a search for
+  the terminator): the span is not NUL-terminated at `len`.

@@ -1,13 +1,14 @@
-// test_slice_backend.c - slice-only backend contract.
+// test_slice_backend.c - the text pair of the backend contract.
 // Included from test_main.c (single TU build, after test_mock_backend.h).
 //
-// A backend that implements only the slice text callbacks (draw_text_slice /
-// measure_text_slice, with the legacy NUL-terminated pair left NULL) must
-// pass the readiness check and render text through both the immediate and
-// the deferred (command replay) paths.
+// The one text pair, draw_text / measure_text, takes (text, len) byte spans.
+// Both callbacks are required for readiness. Text reaches the draw callback
+// as its exact span through the immediate and the deferred (command replay)
+// paths, and the measure callback always receives output pointers, even when
+// the core's caller passes none.
 
 // ============================================================================
-// Slice-only recording callbacks
+// Recording callbacks
 // ============================================================================
 
 static int    _slice_draw_calls = 0;
@@ -26,10 +27,12 @@ static void slice_only_draw_text(const char *text, size_t len, float x, float y,
 }
 
 // Same proportional model as mock_measure_text so layout stays deterministic.
+static int _slice_null_outputs;   // measure calls that met a NULL output
 static void slice_only_measure_text(const char *text, size_t len, WLX_Text_Style style, float *out_w, float *out_h, void *user) {
     (void)user;
     (void)text;
     _slice_measure_calls++;
+    if (out_w == NULL || out_h == NULL) _slice_null_outputs++;
     int fs = style.font_size > 0 ? style.font_size : 10;
     if (out_w) *out_w = (float)len * (float)fs * 0.5f;
     if (out_h) *out_h = (float)fs;
@@ -37,12 +40,11 @@ static void slice_only_measure_text(const char *text, size_t len, WLX_Text_Style
 
 static void slice_backend_ctx_init(WLX_Context *ctx, float w, float h) {
     test_ctx_init(ctx, w, h);
-    ctx->backend.draw_text          = NULL;
-    ctx->backend.measure_text       = NULL;
-    ctx->backend.draw_text_slice    = slice_only_draw_text;
-    ctx->backend.measure_text_slice = slice_only_measure_text;
+    ctx->backend.draw_text    = slice_only_draw_text;
+    ctx->backend.measure_text = slice_only_measure_text;
     _slice_draw_calls = 0;
     _slice_measure_calls = 0;
+    _slice_null_outputs = 0;
     _slice_last_text[0] = '\0';
     _slice_last_len = 0;
 }
@@ -58,29 +60,37 @@ TEST(slice_only_backend_is_ready) {
     wlx_context_destroy(&ctx);
 }
 
-// Legacy-only backends (the mock default) must stay ready too.
-TEST(legacy_only_backend_is_ready) {
+// Each half of the pair is required on its own: a table without either is
+// not ready.
+TEST(backend_without_either_text_callback_not_ready) {
     WLX_Context ctx;
-    test_ctx_init(&ctx, 400, 300);
-    ctx.backend.draw_text_slice = NULL;
-    ctx.backend.measure_text_slice = NULL;
-    ASSERT_TRUE(wlx_backend_is_ready(&ctx));
-    wlx_context_destroy(&ctx);
-}
-
-TEST(backend_without_any_text_callback_not_ready) {
-    WLX_Context ctx;
-    test_ctx_init(&ctx, 400, 300);
+    slice_backend_ctx_init(&ctx, 400, 300);
     ctx.backend.draw_text = NULL;
+    ASSERT_FALSE(wlx_backend_is_ready(&ctx));
+    ctx.backend.draw_text = slice_only_draw_text;
     ctx.backend.measure_text = NULL;
-    ctx.backend.draw_text_slice = NULL;
-    ctx.backend.measure_text_slice = NULL;
     ASSERT_FALSE(wlx_backend_is_ready(&ctx));
     wlx_context_destroy(&ctx);
 }
 
+// The measure callback always gets output pointers: a caller that wants only
+// the height (or nothing) passes NULL, and the core measures into locals.
+TEST(measure_callback_never_sees_a_null_output) {
+    WLX_Context ctx;
+    slice_backend_ctx_init(&ctx, 400, 300);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    float h = -1.0f;
+    wlx_measure_text_slice(&ctx, "abc", 3, (WLX_Text_Style){ .font_size = 10 }, NULL, &h);
+    wlx_measure_text_slice(&ctx, "abc", 3, (WLX_Text_Style){ .font_size = 10 }, NULL, NULL);
+    test_frame_end(&ctx);
+    ASSERT_EQ_F(10.0f, h, 0.0f);
+    ASSERT_TRUE(_slice_measure_calls >= 2);
+    ASSERT_EQ_INT(0, _slice_null_outputs);
+    wlx_context_destroy(&ctx);
+}
+
 // Deferred path: a label records a text command; wlx_end replays it through
-// draw_text_slice with the exact byte span.
+// draw_text with the exact byte span.
 TEST(slice_only_backend_renders_deferred_text) {
     WLX_Context ctx;
     slice_backend_ctx_init(&ctx, 400, 300);
@@ -98,7 +108,7 @@ TEST(slice_only_backend_renders_deferred_text) {
     wlx_context_destroy(&ctx);
 }
 
-// Immediate path: draws bypass the command buffer and hit the slice callback
+// Immediate path: draws bypass the command buffer and reach draw_text
 // directly.
 TEST(slice_only_backend_renders_immediate_text) {
     WLX_Context ctx;
@@ -119,8 +129,8 @@ TEST(slice_only_backend_renders_immediate_text) {
 
 SUITE(slice_backend) {
     RUN_TEST(slice_only_backend_is_ready);
-    RUN_TEST(legacy_only_backend_is_ready);
-    RUN_TEST(backend_without_any_text_callback_not_ready);
+    RUN_TEST(backend_without_either_text_callback_not_ready);
+    RUN_TEST(measure_callback_never_sees_a_null_output);
     RUN_TEST(slice_only_backend_renders_deferred_text);
     RUN_TEST(slice_only_backend_renders_immediate_text);
 }

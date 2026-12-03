@@ -433,26 +433,28 @@ font size (e.g. SDL3_ttf vs. Raylib's bitmap font).
 ### `WLX_Backend`
 
 ```c
-#define WLX_BACKEND_CONTRACT_VERSION 2u
+#define WLX_BACKEND_CONTRACT_VERSION 3u
 
 typedef struct {
     uint32_t contract_version;  // WLX_BACKEND_CONTRACT_VERSION
     void    *user;              // last argument of every callback; the core never reads it
+
+    // ---- Required
     void (*draw_rect)(WLX_Rect rect, WLX_Color color, void *user);
     void (*draw_rect_lines)(WLX_Rect rect, float thick, WLX_Color color, void *user);
     void (*draw_rect_rounded)(WLX_Rect rect, float roundness, int segments, WLX_Color color, void *user);
     void (*draw_rect_rounded_lines)(WLX_Rect rect, float roundness, int segments, float thick, WLX_Color color, void *user);
-    void (*draw_circle)(float cx, float cy, float radius, int segments, WLX_Color color, void *user);
-    void (*draw_ring)(float cx, float cy, float inner_r, float outer_r, int segments, WLX_Color color, void *user);
     void (*draw_line)(float x1, float y1, float x2, float y2, float thick, WLX_Color color, void *user);
-    void (*draw_text)(const char *text, float x, float y, WLX_Text_Style style, void *user);
-    void (*measure_text)(const char *text, WLX_Text_Style style, float *out_w, float *out_h, void *user);
+    void (*draw_text)(const char *text, size_t len, float x, float y, WLX_Text_Style style, void *user);
+    void (*measure_text)(const char *text, size_t len, WLX_Text_Style style, float *out_w, float *out_h, void *user);
     void (*draw_texture)(WLX_Texture texture, WLX_Rect src, WLX_Rect dst, WLX_Color tint, void *user);
     void (*begin_scissor)(WLX_Rect rect, void *user);
     void (*end_scissor)(void *user);
     float (*get_frame_time)(void *user);
-    void (*draw_text_slice)(const char *text, size_t len, float x, float y, WLX_Text_Style style, void *user);
-    void (*measure_text_slice)(const char *text, size_t len, WLX_Text_Style style, float *out_w, float *out_h, void *user);
+
+    // ---- Optional
+    void (*draw_circle)(float cx, float cy, float radius, int segments, WLX_Color color, void *user);
+    void (*draw_ring)(float cx, float cy, float inner_r, float outer_r, int segments, WLX_Color color, void *user);
     size_t (*measure_text_advances)(const char *text, size_t len, WLX_Text_Style style,
                                     const size_t *unit_ends, size_t unit_count,
                                     float *out_advances, void *user);      // optional
@@ -471,20 +473,27 @@ typedef struct {
 ```
 
 Function-pointer table that the library calls to perform all rendering and
-time queries. All required pointers must be non-NULL; use
+time queries. The table lists the required callbacks first, then the
+optional ones. All required pointers must be non-NULL; use
 `wlx_backend_is_ready()` to verify the required set. Optional pointers may be
 left as `NULL`.
 
-**Contract v2 (v0.9).** Every callback takes a trailing `void *user`: the
+**Contract v3.** Every callback takes a trailing `void *user`: the
 table's own `user` member, passed by the core on every call and never
 read by it, so an adapter can reach per-instance state instead of
-file-scope globals. `contract_version` must be
+file-scope globals (since v2, v0.9). The text pair takes byte spans:
+`draw_text` and `measure_text` receive `(text, len)`, never NUL-terminated
+at `len` and never `NULL` (an empty span is `("", 0)`), and
+`measure_text` always receives non-NULL `out_w` and `out_h`.
+`contract_version` must be
 `WLX_BACKEND_CONTRACT_VERSION`; `wlx_begin` checks it with a
 release-live `WLX_HARD_ASSERT`, because a table of another shape compiles
 on compilers that only warn about the callback signatures and calling it
 through these signatures is memory-unsafe. The in-tree adapters set the
-version and pass `NULL`. A v0.8 table migrates by appending `void *user`
-to every callback and setting `.contract_version`. An application that overrides individual
+version and pass `NULL`. A version 2 table migrates by renaming
+`draw_text_slice` / `measure_text_slice` to `draw_text` / `measure_text`
+(a table with only the NUL-terminated pair wraps it, copying each span
+into a NUL-terminated buffer first) and setting `.contract_version`. An application that overrides individual
 callbacks of an adapter-installed table must forward `user` unchanged and
 must not repoint `backend.user`, which every other callback of the table
 reads.
@@ -527,7 +536,7 @@ pushes belongs to the window it is bound to: binding a context to a new
 window resets it and clears the core's last pushed anchor, so a field that
 keeps its focus is anchored again on the next frame. Hosts without the
 callback read the last pushed value with `wlx_text_input_area`. The table's
-shape, this member included, is the frozen v2 contract.
+shape, this member included, is the v3 contract.
 
 | Callback | Purpose |
 |----------|---------|
@@ -538,14 +547,12 @@ shape, this member included, is the frozen v2 contract.
 | `draw_circle` | Optional native circle fill; `NULL` falls back through rounded-rect drawing |
 | `draw_ring` | Optional native ring draw; `NULL` falls back through rounded-outline drawing |
 | `draw_line` | Draw a line segment |
-| `draw_text` | Compatibility path: render a complete null-terminated text string at a position with the given style; spacing behavior follows the support matrix above |
-| `measure_text` | Compatibility path: measure a complete null-terminated text string (writes to `out_w`, `out_h`); spacing behavior follows the support matrix above |
+| `draw_text` | Render a byte span `(text, len)` at a position with the given style; read exactly `len` bytes. Spacing behavior follows the support matrix above |
+| `measure_text` | Measure a byte span `(text, len)`: write its width and line height to `out_w` and `out_h`, which are never `NULL`. Spacing behavior follows the support matrix above |
 | `draw_texture` | Draw a texture from `src` rect to `dst` rect with a tint |
 | `begin_scissor` | Begin a rectangular clip region |
 | `end_scissor` | End the current clip region |
 | `get_frame_time` | Return frame delta in seconds. Called by the core exactly once per frame (in `wlx_begin`), which caches the value for every `wlx_frame_time` read — an adapter may measure elapsed time since its own previous call. The value is the real time since the previous frame: where the loop waits between frames the wait is part of it, because timers and frame requests are measured against it |
-| `draw_text_slice` | Preferred text-rendering callback: render an explicit byte span; `NULL` falls back to `draw_text` with a temporary null-terminated copy |
-| `measure_text_slice` | Preferred text-measure callback: measure an explicit byte span; `NULL` falls back to `measure_text` with a temporary null-terminated copy |
 | `measure_text_advances` | Optional batched measure: fill the cumulative advance width of one run's prefixes at each core-supplied unit-end offset; `NULL` keeps the per-unit prefix-measure fallback (see below) |
 | `draw_shadow` | Optional native drop shadow; `NULL` falls back to layered offset rounded rects. `color` already has effective opacity applied; `rect` is the un-grown element rect |
 | `draw_glow` | Optional native outer glow; `NULL` falls back to concentric expanding rounded outlines. `color` already has effective opacity applied; `rect` is the un-grown element rect |
@@ -556,21 +563,14 @@ shape, this member included, is the frozen v2 contract.
 | `get_content_scale` | Optional device pixels per unit (see **Content scale** above); `NULL` means 1.0 |
 | `set_text_input_area` | Optional composition anchor: the focused editable text widget's caret line and caret offset, or inactive (see **Composition anchor** above). Pushed from `wlx_end` **only when it changes**: start or stop the platform's text input on the `active` edges and re-anchor its candidate window on every call; `NULL` never tells the platform |
 
-The C-string callbacks remain the compatibility floor;
-`wlx_backend_is_ready()` accepts either form per direction (`draw_text_slice`
-*or* `draw_text`, `measure_text_slice` *or* `measure_text`). Slice callbacks
-are the preferred contract for new backends, are appended to the struct for
-designated-initializer compatibility, and are used whenever both the core path
-and the backend provide them. All three in-tree adapters wire both slice
-callbacks; Raylib's `draw_text_slice` makes the NUL-terminated copy itself
-(Raylib's codepoint decoder needs a C string), and Raylib also wires
-`measure_text_advances`. Recorded text commands store only `(bytes, len)`;
-Wollix materializes a temporary null-terminated copy only when dispatching
-through the legacy `draw_text` / `measure_text` fallback. For text without
-embedded NUL bytes, slice and C-string callbacks should produce equivalent
-draw/measure results for the same backend. Embedded NUL bytes are unsupported
-in the public text model; spans are truncated at the first NUL before backend
-dispatch.
+Recorded text commands store `(bytes, len)`, and every text callback
+receives a span: there is one text pair. A platform that draws or measures
+NUL-terminated text copies the span first; Raylib's adapter does (its
+codepoint decoder needs a C string), through `WLX_CStr_Tmp`, a stack buffer
+with a heap fallback for long spans. Embedded NUL bytes are unsupported in
+the public text model: the C-string entries (`wlx_draw_text`,
+`wlx_measure_text`) end at the first NUL, and a span passed to the `_slice`
+entries reaches the backend as given.
 
 **`measure_text_advances` contract.** The callback fills
 `out_advances[i]` with the cumulative advance width in units of the run
@@ -603,7 +603,7 @@ chunk's final advance, so shaping context does not carry across a chunk
 boundary — the same documented approximation class as a tab stop inside
 a line. A backend's advances must be consistent with its own draw of
 the same run, since advances are retained as caret, hit-test and fit
-geometry against text drawn through `draw_text_slice`; an application
+geometry against text drawn through `draw_text`; an application
 that reshapes text styles (a font-size scale, say) does so through
 `wlx_set_style_transform`, which the core applies before every text
 callback, so the three paths cannot disagree. All three in-tree
@@ -683,13 +683,12 @@ glyphs (zero on monospace fonts). See `docs/EDITOR_MODEL.md` §11 and
 ### In-tree adapter capabilities
 
 Which optional callbacks each shipped adapter wires (required callbacks
-are implemented by all three; a blank cell falls back to the core's
-software or copy path):
+are implemented by all three; a `-` cell takes the core's software
+fallback):
 
 | Optional callback | Raylib | SDL3 | WASM |
 |---|---|---|---|
 | `draw_circle` / `draw_ring` | yes | yes | yes |
-| `draw_text_slice` / `measure_text_slice` | yes | yes | yes |
 | `measure_text_advances` | yes | debug font, or SDL3_ttf built with font variants | yes |
 | `draw_gradient_v` | yes | - (banded fallback) | - (banded fallback) |
 | `draw_shadow` / `draw_glow` | - (layered fallback) | - (layered fallback) | - (layered fallback) |
@@ -707,11 +706,8 @@ static inline bool wlx_backend_is_ready(const WLX_Context *ctx);
 Returns `true` if `ctx` is non-NULL and all required backend function pointers
 are set. It does not check `contract_version`; `wlx_begin` does, with a
 release-live `WLX_HARD_ASSERT`, after these pointer checks and before any
-callback runs. Text
-callbacks are accepted in either form per direction: a backend
-is ready with `draw_text_slice` *or* `draw_text`, and `measure_text_slice`
-*or* `measure_text` (the slice entries are the preferred contract; the
-NUL-terminated pair is the compatibility form). Optional callbacks such as
+callback runs. Both text callbacks, `draw_text` and `measure_text`, are
+required. Optional callbacks such as
 `draw_circle`, `draw_ring`, `draw_shadow`, `draw_glow`, `draw_gradient_v`,
 and `measure_text_advances` are not required for readiness.
 
@@ -2893,9 +2889,9 @@ void wlx_measure_text_slice(WLX_Context *ctx,
 
 Measure an explicit byte span. This is the canonical public text-measure entry
 for callers that already know the byte length. `NULL` text is normalized to an
-empty span. Wollix routes through `WLX_Backend.measure_text_slice` when the
-backend provides it; otherwise it synthesizes a temporary null-terminated copy
-and falls back to `measure_text`.
+empty span. Wollix measures through `WLX_Backend.measure_text`, after the
+style transform; either output pointer may be `NULL` (the backend still
+receives both, as locals).
 
 ### `wlx_draw_text_slice`
 
@@ -2905,11 +2901,10 @@ void wlx_draw_text_slice(WLX_Context *ctx,
     float x, float y, WLX_Text_Style style);
 ```
 
-Draw an explicit byte span. In immediate mode Wollix routes through
-`WLX_Backend.draw_text_slice` when available and falls back to a temporary
-null-terminated copy for legacy `draw_text` callbacks when needed. In deferred
-mode the command buffer records only the span bytes plus `text_len`; scratch
-storage is not NUL-terminated.
+Draw an explicit byte span. In immediate mode Wollix draws through
+`WLX_Backend.draw_text` at once. In deferred mode the command buffer records
+only the span bytes plus `text_len`; scratch storage is not NUL-terminated,
+and the replay passes the span to `draw_text`.
 
 ### `wlx_measure_text`
 
@@ -4672,15 +4667,12 @@ Cache key shape: `(font_handle, font_size_bits, spacing_bits, text_len,
 text_hash)` where the float fields are bit-cast 32-bit reinterpretations and
 `text_hash` is a 64-bit FNV-1a over the byte range. Color is **not** part of
 the key; color is applied per draw via `style.color` in
-`wlx_raylib_draw_text`, which is not cached. Cache hits never call
+`wlx_raylib_draw_text_slice`, which is not cached. Cache hits never call
 `MeasureTextEx`; misses call it once and store the result.
 
 The flush also releases the glyph tables (see
 `WLX_RAYLIB_GLYPH_TABLE_CODEPOINTS`). They do not depend on it: each
 entry is checked against its font when it is read.
-
-Whole-string `wlx_raylib_measure_text` and slice-aware
-`wlx_raylib_measure_text_slice` share the same cache and key semantics.
 
 ### `wlx_raylib_measure_text_slice`
 
@@ -4689,10 +4681,8 @@ static inline void wlx_raylib_measure_text_slice(const char *text, size_t slice_
         WLX_Text_Style style, float *out_w, float *out_h, void *user);
 ```
 
-Slice-aware measure: accepts an explicit byte length so `wlx_span_measure_text`
-takes the slice fast path without allocating a temporary null-terminated copy
-on every internal measurement. Exposed via the
-`WLX_Backend.measure_text_slice` callback. Cache lookup happens before any
+The adapter's `measure_text` callback: it measures an explicit byte span.
+Cache lookup happens before any
 copy work; on a miss the slice is always copied through `WLX_CStr_Tmp` (a
 `WLX_TEXT_RANGE_STACK_CAP`-byte stack buffer, 1024 by default; `wlx_alloc`
 beyond it) before `MeasureTextEx`.
@@ -5024,11 +5014,11 @@ top of the variant cache:
   is **not** part of the key — `TTF_SetTextColor` is applied per draw with a
   `last_color_rgba32` redundancy skip when the requested color matches the
   last applied color.
-- Measurement (`wlx_sdl3_measure_text(_slice)`) returns the cached
+- Measurement (`wlx_sdl3_measure_text_slice`) returns the cached
   `TTF_GetTextSize` dimensions, warming the draw cache from build phase so
   steady-state draw is a hash lookup plus `TTF_DrawRendererText` against an
   already-rasterized atlas.
-- Draw (`wlx_sdl3_draw_text(_slice)`) reuses the retained `TTF_Text *` across
+- Draw (`wlx_sdl3_draw_text_slice`) reuses the retained `TTF_Text *` across
   frames; per-frame `TTF_CreateText` / `TTF_DestroyText` cost approaches the
   count of newly observed strings rather than the count of draw commands.
 - Retention is bounded by `WLX_SDL3_TEXT_CACHE_CAP`. When a lookup's probe
@@ -5370,8 +5360,8 @@ tint's alpha on every draw.
 ```
 
 Size the web adapter's measurement cache.
-- **What it answers:** whole-string measures (`measure_text`,
-  `measure_text_slice`), when the same bytes were measured before in the
+- **What it answers:** whole-string measures (`measure_text`), when the
+  same bytes were measured before in the
   same font, size and spacing. A frame that repeats an earlier one then
   makes no measuring call into the host.
 - **What it leaves alone:** batched advances. The core keeps those per
@@ -5466,7 +5456,7 @@ Core frame snapshot published after each completed `wlx_end()`.
 - `commands` stores the total command count, command-range count, and the
     `WLX_CMD_*` histogram.
 - `text` stores the backend's text traffic (`measure_calls` / `measured_bytes`
-    for every `measure_text` / `measure_text_slice` call, `advances_calls` /
+    for every `measure_text` call, `advances_calls` /
     `advances_bytes` for every `measure_text_advances` fill, each counted where
     the core makes the call), plus emitted-text and fitted-run counters.
 - `arena` stores per-arena count, capacity, high-water, grow-count, and byte

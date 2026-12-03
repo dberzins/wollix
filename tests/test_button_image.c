@@ -38,7 +38,8 @@ static void bi_rec_draw_texture(WLX_Texture tex, WLX_Rect src, WLX_Rect dst, WLX
     _bi_tex_tint = tint;
 }
 
-static void bi_rec_draw_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
+static void bi_rec_draw_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style style, void *user) {
+    (void)text_len;
     (void)user;
     (void)text; (void)x; (void)y; (void)style;
     _bi_text_count++;

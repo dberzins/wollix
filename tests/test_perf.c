@@ -165,7 +165,7 @@ TEST(perf_text_measure_counter) {
 
     test_frame_begin(&ctx, 0, 0, false, false);
     float w = 0, h = 0;
-    ctx.backend.measure_text("test", (WLX_Text_Style){.font_size = 10}, &w, &h, ctx.backend.user);
+    ctx.backend.measure_text("test", 4, (WLX_Text_Style){.font_size = 10}, &w, &h, ctx.backend.user);
     WLX_PERF_HOOK(text_measure, &ctx, 4); // "test" = 4 bytes
     test_frame_end(&ctx);
 
@@ -589,13 +589,6 @@ TEST(perf_clock_present_pair) {
 static unsigned long long pc_measure_calls, pc_measure_bytes;
 static unsigned long long pc_adv_calls, pc_adv_bytes;
 
-static void pc_measure_text(const char *text, WLX_Text_Style style, float *out_w,
-                            float *out_h, void *user) {
-    pc_measure_calls++;
-    pc_measure_bytes += strlen(text);
-    mock_measure_text(text, style, out_w, out_h, user);
-}
-
 static void pc_measure_slice(const char *text, size_t len, WLX_Text_Style style,
                              float *out_w, float *out_h, void *user) {
     (void)text;
@@ -639,9 +632,8 @@ static void pc_frame(WLX_Context *ctx, char *doc, size_t cap, size_t *len,
 }
 
 // Every backend text call is counted where the core makes it: the widgets'
-// measures and the layout pipeline's prefix measures, on the legacy
-// measure_text callback and on measure_text_slice, and the batched
-// measure_text_advances fills.
+// measures and the layout pipeline's prefix measures on measure_text, and
+// the batched measure_text_advances fills (the second pass installs it).
 TEST(perf_text_counters_match_backend_calls) {
     static char doc[4096];
     size_t len = 0;
@@ -656,11 +648,8 @@ TEST(perf_text_counters_match_backend_calls) {
     for (int pass = 0; pass < 2; pass++) {
         WLX_Context ctx;
         test_ctx_init(&ctx, 400, 300);
-        ctx.backend.measure_text = pc_measure_text;
-        if (pass == 1) {
-            ctx.backend.measure_text_slice = pc_measure_slice;
-            ctx.backend.measure_text_advances = pc_measure_advances;
-        }
+        ctx.backend.measure_text = pc_measure_slice;
+        if (pass == 1) ctx.backend.measure_text_advances = pc_measure_advances;
         size_t n = len;
         pc_frame(&ctx, doc, sizeof(doc), &n, field, sizeof(field), false, 0.0f, NULL);
         ASSERT_TRUE(pc_measure_calls > 0);

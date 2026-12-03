@@ -8,7 +8,7 @@
 // Scenarios:
 //   CHECK_ACCURACY  A blank frame; the driver then calls check_accuracy,
 //                   which compares the backend's measure_text_advances
-//                   with a whole-prefix measure_text_slice at every unit
+//                   with a whole-prefix measure_text at every unit
 //                   end of three text sets: 400 generated log lines, short
 //                   UI strings, and a mixed set (accents, combining marks,
 //                   CJK, emoji sequences, Greek, Cyrillic, programming
@@ -236,7 +236,7 @@ static float check_run(const char *text, size_t len, WLX_Text_Style style,
     float worst = 0.0f;
     for (size_t i = 0; i < filled; i++) {
         float w = 0.0f, h = 0.0f;
-        g_ctx.backend.measure_text_slice(text, ends[i], style, &w, &h, g_ctx.backend.user);
+        g_ctx.backend.measure_text(text, ends[i], style, &w, &h, g_ctx.backend.user);
         float d = fabsf(adv[i] - w);
         if (d > worst) {
             worst = d;
@@ -302,15 +302,15 @@ float *check_widths(uint32_t face, int32_t size) {
     for (uint32_t i = 0; i < (uint32_t)g_lines && g_units < CHECK_LINES_MAX; i++) {
         size_t len = 0;
         while (line[len] != '\n' && line[len] != '\0') len++;
-        g_ctx.backend.measure_text_slice(line, len, style, &g_widths[g_units++], &h,
+        g_ctx.backend.measure_text(line, len, style, &g_widths[g_units++], &h,
                                          g_ctx.backend.user);
         line += len + 1;
     }
     for (uint32_t i = 0; i < CHECK_COUNT(UI_SET) && g_units < CHECK_LINES_MAX; i++)
-        g_ctx.backend.measure_text_slice(UI_SET[i], strlen(UI_SET[i]), style,
+        g_ctx.backend.measure_text(UI_SET[i], strlen(UI_SET[i]), style,
                                          &g_widths[g_units++], &h, g_ctx.backend.user);
     for (uint32_t i = 0; i < CHECK_COUNT(MIXED_SET) && g_units < CHECK_LINES_MAX; i++)
-        g_ctx.backend.measure_text_slice(MIXED_SET[i], strlen(MIXED_SET[i]), style,
+        g_ctx.backend.measure_text(MIXED_SET[i], strlen(MIXED_SET[i]), style,
                                          &g_widths[g_units++], &h, g_ctx.backend.user);
     return g_widths;
 }
@@ -322,7 +322,7 @@ float check_measure(uint32_t face, int32_t size, const char *text, uint32_t len)
     WLX_Text_Style style = { .font = g_faces[face], .font_size = size,
                              .color = { 0, 0, 0, 255 }, .spacing = 0 };
     float w = 0.0f, h = 0.0f;
-    g_ctx.backend.measure_text_slice(text, len, style, &w, &h, g_ctx.backend.user);
+    g_ctx.backend.measure_text(text, len, style, &w, &h, g_ctx.backend.user);
     return w;
 }
 
@@ -402,7 +402,7 @@ static void fonts_frame(void) {
         for (uint32_t i = 0; i < CHECK_FACES; i++) {
             float h = 0.0f;
             style.font = g_faces[i];
-            g_ctx.backend.measure_text_slice("0", 1, style, &g_first_widths[i], &h,
+            g_ctx.backend.measure_text("0", 1, style, &g_first_widths[i], &h,
                                              g_ctx.backend.user);
         }
     }

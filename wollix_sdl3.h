@@ -1352,8 +1352,8 @@ static inline void wlx_sdl3_set_font_size(TTF_Font *font, int font_size) {
     }
 }
 
-// Custom-font draw shared by wlx_sdl3_draw_text and wlx_sdl3_draw_text_slice,
-// which never pass an empty span.
+// Custom-font draw for wlx_sdl3_draw_text_slice, which never passes an
+// empty span.
 // Resolves a stable effective-font variant first; when the variant is
 // available and a retained TTF_Text is in the cache, draws from the cached
 // object with TTF_SetTextColor applied per draw under a redundancy skip. On
@@ -1435,9 +1435,9 @@ static inline void wlx_sdl3_draw_ttf_text(
     }
 }
 
-// Custom-font measure shared by wlx_sdl3_measure_text and
-// wlx_sdl3_measure_text_slice, which pass an empty span as "" (SDL_ttf's
-// length 0 would otherwise mean the whole NUL-terminated string). Resolves a stable effective-font
+// Custom-font measure for wlx_sdl3_measure_text_slice, which passes an empty
+// span as "" (SDL_ttf's length 0 would otherwise mean the whole
+// NUL-terminated string). Resolves a stable effective-font
 // variant first; when the variant is available and the retained text cache
 // returns an entry, returns its TTF_GetTextSize dimensions (warming the draw
 // cache during build phase). On retained-cache miss/failure falls through to
@@ -1511,7 +1511,7 @@ static inline void wlx_sdl3_text_cache_clear(void) {
 #endif
 }
 
-// Slice-aware draw: accepts explicit byte length.
+// The draw_text callback: an explicit byte span.
 // Uses SDL3_ttf with exact length for custom fonts; falls back to a
 // null-terminated copy for the debug font path.
 static inline void wlx_sdl3_draw_text_slice(
@@ -1554,7 +1554,7 @@ static inline void wlx_sdl3_draw_text_slice(
     WLX_SDL3_SCOPE_END(text_draw_ns);
 }
 
-// Slice-aware measure: accepts explicit byte length.
+// The measure_text callback: an explicit byte span.
 // Uses SDL3_ttf with exact length for custom fonts; falls back to codepoint
 // estimation for the debug font path.
 static inline void wlx_sdl3_measure_text_slice(
@@ -1595,16 +1595,6 @@ static inline void wlx_sdl3_measure_text_slice(
         *out_h = glyph_h;
     }
     WLX_SDL3_SCOPE_END(text_measure_ns);
-}
-
-// The legacy C-string callbacks forward to the slice pair; the core reaches
-// them only through a table that leaves the slice pair NULL.
-static inline void wlx_sdl3_draw_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
-    if (text != NULL && text[0] != '\0') wlx_sdl3_draw_text_slice(text, strlen(text), x, y, style, user);
-}
-
-static inline void wlx_sdl3_measure_text(const char *text, WLX_Text_Style style, float *out_w, float *out_h, void *user) {
-    wlx_sdl3_measure_text_slice(text, text != NULL ? strlen(text) : 0, style, out_w, out_h, user);
 }
 
 // Cumulative advances at each requested unit end of one run, read from the
@@ -1992,14 +1982,12 @@ static inline WLX_Backend wlx_backend_sdl3(SDL_Renderer *renderer) {
         .draw_circle = wlx_sdl3_draw_circle,
         .draw_ring = wlx_sdl3_draw_ring,
         .draw_line = wlx_sdl3_draw_line,
-        .draw_text = wlx_sdl3_draw_text,
-        .measure_text = wlx_sdl3_measure_text,
+        .draw_text = wlx_sdl3_draw_text_slice,
+        .measure_text = wlx_sdl3_measure_text_slice,
         .draw_texture = wlx_sdl3_draw_texture,
         .begin_scissor = wlx_sdl3_begin_scissor,
         .end_scissor = wlx_sdl3_end_scissor,
         .get_frame_time = wlx_sdl3_get_frame_time,
-        .draw_text_slice    = wlx_sdl3_draw_text_slice,
-        .measure_text_slice = wlx_sdl3_measure_text_slice,
         .clipboard_get = wlx_sdl3_clipboard_get,
         .clipboard_set = wlx_sdl3_clipboard_set,
         .set_cursor = wlx_sdl3_set_cursor,

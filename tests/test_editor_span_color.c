@@ -15,7 +15,7 @@
 // follows test_editor_windowed_origin.c.
 
 // ============================================================================
-// Fixture: piece capture through draw_text_slice (exact bytes and colour)
+// Fixture: piece capture through draw_text (exact bytes and colour)
 // ============================================================================
 
 enum { SC_BAND_X_ = 9, SC_BAND_Y_ = 4, SC_LINE_H_ = 10 };
@@ -74,7 +74,7 @@ static size_t sc_fill(char *buf, size_t cap, const char *text) {
 TEST(span_color_null_identity_tabs) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
 
     char buf[64];
     size_t len = sc_fill(buf, sizeof(buf), "ab\tcd\n\tx\na\t\tb\nplain\n");
@@ -98,7 +98,7 @@ TEST(span_color_null_identity_tabs) {
 TEST(span_color_null_identity_wrapped) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
 
     char buf[128];
     size_t off = 0;
@@ -130,7 +130,7 @@ TEST(span_color_null_identity_wrapped) {
 TEST(span_color_null_identity_windowed_origin) {
     WLX_Context ctx;
     wo_ctx_init(&ctx, false);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
 
     static char buf[8200];
     size_t len = 0;
@@ -305,7 +305,7 @@ static float sc_x(size_t b) { return (float)SC_BAND_X_ + SC_UNIT_W_ * (float)b; 
 TEST(span_color_every_word_pieces_at_stored_advances) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
     char buf[64];
     size_t len = sc_fill(buf, sizeof(buf), "hello world foo\nbar baz\n");
 
@@ -352,7 +352,7 @@ TEST(span_color_every_word_pieces_at_stored_advances) {
 TEST(span_color_edge_inside_cluster_snaps_forward) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
     char buf[64];
     size_t len = sc_fill(buf, sizeof(buf),
         "e\xCC\x81" "x" "\xF0\x9F\x87\xA9\xF0\x9F\x87\xAA" "x"
@@ -397,7 +397,7 @@ TEST(span_color_edge_inside_cluster_snaps_forward) {
 TEST(span_color_end_at_or_before_offset_progresses_one_unit) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
     char buf[32];
     size_t len = sc_fill(buf, sizeof(buf), "ab\xCC\x81" "c\n");
 
@@ -425,7 +425,7 @@ TEST(span_color_end_at_or_before_offset_progresses_one_unit) {
 TEST(span_color_end_clipped_to_record_and_document) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
     char buf[32];
     size_t len = sc_fill(buf, sizeof(buf), "abc\ndef\n");
 
@@ -467,7 +467,7 @@ TEST(span_color_edge_on_tab_and_tab_inside_span) {
     {
         WLX_Context ctx;
         test_ctx_init(&ctx, 400, 100);
-        ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+        ctx.backend.draw_text = sc_capture_draw_text_slice;
         SC_Cb cb = { .mode = SC_MODE_EDGES, .edges = edges, .edge_count = 2, .a = SC_RED_ };
         SC_Opts on = sc_opts(sc_cb, &cb);
         sc_frame(&ctx, buf, sizeof(buf), &len, &on);
@@ -487,7 +487,7 @@ TEST(span_color_edge_on_tab_and_tab_inside_span) {
     {
         WLX_Context ctx;
         test_ctx_init(&ctx, 400, 100);
-        ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+        ctx.backend.draw_text = sc_capture_draw_text_slice;
         SC_Cb cb = { .mode = SC_MODE_EDGES, .edges = edges, .edge_count = 2, .a = SC_RED_ };
         sc_reset_pieces();
         sc_q_reset();
@@ -539,8 +539,8 @@ static void sc_kerning_measure_slice(const char *text, size_t len, WLX_Text_Styl
 TEST(span_color_measured_spans_sit_where_the_caret_does) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
-    ctx.backend.measure_text_slice = sc_kerning_measure_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
+    ctx.backend.measure_text = sc_kerning_measure_slice;
     static const size_t edges[] = { 1, 2 };
     SC_Cb cb = { .mode = SC_MODE_EDGES, .edges = edges, .edge_count = 2, .a = SC_RED_ };
     char buf[] = "AVX";
@@ -586,7 +586,7 @@ TEST(span_color_measured_spans_sit_where_the_caret_does) {
 TEST(span_color_span_crosses_wrapped_row) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
     char buf[128];
     memset(buf, 'a', 80);
     buf[80] = '\n';
@@ -624,7 +624,7 @@ TEST(span_color_span_crosses_wrapped_row) {
 TEST(span_color_span_crosses_windowed_origin) {
     WLX_Context ctx;
     wo_ctx_init(&ctx, false);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
     static char buf[8200];
     size_t len = wo_fill_giant(buf, sizeof(buf));
 
@@ -662,7 +662,7 @@ TEST(span_color_span_crosses_windowed_origin) {
 TEST(span_color_zero_is_front_color) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
     char buf[16];
     size_t len = sc_fill(buf, sizeof(buf), "abc\n");
 
@@ -701,7 +701,7 @@ TEST(span_color_disabled_and_opacity_applied) {
 
         WLX_Context ctx_front;
         test_ctx_init(&ctx_front, 400, 100);
-        ctx_front.backend.draw_text_slice = sc_capture_draw_text_slice;
+        ctx_front.backend.draw_text = sc_capture_draw_text_slice;
         SC_Opts as_front = sc_opts(NULL, NULL);
         as_front.disabled = disabled;
         as_front.opacity = opacity;
@@ -716,7 +716,7 @@ TEST(span_color_disabled_and_opacity_applied) {
 
         WLX_Context ctx;
         test_ctx_init(&ctx, 400, 100);
-        ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+        ctx.backend.draw_text = sc_capture_draw_text_slice;
         SC_Cb cb = { .mode = SC_MODE_CONST, .a = SC_BLUE_ };
         SC_Opts on = sc_opts(sc_cb, &cb);
         on.disabled = disabled;
@@ -852,7 +852,7 @@ TEST(span_color_no_extra_measures_on_steady_frame) {
         for (int hook = 0; hook < 2; hook++) {
             WLX_Context ctx;
             test_ctx_init(&ctx, 400, 100);
-            ctx.backend.measure_text_slice = wo_counting_measure;
+            ctx.backend.measure_text = wo_counting_measure;
             char buf[512];
             memcpy(buf, doc, sizeof(buf));
             size_t len = len0;

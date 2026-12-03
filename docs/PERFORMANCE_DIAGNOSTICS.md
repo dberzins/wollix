@@ -195,7 +195,7 @@ snapshot publication work.
 - `WLX_Perf_Frame.commands.by_type[]` and the CSV `cmd_*` columns break that
   total down by `WLX_CMD_*` type.
 - `text_measure_calls` tracks how often the core asked the backend to measure
-  text: every `measure_text` / `measure_text_slice` call, the widgets' and the
+  text: every `measure_text` call, the widgets' and the
   layout pipeline's prefix measures alike, counted where the core makes it.
 - `text_advances_calls` and `text_advances_bytes` track the batched
   `measure_text_advances` fills (when the backend implements the callback).

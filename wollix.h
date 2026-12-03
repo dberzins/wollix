@@ -738,14 +738,20 @@ typedef struct {
 // since calling a table of the wrong shape through these signatures is
 // memory-unsafe. Version 2 (v0.9): every callback takes a trailing
 // `void *user`, the table's own `user` member, so an adapter can reach
-// per-instance state instead of file-scope globals. A v0.8 table (contract
-// v1) migrates by appending `void *user` to each callback and setting
+// per-instance state instead of file-scope globals. Version 3: one text
+// pair, draw_text / measure_text, taking (text, len) byte spans; the
+// NUL-terminated pair is gone. A version 2 table renames its
+// draw_text_slice / measure_text_slice to draw_text / measure_text (or
+// wraps a NUL-terminated pair through WLX_CStr_Tmp) and sets
 // `contract_version`.
-#define WLX_BACKEND_CONTRACT_VERSION 2u
+#define WLX_BACKEND_CONTRACT_VERSION 3u
 
 typedef struct {
     uint32_t contract_version;  // WLX_BACKEND_CONTRACT_VERSION
     void    *user;              // passed as the last argument of every callback; the core never reads it
+
+    // ---- Required: wlx_begin refuses a table that leaves any of these NULL.
+
     void (*draw_rect)(WLX_Rect rect, WLX_Color color, void *user);
     // The two outline callbacks stroke inside the rect: the stroke's outer
     // edge is the rect's edge. A rounded stroke keeps the corner's outer
@@ -757,21 +763,11 @@ typedef struct {
     void (*draw_rect_lines)(WLX_Rect rect, float thick, WLX_Color color, void *user);
     void (*draw_rect_rounded)(WLX_Rect rect, float roundness, int segments, WLX_Color color, void *user);
     void (*draw_rect_rounded_lines)(WLX_Rect rect, float roundness, int segments, float thick, WLX_Color color, void *user);
-    void (*draw_circle)(float cx, float cy, float radius, int segments, WLX_Color color, void *user); /* optional: NULL falls back to draw_rect_rounded */
-    void (*draw_ring)(float cx, float cy, float inner_r, float outer_r, int segments, WLX_Color color, void *user); /* optional: NULL falls back to draw_rect_rounded_lines */
     void (*draw_line)(float x1, float y1, float x2, float y2, float thick, WLX_Color color, void *user);
-    // Text callbacks.
-    //
-    // draw_text / measure_text accept NUL-terminated text. Readiness needs one
-    // form per direction (these or the slice callbacks below); they remain
-    // available for downstream backends that have not implemented the slices.
-    //
-    // draw_text_slice / measure_text_slice accept (text, len) byte spans and
-    // are the preferred path: all in-tree backends (Raylib, SDL3, WASM)
-    // implement them and the core text pipeline routes through them by
-    // default. New backends SHOULD implement the slice callbacks; the
-    // NUL-terminated callbacks then receive only synthetic NUL-terminated
-    // input via the core fallback (rare, off the hot path).
+    // Text callbacks: (text, len) byte spans, never NUL-terminated at len,
+    // so a backend reads exactly len bytes. text is never NULL (an empty
+    // span is ("", 0)). measure_text always receives non-NULL out_w and
+    // out_h.
     //
     // Every text callback receives the style after the context's style
     // transform (wlx_set_style_transform), the one place an application
@@ -779,8 +775,8 @@ typedef struct {
     // agree. An application that still overrides individual callbacks of an
     // adapter-installed table must forward `user` unchanged and must not
     // repoint `backend.user`, which every other callback of the table reads.
-    void (*draw_text)(const char *text, float x, float y, WLX_Text_Style style, void *user);
-    void (*measure_text)(const char *text, WLX_Text_Style style, float *out_w, float *out_h, void *user);
+    void (*draw_text)(const char *text, size_t len, float x, float y, WLX_Text_Style style, void *user);
+    void (*measure_text)(const char *text, size_t len, WLX_Text_Style style, float *out_w, float *out_h, void *user);
     void (*draw_texture)(WLX_Texture texture, WLX_Rect src, WLX_Rect dst, WLX_Color tint, void *user);
     // Scissor contract: begin_scissor installs rect as the current clip.
     // Core code explicitly restores parent clipping after ending nested child
@@ -791,16 +787,17 @@ typedef struct {
     // wlx_begin) and caches the value for every wlx_frame_time read, so
     // an adapter may measure elapsed time since its own previous call.
     float (*get_frame_time)(void *user);
-    // Slice text pair: the core calls these in preference to draw_text /
-    // measure_text whenever they are set.
-    void (*draw_text_slice)(const char *text, size_t len, float x, float y, WLX_Text_Style style, void *user);
-    void (*measure_text_slice)(const char *text, size_t len, WLX_Text_Style style, float *out_w, float *out_h, void *user);
+
+    // ---- Optional: NULL takes the fallback each comment names.
+
+    void (*draw_circle)(float cx, float cy, float radius, int segments, WLX_Color color, void *user); /* optional: NULL falls back to draw_rect_rounded */
+    void (*draw_ring)(float cx, float cy, float inner_r, float outer_r, int segments, WLX_Color color, void *user); /* optional: NULL falls back to draw_rect_rounded_lines */
     // Optional batched advance measurement: fill out_advances[i] with the
     // cumulative advance width in units of the prefix [0, unit_ends[i]) of
     // one text run, for every i < unit_count, and return the number of
     // leading entries filled (a partial fill is valid; the core falls back
     // to per-unit prefix measures for the rest). NULL -> the core measures
-    // per-unit prefixes through measure_text_slice.
+    // per-unit prefixes through measure_text.
     //
     // The run (text, len) is a single-style, single-line span with no tabs
     // when tab expansion is active (the core splits at tabs and applies
@@ -819,7 +816,7 @@ typedef struct {
     // so shaping context does not carry across a chunk boundary - the same
     // documented approximation class as a tab stop inside a line. Its
     // results are retained as caret, hit-test and fit geometry against text
-    // drawn through draw_text_slice, which is why both see the transformed
+    // drawn through draw_text, which is why both see the transformed
     // style.
     size_t (*measure_text_advances)(const char *text, size_t len, WLX_Text_Style style,
                                     const size_t *unit_ends, size_t unit_count,
@@ -1606,8 +1603,8 @@ typedef struct {
 
 typedef struct {
     // Every backend text call the core makes, at the one place each is
-    // dispatched: measure_text / measure_text_slice (the widgets' and the
-    // layout pipeline's prefix measures alike) and measure_text_advances.
+    // dispatched: measure_text (the widgets' and the layout pipeline's
+    // prefix measures alike) and measure_text_advances.
     uint64_t measure_calls;
     uint64_t measured_bytes;
     uint64_t advances_calls;
@@ -2705,12 +2702,9 @@ typedef void (*WLX_Input_Handler)(WLX_Context *ctx);
 // Core API declarations
 // ============================================================================
 
-// draw_circle and draw_ring are intentionally excluded from this check: they are optional.
-// A NULL callback falls back to draw_rect_rounded / draw_rect_rounded_lines respectively.
-// Text callbacks are accepted in either form per direction: the slice entry
-// points (draw_text_slice / measure_text_slice) are the preferred contract;
-// the NUL-terminated legacy pair remains for compatibility. A backend may
-// implement only one form of each.
+// The required callbacks, the first group of WLX_Backend. The optional ones
+// (draw_circle, draw_ring and the rest of the second group) are excluded: a
+// NULL there takes its fallback.
 static inline bool wlx_backend_is_ready(const WLX_Context *ctx) {
     return ctx != NULL &&
         ctx->backend.draw_rect != NULL &&
@@ -2718,8 +2712,8 @@ static inline bool wlx_backend_is_ready(const WLX_Context *ctx) {
         ctx->backend.draw_rect_rounded != NULL &&
         ctx->backend.draw_rect_rounded_lines != NULL &&
         ctx->backend.draw_line != NULL &&
-        (ctx->backend.draw_text != NULL || ctx->backend.draw_text_slice != NULL) &&
-        (ctx->backend.measure_text != NULL || ctx->backend.measure_text_slice != NULL) &&
+        ctx->backend.draw_text != NULL &&
+        ctx->backend.measure_text != NULL &&
         ctx->backend.draw_texture != NULL &&
         ctx->backend.begin_scissor != NULL &&
         ctx->backend.end_scissor != NULL &&
@@ -2948,8 +2942,8 @@ typedef void (*WLX_Debug_Warn_Fn)(const char *file, int line, const char *msg, v
 // nothing.
 WLXDEF void wlx_set_debug_warn_handler(WLX_Context *ctx, WLX_Debug_Warn_Fn fn, void *user);
 
-// Text for custom widgets. The slice pair measures and draws an explicit
-// byte span; the C-string pair calls strlen once and forwards to it. NULL
+// Text for custom widgets. The _slice entries measure and draw an explicit
+// byte span; the C-string entries call strlen once and forward to them. NULL
 // text is an empty span. A measure asks the backend through the style
 // transform; a draw goes into the frame's command buffer (immediate mode
 // draws at once).
@@ -5552,8 +5546,9 @@ static inline int wlx_cmd_open_range(WLX_Context *ctx) {
 // Implementation: backend wrappers
 // ============================================================================
 
-// Temporary NUL-terminated copy of a byte span, for the legacy backend
-// callbacks that take C strings. The span is never peeked past `len` (a slice
+// Temporary NUL-terminated copy of a byte span, for an adapter whose
+// platform draws or measures NUL-terminated text (the text callbacks receive
+// spans that are not NUL-terminated at len). The span is never peeked past `len` (a slice
 // at the end of an allocation must not read text[len]); the copy is always
 // made. Stack buffer for short spans, heap fallback for long ones.
 // wlx_cstr_tmp_begin returns NULL when the heap fallback fails;
@@ -5817,56 +5812,36 @@ static inline WLX_Text_Style wlx_style_at_boundary(const WLX_Context *ctx, WLX_T
         ? ctx->style_transform(style, ctx->style_transform_user) : style;
 }
 
-// Private: measure a byte span (text, len).
-// Prefers measure_text_slice when available; falls back to the legacy
-// measure_text callback via a temporary null-terminated copy.
-// NULL text is normalized to an empty string.
-static inline void wlx_span_measure_text(WLX_Context *ctx,
+// Draw a byte span through the backend now: the one place the core calls
+// draw_text (the replay, and wlx_draw_text_slice in immediate mode). The
+// text is already normalised (never NULL). The recorded style is nominal;
+// the transform applies here, at the boundary, exactly as for the measure
+// that placed the text.
+static inline void wlx_draw_text_span_immediate(WLX_Context *ctx,
+        const char *text, size_t len, float x, float y, WLX_Text_Style style) {
+    ctx->backend.draw_text(text, len, x, y, wlx_style_at_boundary(ctx, style), ctx->backend.user);
+}
+
+// Public: measure a byte span, the canonical entry; the C-string
+// wlx_measure_text is a one-strlen shim around it. This is the one place the
+// core calls measure_text. NULL text is an empty span. The backend always
+// gets local output floats, so it may write both; a NULL output here is
+// simply not written.
+WLXDEF void wlx_measure_text_slice(WLX_Context *ctx,
         const char *text, size_t len,
         WLX_Text_Style style, float *out_w, float *out_h) {
     if (text == NULL) { text = ""; len = 0; }
-    style = wlx_style_at_boundary(ctx, style);
-
-    if (ctx->backend.measure_text_slice != NULL) {
-        WLX_PERF_HOOK(text_measure, ctx, len);
-        ctx->backend.measure_text_slice(text, len, style, out_w, out_h, ctx->backend.user);
-        return;
-    }
-
-    WLX_CStr_Tmp tmp;
-    const char *cstr = wlx_cstr_tmp_begin(&tmp, text, len);
-    if (cstr == NULL) {
-        if (out_w) *out_w = 0.0f;
-        if (out_h) *out_h = 0.0f;
-        return;
-    }
+    float w = 0.0f, h = 0.0f;
     WLX_PERF_HOOK(text_measure, ctx, len);
-    ctx->backend.measure_text(cstr, style, out_w, out_h, ctx->backend.user);
-    wlx_cstr_tmp_end(&tmp);
+    ctx->backend.measure_text(text, len, wlx_style_at_boundary(ctx, style), &w, &h, ctx->backend.user);
+    if (out_w) *out_w = w;
+    if (out_h) *out_h = h;
 }
 
-// Private: draw a byte span in immediate mode.
-// Prefers draw_text_slice when available; falls back to the legacy draw_text
-// callback via a temporary null-terminated copy.
-static inline void wlx_draw_text_span_immediate(WLX_Context *ctx,
-        const char *text, size_t len, float x, float y, WLX_Text_Style style) {
-    if (text == NULL) { text = ""; len = 0; }
-    style = wlx_style_at_boundary(ctx, style);
-
-    if (ctx->backend.draw_text_slice != NULL) {
-        ctx->backend.draw_text_slice(text, len, x, y, style, ctx->backend.user);
-        return;
-    }
-
-    WLX_CStr_Tmp tmp;
-    const char *cstr = wlx_cstr_tmp_begin(&tmp, text, len);
-    if (cstr == NULL) return;
-    ctx->backend.draw_text(cstr, x, y, style, ctx->backend.user);
-    wlx_cstr_tmp_end(&tmp);
-}
-
-// Private: draw-or-record a byte span (immediate or deferred).
-static inline void wlx_draw_text_span(WLX_Context *ctx,
+// Public: draw a byte span, now in immediate mode or recorded for the
+// replay. The C-string wlx_draw_text is a one-strlen shim around it. NULL
+// text is an empty span.
+WLXDEF void wlx_draw_text_slice(WLX_Context *ctx,
         const char *text, size_t len, float x, float y, WLX_Text_Style style) {
     if (text == NULL) { text = ""; len = 0; }
     if (ctx->immediate_mode) {
@@ -5874,28 +5849,6 @@ static inline void wlx_draw_text_span(WLX_Context *ctx,
     } else {
         wlx_cmd_record_text_span(ctx, text, len, x, y, style);
     }
-}
-
-// Public: measure a byte span. This is the canonical slice-based entry; the
-// C-string wlx_measure_text is a one-strlen shim around this helper. NULL
-// text is normalized to an empty span.
-WLXDEF void wlx_measure_text_slice(WLX_Context *ctx,
-        const char *text, size_t len,
-        WLX_Text_Style style, float *out_w, float *out_h) {
-    assert((ctx->backend.measure_text != NULL || ctx->backend.measure_text_slice != NULL) && "WLX_Backend.measure_text or measure_text_slice must be set");
-    if (text == NULL) { text = ""; len = 0; }
-    wlx_span_measure_text(ctx, text, len, style, out_w, out_h);
-}
-
-// Public: draw a byte span (immediate or deferred). C-string wlx_draw_text is
-// a one-strlen shim around this helper.
-WLXDEF void wlx_draw_text_slice(WLX_Context *ctx,
-        const char *text, size_t len, float x, float y, WLX_Text_Style style) {
-    if (ctx->immediate_mode) {
-        assert((ctx->backend.draw_text != NULL || ctx->backend.draw_text_slice != NULL) && "WLX_Backend.draw_text or draw_text_slice must be set");
-    }
-    if (text == NULL) { text = ""; len = 0; }
-    wlx_draw_text_span(ctx, text, len, x, y, style);
 }
 
 WLXDEF void wlx_measure_text(WLX_Context *ctx, const char *text, WLX_Text_Style style, float *out_w, float *out_h) {
@@ -6035,9 +5988,9 @@ static inline void wlx_assert_backend_ready(WLX_Context *ctx) {
     // about the callback signatures, and calling it through these signatures
     // is memory-unsafe.
     WLX_HARD_ASSERT(ctx->backend.contract_version == WLX_BACKEND_CONTRACT_VERSION,
-        "WLX_Backend contract v2 required: set .contract_version = "
-        "WLX_BACKEND_CONTRACT_VERSION and add a trailing void *user parameter "
-        "to every callback");
+        "WLX_Backend contract v3 required: set .contract_version = "
+        "WLX_BACKEND_CONTRACT_VERSION; draw_text / measure_text take (text, len) "
+        "spans, and every callback a trailing void *user parameter");
 }
 
 // ============================================================================
@@ -8608,7 +8561,7 @@ static inline void wlx_replay_dispatch_cmd(WLX_Context *ctx, const WLX_Cmd *rec,
         case WLX_CMD_TEXT:
             // The recorded style is nominal; the immediate draw applies the
             // transform at the boundary, exactly as for the measure that
-            // placed it, and owns the legacy NUL-terminated fallback.
+            // placed it.
             wlx_draw_text_span_immediate(ctx,
                 (const char *)&wlx_pool_scratch(ctx)[c->data.text.text_off],
                 c->data.text.text_len, c->data.text.x, c->data.text.y,
@@ -11831,7 +11784,7 @@ static inline bool wlx_measure_text_range(WLX_Context *ctx, const char *text, si
     }
     if (!wlx_text_range_is_utf8_safe(text, length, start, end)) return false;
 
-    wlx_span_measure_text(ctx, text + start, end - start, style, out_w, out_h);
+    wlx_measure_text_slice(ctx, text + start, end - start, style, out_w, out_h);
     return true;
 }
 
@@ -11849,7 +11802,7 @@ static inline bool wlx_draw_text_range(WLX_Context *ctx, const char *text, size_
     size_t range_len = end - start;
     if (range_len == 0) return true;
 
-    wlx_draw_text_span(ctx, text + start, range_len, x, y, style);
+    wlx_draw_text_slice(ctx, text + start, range_len, x, y, style);
     return true;
 }
 

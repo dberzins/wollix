@@ -663,19 +663,6 @@ static inline void wlx_raylib_draw_glyph_run(Font font, const char *text,
     }
 }
 
-static inline void wlx_raylib_draw_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
-    WLX_UNUSED(user);
-    WLX_RAYLIB_SCOPE_BEGIN();
-    WLX_RAYLIB_PERF_INC(draw_text_calls);
-    Font font = (style.font != WLX_FONT_DEFAULT)
-              ? *(Font *)(uintptr_t)style.font
-              : GetFontDefault();
-    wlx_raylib_draw_glyph_run(font, text, (Vector2){x, y}, (float)style.font_size,
-                              wlx_raylib_effective_spacing(style),
-                              (Color){style.color.r, style.color.g, style.color.b, style.color.a});
-    WLX_RAYLIB_SCOPE_END(text_draw_ns);
-}
-
 // Look the measurement up. A hit writes (w, h) and returns true; a miss
 // returns false and names in *slot where wlx_raylib_text_cache_store puts
 // the measurement. With CAP 0 every lookup is a miss and nothing is
@@ -709,25 +696,32 @@ static inline void wlx_raylib_text_cache_store(const WLX_Cache_Key *key, size_t 
 #endif
 }
 
-// Slice draw: Raylib's codepoint decoder needs a C string either way, so the
-// copy the core fallback used to make now lives here; measurement-cache
-// behavior is untouched (draws are uncached).
+// The draw_text callback. Raylib's codepoint decoder walks a C string, so
+// the span is copied through WLX_CStr_Tmp first: probing text[len] for an
+// existing terminator would read past the span. Draws are uncached.
 static inline void wlx_raylib_draw_text_slice(const char *text, size_t len,
         float x, float y, WLX_Text_Style style, void *user) {
     WLX_UNUSED(user);
     WLX_CStr_Tmp tmp;
     const char *cstr = wlx_cstr_tmp_begin(&tmp, text, len);
     if (cstr == NULL) return;
-    wlx_raylib_draw_text(cstr, x, y, style, user);
+    WLX_RAYLIB_SCOPE_BEGIN();
+    WLX_RAYLIB_PERF_INC(draw_text_calls);
+    Font font = (style.font != WLX_FONT_DEFAULT)
+              ? *(Font *)(uintptr_t)style.font
+              : GetFontDefault();
+    wlx_raylib_draw_glyph_run(font, cstr, (Vector2){x, y}, (float)style.font_size,
+                              wlx_raylib_effective_spacing(style),
+                              (Color){style.color.r, style.color.g, style.color.b, style.color.a});
+    WLX_RAYLIB_SCOPE_END(text_draw_ns);
     wlx_cstr_tmp_end(&tmp);
 }
 
-// Slice-aware measure: accepts explicit byte length so wlx_span_measure_text
-// can avoid the temporary null-terminated copy on internal measurement.
-// MeasureTextEx requires a C-string, so the slice is always copied through
-// the core's WLX_CStr_Tmp (stack buffer, heap for long slices): probing
-// text[len] for an existing terminator would read one byte past the slice,
-// and spans may end exactly at the end of an allocation.
+// The measure_text callback. MeasureTextEx requires a C string, so the span
+// is always copied through the core's WLX_CStr_Tmp (stack buffer, heap for
+// long spans): probing text[len] for an existing terminator would read one
+// byte past the span, and spans may end exactly at the end of an
+// allocation.
 // Cache lookup happens before the copy so cache hits skip the copy work.
 static inline void wlx_raylib_measure_text_slice(const char *text, size_t slice_len,
         WLX_Text_Style style, float *out_w, float *out_h, void *user) {
@@ -766,12 +760,6 @@ static inline void wlx_raylib_measure_text_slice(const char *text, size_t slice_
 
     wlx_cstr_tmp_end(&tmp);
     WLX_RAYLIB_SCOPE_END(text_measure_ns);
-}
-
-// The legacy C-string measure forwards to the slice form; the core reaches
-// it only through a table that leaves the slice pair NULL.
-static inline void wlx_raylib_measure_text(const char *text, WLX_Text_Style style, float *out_w, float *out_h, void *user) {
-    wlx_raylib_measure_text_slice(text, text != NULL ? strlen(text) : 0, style, out_w, out_h, user);
 }
 
 // Cumulative glyph advances of one run at each requested unit end,
@@ -1083,10 +1071,8 @@ static inline WLX_Backend wlx_backend_raylib(void) {
         .draw_ring = wlx_raylib_draw_ring,
         .draw_gradient_v = wlx_raylib_draw_gradient_v,
         .draw_line = wlx_raylib_draw_line,
-        .draw_text = wlx_raylib_draw_text,
-        .draw_text_slice = wlx_raylib_draw_text_slice,
-        .measure_text = wlx_raylib_measure_text,
-        .measure_text_slice = wlx_raylib_measure_text_slice,
+        .draw_text = wlx_raylib_draw_text_slice,
+        .measure_text = wlx_raylib_measure_text_slice,
         .measure_text_advances = wlx_raylib_measure_text_advances,
         .draw_texture = wlx_raylib_draw_texture,
         .begin_scissor = wlx_raylib_begin_scissor,

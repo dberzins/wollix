@@ -389,7 +389,8 @@ TEST(menu_width_rule_u) {
 
 // Text recorder: x of the last text drawn in a frame.
 static float _sentinel_last_text_x = 0.0f;
-static void sentinel_rec_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
+static void sentinel_rec_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style style, void *user) {
+    (void)text_len;
     (void)user;
     (void)text; (void)y; (void)style;
     _sentinel_last_text_x = x;
@@ -503,7 +504,7 @@ TEST(tooltip_content_padding) {
     ctx.backend.get_frame_time = sentinel_tt_frame_time;
     ctx.backend.draw_rect = sentinel_rec_rect;
     float text_w = 0.0f, text_h = 0.0f;
-    mock_measure_text("hint", (WLX_Text_Style){ .font_size = wlx_theme_dark.font_size },
+    mock_measure_text("hint", 4, (WLX_Text_Style){ .font_size = wlx_theme_dark.font_size },
                       &text_w, &text_h, NULL);
 
     // Pointer parked off the anchor first so the hover timer starts fresh.

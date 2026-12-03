@@ -95,12 +95,12 @@ static size_t ev_fill_lines(char *buf, size_t cap, size_t n) {
 static struct { char text[64]; float x; float y; } _ev_captures[EV_MAX_CAPTURES_];
 static int _ev_capture_count = 0;
 
-static void _ev_capture_draw_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
+static void _ev_capture_draw_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style style, void *user) {
     (void)user;
     (void)style;
     if (_ev_capture_count < EV_MAX_CAPTURES_) {
         const char *src = text ? text : "";
-        size_t len = strlen(src);
+        size_t len = text_len;
         if (len >= sizeof(_ev_captures[0].text)) len = sizeof(_ev_captures[0].text) - 1;
         memcpy(_ev_captures[_ev_capture_count].text, src, len);
         _ev_captures[_ev_capture_count].text[len] = '\0';
@@ -1094,11 +1094,11 @@ TEST(editor_gutter_numbers_and_band_shift) {
 
 // Arial-metric kerning on digits: each "11" pair measures 1px tighter
 // than the mock's per-byte advance, as the web host's sans-serif does.
-static void evg_kern11_measure(const char *text, WLX_Text_Style style,
+static void evg_kern11_measure(const char *text, size_t text_len, WLX_Text_Style style,
                                float *out_w, float *out_h, void *user) {
-    mock_measure_text(text, style, out_w, out_h, user);
+    mock_measure_text(text, text_len, style, out_w, out_h, user);
     if (!text || !out_w) return;
-    for (size_t i = 0; text[i] && text[i + 1]; i++)
+    for (size_t i = 0; i + 1 < text_len; i++)
         if (text[i] == '1' && text[i + 1] == '1') *out_w -= 1.0f;
 }
 

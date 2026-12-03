@@ -49,14 +49,14 @@ static inline void input_reset_cursor_capture(void) {
     _input_cursor_y2 = 0.0f;
 }
 
-static void input_capture_draw_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
+static void input_capture_draw_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style style, void *user) {
     (void)user;
     (void)x;
     (void)y;
     (void)style;
     _input_text_draw_count++;
     const char *source = text ? text : "";
-    size_t len = strlen(source);
+    size_t len = text_len;
     if (len >= sizeof(_input_text_draw_text)) len = sizeof(_input_text_draw_text) - 1;
     memcpy(_input_text_draw_text, source, len);
     _input_text_draw_text[len] = '\0';
@@ -67,10 +67,11 @@ static inline void input_reset_text_capture(void) {
     _input_text_draw_text[0] = '\0';
 }
 
-static void input_measure_tall_text(const char *text, WLX_Text_Style style, float *out_w, float *out_h, void *user) {
+static void input_measure_tall_text(const char *text, size_t text_len, WLX_Text_Style style, float *out_w, float *out_h, void *user) {
+    (void)text;
     (void)user;
     int font_size = style.font_size > 0 ? style.font_size : 10;
-    size_t len = text ? strlen(text) : 0;
+    size_t len = text_len;
     if (out_w) *out_w = (float)len * (float)font_size * 0.5f;
     if (out_h) *out_h = (float)font_size + 4.0f;
 }
@@ -1435,10 +1436,11 @@ TEST(inputbox_typing_resets_cursor_blink) {
 #define TFL_CAP 16
 static struct { bool text; float x, end, y; size_t len; } tfl_ev[TFL_CAP];
 static int tfl_n;
-static void tfl_text(const char *t, float x, float y, WLX_Text_Style st, void *u) {
+static void tfl_text(const char *t, size_t t_len, float x, float y, WLX_Text_Style st, void *u) {
+    (void)t;
     (void)u;
     if (tfl_n >= TFL_CAP) return;
-    size_t n = strlen(t);
+    size_t n = t_len;
     tfl_ev[tfl_n].text = true; tfl_ev[tfl_n].x = x; tfl_ev[tfl_n].y = y; tfl_ev[tfl_n].len = n;
     tfl_ev[tfl_n].end = x + (float)n * (float)st.font_size * 0.5f;
     tfl_n++;

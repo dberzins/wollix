@@ -37,7 +37,8 @@ static void cp_rec_draw_texture(WLX_Texture tex, WLX_Rect src, WLX_Rect dst, WLX
     _cp_tex_dst = dst;
 }
 
-static void cp_rec_draw_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
+static void cp_rec_draw_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style style, void *user) {
+    (void)text_len;
     (void)user;
     (void)text; (void)style;
     _cp_text_count++;

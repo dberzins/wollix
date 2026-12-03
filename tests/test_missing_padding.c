@@ -61,7 +61,8 @@ static void mp_rec_draw_ring(float cx, float cy, float inner_r, float outer_r, i
     _mp_ring_count++;
 }
 
-static void mp_rec_draw_text(const char *t, float x, float y, WLX_Text_Style s, void *user) {
+static void mp_rec_draw_text(const char *t, size_t t_len, float x, float y, WLX_Text_Style s, void *user) {
+    (void)t_len;
     (void)user;
     (void)t; (void)s;
     if (_mp_text_count == 0) {

@@ -43,9 +43,9 @@ typedef struct {
 
 static void ap_pair_init(AP_Pair *p, float w, float h) {
     test_ctx_init(&p->fallback, w, h);
-    p->fallback.backend.measure_text_slice = ap_measure_slice;
+    p->fallback.backend.measure_text = ap_measure_slice;
     test_ctx_init(&p->advances, w, h);
-    p->advances.backend.measure_text_slice = ap_measure_slice;
+    p->advances.backend.measure_text = ap_measure_slice;
     p->advances.backend.measure_text_advances = ap_measure_advances;
     ap_slice_calls = 0;
     ap_adv_calls = 0;
@@ -624,7 +624,7 @@ static size_t ap_measure_advances_decreasing(const char *text, size_t len,
 TEST(advances_decreasing_backend_is_clamped_and_reported) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
-    ctx.backend.measure_text_slice = ap_measure_slice;
+    ctx.backend.measure_text = ap_measure_slice;
     ctx.backend.measure_text_advances = ap_measure_advances_decreasing;
     wlx_set_error_handler(&ctx, ap_err_capture, NULL);
     ap_err_count = 0;
@@ -717,8 +717,8 @@ static size_t ap_neg_build(WLX_Context *ctx, const char *text, float w, bool str
 TEST(advances_negative_tracking_arms_agree) {
     AP_Pair p;
     ap_pair_init(&p, 400, 120);
-    p.fallback.backend.measure_text_slice = ap_neg_measure_slice;
-    p.advances.backend.measure_text_slice = ap_neg_measure_slice;
+    p.fallback.backend.measure_text = ap_neg_measure_slice;
+    p.advances.backend.measure_text = ap_neg_measure_slice;
     p.advances.backend.measure_text_advances = ap_neg_advances;
     ap_neg_adv_calls = 0;
 

@@ -90,10 +90,9 @@ keeps natural spacing until safe font-variant handling and explicit SDL3
 spacing support land. SDL3 debug font and WASM ignore spacing in both draw
 and measure.
 
-For backend authors, `draw_text_slice` and `measure_text_slice` are the
-preferred text callbacks. Widgets measure and draw through byte spans
-internally; legacy `draw_text` and `measure_text` remain compatibility
-fallbacks for downstream backends that still expect NUL-terminated text.
+For backend authors, the text pair `draw_text` and `measure_text` takes
+byte spans `(text, len)`: widgets measure and draw through spans, and a
+span is not NUL-terminated at `len`.
 
 ### Color fields (`WLX_TEXT_COLOR_FIELDS`)
 

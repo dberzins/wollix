@@ -173,10 +173,10 @@ TEST(sdl3_diagonal_line_honours_thickness) {
     sa_close(win);
 }
 
-// The legacy C-string text callbacks agree with the slice pair: the same
-// measure, and the same pixels, also against a slice cut out of a longer
-// string. (No SDL_ttf here: the debug-font path.)
-TEST(sdl3_legacy_text_callbacks_match_the_slice_pair) {
+// A span cut out of a longer string measures and draws exactly as the
+// whole short string does: the adapter reads len bytes, never past them.
+// (No SDL_ttf here: the debug-font path.)
+TEST(sdl3_text_span_matches_the_whole_string) {
     SDL_Window *win = sa_open(200, 100);
     ASSERT_TRUE(win != NULL);
     WLX_Context *ctx = calloc(1, sizeof *ctx);
@@ -185,28 +185,28 @@ TEST(sdl3_legacy_text_callbacks_match_the_slice_pair) {
     WLX_Text_Style style = { .font = WLX_FONT_DEFAULT, .font_size = 16,
                              .color = { 255, 255, 255, 255 } };
     float lw = 0, lh = 0, sw = 0, sh = 0;
-    b->measure_text("Hello", style, &lw, &lh, b->user);
-    b->measure_text_slice("Hello, world", 5, style, &sw, &sh, b->user);
+    b->measure_text("Hello", 5, style, &lw, &lh, b->user);
+    b->measure_text("Hello, world", 5, style, &sw, &sh, b->user);
     ASSERT_EQ_F(lw, sw, 0.0f);
     ASSERT_EQ_F(lh, sh, 0.0f);
     ASSERT_TRUE(lw > 0.0f);
-    b->measure_text("", style, &lw, &lh, b->user);
-    b->measure_text_slice("x", 0, style, &sw, &sh, b->user);
+    b->measure_text("", 0, style, &lw, &lh, b->user);
+    b->measure_text("x", 0, style, &sw, &sh, b->user);
     ASSERT_EQ_F(lw, sw, 0.0f);
     ASSERT_EQ_F(lh, sh, 0.0f);
 
     enum { W = 120, H = 24 };
-    static Uint8 legacy[W * H * 4], slice[W * H * 4];
+    static Uint8 whole[W * H * 4], slice[W * H * 4];
     SDL_Rect r = { 0, 0, W, H };
     sa_clear(win);
-    b->draw_text("Hello", 4.0f, 4.0f, style, b->user);
-    ASSERT_TRUE(sa_read(win, r, legacy));
+    b->draw_text("Hello", 5, 4.0f, 4.0f, style, b->user);
+    ASSERT_TRUE(sa_read(win, r, whole));
     sa_clear(win);
-    b->draw_text_slice("Hello, world", 5, 4.0f, 4.0f, style, b->user);
+    b->draw_text("Hello, world", 5, 4.0f, 4.0f, style, b->user);
     ASSERT_TRUE(sa_read(win, r, slice));
-    ASSERT_TRUE(memcmp(legacy, slice, sizeof legacy) == 0);
+    ASSERT_TRUE(memcmp(whole, slice, sizeof whole) == 0);
     int lit = 0;
-    for (int i = 0; i < W * H; i++) lit += legacy[i * 4] > 128;
+    for (int i = 0; i < W * H; i++) lit += whole[i * 4] > 128;
     ASSERT_TRUE(lit > 0);
     wlx_context_destroy(ctx);
     free(ctx);
@@ -650,7 +650,7 @@ TEST(sdl3_ttf_advances_end_at_the_measure) {
         for (size_t i = 1; i < n; i++) ASSERT_TRUE(adv[i] >= adv[i - 1]);
         ASSERT_TRUE(adv[0] > 0.0f);
         float w = 0, h = 0;
-        b->measure_text_slice(s, strlen(s), style, &w, &h, b->user);
+        b->measure_text(s, strlen(s), style, &w, &h, b->user);
         ASSERT_EQ_F(adv[n - 1], w, 0.001f);
     }
     wlx_sdl3_text_cache_clear();
@@ -683,9 +683,9 @@ TEST(sdl3_ttf_measure_holds_across_scale) {
         const char *s = samples[k];
         float w1 = 0, h1 = 0, w2 = 0, h2 = 0;
         g_wlx_sdl3.scale = 1.0f;
-        b->measure_text_slice(s, strlen(s), style, &w1, &h1, b->user);
+        b->measure_text(s, strlen(s), style, &w1, &h1, b->user);
         g_wlx_sdl3.scale = 2.0f;
-        b->measure_text_slice(s, strlen(s), style, &w2, &h2, b->user);
+        b->measure_text(s, strlen(s), style, &w2, &h2, b->user);
         g_wlx_sdl3.scale = 1.0f;
         size_t ends[16];
         size_t clusters = sa_unit_ends(s, ends, 16);
@@ -746,7 +746,7 @@ static WLX_Perf_SDL3_Frame sa_cache_measure(SA_Cache *c, int size, int from, int
         char label[32];
         int len = snprintf(label, sizeof label, "label %05d", i);
         float w = 0, h = 0;
-        b->measure_text_slice(label, (size_t)len, style, &w, &h, b->user);
+        b->measure_text(label, (size_t)len, style, &w, &h, b->user);
     }
     wlx_perf_sdl3_end_frame(1);
     return *wlx_perf_sdl3_get_last_frame();
@@ -1222,7 +1222,7 @@ TEST(sdl3_wait_frame_waits_again_after_a_cancelled_quit) {
 SUITE(adapter_sdl3) {
     RUN_TEST(sdl3_outline_honours_thickness);
     RUN_TEST(sdl3_diagonal_line_honours_thickness);
-    RUN_TEST(sdl3_legacy_text_callbacks_match_the_slice_pair);
+    RUN_TEST(sdl3_text_span_matches_the_whole_string);
     RUN_TEST(sdl3_rebound_context_restarts_text_input);
     RUN_TEST(sdl3_event_watch_survives_sdl_reinit);
     RUN_TEST(sdl3_reinit_forgets_cursors_and_button_edges);

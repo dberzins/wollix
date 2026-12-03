@@ -42,12 +42,12 @@ static void wo_counting_measure(const char *text, size_t len, WLX_Text_Style sty
 static struct { char text[80]; float x; float y; size_t len; } wo_texts[WO_MAX_TEXTS_];
 static int wo_text_count;
 
-static void wo_capture_draw_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
+static void wo_capture_draw_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style style, void *user) {
     (void)user;
     (void)style;
     if (wo_text_count < WO_MAX_TEXTS_) {
         const char *src = text ? text : "";
-        size_t len = strlen(src);
+        size_t len = text_len;
         wo_texts[wo_text_count].len = len;
         if (len >= sizeof(wo_texts[0].text)) len = sizeof(wo_texts[0].text) - 1;
         memcpy(wo_texts[wo_text_count].text, src, len);
@@ -79,7 +79,7 @@ static void wo_reset_captures(void) {
 // paths must produce identical origin geometry on the shared mock model.
 static void wo_ctx_init_w(WLX_Context *ctx, bool advances, float ctx_w) {
     test_ctx_init(ctx, ctx_w, 100);
-    ctx->backend.measure_text_slice = wo_counting_measure;
+    ctx->backend.measure_text = wo_counting_measure;
     ctx->backend.draw_text = wo_capture_draw_text;
     if (advances) test_install_mock_advances(ctx);
     wo_calls = 0;

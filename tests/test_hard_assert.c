@@ -247,10 +247,10 @@ TEST(hard_assert_fires_on_delete_past_length) {
     ASSERT_TRUE(run_in_child(trigger_text_delete_past_length) == CHILD_ABORTED);
 }
 
-// A backend table that never declared the v2 contract (a pre-0.9 table
+// A backend table that never declared a contract version (a pre-0.9 table
 // assigned field by field, or one whose author forgot the version) must
 // fail at wlx_begin in every build, since calling its callbacks through
-// the v2 signatures would be memory-unsafe.
+// the current signatures would be memory-unsafe.
 static void trigger_backend_contract_mismatch(void) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
@@ -262,6 +262,22 @@ static void trigger_backend_contract_mismatch(void) {
 
 TEST(hard_assert_fires_on_backend_contract_mismatch) {
     ASSERT_TRUE(run_in_child(trigger_backend_contract_mismatch) == CHILD_ABORTED);
+}
+
+// A table of the previous contract (version 2: a NUL-terminated text pair
+// beside the span pair) is refused at wlx_begin in every build: its text
+// callbacks would be called through the version 3 signatures.
+static void trigger_backend_contract_v2(void) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    ctx.backend.contract_version = 2;
+    test_frame_begin(&ctx, 0, 0, false, false);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
+}
+
+TEST(hard_assert_fires_on_a_version_2_table) {
+    ASSERT_TRUE(run_in_child(trigger_backend_contract_v2) == CHILD_ABORTED);
 }
 
 // --- The release error surface: default handler and sink, no handler installed ---
@@ -533,6 +549,7 @@ SUITE(hard_assert) {
     RUN_TEST(hard_assert_fires_on_insert_past_length);
     RUN_TEST(hard_assert_fires_on_delete_past_length);
     RUN_TEST(hard_assert_fires_on_backend_contract_mismatch);
+    RUN_TEST(hard_assert_fires_on_a_version_2_table);
     RUN_TEST(default_handler_returns_under_ndebug);
     RUN_TEST(default_handler_wrong_kind_end_closes_the_panel);
     RUN_TEST(default_handler_reports_id_pushed_at_end);

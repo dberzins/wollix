@@ -490,7 +490,7 @@ static Traffic_Result run_traffic_case(const char *name, char *buf, size_t cap,
     tr.name = name;
     WLX_Context ctx;
     test_ctx_init(&ctx, 800, 600);
-    ctx.backend.measure_text_slice = traffic_measure_slice;
+    ctx.backend.measure_text = traffic_measure_slice;
     if (advances) ctx.backend.measure_text_advances = traffic_measure_advances;
     g_highlight = highlighted;
 

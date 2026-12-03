@@ -30,7 +30,8 @@ static void ibi_rec_draw_texture(WLX_Texture tex, WLX_Rect src, WLX_Rect dst, WL
     _ibi_tex_tint = tint;
 }
 
-static void ibi_rec_draw_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
+static void ibi_rec_draw_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style style, void *user) {
+    (void)text_len;
     (void)user;
     (void)text; (void)x; (void)y; (void)style;
     _ibi_text_count++;

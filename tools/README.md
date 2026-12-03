@@ -62,7 +62,7 @@ scenario as well, its page posting the results back to the script.
 - **accuracy**: at every unit end of 400 generated log lines, short UI
   strings and a mixed set (accents, combining marks, CJK, emoji
   sequences, Greek, Cyrillic, tabs), the host's `measure_text_advances`
-  against its own whole-prefix `measure_text_slice`, at 14 and 16 px.
+  against its own whole-prefix `measure_text`, at 14 and 16 px.
 - **page-move**: Page Down through a 10 MiB log in a read-only
   `wlx_editor`, and the time inside the host's measuring imports in the
   frames that bring a page of lines into view.

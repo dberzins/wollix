@@ -1183,10 +1183,10 @@ TEST(grid_content_col_state_per_id_and_reclaimed) {
 // layout slot.
 static int _grid_measure_calls;
 
-static void _grid_counting_measure(const char *text, WLX_Text_Style style,
+static void _grid_counting_measure(const char *text, size_t text_len, WLX_Text_Style style,
                                    float *out_w, float *out_h, void *user) {
     _grid_measure_calls++;
-    mock_measure_text(text, style, out_w, out_h, user);
+    mock_measure_text(text, text_len, style, out_w, out_h, user);
 }
 
 TEST(grid_without_content_col_adds_no_measure) {

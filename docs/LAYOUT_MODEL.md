@@ -1437,18 +1437,17 @@ every signature and what each callback does. This section covers how the
 core uses the table.
 
 - **Version and `user`.** `contract_version` must equal
-  `WLX_BACKEND_CONTRACT_VERSION`, which is 2 since v0.9. Every callback
-  takes a trailing `void *user`, which is the table's own `user` member.
+  `WLX_BACKEND_CONTRACT_VERSION`, which is 3. Every callback takes a
+  trailing `void *user` (since v0.9), which is the table's own `user`
+  member.
   The core passes it on every call and never reads it, so an adapter can
   reach per-instance state without file-scope globals.
-- **Required callbacks.** A table is ready (`wlx_backend_is_ready`) when
-  nine callbacks are set: the four rectangle callbacks, `draw_line`,
-  `draw_texture`, `begin_scissor`, `end_scissor` and `get_frame_time`. It
-  also needs one form of each text direction: `draw_text_slice` or
-  `draw_text`, and `measure_text_slice` or `measure_text`. The slice
-  forms take a byte span and are the preferred contract. The
-  NUL-terminated forms are the compatibility floor, and the core reaches
-  them through a temporary copy.
+- **Required callbacks.** The table lists them first. A table is ready
+  (`wlx_backend_is_ready`) when all eleven are set: the four rectangle
+  callbacks, `draw_line`, the text pair `draw_text` and `measure_text`,
+  `draw_texture`, `begin_scissor`, `end_scissor` and `get_frame_time`.
+  The text pair takes byte spans `(text, len)` that are not
+  NUL-terminated at `len`.
 - **Optional callbacks.** Every other callback may be `NULL`, and each
   has a fallback:
   - `draw_circle` and `draw_ring` go through the rounded-rectangle
@@ -1465,8 +1464,12 @@ core uses the table.
   other contract version stops the program in every build, release
   included, before any callback runs. Calling a table of the wrong shape
   through these signatures is memory-unsafe.
-- **A v0.8 table** (no `user`, no version) migrates by appending
-  `void *user` to every callback and setting `contract_version`.
+- **A version 2 table** migrates by renaming `draw_text_slice` /
+  `measure_text_slice` to `draw_text` / `measure_text` (a table with only
+  the NUL-terminated pair wraps it, copying each span into a
+  NUL-terminated buffer first) and setting `contract_version`. A v0.8
+  table (no `user`, no version) also appends `void *user` to every
+  callback.
 
 Draw and measure must agree for the same text and style on each backend,
 and native whole-run text rendering must keep working. The public text

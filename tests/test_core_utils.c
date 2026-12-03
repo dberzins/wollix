@@ -98,10 +98,11 @@ TEST(outline_subpixel_scales_alpha_below_one_px) {
 
 // A measure that reports no line height, so the reference line height must
 // fall back to the font size while the space advance still comes back.
-static void _cu_measure_flat(const char *text, WLX_Text_Style style, float *out_w, float *out_h, void *user) {
+static void _cu_measure_flat(const char *text, size_t text_len, WLX_Text_Style style, float *out_w, float *out_h, void *user) {
+    (void)text;
     (void)user;
     (void)style;
-    size_t len = text ? strlen(text) : 0;
+    size_t len = text_len;
     if (out_w) *out_w = (float)len * 7.0f;
     if (out_h) *out_h = 0.0f;
 }
