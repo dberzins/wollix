@@ -1427,6 +1427,30 @@ static bool wlx_editor_index_sync(WLX_Context *ctx, WLX_Id id, WLX_Editor_State 
     return true;
 }
 
+// The line-number gutter's width, capped at the band: the digit count of
+// the line total plus three quarters of a digit of padding per side
+// (*gutter_pad). The measured reference is a run of zeros of that count,
+// never the total's own digits: kerning (the "11" pair of Arial metrics)
+// and proportional figures would move the text band on an edit that keeps
+// the digit count. Both the width and the padding derive from the
+// measured digits, never from the space advance: digit and space metrics
+// diverge across backends.
+static float wlx_editor_gutter_width(WLX_Context *ctx, const WLX_Editor_Opt *opt,
+    WLX_Text_Style ts, size_t line_count, float band_w, float *gutter_pad)
+{
+    char max_num[24];
+    int max_len = snprintf(max_num, sizeof(max_num), "%zu", line_count);
+    if (max_len < 1) max_len = 1;
+    memset(max_num, '0', (size_t)max_len);
+    float max_num_w = 0.0f, max_num_h = 0.0f;
+    wlx_measure_text_slice(ctx, max_num, (size_t)max_len, ts, &max_num_w, &max_num_h);
+    if (max_num_w <= 0.0f) max_num_w = (float)max_len * (float)opt->font_size * 0.5f;
+    *gutter_pad = (max_num_w / (float)max_len) * 0.75f;
+    float gutter_w = max_num_w + 2.0f * *gutter_pad;
+    if (gutter_w > band_w) gutter_w = band_w;
+    return gutter_w;
+}
+
 // Resolve the frame's band geometry from the field interior: the
 // line-number gutter strip, both scrollbar strips and their tracks,
 // the wrapped-overflow probe, and the pre-strip window band height,
@@ -1449,29 +1473,13 @@ static WLX_Editor_Band wlx_editor_resolve_band(WLX_Context *ctx, const WLX_Edito
     if (band.w < 0.0f) band.w = 0.0f;
     if (band.h < 0.0f) band.h = 0.0f;
 
-    // Line-number gutter on the leading edge, sized by the digit count
-    // of the line total plus three quarters of a digit of padding per
-    // side. The measured reference is a run of zeros of that count,
-    // never the total's own digits: kerning (the "11" pair of Arial
-    // metrics) and proportional figures would move the text band on an
-    // edit that keeps the digit count. Both the width and the padding
-    // derive from the measured digits, never from the space advance:
-    // digit and space metrics diverge across backends. The band (and
-    // with it every scrollbar track) starts after the strip.
+    // Line-number gutter on the leading edge (wlx_editor_gutter_width). The
+    // band (and with it every scrollbar track) starts after the strip.
     float gutter_w = 0.0f;
     float gutter_pad = 2.0f;
     WLX_Rect gutter_rect = {0};
     if (opt->line_numbers && line_count > 0) {
-        char max_num[24];
-        int max_len = snprintf(max_num, sizeof(max_num), "%zu", line_count);
-        if (max_len < 1) max_len = 1;
-        memset(max_num, '0', (size_t)max_len);
-        float max_num_w = 0.0f, max_num_h = 0.0f;
-        wlx_measure_text_slice(ctx, max_num, (size_t)max_len, ts, &max_num_w, &max_num_h);
-        if (max_num_w <= 0.0f) max_num_w = (float)max_len * (float)opt->font_size * 0.5f;
-        gutter_pad = (max_num_w / (float)max_len) * 0.75f;
-        gutter_w = max_num_w + 2.0f * gutter_pad;
-        if (gutter_w > band.w) gutter_w = band.w;
+        gutter_w = wlx_editor_gutter_width(ctx, opt, ts, line_count, band.w, &gutter_pad);
         gutter_rect = (WLX_Rect){ band.x, band.y, gutter_w, band.h };
         band.x += gutter_w;
         band.w -= gutter_w;
