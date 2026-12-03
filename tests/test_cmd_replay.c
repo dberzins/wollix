@@ -497,58 +497,6 @@ TEST(replay_stress_10k_widgets) {
 }
 
 // ============================================================================
-// 6.9 Opt-out parity: deferred vs. immediate produce same positions
-// ============================================================================
-
-TEST(replay_optout_parity) {
-    WLX_Context ctx;
-    crec_ctx_init(&ctx, 400, 300);
-
-    // Deferred mode
-    crec_frame_begin(&ctx, 0, 0, false, false);
-    wlx_layout_begin_s(&ctx, WLX_VERT,
-        WLX_SIZES(WLX_SLOT_PX(50), WLX_SLOT_PX(100), WLX_SLOT_PX(50)));
-        crec_marker(&ctx, MARK_A, 50);
-        crec_marker(&ctx, MARK_B, 100);
-        crec_marker(&ctx, MARK_C, 50);
-    crec_frame_end(&ctx);
-
-    int ai = crec_find_color(MARK_A, 0);
-    int bi = crec_find_color(MARK_B, 0);
-    int ci = crec_find_color(MARK_C, 0);
-    ASSERT_TRUE(ai >= 0);
-    ASSERT_TRUE(bi >= 0);
-    ASSERT_TRUE(ci >= 0);
-    float ya_def = _crec_log[ai].y;
-    float yb_def = _crec_log[bi].y;
-    float yc_def = _crec_log[ci].y;
-
-    // Immediate mode
-    crec_reset();
-    memset(&_test_staged_input, 0, sizeof(_test_staged_input));
-    wlx_begin_immediate(&ctx, ctx.rect, _test_input_handler);
-
-    wlx_layout_begin_s(&ctx, WLX_VERT,
-        WLX_SIZES(WLX_SLOT_PX(50), WLX_SLOT_PX(100), WLX_SLOT_PX(50)));
-        crec_marker(&ctx, MARK_A, 50);
-        crec_marker(&ctx, MARK_B, 100);
-        crec_marker(&ctx, MARK_C, 50);
-    crec_frame_end(&ctx);
-
-    int ai2 = crec_find_color(MARK_A, 0);
-    int bi2 = crec_find_color(MARK_B, 0);
-    int ci2 = crec_find_color(MARK_C, 0);
-    ASSERT_TRUE(ai2 >= 0);
-    ASSERT_TRUE(bi2 >= 0);
-    ASSERT_TRUE(ci2 >= 0);
-
-    ASSERT_EQ_F(_crec_log[ai2].y, ya_def, 0.5f);
-    ASSERT_EQ_F(_crec_log[bi2].y, yb_def, 0.5f);
-    ASSERT_EQ_F(_crec_log[ci2].y, yc_def, 0.5f);
-    wlx_context_destroy(&ctx);
-}
-
-// ============================================================================
 // 6.10 WLX_NO_RANGE sentinel: root range has WLX_NO_RANGE parent; child
 //      ranges have a valid parent index.
 // ============================================================================
@@ -805,7 +753,6 @@ SUITE(cmd_replay) {
     RUN_TEST(replay_cascade_nested_content);
     RUN_TEST(replay_string_lifetime);
     RUN_TEST(replay_stress_10k_widgets);
-    RUN_TEST(replay_optout_parity);
     RUN_TEST(replay_no_range_sentinel);
     RUN_TEST(replay_nested_layout_parentage);
     RUN_TEST(replay_text_cmd_stores_byte_length);

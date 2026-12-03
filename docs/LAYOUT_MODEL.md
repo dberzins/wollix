@@ -231,9 +231,6 @@ helpers then never wait, and the core reports a frame that drew something
 new although no input arrived and no request was due, naming the first
 draw call that differs.
 
-Under [`wlx_begin_immediate`](#immediate-mode-opt-out) nothing is
-compared, so the value is always `0` and the application never rests.
-
 ---
 
 ### Units and the device grid
@@ -1557,21 +1554,6 @@ parent slot is finalized. Deferral lets `wlx_layout_end` compute the
 delta between provisional and resolved positions and write it into a
 range table. The replay pass in `wlx_end` then shifts every command by
 the correct offset.
-
-### Immediate mode opt-out
-
-For debugging, profiling, or backwards compatibility, call
-`wlx_begin_immediate` instead of `wlx_begin`:
-
-```c
-wlx_begin_immediate(&ctx, root_rect, input_handler);
-    // draws dispatch directly to the backend (no deferral)
-wlx_end(&ctx);
-```
-
-In immediate mode, `wlx_end` skips the replay pass. CONTENT slots
-still work but may show a one-frame positional lag on the first frame
-they appear or change shape.
 
 ### Demo ordering
 

@@ -382,71 +382,47 @@ TEST(edge_opacity_negative) {
 
 // ── Border clamp ────────────────────────────────────────────────────────────
 
+// One frame drawing one outline: the replay leaves its thickness and colour
+// in the mock's last-border record.
+static void border_clamp_frame(WLX_Context *ctx, float thick, WLX_Color c) {
+    test_frame_begin(ctx, 0, 0, false, false);
+    wlx_draw_rect_lines(ctx, (WLX_Rect){ 10, 10, 100, 50 }, thick, c);
+    test_frame_end(ctx);
+}
+
 TEST(border_clamp_subpixel) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
-    test_frame_begin(&ctx, 0, 0, false, false);
-    ctx.immediate_mode = true;
-
-    WLX_Rect r = {10, 10, 100, 50};
     WLX_Color white = {255, 255, 255, 255};
 
     // Sub-pixel: thick clamped to 1px, alpha scaled by thickness
-    wlx_draw_rect_lines(&ctx, r, 0.5f, white);
+    border_clamp_frame(&ctx, 0.5f, white);
     ASSERT_EQ_F(_mock_last_border_thick, 1.0f, 0.001f);
     ASSERT_EQ_INT(_mock_last_border_color.a, 128);  // 255 * 0.5 ≈ 128
 
-    wlx_draw_rect_lines(&ctx, r, 0.3f, white);
+    border_clamp_frame(&ctx, 0.3f, white);
     ASSERT_EQ_F(_mock_last_border_thick, 1.0f, 0.001f);
     ASSERT_EQ_INT(_mock_last_border_color.a, 77);   // 255 * 0.3 ≈ 77
 
-    wlx_draw_rect_lines(&ctx, r, 0.001f, white);
+    border_clamp_frame(&ctx, 0.001f, white);
     ASSERT_EQ_F(_mock_last_border_thick, 1.0f, 0.001f);
     ASSERT_TRUE(_mock_last_border_color.a <= 1);     // nearly transparent
 
     // At or above 1px: no alpha change
-    wlx_draw_rect_lines(&ctx, r, 1.0f, white);
+    border_clamp_frame(&ctx, 1.0f, white);
     ASSERT_EQ_F(_mock_last_border_thick, 1.0f, 0.001f);
     ASSERT_EQ_INT(_mock_last_border_color.a, 255);   // unchanged
 
-    wlx_draw_rect_lines(&ctx, r, 2.5f, white);
+    border_clamp_frame(&ctx, 2.5f, white);
     ASSERT_EQ_F(_mock_last_border_thick, 2.5f, 0.001f);
     ASSERT_EQ_INT(_mock_last_border_color.a, 255);   // unchanged
 
     // Sub-pixel with pre-existing partial alpha
     WLX_Color half = {255, 255, 255, 128};
-    wlx_draw_rect_lines(&ctx, r, 0.5f, half);
+    border_clamp_frame(&ctx, 0.5f, half);
     ASSERT_EQ_F(_mock_last_border_thick, 1.0f, 0.001f);
     ASSERT_EQ_INT(_mock_last_border_color.a, 64);    // 128 * 0.5 = 64
 
-    test_frame_end(&ctx);
-    wlx_context_destroy(&ctx);
-}
-
-// ── wlx_begin_immediate opt-out ─────────────────────────────────────────────
-
-TEST(begin_immediate_dispatches_directly) {
-    WLX_Context ctx;
-    test_ctx_init(&ctx, 400, 300);
-
-    // Use wlx_begin_immediate instead of test_frame_begin
-    memset(&_test_staged_input, 0, sizeof(_test_staged_input));
-    wlx_begin_immediate(&ctx, ctx.rect, _test_input_handler);
-
-    // immediate_mode should be set
-    ASSERT_TRUE(ctx.immediate_mode);
-
-    // Draws should dispatch directly, observable via mock state
-    WLX_Rect r = {10, 20, 100, 50};
-    WLX_Color white = {255, 255, 255, 255};
-    wlx_draw_rect_lines(&ctx, r, 3.0f, white);
-    ASSERT_EQ_F(_mock_last_border_thick, 3.0f, 0.001f);
-    ASSERT_EQ_INT(_mock_last_border_color.a, 255);
-
-    // No commands should be recorded
-    ASSERT_EQ_INT((int)ctx.arena.commands.count, 0);
-
-    test_frame_end(&ctx);
     wlx_context_destroy(&ctx);
 }
 
@@ -507,7 +483,4 @@ SUITE(edge_cases) {
 
     // Border clamp
     RUN_TEST(border_clamp_subpixel);
-
-    // Opt-out (wlx_begin_immediate)
-    RUN_TEST(begin_immediate_dispatches_directly);
 }

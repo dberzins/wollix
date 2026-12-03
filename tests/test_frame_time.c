@@ -37,21 +37,6 @@ TEST(frame_time_sampled_once_per_frame) {
     wlx_context_destroy(&ctx);
 }
 
-TEST(frame_time_immediate_mode_samples_too) {
-    WLX_Context ctx;
-    test_ctx_init(&ctx, 800, 600);
-    ctx.backend.get_frame_time = ft_counting_get_frame_time;
-    ft_calls = 0;
-
-    wlx_begin_immediate(&ctx, wlx_rect(0, 0, 800, 600), _test_input_handler);
-    ASSERT_TRUE(ft_calls == 1);
-    ASSERT_TRUE(wlx_frame_time(&ctx) == wlx_frame_time(&ctx));
-    wlx_end(&ctx);
-
-    wlx_context_destroy(&ctx);
-}
-
 SUITE(frame_time) {
     RUN_TEST(frame_time_sampled_once_per_frame);
-    RUN_TEST(frame_time_immediate_mode_samples_too);
 }

@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed (Breaking)
 
+- **`wlx_begin_immediate` is removed; every frame records and replays.**
+  The opt-out sent draws straight to the backend during the frame. It
+  skipped the replay that the slot offsets, the scissor clamps, the
+  overlay layers and the frame-demand comparison rest on: under it,
+  `wlx_frame_delay` always read 0, so the application never rested.
+  `WLX_Context.immediate_mode` goes with it.
+  - **Migration:** call `wlx_begin`. A backend receives the same calls,
+    in order, inside `wlx_end`. A test that read the backend in the
+    middle of a frame reads it after `wlx_end`.
 - **Input state v3: `mouse_held` removed, and the struct re-packed.**
   `WLX_Input_State.mouse_held` was a legacy twin of `mouse_down` that no
   core path read. The fields are now grouped: mouse (the three buttons

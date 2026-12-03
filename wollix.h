@@ -2478,7 +2478,6 @@ typedef struct WLX_Context {
 
     int current_range_idx;     // active range during recording, -1 when none
     int current_layer;         // layer stamped onto newly opened ranges (0 = base)
-    bool immediate_mode;       // true = dispatch directly (today's behavior)
     bool cull_offscreen;       // true = skip recording rect-bounded draw commands
                                // fully outside the active clip (deferred path only)
 
@@ -2861,7 +2860,6 @@ WLXDEF WLX_State wlx_get_state_impl(WLX_Context *ctx, size_t state_size, const c
 WLXDEF size_t wlx_state_prune(WLX_Context *ctx, uint32_t max_age);
 
 WLXDEF void wlx_begin(WLX_Context *ctx, WLX_Rect r, WLX_Input_Handler input_handler);
-WLXDEF void wlx_begin_immediate(WLX_Context *ctx, WLX_Rect r, WLX_Input_Handler input_handler);
 WLXDEF void wlx_end(WLX_Context *ctx);
 // This frame's device pixels per unit (1.0 before the first frame, when the
 // backend has no get_content_scale, or when its value was unusable). Read it
@@ -2876,8 +2874,8 @@ WLXDEF float wlx_content_scale(const WLX_Context *ctx);
 // library itself never waits. It is 0 when this frame's input differs from
 // the previous frame's or carries an event (a press, wheel motion, a key
 // press or repeat, committed text), when this frame's backend draw calls
-// differ from the previous frame's, when a frame was requested for now, and
-// always under wlx_begin_immediate. What the comparison cannot see needs a
+// differ from the previous frame's, and when a frame was requested for now.
+// What the comparison cannot see needs a
 // request: pixels that change behind an unchanged texture handle, anything
 // the application draws itself, and data that will change the next frame.
 WLXDEF float wlx_frame_delay(const WLX_Context *ctx);
@@ -2911,8 +2909,7 @@ WLXDEF void wlx_context_destroy(WLX_Context *ctx);
 // Opt-in (default off): when enabled, the deferred recorder skips rect-bounded
 // draw commands that lie fully outside the active clip, trimming command-buffer
 // size and backend replay for over-drawn lists/panels. Output is unchanged
-// because only provably-invisible commands are dropped. Immediate mode is
-// unaffected (it relies on the backend scissor).
+// because only provably-invisible commands are dropped.
 WLXDEF void wlx_set_cull_offscreen(WLX_Context *ctx, bool enabled);
 
 // Install (or clear, with NULL) the context's style transform. Every call
@@ -2949,8 +2946,7 @@ WLXDEF void wlx_set_debug_warn_handler(WLX_Context *ctx, WLX_Debug_Warn_Fn fn, v
 // Text for custom widgets. The _slice entries measure and draw an explicit
 // byte span; the C-string entries call strlen once and forward to them. NULL
 // text is an empty span. A measure asks the backend through the style
-// transform; a draw goes into the frame's command buffer (immediate mode
-// draws at once).
+// transform; a draw goes into the frame's command buffer for the replay.
 WLXDEF void wlx_measure_text_slice(WLX_Context *ctx, const char *text, size_t len,
     WLX_Text_Style style, float *out_w, float *out_h);
 WLXDEF void wlx_draw_text_slice(WLX_Context *ctx, const char *text, size_t len,
@@ -3342,9 +3338,8 @@ typedef struct {
 // Begin an overlay: an absolutely positioned subtree at a window-space rect,
 // drawn on the next layer (over everything on lower layers this frame) and
 // owning press/hover on top per the arbitration model. It consumes no parent
-// slot and contributes nothing to parent content tracking. Deferred mode
-// only; in immediate mode the body draws in place at the call position
-// (WLX_DEBUG warns once per site). Close with wlx_overlay_end.
+// slot and contributes nothing to parent content tracking. Close with
+// wlx_overlay_end.
 WLXDEF void wlx_overlay_begin_impl(WLX_Context *ctx, size_t count, WLX_Rect rect,
     WLX_Overlay_Opt opt, const char *file, int line);
 #define wlx_overlay_begin(ctx, count, rect, ...) \
@@ -5816,12 +5811,11 @@ static inline WLX_Text_Style wlx_style_at_boundary(const WLX_Context *ctx, WLX_T
         ? ctx->style_transform(style, ctx->style_transform_user) : style;
 }
 
-// Draw a byte span through the backend now: the one place the core calls
-// draw_text (the replay, and wlx_draw_text_slice in immediate mode). The
-// text is already normalised (never NULL). The recorded style is nominal;
-// the transform applies here, at the boundary, exactly as for the measure
-// that placed the text.
-static inline void wlx_draw_text_span_immediate(WLX_Context *ctx,
+// Draw a recorded byte span through the backend: the one place the core
+// calls draw_text, from the replay. The text is never NULL. The recorded
+// style is nominal; the transform applies here, at the boundary, exactly as
+// for the measure that placed the text.
+static inline void wlx_backend_draw_text(WLX_Context *ctx,
         const char *text, size_t len, float x, float y, WLX_Text_Style style) {
     ctx->backend.draw_text(text, len, x, y, wlx_style_at_boundary(ctx, style), ctx->backend.user);
 }
@@ -5842,17 +5836,12 @@ WLXDEF void wlx_measure_text_slice(WLX_Context *ctx,
     if (out_h) *out_h = h;
 }
 
-// Public: draw a byte span, now in immediate mode or recorded for the
-// replay. The C-string wlx_draw_text is a one-strlen shim around it. NULL
-// text is an empty span.
+// Public: record a byte span for the replay. The C-string wlx_draw_text is
+// a one-strlen shim around it. NULL text is an empty span.
 WLXDEF void wlx_draw_text_slice(WLX_Context *ctx,
         const char *text, size_t len, float x, float y, WLX_Text_Style style) {
     if (text == NULL) { text = ""; len = 0; }
-    if (ctx->immediate_mode) {
-        wlx_draw_text_span_immediate(ctx, text, len, x, y, style);
-    } else {
-        wlx_cmd_record_text_span(ctx, text, len, x, y, style);
-    }
+    wlx_cmd_record_text_span(ctx, text, len, x, y, style);
 }
 
 WLXDEF void wlx_measure_text(WLX_Context *ctx, const char *text, WLX_Text_Style style, float *out_w, float *out_h) {
@@ -5866,12 +5855,7 @@ WLXDEF void wlx_draw_text(WLX_Context *ctx, const char *text, float x, float y, 
 }
 
 static inline void wlx_draw_rect(WLX_Context *ctx, WLX_Rect rect, WLX_Color color) {
-    if (ctx->immediate_mode) {
-        assert(ctx->backend.draw_rect != NULL && "WLX_Backend.draw_rect must be set");
-        ctx->backend.draw_rect(rect, color, ctx->backend.user);
-    } else {
-        wlx_cmd_record_rect(ctx, rect, color);
-    }
+    wlx_cmd_record_rect(ctx, rect, color);
 }
 
 // Sub-pixel outline rule: backends get a 1 px line with the alpha scaled
@@ -5885,71 +5869,37 @@ static inline void wlx_outline_subpixel(float *thick, WLX_Color *color) {
 
 static inline void wlx_draw_rect_lines(WLX_Context *ctx, WLX_Rect rect, float thick, WLX_Color color) {
     wlx_outline_subpixel(&thick, &color);
-    if (ctx->immediate_mode) {
-        assert(ctx->backend.draw_rect_lines != NULL && "WLX_Backend.draw_rect_lines must be set");
-        ctx->backend.draw_rect_lines(rect, thick, color, ctx->backend.user);
-    } else {
-        wlx_cmd_record_rect_lines(ctx, rect, thick, color);
-    }
+    wlx_cmd_record_rect_lines(ctx, rect, thick, color);
 }
 
 static inline void wlx_draw_rect_rounded(WLX_Context *ctx, WLX_Rect rect, float roundness, int segments, WLX_Color color) {
     if (roundness >= 1.0f && fabsf(rect.w - rect.h) < 0.5f
             && ctx->backend.draw_circle) {
         float r = rect.w * 0.5f;
-        if (ctx->immediate_mode) {
-            ctx->backend.draw_circle(rect.x + r, rect.y + r, r, segments, color, ctx->backend.user);
-        } else {
-            wlx_cmd_record_circle(ctx, rect.x + r, rect.y + r, r, segments, color);
-        }
+        wlx_cmd_record_circle(ctx, rect.x + r, rect.y + r, r, segments, color);
         return;
     }
-    if (ctx->immediate_mode) {
-        assert(ctx->backend.draw_rect_rounded != NULL && "WLX_Backend.draw_rect_rounded must be set");
-        ctx->backend.draw_rect_rounded(rect, roundness, segments, color, ctx->backend.user);
-    } else {
-        wlx_cmd_record_rect_rounded(ctx, rect, roundness, segments, color);
-    }
+    wlx_cmd_record_rect_rounded(ctx, rect, roundness, segments, color);
 }
 
 static inline void wlx_draw_rect_rounded_lines(WLX_Context *ctx, WLX_Rect rect, float roundness, int segments, float thick, WLX_Color color) {
     if (roundness >= 1.0f && fabsf(rect.w - rect.h) < 0.5f
             && ctx->backend.draw_ring) {
         float r = rect.w * 0.5f;
-        if (ctx->immediate_mode) {
-            ctx->backend.draw_ring(rect.x + r, rect.y + r, r - thick, r,
-                                   segments, color, ctx->backend.user);
-        } else {
-            wlx_cmd_record_ring(ctx, rect.x + r, rect.y + r, r - thick, r,
-                                segments, color);
-        }
+        wlx_cmd_record_ring(ctx, rect.x + r, rect.y + r, r - thick, r,
+                            segments, color);
         return;
     }
     wlx_outline_subpixel(&thick, &color);
-    if (ctx->immediate_mode) {
-        assert(ctx->backend.draw_rect_rounded_lines != NULL && "WLX_Backend.draw_rect_rounded_lines must be set");
-        ctx->backend.draw_rect_rounded_lines(rect, roundness, segments, thick, color, ctx->backend.user);
-    } else {
-        wlx_cmd_record_rect_rounded_lines(ctx, rect, roundness, segments, thick, color);
-    }
+    wlx_cmd_record_rect_rounded_lines(ctx, rect, roundness, segments, thick, color);
 }
 
 static inline void wlx_draw_line(WLX_Context *ctx, float x1, float y1, float x2, float y2, float thick, WLX_Color color) {
-    if (ctx->immediate_mode) {
-        assert(ctx->backend.draw_line != NULL && "WLX_Backend.draw_line must be set");
-        ctx->backend.draw_line(x1, y1, x2, y2, thick, color, ctx->backend.user);
-    } else {
-        wlx_cmd_record_line(ctx, x1, y1, x2, y2, thick, color);
-    }
+    wlx_cmd_record_line(ctx, x1, y1, x2, y2, thick, color);
 }
 
 static inline void wlx_draw_texture(WLX_Context *ctx, WLX_Texture texture, WLX_Rect src, WLX_Rect dst, WLX_Color tint) {
-    if (ctx->immediate_mode) {
-        assert(ctx->backend.draw_texture != NULL && "WLX_Backend.draw_texture must be set");
-        ctx->backend.draw_texture(texture, src, dst, tint, ctx->backend.user);
-    } else {
-        wlx_cmd_record_texture(ctx, texture, src, dst, tint);
-    }
+    wlx_cmd_record_texture(ctx, texture, src, dst, tint);
 }
 
 // Frame delta seconds: the per-frame sample taken in wlx_begin. All reads
@@ -5959,21 +5909,11 @@ WLXDEF float wlx_frame_time(const WLX_Context *ctx) {
 }
 
 static inline void wlx_begin_scissor(WLX_Context *ctx, WLX_Rect rect) {
-    if (ctx->immediate_mode) {
-        assert(ctx->backend.begin_scissor != NULL && "WLX_Backend.begin_scissor must be set");
-        ctx->backend.begin_scissor(rect, ctx->backend.user);
-    } else {
-        wlx_cmd_record_scissor_begin(ctx, rect);
-    }
+    wlx_cmd_record_scissor_begin(ctx, rect);
 }
 
 static inline void wlx_end_scissor(WLX_Context *ctx) {
-    if (ctx->immediate_mode) {
-        assert(ctx->backend.end_scissor != NULL && "WLX_Backend.end_scissor must be set");
-        ctx->backend.end_scissor(ctx->backend.user);
-    } else {
-        wlx_cmd_record_scissor_end(ctx);
-    }
+    wlx_cmd_record_scissor_end(ctx);
 }
 
 static inline void wlx_assert_backend_ready(WLX_Context *ctx) {
@@ -8057,7 +7997,6 @@ static void wlx_frame_reset(WLX_Context *ctx, WLX_Rect r) {
     ctx->auto_scroll.panel_id = 0;
     ctx->auto_scroll.total_height = 0;
     ctx->last_widget_rect = (WLX_Rect){0};
-    ctx->immediate_mode = false;
     ctx->rect = r;
     if (ctx->theme == NULL) ctx->theme = &wlx_theme_dark;
 }
@@ -8098,11 +8037,6 @@ WLXDEF void wlx_begin(WLX_Context *ctx, WLX_Rect r, WLX_Input_Handler input_hand
     WLX_PERF_HOOK(begin_end, ctx);
 }
 
-WLXDEF void wlx_begin_immediate(WLX_Context *ctx, WLX_Rect r, WLX_Input_Handler input_handler) {
-    wlx_begin(ctx, r, input_handler);
-    ctx->immediate_mode = true;
-}
-
 WLXDEF float wlx_content_scale(const WLX_Context *ctx) {
     return wlx_content_scale_of(ctx);
 }
@@ -8125,14 +8059,13 @@ WLXDEF void wlx_request_frame(WLX_Context *ctx) {
 }
 
 // Close the frame-demand comparison at wlx_end: the next frame is needed now
-// when this one is the first, ran under wlx_begin_immediate (nothing was
-// replayed to compare), or differs from the previous one in its input or in
-// what it drew. Otherwise the earliest request stands.
+// when this one is the first, or differs from the previous one in its input
+// or in what it drew. Otherwise the earliest request stands.
 static void wlx_frame_demand_finish(WLX_Context *ctx) {
     bool output_changed = ctx->frame_digest != ctx->prev_frame_digest;
     bool input_active = ctx->input_digest != ctx->prev_input_digest || ctx->input_event;
     WLX_FRAME_CHECK_HOOK(finish, ctx, output_changed, input_active);
-    if (ctx->immediate_mode || !ctx->frame_seen || output_changed || input_active) {
+    if (!ctx->frame_seen || output_changed || input_active) {
         ctx->frame_delay = 0.0f;
     }
     ctx->prev_frame_digest = ctx->frame_digest;
@@ -8248,9 +8181,8 @@ static inline uint8_t wlx_glow_ring_alpha(uint8_t base_a, int rings, int i) {
 }
 
 // Render one shadow: the native callback when present, else the layered
-// software fallback. Calls the backend directly (immediate), so the sub-rects
-// are not re-enqueued or counted. Shared by the replay dispatcher (deferred)
-// and the immediate-mode emission path in wlx_draw_box.
+// software fallback. Called from the replay dispatcher; it calls the backend
+// directly, so the sub-rects are not re-enqueued or counted.
 static inline void wlx_render_shadow(WLX_Context *ctx, WLX_Rect rect, WLX_Color color,
         float ox, float oy, float blur, int layers, float roundness, int segs) {
     if (ctx->backend.draw_shadow) {
@@ -8562,10 +8494,10 @@ static inline void wlx_replay_dispatch_cmd(WLX_Context *ctx, const WLX_Cmd *rec,
             break;
 
         case WLX_CMD_TEXT:
-            // The recorded style is nominal; the immediate draw applies the
-            // transform at the boundary, exactly as for the measure that
+            // The recorded style is nominal; wlx_backend_draw_text applies
+            // the transform at the boundary, exactly as for the measure that
             // placed it.
-            wlx_draw_text_span_immediate(ctx,
+            wlx_backend_draw_text(ctx,
                 (const char *)&wlx_pool_scratch(ctx)[c->data.text.text_off],
                 c->data.text.text_len, c->data.text.x, c->data.text.y,
                 c->data.text.style);
@@ -8678,13 +8610,7 @@ WLXDEF void wlx_end(WLX_Context *ctx) {
     ctx->frame_digest = wlx_digest_u64(WLX_FRAME_DIGEST_SEED, (uint64_t)ctx->text_env_generation);
     WLX_FRAME_CHECK_HOOK(replay_begin, ctx);
 
-    // Immediate mode issued its scissors directly: a clip a still-open
-    // layout or scroll panel holds (already reported) is released here.
-    if (ctx->immediate_mode && ctx->arena.layouts.count > 0
-            && wlx_enclosing_clip(ctx, WLX_CLIP_DRAW, NULL)) {
-        wlx_end_scissor(ctx);
-    }
-    if (ctx->immediate_mode || ctx->arena.commands.count == 0) {
+    if (ctx->arena.commands.count == 0) {
         wlx_focus_ring_draw(ctx);
         wlx_frame_demand_finish(ctx);
         WLX_PERF_HOOK(frame_publish, ctx);
@@ -8990,13 +8916,10 @@ typedef struct {
 #define WLX_STROKE_VISUAL_COLORS(o) \
     &(o)->border_color, &(o)->shadow_color, &(o)->glow_color
 
-// Emit one vertical gradient fill: immediate render now, or a deferred command.
+// Record one vertical gradient fill for the replay.
 static inline void wlx_draw_box_gradient(WLX_Context *ctx, WLX_Rect rect,
         WLX_Color top, WLX_Color bottom, float roundness, int segs) {
-    if (ctx->immediate_mode)
-        wlx_render_gradient_v(ctx, rect, top, bottom, roundness, segs);
-    else
-        wlx_cmd_record_gradient_v(ctx, rect, top, bottom, roundness, segs);
+    wlx_cmd_record_gradient_v(ctx, rect, top, bottom, roundness, segs);
 }
 
 // Convert an absolute pixel corner radius to the normalized roundness fraction
@@ -9086,29 +9009,22 @@ static inline void wlx_draw_box(WLX_Context *ctx, WLX_Rect rect, WLX_Box_Style s
     // (and before the early returns below) so an effect-only box still emits,
     // and so the effect commands precede the fill in the buffer. Numeric knobs
     // resolve to the theme value, then to a hard fallback. Colors already carry
-    // effective opacity from the resolver / caller. Immediate mode renders now
-    // (no replay pass); deferred mode records a command for replay.
+    // effective opacity from the resolver / caller. Each records a command for
+    // the replay.
     if (!wlx_color_is_zero(style.shadow_color)) {
         float blur   = style.shadow_blur   > 0 ? style.shadow_blur
                      : (ctx->theme->shadow.blur   > 0 ? ctx->theme->shadow.blur   : 8.0f);
         int   layers = style.shadow_layers > 0 ? style.shadow_layers
                      : (ctx->theme->shadow.layers > 0 ? ctx->theme->shadow.layers : 4);
-        if (ctx->immediate_mode)
-            wlx_render_shadow(ctx, rect, style.shadow_color, style.shadow_offset_x,
+        wlx_cmd_record_shadow(ctx, rect, style.shadow_color, style.shadow_offset_x,
                               style.shadow_offset_y, blur, layers, style.roundness, segs);
-        else
-            wlx_cmd_record_shadow(ctx, rect, style.shadow_color, style.shadow_offset_x,
-                                  style.shadow_offset_y, blur, layers, style.roundness, segs);
     }
     if (!wlx_color_is_zero(style.glow_color)) {
         float spread = style.glow_spread > 0 ? style.glow_spread
                      : (ctx->theme->glow.spread > 0 ? ctx->theme->glow.spread : 4.0f);
         int   rings  = style.glow_rings  > 0 ? style.glow_rings
                      : (ctx->theme->glow.rings  > 0 ? ctx->theme->glow.rings  : 3);
-        if (ctx->immediate_mode)
-            wlx_render_glow(ctx, rect, style.glow_color, spread, rings, style.roundness, segs);
-        else
-            wlx_cmd_record_glow(ctx, rect, style.glow_color, spread, rings, style.roundness, segs);
+        wlx_cmd_record_glow(ctx, rect, style.glow_color, spread, rings, style.roundness, segs);
     }
 
     if (style.per_side && !style.sides.all_equal) {
@@ -9582,11 +9498,6 @@ WLXDEF void wlx_overlay_begin_impl(WLX_Context *ctx, size_t count, WLX_Rect rect
     bool pushed = wlx_scope_push(ctx, opt.id);
 
 #ifdef WLX_DEBUG
-    if (ctx->immediate_mode) {
-        wlx_dbg_warn_once(ctx, file, line,
-            "wollix: wlx_overlay in immediate mode draws in place - layering "
-            "and topmost input arbitration need the deferred recorder");
-    }
     if (ctx->current_layer + 1 >= WLX_OVERLAY_MAX_LAYERS) {
         wlx_dbg_warn_once(ctx, file, line,
             "wollix: overlay nesting exceeds WLX_OVERLAY_MAX_LAYERS; content "
@@ -9655,12 +9566,10 @@ WLXDEF void wlx_overlay_begin_impl(WLX_Context *ctx, size_t count, WLX_Rect rect
 // Close the overlay: end the body scissor inside the overlay's own range,
 // close the subtree like a normal layout (minus parent content
 // contribution), restore the enclosing clip context, drop back to the
-// previous layer, and - in immediate mode only - re-arm the enclosing clip
-// (an ancestor clip layout or scroll panel) so subsequent base-layer content
-// stays clipped. The deferred recorder needs no re-arm: the overlay's
-// scissors replay in their own layer pass, so the base pass never lost its
-// clip (an unconditional re-arm there emitted a stray BEGIN that only the
-// pass-boundary drain closed).
+// previous layer. The enclosing clip needs no re-arm: the overlay's scissors
+// replay in their own layer pass, so the base pass never loses its clip (a
+// re-arm there emitted a stray BEGIN that only the pass-boundary drain
+// closed).
 // The end-of-container family. Each public end checks that the innermost
 // container is the kind it closes; on a mismatch it reports
 // WLX_ERR_UNBALANCED_END once and repairs the frame through these
@@ -9706,8 +9615,6 @@ static void wlx_overlay_close(WLX_Context *ctx)
     ctx->clip_base = top->overlay_saved_base;
     wlx_layout_close(ctx);
     if (ctx->current_layer > 0) ctx->current_layer--;
-
-    if (had_clip && ctx->immediate_mode) wlx_rearm_enclosing_scissor(ctx);
 }
 
 // wlx_layout_begin_auto_impl - dynamic variant of wlx_layout_begin_impl.
@@ -10147,12 +10054,12 @@ static void wlx_layout_close(WLX_Context *ctx) {
         });
     }
 
-    // --- Compute CONTENT slot deltas for deferred replay ---
-    // Gated on !immediate_mode: the deferred recorder owns the scratch
-    // lifetime the dx/dy correction relies on (the sizes array itself is
-    // re-derived from its offset by wlx_layout_content_sizes).
+    // --- Compute CONTENT slot deltas for the replay ---
+    // The recorder owns the scratch lifetime the dx/dy correction relies on
+    // (the sizes array itself is re-derived from its offset by
+    // wlx_layout_content_sizes).
     const WLX_Slot_Size *own_sizes = wlx_layout_content_sizes(ctx, l);
-    if (!ctx->immediate_mode && l->cmd_range_idx >= 0 && l->content_state != NULL
+    if (l->cmd_range_idx >= 0 && l->content_state != NULL
         && own_sizes != NULL && l->kind == WLX_LAYOUT_LINEAR
         && l->has_content_slot_measures) {
         bool horz = wlx_layout_is_horz(l);
@@ -20785,7 +20692,7 @@ static void wlx_frame_check_finish(WLX_Context *ctx, bool output_changed, bool i
     // unset, or longer than the time that has passed since.
     bool unasked = fc->prev_delay < 0.0f
         || fc->prev_delay > ctx->frame_dt + WLX_FRAME_CHECK_SLACK;
-    bool judged = ctx->frame_seen && !ctx->immediate_mode
+    bool judged = ctx->frame_seen
         && !fc->dropped && !fc->prev_dropped && !window_changed;
 
     if (judged && output_changed && !input_active && unasked) {

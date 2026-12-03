@@ -927,21 +927,6 @@ TEST(frame_input_digest_covers_every_field) {
 // Where there is nothing to compare, and what bypasses the replay
 // ============================================================================
 
-TEST(frame_delay_immediate_mode_always_asks) {
-    WLX_Context ctx;
-    _fd_reset(&ctx);
-    for (int i = 0; i < 4; i++) {
-        memset(&_test_staged_input, 0, sizeof _test_staged_input);
-        wlx_begin_immediate(&ctx, ctx.rect, _test_input_handler);
-        wlx_layout_begin_s(&ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(40)), .padding = 0);
-        wlx_label(&ctx, "static", .height = 40);
-        wlx_layout_end(&ctx);
-        wlx_end(&ctx);
-        ASSERT_EQ_F(0.0f, wlx_frame_delay(&ctx), 0.0f);
-    }
-    wlx_context_destroy(&ctx);
-}
-
 // The focus ring is drawn by a direct backend call after the replay; it
 // folds itself into the digest, so a ring that moves is a change.
 TEST(frame_digest_includes_the_focus_ring) {
@@ -1129,7 +1114,6 @@ SUITE(frame_demand) {
     RUN_TEST(frame_request_earliest_wins);
     RUN_TEST(frame_request_bounds_and_lifetime);
     RUN_TEST(frame_input_digest_covers_every_field);
-    RUN_TEST(frame_delay_immediate_mode_always_asks);
     RUN_TEST(frame_digest_includes_the_focus_ring);
     RUN_TEST(frame_digest_follows_the_style_transform);
     RUN_TEST(frame_delay_scroll_panel_growth_asks_for_its_scrollbar);

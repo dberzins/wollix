@@ -143,7 +143,7 @@ static int test_span_assert_hits = 0;
 #include "test_state_evict.c"
 
 // WLX_PERF instrumentation: disabled-build coverage plus guarded histogram,
-// text counter, arena high-water, timer, and immediate-mode snapshot tests.
+// text counter, arena high-water and timer tests.
 #include "test_perf.c"
 
 // wlx_image scale modes, alignment anchors, src defaults, tint + opacity

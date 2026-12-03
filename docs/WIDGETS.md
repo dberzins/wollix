@@ -2574,9 +2574,6 @@ viewport draw and take presses, while base widgets scrolled out of their
 panel stay unclickable underneath. A nested overlay starts its own clip
 context again and the enclosing one returns at its `wlx_overlay_end`.
 
-Deferred mode only; in immediate mode the body draws in place at the call
-position (a `WLX_DEBUG` build warns once per site).
-
 ### Signature
 
 ```c

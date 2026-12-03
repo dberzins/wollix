@@ -291,22 +291,6 @@ static void test_scroll_panel_growth_is_quiet(void) {
     wlx_context_destroy(&ctx);
 }
 
-// Nothing is compared under wlx_begin_immediate, so nothing is judged.
-static void test_immediate_mode_is_not_judged(void) {
-    WLX_Context ctx;
-    fc_reset(&ctx, FC_STATIC);
-    for (int i = 0; i < 8; i++) {
-        memset(&_test_staged_input, 0, sizeof _test_staged_input);
-        wlx_begin_immediate(&ctx, ctx.rect, _test_input_handler);
-        wlx_layout_begin_s(&ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(40)), .padding = 0);
-        wlx_label(&ctx, (i / 2) % 2 ? "one" : "two", .height = 40);
-        wlx_layout_end(&ctx);
-        wlx_end(&ctx);
-    }
-    assert(fc_reports(&ctx) == 0 && fc_line_count == 0);
-    wlx_context_destroy(&ctx);
-}
-
 int main(void) {
     test_static_ui_is_quiet();
     test_unrequested_change_is_reported_once_and_named();
@@ -319,7 +303,6 @@ int main(void) {
     test_caret_blink_is_quiet();
     test_tooltip_is_quiet();
     test_scroll_panel_growth_is_quiet();
-    test_immediate_mode_is_not_judged();
     printf("test_frame_check: OK (WLX_FRAME_CHECK reports a change nobody asked for, 12 cases)\n");
     return 0;
 }

@@ -341,30 +341,6 @@ TEST(perf_phase_spans_record_into_their_own_totals) {
     wlx_context_destroy(&ctx);
 }
 
-// Immediate-mode frames (ctx->immediate_mode == true) still publish a valid
-// snapshot with commands.total_commands == 0 (commands go directly to backend,
-// not into the command buffer).
-TEST(perf_immediate_mode_zero_commands) {
-    WLX_Context ctx;
-    test_ctx_init(&ctx, 400, 300);
-
-    // wlx_begin (called by test_frame_begin) resets immediate_mode to false.
-    // Set it to true after wlx_begin so that subsequent draw calls bypass the
-    // command buffer and go directly to the backend.
-    test_frame_begin(&ctx, 0, 0, false, false);
-    ctx.immediate_mode = true;
-    wlx_draw_rect(&ctx, wlx_rect(0, 0, 50, 50), WLX_WHITE);
-    test_frame_end(&ctx);
-
-    const WLX_Perf_Frame *f = wlx_perf_get_last_frame(&ctx);
-    ASSERT_TRUE(f != NULL);
-    ASSERT_TRUE(f->frame_index >= 1);
-    // In immediate mode, draws bypass the command buffer
-    ASSERT_EQ_INT((int)f->commands.total_commands, 0);
-
-    wlx_context_destroy(&ctx);
-}
-
 // Steady-state frames of a static UI perform zero heap allocations: the
 // warm-up frames grow the arenas and seed the state map, after which every
 // frame-lifetime buffer rides the frame arena. The constrained wide layout
@@ -690,7 +666,6 @@ SUITE(perf) {
     RUN_TEST(perf_no_timer_fields_zero);
     RUN_TEST(perf_timer_available_when_set);
     RUN_TEST(perf_phase_spans_record_into_their_own_totals);
-    RUN_TEST(perf_immediate_mode_zero_commands);
     RUN_TEST(perf_steady_state_zero_allocations);
     RUN_TEST(perf_churn_zero_allocations);
     RUN_TEST(perf_grid_content_cols_zero_allocations);

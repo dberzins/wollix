@@ -5,7 +5,7 @@
 // their parity with the dashboard demo, theme/explicit numeric-knob resolution,
 // the zero-color sentinel, opacity premultiply at the resolve step, render
 // order (effect command before fill), and replay dispatch (software fallback
-// counts vs. native callback) including the immediate-mode path.
+// counts vs. native callback).
 
 // Demo glow alpha helper, for the cross-parity check (header is guarded, so a
 // later include from test_dashboard_effects.c is a no-op).
@@ -308,23 +308,6 @@ TEST(glow_shadow_native_callback_used) {
     wlx_context_destroy(&ctx);
 }
 
-TEST(glow_shadow_immediate_mode_renders) {
-    // Immediate mode has no replay pass: wlx_draw_box must render effects now.
-    WLX_Context ctx = {0};
-    ctx.backend = mock_backend();
-    ctx.backend.draw_rect_rounded = gs_rec_rr;
-    ctx.backend.draw_rect_rounded_lines = gs_rec_rl;
-    ctx.theme = &wlx_theme_dark;
-    ctx.immediate_mode = true;
-
-    gs_reset();
-    wlx_draw_box(&ctx, (WLX_Rect){0, 0, 50, 50}, (WLX_Box_Style){
-        .shadow_color = {0, 0, 0, 200}, .shadow_layers = 4,
-        .glow_color = {0, 200, 255, 180}, .glow_rings = 3});
-    ASSERT_EQ_INT(4, gs_rr); // shadow fallback drew immediately
-    ASSERT_EQ_INT(3, gs_rl); // glow fallback drew immediately
-}
-
 // ============================================================================
 // Per-widget effect targets: progress run / track, slider + toggle thumb.
 // These widgets inherit the effect fields but decorate a semantic sub-rect
@@ -546,7 +529,6 @@ SUITE(glow_shadow) {
     RUN_TEST(glow_shadow_opacity_scales_effect_color);
     RUN_TEST(glow_shadow_fallback_replay_counts);
     RUN_TEST(glow_shadow_native_callback_used);
-    RUN_TEST(glow_shadow_immediate_mode_renders);
     RUN_TEST(glow_shadow_progress_segmented_run_glow);
     RUN_TEST(glow_shadow_progress_segmented_gating);
     RUN_TEST(glow_shadow_progress_continuous_track);

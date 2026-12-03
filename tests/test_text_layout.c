@@ -877,9 +877,9 @@ TEST(span_measure_passes_the_exact_span) {
     wlx_context_destroy(&ctx);
 }
 
-// span_draw_immediate_passes_the_exact_span: in immediate mode the
-// draw_text callback receives the range's exact byte span.
-TEST(span_draw_immediate_passes_the_exact_span) {
+// span_draw_passes_the_exact_span: the replay hands the draw_text callback
+// the range's exact byte span.
+TEST(span_draw_passes_the_exact_span) {
     WLX_Context ctx;
     test_ctx_init_kerning_capture(&ctx, 200, 200);
     _tl_reset_slice_captures();
@@ -997,7 +997,7 @@ SUITE(text_layout) {
     RUN_TEST(fitted_text_single_line_both_overflow_widens_scissor);
     RUN_TEST(fitted_text_scissors_partially_visible_line);
     RUN_TEST(span_measure_passes_the_exact_span);
-    RUN_TEST(span_draw_immediate_passes_the_exact_span);
+    RUN_TEST(span_draw_passes_the_exact_span);
     RUN_TEST(span_measure_fallback_null_text);
     RUN_TEST(span_measure_fallback_empty_span);
     RUN_TEST(span_utf8_boundary_still_rejected_at_range_level);

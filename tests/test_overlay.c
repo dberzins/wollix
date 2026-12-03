@@ -232,12 +232,6 @@ TEST(arbitration_bootstrap_first_frame_acquires) {
 // wlx_overlay: absolutely positioned subtree on the next layer.
 // ---------------------------------------------------------------------------
 
-static int _ov_warns = 0;
-static void _ov_warn_sink(const char *file, int line, const char *msg, void *user) {
-    (void)file; (void)line; (void)msg; (void)user;
-    _ov_warns++;
-}
-
 TEST(overlay_draws_over_later_base_content) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
@@ -451,29 +445,6 @@ TEST(overlay_rects_escape_base_clip_culling) {
         if (_ov_rects[i].h == 20.0f && _ov_rects[i].y >= 200.0f) found = true;
     }
     ASSERT_TRUE(found);
-
-    wlx_context_destroy(&ctx);
-}
-
-TEST(overlay_immediate_mode_warns_and_draws_in_place) {
-    WLX_Context ctx;
-    test_ctx_init(&ctx, 400, 300);
-    ctx.backend.draw_rect = _ov_rec_rect;
-    wlx_dbg_init(&ctx);
-    ctx.dbg->warn_cb = _ov_warn_sink;
-    _ov_reset();
-    _ov_warns = 0;
-
-    WLX_Color fill = { 9, 9, 9, 255 };
-    wlx_begin_immediate(&ctx, wlx_rect(0, 0, 400, 300), _test_input_handler);
-    wlx_overlay_begin(&ctx, 1, ((WLX_Rect){ 50, 50, 120, 80 }));
-    wlx_widget(&ctx, .height = 20, .back_color = fill);
-    wlx_overlay_end(&ctx);
-    wlx_end(&ctx);
-
-    ASSERT_EQ_INT(1, _ov_warns);            // once-per-site diagnostic
-    ASSERT_EQ_INT(1, _ov_rect_count);       // body drew in place
-    ASSERT_TRUE(_ov_rects[0].h == 20.0f);
 
     wlx_context_destroy(&ctx);
 }
@@ -740,7 +711,6 @@ SUITE(overlay) {
     RUN_TEST(wheel_over_overlay_leaves_base_panel_still);
     RUN_TEST(wheel_scrolls_panel_inside_overlay);
     RUN_TEST(overlay_rects_escape_base_clip_culling);
-    RUN_TEST(overlay_immediate_mode_warns_and_draws_in_place);
     RUN_TEST(overlay_inside_scroll_panel_button_below_viewport_is_clickable);
     RUN_TEST(base_widgets_under_open_overlay_stay_clipped);
     RUN_TEST(nested_overlay_restores_enclosing_base);

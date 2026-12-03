@@ -65,103 +65,109 @@ static void cd_reset(void) {
 
 TEST(circle_routing_calls_draw_circle) {
     cd_reset();
-    WLX_Context ctx = {0};
-    ctx.immediate_mode = true;
-    ctx.backend = mock_backend();
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
     ctx.backend.draw_circle = cd_rec_draw_circle;
     ctx.backend.draw_rect_rounded = cd_rec_draw_rect_rounded;
 
     WLX_Rect sq = {10, 20, 30, 30};
     WLX_Color white = {255, 255, 255, 255};
+    test_frame_begin(&ctx, -5, -5, false, false);
     wlx_draw_rect_rounded(&ctx, sq, 1.0f, 16, white);
-
+    test_frame_end(&ctx);   // the replay reaches the backend
     ASSERT_EQ_INT(1, _cd_circle_count);
     ASSERT_EQ_INT(0, _cd_rounded_count);
     ASSERT_EQ_F(25.0f, _cd_last_circle_cx, 0.01f);
     ASSERT_EQ_F(35.0f, _cd_last_circle_cy, 0.01f);
     ASSERT_EQ_F(15.0f, _cd_last_circle_radius, 0.01f);
+    wlx_context_destroy(&ctx);
 }
 
 TEST(ring_routing_calls_draw_ring) {
     cd_reset();
-    WLX_Context ctx = {0};
-    ctx.immediate_mode = true;
-    ctx.backend = mock_backend();
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
     ctx.backend.draw_ring = cd_rec_draw_ring;
     ctx.backend.draw_rect_rounded_lines = cd_rec_draw_rect_rounded_lines;
 
     WLX_Rect sq = {10, 20, 40, 40};
     WLX_Color white = {255, 255, 255, 255};
+    test_frame_begin(&ctx, -5, -5, false, false);
     wlx_draw_rect_rounded_lines(&ctx, sq, 1.0f, 16, 2.0f, white);
-
+    test_frame_end(&ctx);   // the replay reaches the backend
     ASSERT_EQ_INT(1, _cd_ring_count);
     ASSERT_EQ_INT(0, _cd_rounded_lines_count);
     ASSERT_EQ_F(18.0f, _cd_last_ring_inner_r, 0.01f);
     ASSERT_EQ_F(20.0f, _cd_last_ring_outer_r, 0.01f);
+    wlx_context_destroy(&ctx);
 }
 
 TEST(null_fallback_circle_uses_rect_rounded) {
     cd_reset();
-    WLX_Context ctx = {0};
-    ctx.immediate_mode = true;
-    ctx.backend = mock_backend();
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
     ctx.backend.draw_circle = NULL;
     ctx.backend.draw_rect_rounded = cd_rec_draw_rect_rounded;
 
     WLX_Rect sq = {0, 0, 20, 20};
     WLX_Color white = {255, 255, 255, 255};
+    test_frame_begin(&ctx, -5, -5, false, false);
     wlx_draw_rect_rounded(&ctx, sq, 1.0f, 16, white);
-
+    test_frame_end(&ctx);   // the replay reaches the backend
     ASSERT_EQ_INT(0, _cd_circle_count);
     ASSERT_EQ_INT(1, _cd_rounded_count);
+    wlx_context_destroy(&ctx);
 }
 
 TEST(null_fallback_ring_uses_rect_rounded_lines) {
     cd_reset();
-    WLX_Context ctx = {0};
-    ctx.immediate_mode = true;
-    ctx.backend = mock_backend();
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
     ctx.backend.draw_ring = NULL;
     ctx.backend.draw_rect_rounded_lines = cd_rec_draw_rect_rounded_lines;
 
     WLX_Rect sq = {0, 0, 20, 20};
     WLX_Color white = {255, 255, 255, 255};
+    test_frame_begin(&ctx, -5, -5, false, false);
     wlx_draw_rect_rounded_lines(&ctx, sq, 1.0f, 16, 1.0f, white);
-
+    test_frame_end(&ctx);   // the replay reaches the backend
     ASSERT_EQ_INT(0, _cd_ring_count);
     ASSERT_EQ_INT(1, _cd_rounded_lines_count);
+    wlx_context_destroy(&ctx);
 }
 
 TEST(nonsquare_rect_bypasses_circle) {
     cd_reset();
-    WLX_Context ctx = {0};
-    ctx.immediate_mode = true;
-    ctx.backend = mock_backend();
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
     ctx.backend.draw_circle = cd_rec_draw_circle;
     ctx.backend.draw_rect_rounded = cd_rec_draw_rect_rounded;
 
     WLX_Rect wide = {0, 0, 40, 20};
     WLX_Color white = {255, 255, 255, 255};
+    test_frame_begin(&ctx, -5, -5, false, false);
     wlx_draw_rect_rounded(&ctx, wide, 1.0f, 16, white);
-
+    test_frame_end(&ctx);   // the replay reaches the backend
     ASSERT_EQ_INT(0, _cd_circle_count);
     ASSERT_EQ_INT(1, _cd_rounded_count);
+    wlx_context_destroy(&ctx);
 }
 
 TEST(low_roundness_bypasses_circle) {
     cd_reset();
-    WLX_Context ctx = {0};
-    ctx.immediate_mode = true;
-    ctx.backend = mock_backend();
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
     ctx.backend.draw_circle = cd_rec_draw_circle;
     ctx.backend.draw_rect_rounded = cd_rec_draw_rect_rounded;
 
     WLX_Rect sq = {0, 0, 20, 20};
     WLX_Color white = {255, 255, 255, 255};
+    test_frame_begin(&ctx, -5, -5, false, false);
     wlx_draw_rect_rounded(&ctx, sq, 0.5f, 16, white);
-
+    test_frame_end(&ctx);   // the replay reaches the backend
     ASSERT_EQ_INT(0, _cd_circle_count);
     ASSERT_EQ_INT(1, _cd_rounded_count);
+    wlx_context_destroy(&ctx);
 }
 
 TEST(toggle_routes_thumb_through_draw_circle) {

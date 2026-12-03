@@ -108,29 +108,9 @@ TEST(slice_only_backend_renders_deferred_text) {
     wlx_context_destroy(&ctx);
 }
 
-// Immediate path: draws bypass the command buffer and reach draw_text
-// directly.
-TEST(slice_only_backend_renders_immediate_text) {
-    WLX_Context ctx;
-    slice_backend_ctx_init(&ctx, 400, 300);
-
-    test_frame_begin(&ctx, 0, 0, false, false);
-    ctx.immediate_mode = true;
-    wlx_draw_text(&ctx, "now", 10.0f, 10.0f,
-        (WLX_Text_Style){ .font_size = 12, .color = WLX_WHITE });
-    ASSERT_EQ_INT(_slice_draw_calls, 1);
-    ASSERT_EQ_INT((int)_slice_last_len, 3);
-    ASSERT_TRUE(strcmp(_slice_last_text, "now") == 0);
-    ctx.immediate_mode = false;
-    test_frame_end(&ctx);
-
-    wlx_context_destroy(&ctx);
-}
-
 SUITE(slice_backend) {
     RUN_TEST(slice_only_backend_is_ready);
     RUN_TEST(backend_without_either_text_callback_not_ready);
     RUN_TEST(measure_callback_never_sees_a_null_output);
     RUN_TEST(slice_only_backend_renders_deferred_text);
-    RUN_TEST(slice_only_backend_renders_immediate_text);
 }

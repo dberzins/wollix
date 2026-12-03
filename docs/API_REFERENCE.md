@@ -209,8 +209,8 @@ was due.
   `wlx_request_frame` or `wlx_request_frame_after` on every frame it is
   pending.
 - **Not judged:** a frame whose root rect or content scale changed (the
-  window event that brought it wakes a waiting loop), the first frame,
-  and frames under `wlx_begin_immediate`.
+  window event that brought it wakes a waiting loop), and the first
+  frame.
 - **Can be reported though nothing is stale:** a frame that a window event
   other than a resize or a scale change brought, and in which the
   application changed its picture for that event. An application that
@@ -1725,19 +1725,6 @@ defaults to `&wlx_theme_dark`.
 | `r` | Root rect (typically the full window: `{0, 0, width, height}`) |
 | `input_handler` | Callback that fills `ctx->input` (e.g. `wlx_process_raylib_input`) |
 
-### `wlx_begin_immediate`
-
-```c
-void wlx_begin_immediate(WLX_Context *ctx, WLX_Rect r, WLX_Input_Handler input_handler);
-```
-
-Same as `wlx_begin`, but sets immediate-draw mode: draw commands execute
-directly through the backend during the frame rather than being buffered for
-deferred replay. `wlx_end()` skips the replay step when immediate mode is
-active. Use this when integrating Wollix into a renderer that already manages
-its own draw ordering and does not need the opacity / scroll-panel offset pass
-provided by deferred replay.
-
 ### `wlx_end`
 
 ```c
@@ -1796,8 +1783,6 @@ The delay is `0` when any of these holds for the frame that just ended:
 - **A change in what was drawn.** The frame's backend draw calls, with
   their resolved positions, differ from the previous frame's. The first
   frame differs by definition.
-- **`wlx_begin_immediate`.** Draw calls go straight to the backend there,
-  so nothing is compared and every frame asks for the next.
 
 Otherwise it is the earliest timed request, or negative when there is
 none. The core requests its own frames: a focused text widget asks for the
@@ -2884,8 +2869,7 @@ commands (`RECT`, `RECT_LINES`, `RECT_ROUNDED`, `RECT_ROUNDED_LINES`,
 command-buffer size and backend replay for over-drawn lists and panels. Output
 is unchanged because only provably-invisible commands are dropped. Text, shadow,
 glow, line, circle, and ring are never culled (they extend outside, or are not
-bounded by, a single rect). Immediate mode is unaffected (it relies on the
-backend scissor).
+bounded by, a single rect).
 
 ### `wlx_measure_text_slice`
 
@@ -2909,10 +2893,9 @@ void wlx_draw_text_slice(WLX_Context *ctx,
     float x, float y, WLX_Text_Style style);
 ```
 
-Draw an explicit byte span. In immediate mode Wollix draws through
-`WLX_Backend.draw_text` at once. In deferred mode the command buffer records
-only the span bytes plus `text_len`; scratch storage is not NUL-terminated,
-and the replay passes the span to `draw_text`.
+Draw an explicit byte span. The command buffer records only the span bytes
+plus `text_len`; scratch storage is not NUL-terminated, and the replay in
+`wlx_end` passes the span to `WLX_Backend.draw_text`.
 
 ### `wlx_measure_text`
 
@@ -3902,9 +3885,6 @@ layers this frame, and its interactive widgets own hover and presses over
 whatever they cover (previous-frame topmost arbitration; see
 LAYOUT_MODEL.md section 9). Overlays nest one layer per level up to
 `WLX_OVERLAY_MAX_LAYERS` (8, overridable pre-include).
-
-Deferred mode only; in immediate mode the body draws in place at the call
-position (`WLX_DEBUG` warns once per site).
 
 **Option struct:** `WLX_Overlay_Opt`
 

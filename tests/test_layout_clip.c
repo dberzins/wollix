@@ -433,7 +433,7 @@ TEST(layout_auto_clip_gates_hover) {
 
 // ============================================================================
 // A clip left open at wlx_end (its layout or scroll panel already reported)
-// is released, in flat replay and in immediate mode, as the layered passes do
+// is released, in flat replay, as the layered passes do
 // ============================================================================
 
 static int _lc_begins, _lc_ends, _lc_reports;
@@ -450,19 +450,16 @@ static void _lc_scissor_ctx(WLX_Context *ctx) {
 }
 
 TEST(end_releases_clip_left_open) {
-    for (int immediate = 0; immediate < 2; immediate++) {
-        WLX_Context ctx;
-        _lc_scissor_ctx(&ctx);
-        test_frame_begin(&ctx, 0, 0, false, false);
-        ctx.immediate_mode = immediate == 1;
-        wlx_layout_begin(&ctx, 1, WLX_VERT, .clip = true);   // left open
-        (void)wlx_button(&ctx, "b");
-        wlx_end(&ctx);
-        ASSERT_EQ_INT(1, _lc_reports);
-        ASSERT_EQ_INT(1, _lc_begins);
-        ASSERT_EQ_INT(1, _lc_ends);
-        wlx_context_destroy(&ctx);
-    }
+    WLX_Context ctx;
+    _lc_scissor_ctx(&ctx);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 1, WLX_VERT, .clip = true);   // left open
+    (void)wlx_button(&ctx, "b");
+    wlx_end(&ctx);
+    ASSERT_EQ_INT(1, _lc_reports);
+    ASSERT_EQ_INT(1, _lc_begins);
+    ASSERT_EQ_INT(1, _lc_ends);
+    wlx_context_destroy(&ctx);
 }
 
 TEST(end_releases_scroll_panel_clip_left_open) {
