@@ -4,6 +4,8 @@
 //   ctx->backend = rec_backend();   the mock backend, every draw recorded
 //   rec_reset();                    empty the log
 //   rec_count(WLX_CMD_RECT)         how many calls of one kind
+//   rec_count_color(WLX_CMD_RECT, c) how many of one kind in one color
+//   rec_has(WLX_CMD_RECT, c, r, eps) whether one of a kind drew in c at r
 //   rec_nth(WLX_CMD_TEXTURE, i)     the i-th call of one kind
 //   rec_last(WLX_CMD_RECT)          the last call of one kind
 //   rec_log[0 .. rec_len)           every call, in call order
@@ -57,6 +59,26 @@ static inline size_t rec_count(WLX_Cmd_Type type) {
     size_t n = 0;
     for (size_t i = 0; i < rec_len; i++) n += rec_log[i].type == type;
     return n;
+}
+
+// How many calls of one kind drew in one color.
+static inline size_t rec_count_color(WLX_Cmd_Type type, WLX_Color color) {
+    size_t n = 0;
+    for (size_t i = 0; i < rec_len; i++) {
+        n += rec_log[i].type == type && wlx_color_eq(rec_log[i].color, color);
+    }
+    return n;
+}
+
+// Whether a call of one kind drew in one color at a rect, each edge within eps.
+static inline bool rec_has(WLX_Cmd_Type type, WLX_Color color, WLX_Rect r, float eps) {
+    for (size_t i = 0; i < rec_len; i++) {
+        const Rec_Call *c = &rec_log[i];
+        if (c->type != type || !wlx_color_eq(c->color, color)) continue;
+        if (fabsf(c->rect.x - r.x) <= eps && fabsf(c->rect.y - r.y) <= eps &&
+            fabsf(c->rect.w - r.w) <= eps && fabsf(c->rect.h - r.h) <= eps) return true;
+    }
+    return false;
 }
 
 static inline const Rec_Call *rec_nth(WLX_Cmd_Type type, size_t index) {

@@ -8,25 +8,6 @@
 // Capture helpers
 // ============================================================================
 
-#define LS_MAX_DRAWS 8
-
-static int            _ls_text_count;
-static float          _ls_text_xs[LS_MAX_DRAWS];
-static float          _ls_text_ys[LS_MAX_DRAWS];
-static WLX_Text_Style _ls_text_styles[LS_MAX_DRAWS];
-
-static void ls_rec_draw_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style style, void *user) {
-    (void)text_len;
-    (void)user;
-    (void)text;
-    if (_ls_text_count < LS_MAX_DRAWS) {
-        _ls_text_xs[_ls_text_count]     = x;
-        _ls_text_ys[_ls_text_count]     = y;
-        _ls_text_styles[_ls_text_count] = style;
-    }
-    _ls_text_count++;
-}
-
 // Backend whose measured line height is line_h_mult * font_size. With
 // line_h_mult > 1, LINE_HEIGHT centering differs from FONT_SIZE centering.
 static float _ls_line_h_mult = 1.0f;
@@ -41,16 +22,8 @@ static void ls_measure_text_with_mult(const char *text, size_t text_len, WLX_Tex
     if (out_h) *out_h = (float)fs * _ls_line_h_mult;
 }
 
-static void ls_reset(void) {
-    _ls_text_count = 0;
-    memset(_ls_text_xs, 0, sizeof(_ls_text_xs));
-    memset(_ls_text_ys, 0, sizeof(_ls_text_ys));
-    memset(_ls_text_styles, 0, sizeof(_ls_text_styles));
-}
-
 static WLX_Backend ls_backend(void) {
-    WLX_Backend b = mock_backend();
-    b.draw_text    = ls_rec_draw_text;
+    WLX_Backend b = rec_backend();
     b.measure_text = ls_measure_text_with_mult;
     return b;
 }
@@ -63,7 +36,7 @@ static void ls_ctx_init(WLX_Context *ctx, float w, float h) {
 }
 
 static void ls_begin(WLX_Context *ctx, float w, float h) {
-    ls_reset();
+    rec_reset();
     ls_ctx_init(ctx, w, h);
     test_frame_begin(ctx, -1, -1, false, false);
     wlx_layout_begin(ctx, 1, WLX_VERT);
@@ -86,9 +59,9 @@ TEST(label_style_individual_path_unchanged) {
     wlx_label(&ctx, "Hi", .font_size = 20, .spacing = 3);
     ls_end(&ctx);
 
-    ASSERT_TRUE(_ls_text_count >= 1);
-    ASSERT_EQ_INT(20, _ls_text_styles[0].font_size);
-    ASSERT_EQ_INT(3,  _ls_text_styles[0].spacing);
+    ASSERT_TRUE(rec_count(WLX_CMD_TEXT) >= 1);
+    ASSERT_EQ_INT(20, rec_nth(WLX_CMD_TEXT, 0)->style.font_size);
+    ASSERT_EQ_INT(3,  rec_nth(WLX_CMD_TEXT, 0)->style.spacing);
 }
 
 TEST(label_style_aggregate_overrides_individual_when_set) {
@@ -99,12 +72,12 @@ TEST(label_style_aggregate_overrides_individual_when_set) {
     wlx_label(&ctx, "Hi", .style = st, .font_size = 12, .spacing = 2);
     ls_end(&ctx);
 
-    ASSERT_TRUE(_ls_text_count >= 1);
-    ASSERT_EQ_INT(24, _ls_text_styles[0].font_size);
-    ASSERT_EQ_INT(7,  _ls_text_styles[0].spacing);
-    ASSERT_EQ_INT(10, _ls_text_styles[0].color.r);
-    ASSERT_EQ_INT(20, _ls_text_styles[0].color.g);
-    ASSERT_EQ_INT(30, _ls_text_styles[0].color.b);
+    ASSERT_TRUE(rec_count(WLX_CMD_TEXT) >= 1);
+    ASSERT_EQ_INT(24, rec_nth(WLX_CMD_TEXT, 0)->style.font_size);
+    ASSERT_EQ_INT(7,  rec_nth(WLX_CMD_TEXT, 0)->style.spacing);
+    ASSERT_EQ_INT(10, rec_nth(WLX_CMD_TEXT, 0)->style.color.r);
+    ASSERT_EQ_INT(20, rec_nth(WLX_CMD_TEXT, 0)->style.color.g);
+    ASSERT_EQ_INT(30, rec_nth(WLX_CMD_TEXT, 0)->style.color.b);
 }
 
 TEST(label_style_unset_keeps_individual_typography) {
@@ -115,8 +88,8 @@ TEST(label_style_unset_keeps_individual_typography) {
     wlx_label(&ctx, "Hi", .style = WLX_TEXT_STYLE_DEFAULT, .font_size = 18);
     ls_end(&ctx);
 
-    ASSERT_TRUE(_ls_text_count >= 1);
-    ASSERT_EQ_INT(18, _ls_text_styles[0].font_size);
+    ASSERT_TRUE(rec_count(WLX_CMD_TEXT) >= 1);
+    ASSERT_EQ_INT(18, rec_nth(WLX_CMD_TEXT, 0)->style.font_size);
 }
 
 TEST(label_style_with_zero_color_falls_back_to_front_color) {
@@ -130,11 +103,11 @@ TEST(label_style_with_zero_color_falls_back_to_front_color) {
     wlx_label(&ctx, "Hi", .style = st, .front_color = fg);
     ls_end(&ctx);
 
-    ASSERT_TRUE(_ls_text_count >= 1);
-    ASSERT_EQ_INT(200, _ls_text_styles[0].color.r);
-    ASSERT_EQ_INT(150, _ls_text_styles[0].color.g);
-    ASSERT_EQ_INT(100, _ls_text_styles[0].color.b);
-    ASSERT_EQ_INT(255, _ls_text_styles[0].color.a);
+    ASSERT_TRUE(rec_count(WLX_CMD_TEXT) >= 1);
+    ASSERT_EQ_INT(200, rec_nth(WLX_CMD_TEXT, 0)->style.color.r);
+    ASSERT_EQ_INT(150, rec_nth(WLX_CMD_TEXT, 0)->style.color.g);
+    ASSERT_EQ_INT(100, rec_nth(WLX_CMD_TEXT, 0)->style.color.b);
+    ASSERT_EQ_INT(255, rec_nth(WLX_CMD_TEXT, 0)->style.color.a);
 }
 
 // ============================================================================
@@ -152,8 +125,8 @@ TEST(label_vmetric_default_uses_line_height) {
     wlx_label(&ctx, "Hi", .font_size = 10, .content_align = WLX_CENTER, .wrap = false);
     ls_end(&ctx);
 
-    ASSERT_TRUE(_ls_text_count >= 1);
-    ASSERT_EQ_F(40.0f, _ls_text_ys[0], 0.5f);
+    ASSERT_TRUE(rec_count(WLX_CMD_TEXT) >= 1);
+    ASSERT_EQ_F(40.0f, rec_nth(WLX_CMD_TEXT, 0)->rect.y, 0.5f);
 }
 
 TEST(label_vmetric_font_size_centers_on_em) {
@@ -164,8 +137,8 @@ TEST(label_vmetric_font_size_centers_on_em) {
         .vertical_metric = WLX_VMETRIC_FONT_SIZE);
     ls_end(&ctx);
 
-    ASSERT_TRUE(_ls_text_count >= 1);
-    ASSERT_EQ_F(45.0f, _ls_text_ys[0], 0.5f);
+    ASSERT_TRUE(rec_count(WLX_CMD_TEXT) >= 1);
+    ASSERT_EQ_F(45.0f, rec_nth(WLX_CMD_TEXT, 0)->rect.y, 0.5f);
 }
 
 TEST(label_vmetric_font_size_via_style) {
@@ -178,8 +151,8 @@ TEST(label_vmetric_font_size_via_style) {
         .vertical_metric = WLX_VMETRIC_FONT_SIZE);
     ls_end(&ctx);
 
-    ASSERT_TRUE(_ls_text_count >= 1);
-    ASSERT_EQ_F(45.0f, _ls_text_ys[0], 0.5f);
+    ASSERT_TRUE(rec_count(WLX_CMD_TEXT) >= 1);
+    ASSERT_EQ_F(45.0f, rec_nth(WLX_CMD_TEXT, 0)->rect.y, 0.5f);
 }
 
 TEST(label_vmetric_line_height_equals_font_size_no_shift) {
@@ -190,13 +163,13 @@ TEST(label_vmetric_line_height_equals_font_size_no_shift) {
     ls_begin(&ctx, 100, 100);
     wlx_label(&ctx, "Hi", .font_size = 10, .content_align = WLX_CENTER, .wrap = false);
     ls_end(&ctx);
-    float y_default = (_ls_text_count >= 1) ? _ls_text_ys[0] : -1.0f;
+    float y_default = (rec_count(WLX_CMD_TEXT) >= 1) ? rec_nth(WLX_CMD_TEXT, 0)->rect.y : -1.0f;
 
     ls_begin(&ctx, 100, 100);
     wlx_label(&ctx, "Hi", .font_size = 10, .content_align = WLX_CENTER, .wrap = false,
         .vertical_metric = WLX_VMETRIC_FONT_SIZE);
     ls_end(&ctx);
-    float y_em = (_ls_text_count >= 1) ? _ls_text_ys[0] : -2.0f;
+    float y_em = (rec_count(WLX_CMD_TEXT) >= 1) ? rec_nth(WLX_CMD_TEXT, 0)->rect.y : -2.0f;
 
     ASSERT_EQ_F(y_default, y_em, 0.001f);
 }
@@ -228,7 +201,7 @@ static void _ls_warn_cb(const char *file, int line, const char *msg, void *user_
 TEST(label_style_debug_warns_when_style_and_font_size_both_set) {
     WLX_Context ctx;
     _ls_line_h_mult = 1.0f;
-    ls_reset();
+    rec_reset();
     ls_ctx_init(&ctx, 200, 200);
     test_frame_begin(&ctx, -1, -1, false, false);
     wlx_dbg_init(&ctx);
@@ -249,7 +222,7 @@ TEST(label_style_debug_warns_when_style_and_font_size_both_set) {
 TEST(label_style_debug_no_warn_when_only_style_set) {
     WLX_Context ctx;
     _ls_line_h_mult = 1.0f;
-    ls_reset();
+    rec_reset();
     ls_ctx_init(&ctx, 200, 200);
     test_frame_begin(&ctx, -1, -1, false, false);
     wlx_dbg_init(&ctx);

@@ -7,37 +7,6 @@
 //   hover-brightness application on opt.border_color in wlx_widget_impl.
 
 // ============================================================================
-// Local recording stubs
-// ============================================================================
-
-static WLX_Color _ww_last_fill_color;
-static WLX_Color _ww_last_border_color;
-
-static void ww_rec_draw_rect(WLX_Rect r, WLX_Color c, void *user) {
-    (void)user;
-    (void)r;
-    _ww_last_fill_color = c;
-}
-
-static void ww_rec_draw_rect_lines(WLX_Rect r, float thick, WLX_Color c, void *user) {
-    (void)user;
-    (void)r; (void)thick;
-    _ww_last_border_color = c;
-}
-
-static WLX_Backend ww_backend(void) {
-    WLX_Backend b = mock_backend();
-    b.draw_rect       = ww_rec_draw_rect;
-    b.draw_rect_lines = ww_rec_draw_rect_lines;
-    return b;
-}
-
-static void ww_reset(void) {
-    _ww_last_fill_color   = (WLX_Color){0};
-    _ww_last_border_color = (WLX_Color){0};
-}
-
-// ============================================================================
 // Test 1: .id = "swatch" - id stack is balanced after the call
 // ============================================================================
 
@@ -88,9 +57,9 @@ TEST(widget_wrapper_id_null_no_push) {
 // ============================================================================
 
 TEST(widget_wrapper_opacity_fill) {
-    ww_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = ww_backend();
+    ctx.backend = rec_backend();
     WLX_Theme theme = wlx_theme_dark;
     theme.roundness        = 0;
     theme.rounded_segments = 0;
@@ -105,7 +74,7 @@ TEST(widget_wrapper_opacity_fill) {
 
     // 255 * 0.5 = 127.5 -> rounds to 128; allow +/-1 for integer rounding
     int expected_a = (int)roundf(255.0f * 0.5f);
-    ASSERT_TRUE(abs((int)_ww_last_fill_color.a - expected_a) <= 1);
+    ASSERT_TRUE(abs((int)rec_last(WLX_CMD_RECT)->color.a - expected_a) <= 1);
 
     wlx_context_destroy(&ctx);
 }
@@ -115,9 +84,9 @@ TEST(widget_wrapper_opacity_fill) {
 // ============================================================================
 
 TEST(widget_wrapper_opacity_border) {
-    ww_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = ww_backend();
+    ctx.backend = rec_backend();
     WLX_Theme theme = wlx_theme_dark;
     theme.roundness        = 0;
     theme.rounded_segments = 0;
@@ -136,7 +105,7 @@ TEST(widget_wrapper_opacity_border) {
 
     // 255 * 0.5 = 127.5 -> rounds to 128; allow +/-1 for integer rounding
     int expected_a = (int)roundf(255.0f * 0.5f);
-    ASSERT_TRUE(abs((int)_ww_last_border_color.a - expected_a) <= 1);
+    ASSERT_TRUE(abs((int)rec_last(WLX_CMD_RECT_LINES)->color.a - expected_a) <= 1);
 
     wlx_context_destroy(&ctx);
 }
@@ -150,9 +119,9 @@ TEST(widget_wrapper_opacity_border) {
 // ============================================================================
 
 TEST(widget_wrapper_hover_brightness_border) {
-    ww_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = ww_backend();
+    ctx.backend = rec_backend();
     WLX_Theme theme = wlx_theme_dark;
     theme.roundness        = 0;
     theme.rounded_segments = 0;
@@ -179,7 +148,7 @@ TEST(widget_wrapper_hover_brightness_border) {
 
     // This assertion FAILS against current code because hover brightness is
     // only applied to the fill color in wlx_widget_impl, not opt.border_color.
-    ASSERT_EQ_COLOR(_ww_last_border_color, expected_border);
+    ASSERT_EQ_COLOR(rec_last(WLX_CMD_RECT_LINES)->color, expected_border);
 
     wlx_context_destroy(&ctx);
 }

@@ -8,74 +8,20 @@
 // Included from test_main.c (single TU build).
 
 // ============================================================================
-// Recording backend (tic_ prefix) - captures rect/line fill colors + geometry.
+// Fixtures
 // ============================================================================
-
-#define TIC_RECT          0
-#define TIC_RECT_LINES    1
-#define TIC_RECT_ROUNDED  2
-#define TIC_RECT_ROUNDED_LINES 3
-#define TIC_LOG_CAP 256
-
-typedef struct { int type; WLX_Rect rect; WLX_Color color; } TIC_Entry;
-
-static TIC_Entry _tic_log[TIC_LOG_CAP];
-static int _tic_n = 0;
-
-static void tic_push(int type, WLX_Rect r, WLX_Color c) {
-    if (_tic_n < TIC_LOG_CAP) _tic_log[_tic_n++] = (TIC_Entry){ type, r, c };
-}
-
-static void tic_draw_rect(WLX_Rect r, WLX_Color c, void *user) {
-    (void)user; tic_push(TIC_RECT, r, c); }
-static void tic_draw_rect_lines(WLX_Rect r, float thick, WLX_Color c, void *user) {
-    (void)user;
-    (void)thick; tic_push(TIC_RECT_LINES, r, c);
-}
-static void tic_draw_rect_rounded(WLX_Rect r, float roundness, int seg, WLX_Color c, void *user) {
-    (void)user;
-    (void)roundness; (void)seg; tic_push(TIC_RECT_ROUNDED, r, c);
-}
-static void tic_draw_rect_rounded_lines(WLX_Rect r, float roundness, int seg, float thick, WLX_Color c, void *user) {
-    (void)user;
-    (void)roundness; (void)seg; (void)thick; tic_push(TIC_RECT_ROUNDED_LINES, r, c);
-}
-
-static void tic_reset(void) { _tic_n = 0; }
-
-static WLX_Backend tic_backend(void) {
-    WLX_Backend b = mock_backend();
-    b.draw_rect               = tic_draw_rect;
-    b.draw_rect_lines         = tic_draw_rect_lines;
-    b.draw_rect_rounded       = tic_draw_rect_rounded;
-    b.draw_rect_rounded_lines = tic_draw_rect_rounded_lines;
-    return b;
-}
 
 static void tic_ctx_init(WLX_Context *ctx, float w, float h) {
     memset(ctx, 0, sizeof(*ctx));
-    ctx->backend = tic_backend();
+    ctx->backend = rec_backend();
     ctx->theme   = &wlx_theme_dark;
     ctx->rect    = wlx_rect(0, 0, w, h);
 }
 
-static int tic_count(int type, WLX_Color c) {
-    int n = 0;
-    for (int i = 0; i < _tic_n; i++)
-        if (_tic_log[i].type == type && wlx_color_eq(_tic_log[i].color, c)) n++;
-    return n;
-}
-
 // Find a rect (solid or rounded fill) of color c whose geometry matches.
 static bool tic_has_fill(WLX_Color c, float x, float y, float w, float h, float eps) {
-    for (int i = 0; i < _tic_n; i++) {
-        if ((_tic_log[i].type != TIC_RECT && _tic_log[i].type != TIC_RECT_ROUNDED) ||
-            !wlx_color_eq(_tic_log[i].color, c)) continue;
-        WLX_Rect r = _tic_log[i].rect;
-        if (fabsf(r.x - x) <= eps && fabsf(r.y - y) <= eps &&
-            fabsf(r.w - w) <= eps && fabsf(r.h - h) <= eps) return true;
-    }
-    return false;
+    WLX_Rect r = { x, y, w, h };
+    return rec_has(WLX_CMD_RECT, c, r, eps) || rec_has(WLX_CMD_RECT_ROUNDED, c, r, eps);
 }
 
 // Marker colors (distinct from theme-dark roles and from each other).
@@ -88,7 +34,7 @@ static const WLX_Color TIC_BAR    = {255, 120, 0,   255};
 // ============================================================================
 
 TEST(container_interact_reports_hover_and_writes_result) {
-    tic_reset();
+    rec_reset();
     WLX_Context ctx;
     tic_ctx_init(&ctx, 200, 50);
 
@@ -103,12 +49,12 @@ TEST(container_interact_reports_hover_and_writes_result) {
     ASSERT_TRUE(it.hover);
     // Hover variant replaces the background fill for this frame.
     ASSERT_TRUE(tic_has_fill(TIC_HOVER, 0, 0, 200, 50, 0.5f));
-    ASSERT_EQ_INT(tic_count(TIC_RECT, TIC_BASE), 0);
+    ASSERT_EQ_INT(rec_count_color(WLX_CMD_RECT, TIC_BASE), 0);
     wlx_context_destroy(&ctx);
 }
 
 TEST(container_interact_out_false_when_mouse_outside) {
-    tic_reset();
+    rec_reset();
     WLX_Context ctx;
     tic_ctx_init(&ctx, 200, 50);
 
@@ -123,12 +69,12 @@ TEST(container_interact_out_false_when_mouse_outside) {
     ASSERT_TRUE(!it.hover);
     // Base background, no hover variant.
     ASSERT_TRUE(tic_has_fill(TIC_BASE, 0, 0, 200, 50, 0.5f));
-    ASSERT_EQ_INT(tic_count(TIC_RECT, TIC_HOVER), 0);
+    ASSERT_EQ_INT(rec_count_color(WLX_CMD_RECT, TIC_HOVER), 0);
     wlx_context_destroy(&ctx);
 }
 
 TEST(container_interact_zero_is_noop) {
-    tic_reset();
+    rec_reset();
     WLX_Context ctx;
     tic_ctx_init(&ctx, 200, 50);
 
@@ -141,7 +87,7 @@ TEST(container_interact_zero_is_noop) {
     // No interaction queried: hot_id untouched, base chrome, hover twin ignored.
     ASSERT_EQ_ID(ctx.interaction.hot_id, 0);
     ASSERT_TRUE(tic_has_fill(TIC_BASE, 0, 0, 200, 50, 0.5f));
-    ASSERT_EQ_INT(tic_count(TIC_RECT, TIC_HOVER), 0);
+    ASSERT_EQ_INT(rec_count_color(WLX_CMD_RECT, TIC_HOVER), 0);
     wlx_context_destroy(&ctx);
 }
 
@@ -167,15 +113,15 @@ TEST(container_hover_border_appears_only_on_hover) {
     WLX_Interaction it = {0};
 
     // Rest: mouse outside -> no accent bar recorded.
-    tic_reset();
+    rec_reset();
     test_frame_begin(&ctx, 500, 500, false, false);
     tic_bar_row(&ctx, &it);
     test_frame_end(&ctx);
     ASSERT_TRUE(!it.hover);
-    ASSERT_EQ_INT(tic_count(TIC_RECT, TIC_BAR), 0);
+    ASSERT_EQ_INT(rec_count_color(WLX_CMD_RECT, TIC_BAR), 0);
 
     // Hover: mouse inside -> the 2px left bar is recorded in accent.
-    tic_reset();
+    rec_reset();
     test_frame_begin(&ctx, 20, 20, false, false);
     tic_bar_row(&ctx, &it);
     test_frame_end(&ctx);
@@ -275,12 +221,12 @@ static const WLX_Color TIC_BTN_MARK = {10, 90, 200, 255};
 
 // Find the button fill rect (full ctx rect) of any color; return it.
 static bool tic_button_fill(WLX_Color *out) {
-    for (int i = 0; i < _tic_n; i++) {
-        if (_tic_log[i].type != TIC_RECT && _tic_log[i].type != TIC_RECT_ROUNDED) continue;
-        WLX_Rect r = _tic_log[i].rect;
+    for (size_t i = 0; i < rec_len; i++) {
+        if (rec_log[i].type != WLX_CMD_RECT && rec_log[i].type != WLX_CMD_RECT_ROUNDED) continue;
+        WLX_Rect r = rec_log[i].rect;
         if (fabsf(r.x) <= 0.5f && fabsf(r.y) <= 0.5f &&
             fabsf(r.w - 120) <= 0.5f && fabsf(r.h - 40) <= 0.5f) {
-            *out = _tic_log[i].color;
+            *out = rec_log[i].color;
             return true;
         }
     }
@@ -288,7 +234,7 @@ static bool tic_button_fill(WLX_Color *out) {
 }
 
 static WLX_Color tic_render_button(WLX_Context *ctx, int mx, int my, WLX_Button_Opt opt) {
-    tic_reset();
+    rec_reset();
     test_frame_begin(ctx, mx, my, false, false);
     wlx_layout_begin(ctx, 1, WLX_VERT);  // non-interactive host layout
         wlx_button_impl(ctx, "go", opt, __FILE__, __LINE__);

@@ -4,29 +4,6 @@
 // visual contract of WLX_APPLY_DISABLED on the six interactive widgets.
 // Included from test_main.c (single TU build).
 
-// ============================================================================
-// Local recording backend: captures the last fill rect colour so visual
-// tests can assert against expected brightness/opacity transforms.
-// ============================================================================
-
-static WLX_Color _ds_last_fill_color;
-
-static void ds_rec_draw_rect(WLX_Rect r, WLX_Color c, void *user) {
-    (void)user;
-    (void)r;
-    _ds_last_fill_color = c;
-}
-
-static WLX_Backend ds_backend(void) {
-    WLX_Backend b = mock_backend();
-    b.draw_rect = ds_rec_draw_rect;
-    return b;
-}
-
-static void ds_reset(void) {
-    _ds_last_fill_color = (WLX_Color){0};
-}
-
 // Stable call-site wrappers so widget IDs are constant across frames.
 static bool _ds_button_disabled(WLX_Context *ctx) {
     return wlx_button(ctx, "Save", .back_color = WLX_RGBA(80, 80, 80, 255),
@@ -189,9 +166,9 @@ TEST(disabled_does_not_claim_hot_id) {
 // ============================================================================
 
 TEST(disabled_visual_colors) {
-    ds_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = ds_backend();
+    ctx.backend = rec_backend();
     WLX_Theme theme = wlx_theme_dark;
     theme.roundness            = 0;
     theme.rounded_segments     = 0;
@@ -213,7 +190,7 @@ TEST(disabled_visual_colors) {
     WLX_Color shifted = wlx_color_brightness(base, theme.disabled_brightness);
     WLX_Color expected = wlx_color_apply_opacity(shifted, theme.disabled_opacity);
 
-    ASSERT_EQ_COLOR(_ds_last_fill_color, expected);
+    ASSERT_EQ_COLOR(rec_last(WLX_CMD_RECT)->color, expected);
 
     wlx_context_destroy(&ctx);
 }
@@ -226,9 +203,9 @@ TEST(disabled_visual_colors) {
 // ============================================================================
 
 TEST(disabled_skips_hover_tint) {
-    ds_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = ds_backend();
+    ctx.backend = rec_backend();
     WLX_Theme theme = wlx_theme_dark;
     theme.roundness            = 0;
     theme.rounded_segments     = 0;
@@ -250,16 +227,16 @@ TEST(disabled_skips_hover_tint) {
     WLX_Color expected = wlx_color_brightness(base, theme.disabled_brightness);
     expected = wlx_color_apply_opacity(expected, 1.0f);
 
-    ASSERT_EQ_COLOR(_ds_last_fill_color, expected);
+    ASSERT_EQ_COLOR(rec_last(WLX_CMD_RECT)->color, expected);
 
     // Sanity: a hover-then-disabled stack would produce a different colour.
     WLX_Color hover_then_disabled =
         wlx_color_brightness(
             wlx_color_brightness(base, theme.hover_brightness),
             theme.disabled_brightness);
-    ASSERT_FALSE(_ds_last_fill_color.r == hover_then_disabled.r &&
-                 _ds_last_fill_color.g == hover_then_disabled.g &&
-                 _ds_last_fill_color.b == hover_then_disabled.b);
+    ASSERT_FALSE(rec_last(WLX_CMD_RECT)->color.r == hover_then_disabled.r &&
+                 rec_last(WLX_CMD_RECT)->color.g == hover_then_disabled.g &&
+                 rec_last(WLX_CMD_RECT)->color.b == hover_then_disabled.b);
 
     wlx_context_destroy(&ctx);
 }
@@ -286,9 +263,9 @@ TEST(disabled_theme_defaults) {
 // ============================================================================
 
 TEST(disabled_sentinel_inheritance) {
-    ds_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = ds_backend();
+    ctx.backend = rec_backend();
     WLX_Theme theme = wlx_theme_dark;
     theme.roundness            = 0;
     theme.rounded_segments     = 0;
@@ -309,7 +286,7 @@ TEST(disabled_sentinel_inheritance) {
 
     // No shift, no alpha multiplier. Resolved opacity defaults to 1.0,
     // so the captured colour equals the input verbatim.
-    ASSERT_EQ_COLOR(_ds_last_fill_color, base);
+    ASSERT_EQ_COLOR(rec_last(WLX_CMD_RECT)->color, base);
 
     wlx_context_destroy(&ctx);
 }

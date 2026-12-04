@@ -387,21 +387,12 @@ TEST(menu_width_rule_u) {
     ASSERT_EQ_F(explicit_unset.width, 180.0f, 0.0001f);
 }
 
-// Text recorder: x of the last text drawn in a frame.
-static float _sentinel_last_text_x = 0.0f;
-static void sentinel_rec_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style style, void *user) {
-    (void)text_len;
-    (void)user;
-    (void)text; (void)y; (void)style;
-    _sentinel_last_text_x = x;
-}
-
 static float sentinel_panel_title_x(WLX_Context *ctx, WLX_Panel_Opt opt) {
     test_frame_begin(ctx, 0, 0, false, false);
     wlx_panel_begin_impl(ctx, opt, __FILE__, __LINE__);
     wlx_panel_end(ctx);
     test_frame_end(ctx);
-    return _sentinel_last_text_x;
+    return rec_last(WLX_CMD_TEXT)->rect.x;
 }
 
 // An explicit WLX_ALIGN_NONE on the panel title is honoured (raw placement,
@@ -409,7 +400,8 @@ static float sentinel_panel_title_x(WLX_Context *ctx, WLX_Panel_Opt opt) {
 TEST(panel_title_align_none_honoured) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
-    ctx.backend.draw_text = sentinel_rec_text;
+    ctx.backend.draw_text = rec_draw_text;
+    rec_reset();
 
     float centred = sentinel_panel_title_x(&ctx, wlx_default_panel_opt(.title = "T"));
     float left    = sentinel_panel_title_x(&ctx, wlx_default_panel_opt(.title = "T",
@@ -479,9 +471,6 @@ TEST(content_padding_unset_equals_omission) {
 // the second hovered frame; the tip background is the last rect replayed.
 static float sentinel_tt_frame_time(void *user) {
     (void)user; return 1.0f; }
-static WLX_Rect _sentinel_last_rect;
-static void sentinel_rec_rect(WLX_Rect r, WLX_Color c, void *user) {
-    (void)user; (void)c; _sentinel_last_rect = r; }
 
 static float sentinel_tip_width(WLX_Context *ctx, WLX_Tooltip_Opt opt) {
     for (int i = 0; i < 2; i++) {
@@ -492,7 +481,7 @@ static float sentinel_tip_width(WLX_Context *ctx, WLX_Tooltip_Opt opt) {
         wlx_layout_end(ctx);
         test_frame_end(ctx);
     }
-    return _sentinel_last_rect.w;
+    return rec_last(WLX_CMD_RECT)->rect.w;
 }
 
 // The tooltip's inner inset is `content_padding`, the shared field group
@@ -502,7 +491,8 @@ TEST(tooltip_content_padding) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
     ctx.backend.get_frame_time = sentinel_tt_frame_time;
-    ctx.backend.draw_rect = sentinel_rec_rect;
+    ctx.backend.draw_rect = rec_draw_rect;
+    rec_reset();
     float text_w = 0.0f, text_h = 0.0f;
     mock_measure_text("hint", 4, (WLX_Text_Style){ .font_size = wlx_theme_dark.font_size },
                       &text_w, &text_h, NULL);
@@ -532,23 +522,24 @@ TEST(tooltip_content_padding) {
 TEST(align_fields_place_content_and_rect) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
-    ctx.backend.draw_text = sentinel_rec_text;
-    ctx.backend.draw_rect = sentinel_rec_rect;
+    ctx.backend.draw_text = rec_draw_text;
+    ctx.backend.draw_rect = rec_draw_rect;
+    rec_reset();
 
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin_s(&ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(40)), .padding = 0);
     wlx_label(&ctx, "right", .content_align = WLX_RIGHT);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
-    ASSERT_TRUE(_sentinel_last_text_x > 200.0f);
+    ASSERT_TRUE(rec_last(WLX_CMD_TEXT)->rect.x > 200.0f);
 
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin_s(&ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(40)), .padding = 0);
     wlx_button(&ctx, "b", .slot_align = WLX_CENTER, .width = 50);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
-    ASSERT_EQ_F(_sentinel_last_rect.w, 50.0f, 0.0001f);
-    ASSERT_EQ_F(_sentinel_last_rect.x, 175.0f, 0.0001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_RECT)->rect.w, 50.0f, 0.0001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_RECT)->rect.x, 175.0f, 0.0001f);
     wlx_context_destroy(&ctx);
 }
 
