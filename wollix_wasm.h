@@ -229,6 +229,15 @@ static inline WLX_Allocator wlx_wasm_allocator(WLX_Wasm_Pool *pool) {
 #define WLX_WASM_IMPORT(name)
 #endif
 
+#ifdef __wasm32__
+// The host reads size_t and pointer-sized values as 32-bit words (the unit
+// ends of measure_text_advances through a Uint32Array, the texture and font
+// handles as numbers): wasm32 makes both 4 bytes, and this holds a build to
+// it.
+_Static_assert(sizeof(size_t) == 4 && sizeof(uintptr_t) == 4,
+    "the JS host reads size_t and uintptr_t as 32-bit values");
+#endif
+
 WLX_WASM_IMPORT("draw_rect")
 extern void wlx_wasm_import_draw_rect(
     float x, float y, float w, float h, uint32_t rgba);
