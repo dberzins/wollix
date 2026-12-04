@@ -93,11 +93,12 @@ static void oc_copies(const char *text, OC_Names *out) {
         memcpy(tok[nt++], cur, strlen(cur) + 1);
         // . name = ( src ) . name
         if (nt >= 8) {
-            char (*t)[OC_NAME_LEN] = &tok[nt - 8];
-            if (strcmp(t[0], ".") == 0 && strcmp(t[2], "=") == 0 && strcmp(t[3], "(") == 0
-                && strcmp(t[4], "src") == 0 && strcmp(t[5], ")") == 0
-                && strcmp(t[6], ".") == 0 && strcmp(t[1], t[7]) == 0) {
-                oc_add(out, t[1], strlen(t[1]));
+            size_t b = (size_t)nt - 8;
+            if (strcmp(tok[b], ".") == 0 && strcmp(tok[b + 2], "=") == 0
+                && strcmp(tok[b + 3], "(") == 0 && strcmp(tok[b + 4], "src") == 0
+                && strcmp(tok[b + 5], ")") == 0 && strcmp(tok[b + 6], ".") == 0
+                && strcmp(tok[b + 1], tok[b + 7]) == 0) {
+                oc_add(out, tok[b + 1], strlen(tok[b + 1]));
             }
         }
     }
