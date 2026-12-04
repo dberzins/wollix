@@ -11,55 +11,6 @@
 // SCALE_FIT destination equals the cell, so the recorded texture dst is exact.
 
 // ============================================================================
-// Recording stubs: capture texture and text draws.
-// ============================================================================
-
-#define IBI_MAX_DRAWS 8
-
-static int       _ibi_tex_count;
-static WLX_Rect  _ibi_tex_dst;
-static WLX_Color _ibi_tex_tint;
-static int       _ibi_text_count;
-static int       _ibi_rect_count;
-
-static void ibi_rec_draw_texture(WLX_Texture tex, WLX_Rect src, WLX_Rect dst, WLX_Color tint, void *user) {
-    (void)user;
-    (void)tex; (void)src;
-    _ibi_tex_count++;
-    _ibi_tex_dst  = dst;
-    _ibi_tex_tint = tint;
-}
-
-static void ibi_rec_draw_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style style, void *user) {
-    (void)text_len;
-    (void)user;
-    (void)text; (void)x; (void)y; (void)style;
-    _ibi_text_count++;
-}
-
-static void ibi_rec_draw_rect(WLX_Rect r, WLX_Color c, void *user) {
-    (void)user;
-    (void)r; (void)c;
-    _ibi_rect_count++;
-}
-
-static void ibi_rec_reset(void) {
-    _ibi_tex_count  = 0;
-    _ibi_tex_dst    = (WLX_Rect){0};
-    _ibi_tex_tint   = (WLX_Color){0};
-    _ibi_text_count = 0;
-    _ibi_rect_count = 0;
-}
-
-static WLX_Backend ibi_rec_backend(void) {
-    WLX_Backend b = mock_backend();
-    b.draw_texture = ibi_rec_draw_texture;
-    b.draw_text    = ibi_rec_draw_text;
-    b.draw_rect    = ibi_rec_draw_rect;
-    return b;
-}
-
-// ============================================================================
 // Test fixtures
 // ============================================================================
 
@@ -69,13 +20,13 @@ static WLX_Texture ibi_make_texture(int w, int h) {
 
 static void ibi_ctx_init(WLX_Context *ctx, float w, float h) {
     memset(ctx, 0, sizeof(*ctx));
-    ctx->backend = ibi_rec_backend();
+    ctx->backend = rec_backend();
     ctx->theme   = &wlx_theme_dark;
     ctx->rect    = wlx_rect(0, 0, w, h);
 }
 
 static void ibi_begin(WLX_Context *ctx, float w, float h) {
-    ibi_rec_reset();
+    rec_reset();
     ibi_ctx_init(ctx, w, h);
     test_frame_begin(ctx, -1, -1, false, false);
     wlx_layout_begin(ctx, 1, WLX_VERT);
@@ -98,7 +49,7 @@ TEST(inputbox_icon_unset_emits_no_texture) {
     wlx_inputbox(&ctx, "", buf, sizeof(buf), .font_size = 16);
     ibi_end(&ctx);
 
-    ASSERT_EQ_INT(0, _ibi_tex_count);
+    ASSERT_EQ_INT(0, rec_count(WLX_CMD_TEXTURE));
 }
 
 TEST(inputbox_no_regression_text_only) {
@@ -109,9 +60,9 @@ TEST(inputbox_no_regression_text_only) {
     ibi_end(&ctx);
 
     // No icon texture, the box chrome still draws, and the text path runs.
-    ASSERT_EQ_INT(0, _ibi_tex_count);
-    ASSERT_TRUE(_ibi_rect_count > 0);
-    ASSERT_TRUE(_ibi_text_count > 0);
+    ASSERT_EQ_INT(0, rec_count(WLX_CMD_TEXTURE));
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT) > 0);
+    ASSERT_TRUE(rec_count(WLX_CMD_TEXT) > 0);
 }
 
 // ============================================================================
@@ -130,8 +81,8 @@ TEST(inputbox_icon_leading_anchors_left) {
 
     // input_rect.x = 10, leading inset = WLX_TEXT_FIELD_INSET (5) ->
     // icon dst.x = 15; vertically centered: y = 10 + (180 - 20)/2 = 90.
-    ASSERT_EQ_INT(1, _ibi_tex_count);
-    ASSERT_EQ_RECT(_ibi_tex_dst, ((WLX_Rect){15, 90, 20, 20}), 0.001f);
+    ASSERT_EQ_INT(1, rec_count(WLX_CMD_TEXTURE));
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){15, 90, 20, 20}), 0.001f);
 }
 
 TEST(inputbox_icon_trailing_anchors_right) {
@@ -146,8 +97,8 @@ TEST(inputbox_icon_trailing_anchors_right) {
 
     // trailing: dst.x = input_rect.x + input_rect.w - INSET - size
     //         = 10 + 180 - 5 - 20 = 165; y centered = 90.
-    ASSERT_EQ_INT(1, _ibi_tex_count);
-    ASSERT_EQ_RECT(_ibi_tex_dst, ((WLX_Rect){165, 90, 20, 20}), 0.001f);
+    ASSERT_EQ_INT(1, rec_count(WLX_CMD_TEXTURE));
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){165, 90, 20, 20}), 0.001f);
 }
 
 // ============================================================================
@@ -165,7 +116,7 @@ TEST(inputbox_icon_centered_vertically_top_align) {
     ibi_end(&ctx);
 
     // Icon y stays centered (90) regardless of the text alignment.
-    ASSERT_EQ_F(90.0f, _ibi_tex_dst.y, 0.001f);
+    ASSERT_EQ_F(90.0f, rec_last(WLX_CMD_TEXTURE)->rect.y, 0.001f);
 }
 
 TEST(inputbox_icon_centered_vertically_bottom_align) {
@@ -178,7 +129,7 @@ TEST(inputbox_icon_centered_vertically_bottom_align) {
                  .content_align = WLX_BOTTOM_LEFT);
     ibi_end(&ctx);
 
-    ASSERT_EQ_F(90.0f, _ibi_tex_dst.y, 0.001f);
+    ASSERT_EQ_F(90.0f, rec_last(WLX_CMD_TEXTURE)->rect.y, 0.001f);
 }
 
 // ============================================================================
@@ -193,8 +144,8 @@ TEST(inputbox_icon_default_tint_white) {
                  .texture = ibi_make_texture(20, 20), .image_size = 20);
     ibi_end(&ctx);
 
-    ASSERT_EQ_INT(1, _ibi_tex_count);
-    ASSERT_EQ_COLOR(_ibi_tex_tint, WLX_WHITE);
+    ASSERT_EQ_INT(1, rec_count(WLX_CMD_TEXTURE));
+    ASSERT_EQ_COLOR(rec_last(WLX_CMD_TEXTURE)->color, WLX_WHITE);
 }
 
 TEST(inputbox_icon_explicit_tint_passes_through) {
@@ -207,7 +158,7 @@ TEST(inputbox_icon_explicit_tint_passes_through) {
                  .texture_tint = want);
     ibi_end(&ctx);
 
-    ASSERT_EQ_COLOR(_ibi_tex_tint, want);
+    ASSERT_EQ_COLOR(rec_last(WLX_CMD_TEXTURE)->color, want);
 }
 
 // ============================================================================
@@ -226,8 +177,8 @@ TEST(inputbox_icon_tiny_field_no_negative_dims) {
 
     // The icon is clamped to the interior; the call completes and the recorded
     // destination has non-negative dimensions.
-    ASSERT_TRUE(_ibi_tex_dst.w >= 0.0f);
-    ASSERT_TRUE(_ibi_tex_dst.h >= 0.0f);
+    ASSERT_TRUE(rec_last(WLX_CMD_TEXTURE)->rect.w >= 0.0f);
+    ASSERT_TRUE(rec_last(WLX_CMD_TEXTURE)->rect.h >= 0.0f);
 }
 
 // ============================================================================

@@ -6,74 +6,6 @@
 // Included from test_main.c (single TU build).
 
 // ============================================================================
-// Recording stubs: capture texture, text, and rect draws.
-// ============================================================================
-
-#define BI_MAX_DRAWS 8
-
-static int       _bi_tex_count;
-static WLX_Rect  _bi_tex_srcs[BI_MAX_DRAWS];
-static WLX_Rect  _bi_tex_dsts[BI_MAX_DRAWS];
-static WLX_Color _bi_tex_tints[BI_MAX_DRAWS];
-static WLX_Rect  _bi_tex_src;
-static WLX_Rect  _bi_tex_dst;
-static WLX_Color _bi_tex_tint;
-
-static int       _bi_text_count;
-
-static int       _bi_rect_count;
-static WLX_Color _bi_last_rect_color;
-
-static void bi_rec_draw_texture(WLX_Texture tex, WLX_Rect src, WLX_Rect dst, WLX_Color tint, void *user) {
-    (void)user;
-    (void)tex;
-    if (_bi_tex_count < BI_MAX_DRAWS) {
-        _bi_tex_srcs[_bi_tex_count]  = src;
-        _bi_tex_dsts[_bi_tex_count]  = dst;
-        _bi_tex_tints[_bi_tex_count] = tint;
-    }
-    _bi_tex_count++;
-    _bi_tex_src  = src;
-    _bi_tex_dst  = dst;
-    _bi_tex_tint = tint;
-}
-
-static void bi_rec_draw_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style style, void *user) {
-    (void)text_len;
-    (void)user;
-    (void)text; (void)x; (void)y; (void)style;
-    _bi_text_count++;
-}
-
-static void bi_rec_draw_rect(WLX_Rect r, WLX_Color c, void *user) {
-    (void)user;
-    (void)r;
-    _bi_rect_count++;
-    _bi_last_rect_color = c;
-}
-
-static void bi_rec_reset(void) {
-    _bi_tex_count       = 0;
-    memset(_bi_tex_srcs,  0, sizeof(_bi_tex_srcs));
-    memset(_bi_tex_dsts,  0, sizeof(_bi_tex_dsts));
-    memset(_bi_tex_tints, 0, sizeof(_bi_tex_tints));
-    _bi_tex_src         = (WLX_Rect){0};
-    _bi_tex_dst         = (WLX_Rect){0};
-    _bi_tex_tint        = (WLX_Color){0};
-    _bi_text_count      = 0;
-    _bi_rect_count      = 0;
-    _bi_last_rect_color = (WLX_Color){0};
-}
-
-static WLX_Backend bi_rec_backend(void) {
-    WLX_Backend b = mock_backend();
-    b.draw_texture = bi_rec_draw_texture;
-    b.draw_text    = bi_rec_draw_text;
-    b.draw_rect    = bi_rec_draw_rect;
-    return b;
-}
-
-// ============================================================================
 // Test fixtures
 // ============================================================================
 
@@ -84,7 +16,7 @@ static WLX_Texture bi_make_texture(int w, int h) {
 // Initialize a fresh 200x200 ctx without starting a frame.
 static void bi_ctx_init(WLX_Context *ctx) {
     memset(ctx, 0, sizeof(*ctx));
-    ctx->backend = bi_rec_backend();
+    ctx->backend = rec_backend();
     ctx->theme   = &wlx_theme_dark;
     ctx->rect    = wlx_rect(0, 0, 200, 200);
 }
@@ -92,7 +24,7 @@ static void bi_ctx_init(WLX_Context *ctx) {
 // Begin a frame on a 200x200 root, single-slot vertical layout, mouse at
 // (-1, -1) so no widget is hovered.
 static void bi_begin(WLX_Context *ctx) {
-    bi_rec_reset();
+    rec_reset();
     bi_ctx_init(ctx);
     test_frame_begin(ctx, -1, -1, false, false);
     wlx_layout_begin(ctx, 1, WLX_VERT);
@@ -126,9 +58,9 @@ TEST(button_image_text_only_emits_chrome_and_text) {
     bi_end(&ctx);
 
     ASSERT_FALSE(clicked);
-    ASSERT_EQ_INT(_bi_tex_count, 0);
-    ASSERT_TRUE(_bi_text_count >= 1);
-    ASSERT_TRUE(_bi_rect_count >= 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 0);
+    ASSERT_TRUE(rec_count(WLX_CMD_TEXT) >= 1);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT) >= 1);
 }
 
 // ============================================================================
@@ -142,9 +74,9 @@ TEST(button_image_image_only_emits_one_texture_no_text) {
                .content_align = WLX_CENTER);
     bi_end(&ctx);
 
-    ASSERT_EQ_INT(_bi_tex_count, 1);
-    ASSERT_EQ_INT(_bi_text_count, 0);
-    ASSERT_TRUE(_bi_rect_count >= 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXT), 0);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT) >= 1);
 }
 
 TEST(button_image_image_only_uses_full_button_rect_when_image_size_unset) {
@@ -157,8 +89,8 @@ TEST(button_image_image_only_uses_full_button_rect_when_image_size_unset) {
                .texture_scale = WLX_IMAGE_SCALE_STRETCH);
     bi_end(&ctx);
 
-    ASSERT_EQ_INT(_bi_tex_count, 1);
-    ASSERT_EQ_RECT(_bi_tex_dst, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
 }
 
 TEST(button_image_image_only_explicit_size_anchors_via_align) {
@@ -171,7 +103,7 @@ TEST(button_image_image_only_explicit_size_anchors_via_align) {
                .image_size = 50, .content_align = WLX_CENTER);
     bi_end(&ctx);
 
-    ASSERT_EQ_RECT(_bi_tex_dst, ((WLX_Rect){75, 75, 50, 50}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){75, 75, 50, 50}), 0.001f);
 }
 
 TEST(button_image_image_only_click_returns_true_on_release) {
@@ -180,7 +112,7 @@ TEST(button_image_image_only_click_returns_true_on_release) {
     WLX_Texture tex = bi_make_texture(50, 50);
 
     // Frame 1: press inside button.
-    bi_rec_reset();
+    rec_reset();
     test_frame_begin(&ctx, 100, 100, true, true);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     bool press = bi_button_image_only(&ctx, tex);
@@ -189,7 +121,7 @@ TEST(button_image_image_only_click_returns_true_on_release) {
     ASSERT_FALSE(press);
 
     // Frame 2: release while still hovering -> clicked.
-    bi_rec_reset();
+    rec_reset();
     test_frame_begin(&ctx, 100, 100, false, false);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     bool release = bi_button_image_only(&ctx, tex);
@@ -211,8 +143,8 @@ TEST(button_image_image_plus_text_emits_one_texture_and_text) {
                .image_size = 50, .image_text_gap = 10, .font_size = 16);
     bi_end(&ctx);
 
-    ASSERT_EQ_INT(_bi_tex_count, 1);
-    ASSERT_TRUE(_bi_text_count >= 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
+    ASSERT_TRUE(rec_count(WLX_CMD_TEXT) >= 1);
 }
 
 // ============================================================================
@@ -237,7 +169,7 @@ TEST(button_image_placement_left) {
                .image_placement = WLX_IMAGE_PLACEMENT_LEFT);
     bi_end(&ctx);
 
-    ASSERT_EQ_RECT(_bi_tex_dst, ((WLX_Rect){0, 75, 50, 50}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){0, 75, 50, 50}), 0.001f);
 }
 
 TEST(button_image_placement_right) {
@@ -248,7 +180,7 @@ TEST(button_image_placement_right) {
                .image_placement = WLX_IMAGE_PLACEMENT_RIGHT);
     bi_end(&ctx);
 
-    ASSERT_EQ_RECT(_bi_tex_dst, ((WLX_Rect){42, 75, 50, 50}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){42, 75, 50, 50}), 0.001f);
 }
 
 TEST(button_image_placement_top) {
@@ -259,7 +191,7 @@ TEST(button_image_placement_top) {
                .image_placement = WLX_IMAGE_PLACEMENT_TOP);
     bi_end(&ctx);
 
-    ASSERT_EQ_RECT(_bi_tex_dst, ((WLX_Rect){0, 62, 50, 50}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){0, 62, 50, 50}), 0.001f);
 }
 
 TEST(button_image_placement_bottom) {
@@ -270,7 +202,7 @@ TEST(button_image_placement_bottom) {
                .image_placement = WLX_IMAGE_PLACEMENT_BOTTOM);
     bi_end(&ctx);
 
-    ASSERT_EQ_RECT(_bi_tex_dst, ((WLX_Rect){0, 88, 50, 50}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){0, 88, 50, 50}), 0.001f);
 }
 
 // ============================================================================
@@ -294,9 +226,9 @@ TEST(button_image_squeezed_width_crops_image_at_content_edge) {
     wlx_layout_end(&ctx);
     bi_end(&ctx);
 
-    ASSERT_EQ_INT(_bi_tex_count, 1);
-    ASSERT_EQ_RECT(_bi_tex_dst, ((WLX_Rect){0, 91, 13, 18}), 0.001f);
-    ASSERT_EQ_RECT(_bi_tex_src, ((WLX_Rect){0, 0, 50.0f * 13.0f / 18.0f, 50}), 0.001f);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){0, 91, 13, 18}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->src, ((WLX_Rect){0, 0, 50.0f * 13.0f / 18.0f, 50}), 0.001f);
 }
 
 TEST(button_image_unsqueezed_image_not_cropped) {
@@ -309,9 +241,9 @@ TEST(button_image_unsqueezed_image_not_cropped) {
                .image_size = 50, .image_text_gap = 10, .font_size = 16);
     bi_end(&ctx);
 
-    ASSERT_EQ_INT(_bi_tex_count, 1);
-    ASSERT_EQ_RECT(_bi_tex_dst, ((WLX_Rect){0, 75, 50, 50}), 0.001f);
-    ASSERT_EQ_RECT(_bi_tex_src, ((WLX_Rect){0, 0, 50, 50}), 0.001f);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){0, 75, 50, 50}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->src, ((WLX_Rect){0, 0, 50, 50}), 0.001f);
 }
 
 // ============================================================================
@@ -326,8 +258,8 @@ TEST(button_image_custom_texture_src_passed_through) {
                .texture_scale = WLX_IMAGE_SCALE_STRETCH);
     bi_end(&ctx);
 
-    ASSERT_EQ_RECT(_bi_tex_src, ((WLX_Rect){10, 20, 30, 40}), 0.001f);
-    ASSERT_EQ_RECT(_bi_tex_dst, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->src, ((WLX_Rect){10, 20, 30, 40}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
 }
 
 // ============================================================================
@@ -342,14 +274,14 @@ static void bi_capture_button_rects(WLX_Image_Scale scale, int tex_w, int tex_h,
     wlx_button(&ctx, "", .texture = bi_make_texture(tex_w, tex_h),
                .texture_scale = scale, .content_align = WLX_CENTER);
     bi_end(&ctx);
-    *out_src = _bi_tex_src;
-    *out_dst = _bi_tex_dst;
+    *out_src = rec_last(WLX_CMD_TEXTURE)->src;
+    *out_dst = rec_last(WLX_CMD_TEXTURE)->rect;
 }
 
 static void bi_capture_image_rects(WLX_Image_Scale scale, int tex_w, int tex_h,
                                    WLX_Rect *out_src, WLX_Rect *out_dst) {
     WLX_Context ctx;
-    bi_rec_reset();
+    rec_reset();
     bi_ctx_init(&ctx);
     test_frame_begin(&ctx, -1, -1, false, false);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
@@ -357,8 +289,8 @@ static void bi_capture_image_rects(WLX_Image_Scale scale, int tex_w, int tex_h,
               .scale = scale, .content_align = WLX_CENTER);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
-    *out_src = _bi_tex_src;
-    *out_dst = _bi_tex_dst;
+    *out_src = rec_last(WLX_CMD_TEXTURE)->src;
+    *out_dst = rec_last(WLX_CMD_TEXTURE)->rect;
     wlx_context_destroy(&ctx);
 }
 
@@ -404,9 +336,9 @@ TEST(button_image_empty_texture_with_text_falls_back_to_text_only) {
     wlx_button(&ctx, "Save", .texture = bi_make_texture(0, 0));
     bi_end(&ctx);
 
-    ASSERT_EQ_INT(_bi_tex_count, 0);
-    ASSERT_TRUE(_bi_text_count >= 1);
-    ASSERT_TRUE(_bi_rect_count >= 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 0);
+    ASSERT_TRUE(rec_count(WLX_CMD_TEXT) >= 1);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT) >= 1);
 }
 
 TEST(button_image_empty_texture_with_empty_text_emits_chrome_only) {
@@ -415,9 +347,9 @@ TEST(button_image_empty_texture_with_empty_text_emits_chrome_only) {
     wlx_button(&ctx, "", .texture = bi_make_texture(0, 0));
     bi_end(&ctx);
 
-    ASSERT_EQ_INT(_bi_tex_count, 0);
-    ASSERT_EQ_INT(_bi_text_count, 0);
-    ASSERT_TRUE(_bi_rect_count >= 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 0);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXT), 0);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT) >= 1);
 }
 
 TEST(button_image_empty_texture_empty_text_still_clickable) {
@@ -425,7 +357,7 @@ TEST(button_image_empty_texture_empty_text_still_clickable) {
     bi_ctx_init(&ctx);
 
     // Press inside.
-    bi_rec_reset();
+    rec_reset();
     test_frame_begin(&ctx, 100, 100, true, true);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     (void)bi_button_text_only(&ctx, "");
@@ -433,7 +365,7 @@ TEST(button_image_empty_texture_empty_text_still_clickable) {
     test_frame_end(&ctx);
 
     // Release inside -> clicked.
-    bi_rec_reset();
+    rec_reset();
     test_frame_begin(&ctx, 100, 100, false, false);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     bool clicked = bi_button_text_only(&ctx, "");
@@ -454,10 +386,10 @@ TEST(button_image_default_texture_tint_resolves_to_white) {
     wlx_button(&ctx, "", .texture = bi_make_texture(50, 50));
     bi_end(&ctx);
 
-    ASSERT_EQ_INT(_bi_tex_tint.r, 255);
-    ASSERT_EQ_INT(_bi_tex_tint.g, 255);
-    ASSERT_EQ_INT(_bi_tex_tint.b, 255);
-    ASSERT_EQ_INT(_bi_tex_tint.a, 255);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.r, 255);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.g, 255);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.b, 255);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.a, 255);
 }
 
 TEST(button_image_explicit_texture_tint_passes_through) {
@@ -467,14 +399,14 @@ TEST(button_image_explicit_texture_tint_passes_through) {
                .texture_tint = WLX_RGBA(180, 90, 40, 255));
     bi_end(&ctx);
 
-    ASSERT_EQ_INT(_bi_tex_tint.r, 180);
-    ASSERT_EQ_INT(_bi_tex_tint.g, 90);
-    ASSERT_EQ_INT(_bi_tex_tint.b, 40);
-    ASSERT_EQ_INT(_bi_tex_tint.a, 255);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.r, 180);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.g, 90);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.b, 40);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.a, 255);
 }
 
 TEST(button_image_opacity_stack_folds_into_texture_tint_alpha) {
-    bi_rec_reset();
+    rec_reset();
     WLX_Context ctx;
     bi_ctx_init(&ctx);
     test_frame_begin(&ctx, -1, -1, false, false);
@@ -486,8 +418,8 @@ TEST(button_image_opacity_stack_folds_into_texture_tint_alpha) {
     test_frame_end(&ctx);
 
     // 255 * 0.5 -> 128 (roundf, half away from zero).
-    ASSERT_EQ_INT(_bi_tex_tint.a, 128);
-    ASSERT_EQ_INT(_bi_tex_tint.r, 255);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.a, 128);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.r, 255);
     wlx_context_destroy(&ctx);
 }
 
@@ -498,28 +430,28 @@ TEST(button_image_opacity_stack_folds_into_texture_tint_alpha) {
 TEST(button_image_hover_brightens_chrome_but_not_texture_tint) {
     // Frame 1: mouse outside button rect.
     WLX_Context ctx_a;
-    bi_rec_reset();
+    rec_reset();
     bi_ctx_init(&ctx_a);
     test_frame_begin(&ctx_a, -1, -1, false, false);
     wlx_layout_begin(&ctx_a, 1, WLX_VERT);
     wlx_button(&ctx_a, "", .texture = bi_make_texture(50, 50));
     wlx_layout_end(&ctx_a);
     test_frame_end(&ctx_a);
-    WLX_Color tint_no_hover = _bi_tex_tint;
-    WLX_Color rect_no_hover = _bi_last_rect_color;
+    WLX_Color tint_no_hover = rec_last(WLX_CMD_TEXTURE)->color;
+    WLX_Color rect_no_hover = rec_last(WLX_CMD_RECT)->color;
     wlx_context_destroy(&ctx_a);
 
     // Frame 2: mouse inside button rect -> hover.
     WLX_Context ctx_b;
-    bi_rec_reset();
+    rec_reset();
     bi_ctx_init(&ctx_b);
     test_frame_begin(&ctx_b, 100, 100, false, false);
     wlx_layout_begin(&ctx_b, 1, WLX_VERT);
     wlx_button(&ctx_b, "", .texture = bi_make_texture(50, 50));
     wlx_layout_end(&ctx_b);
     test_frame_end(&ctx_b);
-    WLX_Color tint_hover = _bi_tex_tint;
-    WLX_Color rect_hover = _bi_last_rect_color;
+    WLX_Color tint_hover = rec_last(WLX_CMD_TEXTURE)->color;
+    WLX_Color rect_hover = rec_last(WLX_CMD_RECT)->color;
     wlx_context_destroy(&ctx_b);
 
     // Chrome bg differs (hover brightens it).
@@ -538,7 +470,7 @@ TEST(button_image_hover_brightens_chrome_but_not_texture_tint) {
 
 TEST(button_image_consumes_one_slot_per_call) {
     WLX_Context ctx;
-    bi_rec_reset();
+    rec_reset();
     bi_ctx_init(&ctx);
     test_frame_begin(&ctx, -1, -1, false, false);
     wlx_layout_begin(&ctx, 2, WLX_VERT);
@@ -549,12 +481,12 @@ TEST(button_image_consumes_one_slot_per_call) {
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
 
-    ASSERT_EQ_INT(_bi_tex_count, 2);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 2);
     // First button in top half; second in bottom half.
-    ASSERT_EQ_F(_bi_tex_dsts[0].y, 0.0f, 0.001f);
-    ASSERT_EQ_F(_bi_tex_dsts[0].h, 100.0f, 0.001f);
-    ASSERT_EQ_F(_bi_tex_dsts[1].y, 100.0f, 0.001f);
-    ASSERT_EQ_F(_bi_tex_dsts[1].h, 100.0f, 0.001f);
+    ASSERT_EQ_F(rec_nth(WLX_CMD_TEXTURE, 0)->rect.y, 0.0f, 0.001f);
+    ASSERT_EQ_F(rec_nth(WLX_CMD_TEXTURE, 0)->rect.h, 100.0f, 0.001f);
+    ASSERT_EQ_F(rec_nth(WLX_CMD_TEXTURE, 1)->rect.y, 100.0f, 0.001f);
+    ASSERT_EQ_F(rec_nth(WLX_CMD_TEXTURE, 1)->rect.h, 100.0f, 0.001f);
     wlx_context_destroy(&ctx);
 }
 
