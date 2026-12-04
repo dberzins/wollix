@@ -1437,10 +1437,10 @@ TEST(split_nests_past_tracker_depth) {
 // An unloaded texture is reported at the widget's site and draws nothing;
 // the widget still takes its slot, so the next one lands where it would.
 TEST(image_unloaded_texture_reports_and_keeps_its_slot) {
-    img_rec_reset();
+    rec_reset();
     WLX_Context ctx;
     es_init(&ctx);
-    ctx.backend = img_rec_backend();
+    ctx.backend = rec_backend();
     ctx.rect = wlx_rect(0, 0, 200, 200);
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin(&ctx, 2, WLX_VERT);
@@ -1452,10 +1452,10 @@ TEST(image_unloaded_texture_reports_and_keeps_its_slot) {
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
     ASSERT_EQ_INT(1, es_count);
-    ASSERT_EQ_INT(1, _img_draw_count);
+    ASSERT_EQ_INT(1, rec_count(WLX_CMD_TEXTURE));
     // Slot 1 is the bottom half of the root: y in [100, 200).
-    ASSERT_EQ_F(_img_last_dst.y, 100.0f, 0.001f);
-    ASSERT_EQ_F(_img_last_dst.h, 100.0f, 0.001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->rect.y, 100.0f, 0.001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->rect.h, 100.0f, 0.001f);
     wlx_context_destroy(&ctx);
 }
 

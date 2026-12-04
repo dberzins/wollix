@@ -3,42 +3,6 @@
 // Included from test_main.c (single TU build).
 
 // ============================================================================
-// Recording draw_texture stub
-// ============================================================================
-
-static int       _img_draw_count;
-static WLX_Rect  _img_last_src;
-static WLX_Rect  _img_last_dst;
-static WLX_Color _img_last_tint;
-static int       _img_last_tex_w;
-static int       _img_last_tex_h;
-
-static void img_rec_draw_texture(WLX_Texture tex, WLX_Rect src, WLX_Rect dst, WLX_Color tint, void *user) {
-    (void)user;
-    _img_draw_count++;
-    _img_last_src    = src;
-    _img_last_dst    = dst;
-    _img_last_tint   = tint;
-    _img_last_tex_w  = tex.width;
-    _img_last_tex_h  = tex.height;
-}
-
-static void img_rec_reset(void) {
-    _img_draw_count = 0;
-    _img_last_src   = (WLX_Rect){0};
-    _img_last_dst   = (WLX_Rect){0};
-    _img_last_tint  = (WLX_Color){0};
-    _img_last_tex_w = 0;
-    _img_last_tex_h = 0;
-}
-
-static WLX_Backend img_rec_backend(void) {
-    WLX_Backend b = mock_backend();
-    b.draw_texture = img_rec_draw_texture;
-    return b;
-}
-
-// ============================================================================
 // Test fixture
 // ============================================================================
 
@@ -49,9 +13,9 @@ static WLX_Texture img_make_texture(int w, int h) {
 // Begin a frame on a square 200x200 root and open a single-slot vertical
 // layout. The widget rect equals the root rect.
 static void img_begin_square(WLX_Context *ctx) {
-    img_rec_reset();
+    rec_reset();
     memset(ctx, 0, sizeof(*ctx));
-    ctx->backend = img_rec_backend();
+    ctx->backend = rec_backend();
     ctx->theme   = &wlx_theme_dark;
     ctx->rect    = wlx_rect(0, 0, 200, 200);
     test_frame_begin(ctx, 0, 0, false, false);
@@ -74,8 +38,8 @@ TEST(image_stretch_dst_matches_widget_rect) {
     wlx_image(&ctx, img_make_texture(64, 32));
     img_end(&ctx);
 
-    ASSERT_EQ_INT(_img_draw_count, 1);
-    ASSERT_EQ_RECT(_img_last_dst, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
 }
 
 TEST(image_default_src_covers_full_texture) {
@@ -84,7 +48,7 @@ TEST(image_default_src_covers_full_texture) {
     wlx_image(&ctx, img_make_texture(64, 32));
     img_end(&ctx);
 
-    ASSERT_EQ_RECT(_img_last_src, ((WLX_Rect){0, 0, 64, 32}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->src, ((WLX_Rect){0, 0, 64, 32}), 0.001f);
 }
 
 TEST(image_custom_src_subrect_passed_through) {
@@ -94,8 +58,8 @@ TEST(image_custom_src_subrect_passed_through) {
         .src = { 10, 20, 30, 40 });
     img_end(&ctx);
 
-    ASSERT_EQ_RECT(_img_last_src, ((WLX_Rect){10, 20, 30, 40}), 0.001f);
-    ASSERT_EQ_RECT(_img_last_dst, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->src, ((WLX_Rect){10, 20, 30, 40}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
 }
 
 // ============================================================================
@@ -109,7 +73,7 @@ TEST(image_none_top_left) {
         .scale = WLX_IMAGE_SCALE_NONE, .content_align = WLX_TOP_LEFT);
     img_end(&ctx);
 
-    ASSERT_EQ_RECT(_img_last_dst, ((WLX_Rect){0, 0, 50, 50}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){0, 0, 50, 50}), 0.001f);
 }
 
 TEST(image_none_center) {
@@ -119,7 +83,7 @@ TEST(image_none_center) {
         .scale = WLX_IMAGE_SCALE_NONE, .content_align = WLX_CENTER);
     img_end(&ctx);
 
-    ASSERT_EQ_RECT(_img_last_dst, ((WLX_Rect){75, 75, 50, 50}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){75, 75, 50, 50}), 0.001f);
 }
 
 TEST(image_none_bottom_right) {
@@ -129,7 +93,7 @@ TEST(image_none_bottom_right) {
         .scale = WLX_IMAGE_SCALE_NONE, .content_align = WLX_BOTTOM_RIGHT);
     img_end(&ctx);
 
-    ASSERT_EQ_RECT(_img_last_dst, ((WLX_Rect){150, 150, 50, 50}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){150, 150, 50, 50}), 0.001f);
 }
 
 // ============================================================================
@@ -144,8 +108,8 @@ TEST(image_fit_landscape_source_pillarboxes_vertically) {
         .scale = WLX_IMAGE_SCALE_FIT, .content_align = WLX_CENTER);
     img_end(&ctx);
 
-    ASSERT_EQ_RECT(_img_last_src, ((WLX_Rect){0, 0, 100, 50}), 0.001f);
-    ASSERT_EQ_RECT(_img_last_dst, ((WLX_Rect){0, 50, 200, 100}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->src, ((WLX_Rect){0, 0, 100, 50}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){0, 50, 200, 100}), 0.001f);
 }
 
 TEST(image_fit_portrait_source_letterboxes_horizontally) {
@@ -156,8 +120,8 @@ TEST(image_fit_portrait_source_letterboxes_horizontally) {
         .scale = WLX_IMAGE_SCALE_FIT, .content_align = WLX_CENTER);
     img_end(&ctx);
 
-    ASSERT_EQ_RECT(_img_last_src, ((WLX_Rect){0, 0, 50, 100}), 0.001f);
-    ASSERT_EQ_RECT(_img_last_dst, ((WLX_Rect){50, 0, 100, 200}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->src, ((WLX_Rect){0, 0, 50, 100}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){50, 0, 100, 200}), 0.001f);
 }
 
 TEST(image_fit_align_top_left_anchors_to_origin) {
@@ -167,7 +131,7 @@ TEST(image_fit_align_top_left_anchors_to_origin) {
         .scale = WLX_IMAGE_SCALE_FIT, .content_align = WLX_TOP_LEFT);
     img_end(&ctx);
 
-    ASSERT_EQ_RECT(_img_last_dst, ((WLX_Rect){0, 0, 200, 100}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){0, 0, 200, 100}), 0.001f);
 }
 
 // ============================================================================
@@ -183,8 +147,8 @@ TEST(image_fill_landscape_source_horizontal_crop_center) {
         .scale = WLX_IMAGE_SCALE_FILL, .content_align = WLX_CENTER);
     img_end(&ctx);
 
-    ASSERT_EQ_RECT(_img_last_src, ((WLX_Rect){50, 0, 100, 100}), 0.001f);
-    ASSERT_EQ_RECT(_img_last_dst, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->src, ((WLX_Rect){50, 0, 100, 100}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
 }
 
 TEST(image_fill_landscape_horizontal_crop_left_anchor) {
@@ -194,7 +158,7 @@ TEST(image_fill_landscape_horizontal_crop_left_anchor) {
         .scale = WLX_IMAGE_SCALE_FILL, .content_align = WLX_LEFT);
     img_end(&ctx);
 
-    ASSERT_EQ_RECT(_img_last_src, ((WLX_Rect){0, 0, 100, 100}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->src, ((WLX_Rect){0, 0, 100, 100}), 0.001f);
 }
 
 TEST(image_fill_landscape_horizontal_crop_right_anchor) {
@@ -204,7 +168,7 @@ TEST(image_fill_landscape_horizontal_crop_right_anchor) {
         .scale = WLX_IMAGE_SCALE_FILL, .content_align = WLX_RIGHT);
     img_end(&ctx);
 
-    ASSERT_EQ_RECT(_img_last_src, ((WLX_Rect){100, 0, 100, 100}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->src, ((WLX_Rect){100, 0, 100, 100}), 0.001f);
 }
 
 TEST(image_fill_portrait_source_vertical_crop_center) {
@@ -216,8 +180,8 @@ TEST(image_fill_portrait_source_vertical_crop_center) {
         .scale = WLX_IMAGE_SCALE_FILL, .content_align = WLX_CENTER);
     img_end(&ctx);
 
-    ASSERT_EQ_RECT(_img_last_src, ((WLX_Rect){0, 50, 100, 100}), 0.001f);
-    ASSERT_EQ_RECT(_img_last_dst, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->src, ((WLX_Rect){0, 50, 100, 100}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
 }
 
 TEST(image_fill_portrait_vertical_crop_top_anchor) {
@@ -227,7 +191,7 @@ TEST(image_fill_portrait_vertical_crop_top_anchor) {
         .scale = WLX_IMAGE_SCALE_FILL, .content_align = WLX_TOP);
     img_end(&ctx);
 
-    ASSERT_EQ_RECT(_img_last_src, ((WLX_Rect){0, 0, 100, 100}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->src, ((WLX_Rect){0, 0, 100, 100}), 0.001f);
 }
 
 TEST(image_fill_portrait_vertical_crop_bottom_anchor) {
@@ -237,7 +201,7 @@ TEST(image_fill_portrait_vertical_crop_bottom_anchor) {
         .scale = WLX_IMAGE_SCALE_FILL, .content_align = WLX_BOTTOM);
     img_end(&ctx);
 
-    ASSERT_EQ_RECT(_img_last_src, ((WLX_Rect){0, 100, 100, 100}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->src, ((WLX_Rect){0, 100, 100, 100}), 0.001f);
 }
 
 TEST(image_fill_matching_aspect_no_crop) {
@@ -248,8 +212,8 @@ TEST(image_fill_matching_aspect_no_crop) {
         .scale = WLX_IMAGE_SCALE_FILL, .content_align = WLX_CENTER);
     img_end(&ctx);
 
-    ASSERT_EQ_RECT(_img_last_src, ((WLX_Rect){0, 0, 100, 100}), 0.001f);
-    ASSERT_EQ_RECT(_img_last_dst, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->src, ((WLX_Rect){0, 0, 100, 100}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
 }
 
 // ============================================================================
@@ -263,10 +227,10 @@ TEST(image_default_tint_resolves_to_white) {
     img_end(&ctx);
 
     // WLX_WHITE is (255, 255, 255, 255); default opacity 1.0 leaves it unchanged.
-    ASSERT_EQ_INT(_img_last_tint.r, 255);
-    ASSERT_EQ_INT(_img_last_tint.g, 255);
-    ASSERT_EQ_INT(_img_last_tint.b, 255);
-    ASSERT_EQ_INT(_img_last_tint.a, 255);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.r, 255);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.g, 255);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.b, 255);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.a, 255);
 }
 
 TEST(image_explicit_tint_passes_through) {
@@ -276,16 +240,16 @@ TEST(image_explicit_tint_passes_through) {
         .tint = WLX_RGBA(200, 100, 50, 255));
     img_end(&ctx);
 
-    ASSERT_EQ_INT(_img_last_tint.r, 200);
-    ASSERT_EQ_INT(_img_last_tint.g, 100);
-    ASSERT_EQ_INT(_img_last_tint.b, 50);
-    ASSERT_EQ_INT(_img_last_tint.a, 255);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.r, 200);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.g, 100);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.b, 50);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.a, 255);
 }
 
 TEST(image_opacity_stack_folds_into_tint_alpha) {
-    img_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = img_rec_backend();
+    ctx.backend = rec_backend();
     ctx.theme   = &wlx_theme_dark;
     ctx.rect    = wlx_rect(0, 0, 200, 200);
     test_frame_begin(&ctx, 0, 0, false, false);
@@ -297,8 +261,8 @@ TEST(image_opacity_stack_folds_into_tint_alpha) {
     test_frame_end(&ctx);
 
     // 255 * 0.5 -> 128 (roundf in wlx_color_apply_opacity rounds half away from zero).
-    ASSERT_EQ_INT(_img_last_tint.a, 128);
-    ASSERT_EQ_INT(_img_last_tint.r, 255);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.a, 128);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.r, 255);
     wlx_context_destroy(&ctx);
 }
 
@@ -310,7 +274,7 @@ TEST(image_explicit_opacity_overrides_default) {
     img_end(&ctx);
 
     // Tint alpha 200 * opacity 0.5 -> 100.
-    ASSERT_EQ_INT(_img_last_tint.a, 100);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.a, 100);
 }
 
 // ============================================================================

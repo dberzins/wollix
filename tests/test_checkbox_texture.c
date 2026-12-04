@@ -7,91 +7,6 @@
 // Included from test_main.c (single TU build).
 
 // ============================================================================
-// Recording stubs: capture texture, rect (native chrome fill), rect-rounded,
-// rect-rounded-lines, and line (native checkmark) draws.
-// ============================================================================
-
-#define CBTX_MAX_DRAWS 8
-
-static int       _cbtx_tex_count;
-static WLX_Rect  _cbtx_tex_srcs[CBTX_MAX_DRAWS];
-static WLX_Rect  _cbtx_tex_dsts[CBTX_MAX_DRAWS];
-static WLX_Color _cbtx_tex_tints[CBTX_MAX_DRAWS];
-static WLX_Rect  _cbtx_tex_src;
-static WLX_Color _cbtx_tex_tint;
-
-static int       _cbtx_rect_count;
-static WLX_Color _cbtx_last_rect_color;
-static int       _cbtx_rect_rounded_count;
-static int       _cbtx_rect_rounded_lines_count;
-static int       _cbtx_line_count;
-static WLX_Color _cbtx_last_line_color;
-
-static void cbtx_rec_draw_texture(WLX_Texture tex, WLX_Rect src, WLX_Rect dst, WLX_Color tint, void *user) {
-    (void)user;
-    (void)tex;
-    if (_cbtx_tex_count < CBTX_MAX_DRAWS) {
-        _cbtx_tex_srcs[_cbtx_tex_count]  = src;
-        _cbtx_tex_dsts[_cbtx_tex_count]  = dst;
-        _cbtx_tex_tints[_cbtx_tex_count] = tint;
-    }
-    _cbtx_tex_count++;
-    _cbtx_tex_src  = src;
-    _cbtx_tex_tint = tint;
-}
-
-static void cbtx_rec_draw_rect(WLX_Rect r, WLX_Color c, void *user) {
-    (void)user;
-    (void)r;
-    _cbtx_rect_count++;
-    _cbtx_last_rect_color = c;
-}
-
-static void cbtx_rec_draw_rect_rounded(WLX_Rect r, float roundness, int segments, WLX_Color c, void *user) {
-    (void)user;
-    (void)r; (void)roundness; (void)segments; (void)c;
-    _cbtx_rect_rounded_count++;
-}
-
-static void cbtx_rec_draw_rect_rounded_lines(WLX_Rect r, float roundness, int segments, float thick, WLX_Color c, void *user) {
-    (void)user;
-    (void)r; (void)roundness; (void)segments; (void)thick; (void)c;
-    _cbtx_rect_rounded_lines_count++;
-}
-
-static void cbtx_rec_draw_line(float x1, float y1, float x2, float y2, float thick, WLX_Color c, void *user) {
-    (void)user;
-    (void)x1; (void)y1; (void)x2; (void)y2; (void)thick;
-    _cbtx_line_count++;
-    _cbtx_last_line_color = c;
-}
-
-static void cbtx_rec_reset(void) {
-    _cbtx_tex_count = 0;
-    memset(_cbtx_tex_srcs,  0, sizeof(_cbtx_tex_srcs));
-    memset(_cbtx_tex_dsts,  0, sizeof(_cbtx_tex_dsts));
-    memset(_cbtx_tex_tints, 0, sizeof(_cbtx_tex_tints));
-    _cbtx_tex_src  = (WLX_Rect){0};
-    _cbtx_tex_tint = (WLX_Color){0};
-    _cbtx_rect_count = 0;
-    _cbtx_last_rect_color = (WLX_Color){0};
-    _cbtx_rect_rounded_count = 0;
-    _cbtx_rect_rounded_lines_count = 0;
-    _cbtx_line_count = 0;
-    _cbtx_last_line_color = (WLX_Color){0};
-}
-
-static WLX_Backend cbtx_rec_backend(void) {
-    WLX_Backend b = mock_backend();
-    b.draw_texture            = cbtx_rec_draw_texture;
-    b.draw_rect               = cbtx_rec_draw_rect;
-    b.draw_rect_rounded       = cbtx_rec_draw_rect_rounded;
-    b.draw_rect_rounded_lines = cbtx_rec_draw_rect_rounded_lines;
-    b.draw_line               = cbtx_rec_draw_line;
-    return b;
-}
-
-// ============================================================================
 // Test fixtures
 // ============================================================================
 
@@ -105,7 +20,7 @@ static WLX_Theme cbtx_sharp_theme;
 
 static void cbtx_ctx_init(WLX_Context *ctx) {
     memset(ctx, 0, sizeof(*ctx));
-    ctx->backend = cbtx_rec_backend();
+    ctx->backend = rec_backend();
     cbtx_sharp_theme = wlx_theme_dark;
     cbtx_sharp_theme.roundness = 0;
     cbtx_sharp_theme.rounded_segments = 0;
@@ -114,7 +29,7 @@ static void cbtx_ctx_init(WLX_Context *ctx) {
 }
 
 static void cbtx_begin(WLX_Context *ctx, int mx, int my) {
-    cbtx_rec_reset();
+    rec_reset();
     cbtx_ctx_init(ctx);
     test_frame_begin(ctx, mx, my, false, false);
     wlx_layout_begin(ctx, 1, WLX_VERT);
@@ -224,14 +139,14 @@ TEST(checkbox_texture_checked_state_uses_checked_src_and_tint) {
         .tex_unchecked_tint = WLX_RGBA(60, 60, 60, 255));
     cbtx_end(&ctx);
 
-    ASSERT_EQ_INT(_cbtx_tex_count, 1);
-    ASSERT_EQ_F(_cbtx_tex_src.x, 0.0f, 0.001f);
-    ASSERT_EQ_F(_cbtx_tex_src.y, 0.0f, 0.001f);
-    ASSERT_EQ_F(_cbtx_tex_src.w, 32.0f, 0.001f);
-    ASSERT_EQ_F(_cbtx_tex_src.h, 32.0f, 0.001f);
-    ASSERT_EQ_INT(_cbtx_tex_tint.r, 255);
-    ASSERT_EQ_INT(_cbtx_tex_tint.g, 100);
-    ASSERT_EQ_INT(_cbtx_tex_tint.b, 50);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->src.x, 0.0f, 0.001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->src.y, 0.0f, 0.001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->src.w, 32.0f, 0.001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->src.h, 32.0f, 0.001f);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.r, 255);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.g, 100);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.b, 50);
 }
 
 TEST(checkbox_texture_unchecked_state_uses_unchecked_src_and_tint) {
@@ -248,14 +163,14 @@ TEST(checkbox_texture_unchecked_state_uses_unchecked_src_and_tint) {
         .tex_unchecked_tint = WLX_RGBA(60, 60, 60, 255));
     cbtx_end(&ctx);
 
-    ASSERT_EQ_INT(_cbtx_tex_count, 1);
-    ASSERT_EQ_F(_cbtx_tex_src.x, 32.0f, 0.001f);
-    ASSERT_EQ_F(_cbtx_tex_src.y, 0.0f, 0.001f);
-    ASSERT_EQ_F(_cbtx_tex_src.w, 32.0f, 0.001f);
-    ASSERT_EQ_F(_cbtx_tex_src.h, 32.0f, 0.001f);
-    ASSERT_EQ_INT(_cbtx_tex_tint.r, 60);
-    ASSERT_EQ_INT(_cbtx_tex_tint.g, 60);
-    ASSERT_EQ_INT(_cbtx_tex_tint.b, 60);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->src.x, 32.0f, 0.001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->src.y, 0.0f, 0.001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->src.w, 32.0f, 0.001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->src.h, 32.0f, 0.001f);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.r, 60);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.g, 60);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.b, 60);
 }
 
 TEST(checkbox_texture_unset_src_falls_back_to_full_texture_checked) {
@@ -269,11 +184,11 @@ TEST(checkbox_texture_unset_src_falls_back_to_full_texture_checked) {
         .tex_unchecked = tex_u);
     cbtx_end(&ctx);
 
-    ASSERT_EQ_INT(_cbtx_tex_count, 1);
-    ASSERT_EQ_F(_cbtx_tex_src.x, 0.0f, 0.001f);
-    ASSERT_EQ_F(_cbtx_tex_src.y, 0.0f, 0.001f);
-    ASSERT_EQ_F(_cbtx_tex_src.w, 48.0f, 0.001f);
-    ASSERT_EQ_F(_cbtx_tex_src.h, 24.0f, 0.001f);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->src.x, 0.0f, 0.001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->src.y, 0.0f, 0.001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->src.w, 48.0f, 0.001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->src.h, 24.0f, 0.001f);
 }
 
 TEST(checkbox_texture_unset_src_falls_back_to_full_texture_unchecked) {
@@ -287,9 +202,9 @@ TEST(checkbox_texture_unset_src_falls_back_to_full_texture_unchecked) {
         .tex_unchecked = tex_u);
     cbtx_end(&ctx);
 
-    ASSERT_EQ_INT(_cbtx_tex_count, 1);
-    ASSERT_EQ_F(_cbtx_tex_src.w, 20.0f, 0.001f);
-    ASSERT_EQ_F(_cbtx_tex_src.h, 40.0f, 0.001f);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->src.w, 20.0f, 0.001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->src.h, 40.0f, 0.001f);
 }
 
 TEST(checkbox_texture_unset_tint_resolves_to_white) {
@@ -302,11 +217,11 @@ TEST(checkbox_texture_unset_tint_resolves_to_white) {
         .tex_unchecked = tex);
     cbtx_end(&ctx);
 
-    ASSERT_EQ_INT(_cbtx_tex_count, 1);
-    ASSERT_EQ_INT(_cbtx_tex_tint.r, 255);
-    ASSERT_EQ_INT(_cbtx_tex_tint.g, 255);
-    ASSERT_EQ_INT(_cbtx_tex_tint.b, 255);
-    ASSERT_EQ_INT(_cbtx_tex_tint.a, 255);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.r, 255);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.g, 255);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.b, 255);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.a, 255);
 }
 
 TEST(checkbox_texture_opacity_folds_into_tint_alpha) {
@@ -320,9 +235,9 @@ TEST(checkbox_texture_opacity_folds_into_tint_alpha) {
         .opacity       = 0.25f);
     cbtx_end(&ctx);
 
-    ASSERT_EQ_INT(_cbtx_tex_count, 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
     // opacity=0.25 applied to default-white alpha=255 -> 64 (roundf(63.75))
-    ASSERT_EQ_INT(_cbtx_tex_tint.a, 64);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.a, 64);
 }
 
 // ============================================================================
@@ -339,8 +254,8 @@ TEST(checkbox_missing_unchecked_falls_back_to_native) {
     cbtx_end(&ctx);
 
     // No texture draw and the native box fill ran.
-    ASSERT_EQ_INT(_cbtx_tex_count, 0);
-    ASSERT_TRUE(_cbtx_rect_count >= 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 0);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT) >= 1);
 }
 
 TEST(checkbox_missing_checked_falls_back_to_native) {
@@ -353,9 +268,9 @@ TEST(checkbox_missing_checked_falls_back_to_native) {
     cbtx_end(&ctx);
 
     // No texture draw; native box + checkmark lines ran.
-    ASSERT_EQ_INT(_cbtx_tex_count, 0);
-    ASSERT_TRUE(_cbtx_rect_count >= 1);
-    ASSERT_TRUE(_cbtx_line_count >= 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 0);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT) >= 1);
+    ASSERT_TRUE(rec_count(WLX_CMD_LINE) >= 1);
 }
 
 TEST(checkbox_both_textures_missing_uses_native) {
@@ -365,9 +280,9 @@ TEST(checkbox_both_textures_missing_uses_native) {
     wlx_checkbox(&ctx, "Hi", &checked);
     cbtx_end(&ctx);
 
-    ASSERT_EQ_INT(_cbtx_tex_count, 0);
-    ASSERT_TRUE(_cbtx_rect_count >= 1);
-    ASSERT_TRUE(_cbtx_line_count >= 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 0);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT) >= 1);
+    ASSERT_TRUE(rec_count(WLX_CMD_LINE) >= 1);
 }
 
 // ============================================================================
@@ -387,12 +302,12 @@ TEST(checkbox_texture_hover_does_not_modulate_tint) {
         .tex_checked_tint = explicit_tint);
     cbtx_end(&ctx);
 
-    ASSERT_EQ_INT(_cbtx_tex_count, 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
     // Tint must equal the resolved tex_checked_tint without hover modulation.
-    ASSERT_EQ_INT(_cbtx_tex_tint.r, 123);
-    ASSERT_EQ_INT(_cbtx_tex_tint.g, 200);
-    ASSERT_EQ_INT(_cbtx_tex_tint.b, 77);
-    ASSERT_EQ_INT(_cbtx_tex_tint.a, 255);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.r, 123);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.g, 200);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.b, 77);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.a, 255);
 }
 
 TEST(checkbox_texture_check_color_not_used_in_texture_branch) {
@@ -408,16 +323,16 @@ TEST(checkbox_texture_check_color_not_used_in_texture_branch) {
         .check_color      = distinctive);
     cbtx_end(&ctx);
 
-    ASSERT_EQ_INT(_cbtx_tex_count, 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
     // Texture tint stays the per-state tint; check_color must not appear.
-    ASSERT_EQ_INT(_cbtx_tex_tint.r, 255);
-    ASSERT_EQ_INT(_cbtx_tex_tint.g, 255);
-    ASSERT_EQ_INT(_cbtx_tex_tint.b, 255);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.r, 255);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.g, 255);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.b, 255);
     // No native checkmark lines drawn while texture mode is active.
-    ASSERT_EQ_INT(_cbtx_line_count, 0);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_LINE), 0);
     // No native chrome rect drawn while texture mode is active.
-    ASSERT_EQ_INT(_cbtx_rect_count, 0);
-    ASSERT_EQ_INT(_cbtx_rect_rounded_count, 0);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_RECT), 0);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_RECT_ROUNDED), 0);
 }
 
 // ============================================================================
@@ -426,7 +341,7 @@ TEST(checkbox_texture_check_color_not_used_in_texture_branch) {
 
 TEST(checkbox_texture_mode_consumes_one_slot) {
     WLX_Context ctx;
-    cbtx_rec_reset();
+    rec_reset();
     cbtx_ctx_init(&ctx);
     test_frame_begin(&ctx, -1, -1, false, false);
 
@@ -442,13 +357,13 @@ TEST(checkbox_texture_mode_consumes_one_slot) {
     test_frame_end(&ctx);
 
     // Both calls produced exactly one texture draw each: one slot per call.
-    ASSERT_EQ_INT(_cbtx_tex_count, 2);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 2);
 
     // Two stacked slots in 200x200 -> y splits at 100. Dst rects must land in
     // the upper and lower halves respectively (proves separate slots, not
     // overlapping the same one).
-    bool first_in_upper  = _cbtx_tex_dsts[0].y < 100.0f;
-    bool second_in_lower = _cbtx_tex_dsts[1].y >= 100.0f;
+    bool first_in_upper  = rec_nth(WLX_CMD_TEXTURE, 0)->rect.y < 100.0f;
+    bool second_in_lower = rec_nth(WLX_CMD_TEXTURE, 1)->rect.y >= 100.0f;
     ASSERT_TRUE(first_in_upper);
     ASSERT_TRUE(second_in_lower);
 
