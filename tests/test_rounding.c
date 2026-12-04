@@ -3,66 +3,6 @@
 // Included from test_main.c (single TU build).
 
 // ============================================================================
-// Recording stubs for draw-call verification
-// ============================================================================
-
-static int _rec_draw_line_count;
-static float _rec_draw_line_x1, _rec_draw_line_y1;
-static float _rec_draw_line_x2, _rec_draw_line_y2;
-
-static void rec_draw_line(float x1, float y1, float x2, float y2, float thick, WLX_Color c, void *user) {
-    (void)user;
-    (void)thick; (void)c;
-    _rec_draw_line_count++;
-    _rec_draw_line_x1 = x1; _rec_draw_line_y1 = y1;
-    _rec_draw_line_x2 = x2; _rec_draw_line_y2 = y2;
-}
-
-static int _rec_draw_rect_count;
-static WLX_Rect _rec_draw_rect_last;
-
-static void rec_draw_rect(WLX_Rect r, WLX_Color c, void *user) {
-    (void)user;
-    (void)c;
-    _rec_draw_rect_count++;
-    _rec_draw_rect_last = r;
-}
-
-static int _rec_draw_rect_rounded_count;
-static float _rec_draw_rect_rounded_last_rn;
-
-static void rec_draw_rect_rounded(WLX_Rect r, float roundness, int segments, WLX_Color c, void *user) {
-    (void)user;
-    (void)r; (void)segments; (void)c;
-    _rec_draw_rect_rounded_count++;
-    _rec_draw_rect_rounded_last_rn = roundness;
-}
-
-static int _rec_draw_rect_rounded_lines_count;
-
-static void rec_draw_rect_rounded_lines(WLX_Rect r, float roundness, int segments, float thick, WLX_Color c, void *user) {
-    (void)user;
-    (void)r; (void)roundness; (void)segments; (void)thick; (void)c;
-    _rec_draw_rect_rounded_lines_count++;
-}
-
-static void rec_reset(void) {
-    _rec_draw_line_count = 0;
-    _rec_draw_rect_count = 0;
-    _rec_draw_rect_rounded_count = 0;
-    _rec_draw_rect_rounded_lines_count = 0;
-}
-
-static WLX_Backend rec_backend(void) {
-    WLX_Backend b = mock_backend();
-    b.draw_line = rec_draw_line;
-    b.draw_rect = rec_draw_rect;
-    b.draw_rect_rounded = rec_draw_rect_rounded;
-    b.draw_rect_rounded_lines = rec_draw_rect_rounded_lines;
-    return b;
-}
-
-// ============================================================================
 // wlx_resolve_roundness tests
 // ============================================================================
 
@@ -123,12 +63,12 @@ TEST(separator_horizontal) {
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
 
-    ASSERT_EQ_INT(_rec_draw_line_count, 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_LINE), 1);
     // Horizontal: y1 == y2 (centered in 4px slot)
-    ASSERT_EQ_F(_rec_draw_line_y1, _rec_draw_line_y2, 0.001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_LINE)->y1, rec_last(WLX_CMD_LINE)->y2, 0.001f);
     // Spans full width
-    ASSERT_EQ_F(_rec_draw_line_x1, 0.0f, 0.5f);
-    ASSERT_TRUE(_rec_draw_line_x2 > 100.0f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_LINE)->x1, 0.0f, 0.5f);
+    ASSERT_TRUE(rec_last(WLX_CMD_LINE)->x2 > 100.0f);
 
     wlx_context_destroy(&ctx);
 }
@@ -151,9 +91,9 @@ TEST(separator_vertical) {
     test_frame_end(&ctx);
 
     // The 4px-wide slot is 300px tall -> vertical line
-    ASSERT_TRUE(_rec_draw_line_count >= 1);
+    ASSERT_TRUE(rec_count(WLX_CMD_LINE) >= 1);
     // Vertical: x1 == x2
-    ASSERT_EQ_F(_rec_draw_line_x1, _rec_draw_line_x2, 0.001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_LINE)->x1, rec_last(WLX_CMD_LINE)->x2, 0.001f);
 
     wlx_context_destroy(&ctx);
 }
@@ -170,7 +110,7 @@ TEST(separator_default_color_uses_theme_border) {
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
 
-    ASSERT_EQ_INT(_rec_draw_line_count, 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_LINE), 1);
     wlx_context_destroy(&ctx);
 }
 
@@ -193,7 +133,7 @@ TEST(layout_background_draws_when_back_color_set) {
     test_frame_end(&ctx);
 
     // Layout bg (flat, roundness=0) + widget (flat, roundness=0)
-    ASSERT_TRUE(_rec_draw_rect_count >= 2);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT) >= 2);
     wlx_context_destroy(&ctx);
 }
 
@@ -212,7 +152,7 @@ TEST(layout_background_not_drawn_when_zero) {
     test_frame_end(&ctx);
 
     // Only 1 draw_rect for the widget, none for layout bg
-    ASSERT_EQ_INT(_rec_draw_rect_count, 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_RECT), 1);
     wlx_context_destroy(&ctx);
 }
 
@@ -236,10 +176,10 @@ TEST(layout_background_rounded) {
 
     // Layout bg rounded draw. It stops under the opaque 1 unit border: the
     // 200 square inset by 0.5, its corner radius 10 less 0.5 on a 199 side.
-    ASSERT_TRUE(_rec_draw_rect_rounded_count >= 1);
-    ASSERT_EQ_F(_rec_draw_rect_rounded_last_rn, 2.0f * 9.5f / 199.0f, 0.0001f);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT_ROUNDED) >= 1);
+    ASSERT_EQ_F(rec_last(WLX_CMD_RECT_ROUNDED)->roundness, 2.0f * 9.5f / 199.0f, 0.0001f);
     // Rounded border drawn
-    ASSERT_TRUE(_rec_draw_rect_rounded_lines_count >= 1);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT_ROUNDED_LINES) >= 1);
     wlx_context_destroy(&ctx);
 }
 
@@ -259,7 +199,7 @@ TEST(grid_background_draws) {
     test_frame_end(&ctx);
 
     // Grid bg (flat) + widget (flat)
-    ASSERT_TRUE(_rec_draw_rect_count >= 2);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT) >= 2);
     wlx_context_destroy(&ctx);
 }
 

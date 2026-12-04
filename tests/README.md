@@ -39,6 +39,9 @@ it above the suite's results.
 - `test_mock_backend.h`: a backend with no-op draws, the frame helpers
   (`test_ctx_init`, `test_frame_begin`, `test_frame_end`) and a recording
   stream for comparing two widgets' draw calls.
+- `fixtures/recorder.h`: the mock backend with every draw call recorded
+  (`rec_backend`, `rec_reset`, `rec_count`, `rec_nth`, `rec_last`), for
+  tests that check what a frame drew.
 - `option_structs.h`: every option struct, listed once; the defaults and
   sentinel tests and `make docs-check` read it.
 

@@ -15,6 +15,7 @@ static int test_span_assert_hits = 0;
 
 #include "tests.h"
 #include "test_mock_backend.h"
+#include "fixtures/recorder.h"
 
 // Test files (pure math - no backend needed)
 #include "test_layout_math.c"

@@ -189,14 +189,14 @@ TEST(panel_roundness_inherits_theme) {
     wlx_panel_begin(&ctx, .back_color = fill);
     wlx_panel_end(&ctx);
     test_frame_end(&ctx);
-    ASSERT_TRUE(_rec_draw_rect_rounded_count >= 1);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT_ROUNDED) >= 1);
 
     rec_reset();
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_panel_begin(&ctx, .back_color = fill, .roundness = 0);
     wlx_panel_end(&ctx);
     test_frame_end(&ctx);
-    ASSERT_EQ_INT(_rec_draw_rect_rounded_count, 0);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_RECT_ROUNDED), 0);
     wlx_context_destroy(&ctx);
 }
 
