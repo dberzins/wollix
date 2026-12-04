@@ -12,32 +12,6 @@
 // the vertical strip narrows the band to 373 (74 chars per wrapped row).
 // Reuses the ev_* fixture from test_editor_view.c.
 
-// Editor call with wrap controls; same fixture geometry as ev_editor.
-static bool ew_editor(WLX_Context *ctx, char *buf, size_t cap, size_t *len, uint32_t revision,
-                      bool wrap, bool line_numbers) {
-    bool focused = false;
-    (void)wlx_editor_impl(ctx, NULL, buf, cap, len,
-        wlx_default_editor_opt(.content_padding = 4, .font_size = 10,
-            .border_width = 0, .revision = revision, .out_focused = &focused,
-            .wrap = wrap, .line_numbers = line_numbers),
-        __FILE__, __LINE__);
-    return focused;
-}
-
-static bool ew_frame_full(WLX_Context *ctx, char *buf, size_t cap, size_t *len, uint32_t rev,
-                          bool wrap, bool line_numbers,
-                          int mx, int my, bool down, bool clicked, float wheel) {
-    test_frame_begin_full(ctx, mx, my, down, clicked, wheel, NULL, NULL, NULL, 0, NULL);
-    wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
-    bool focused = ew_editor(ctx, buf, cap, len, rev, wrap, line_numbers);
-    wlx_layout_end(ctx);
-    test_frame_end(ctx);
-    return focused;
-}
-
-static bool ew_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *len, uint32_t rev) {
-    return ew_frame_full(ctx, buf, cap, len, rev, true, false, 200, 50, false, false, 0.0f);
-}
 
 static bool ew_frame_wheel(WLX_Context *ctx, char *buf, size_t cap, size_t *len, uint32_t rev,
                            float wheel) {

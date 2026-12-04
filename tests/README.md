@@ -45,7 +45,12 @@ it above the suite's results.
   what a frame drew.
 - `fixtures/editor.h`: the editor fixtures several files share: `ev_`
   (frames, the editor's state and index, captures), `gc_` (frames that
-  count measure calls) and `wo_` (the window's origin).
+  count measure calls), `wo_` (the window's origin), `ew_` (frames with
+  wrap) and `tue_` (index parity).
+- `fixtures/text.h`: grapheme clusters by byte length (`GR_*`) and the
+  line-separator corpora.
+- `fixtures/wasm_host.h`: a host stand-in for the WASM adapter, off
+  wasm, that counts its measuring calls.
 - `option_structs.h`: every option struct, listed once; the defaults and
   sentinel tests and `make docs-check` read it.
 

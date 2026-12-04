@@ -9,8 +9,8 @@
 //
 // Order matters inside this runner: the poll, once installed, stays for the
 // rest of the process, so the first case here checks the state before any
-// load, and the measurement cache suite (test_wasm_text_cache.c, which this
-// file reuses for its measure stand-in) runs before this one.
+// load, and the measurement cache suite runs before this one. The measure
+// stand-in is tests/fixtures/wasm_host.h.
 
 #include "wollix_wasm.h"
 

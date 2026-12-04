@@ -95,20 +95,6 @@ static size_t ep_hard_line_starts(const char *text, size_t length, size_t *out, 
     return count;
 }
 
-// The corpora shared by the equivalence and tail tests: LF, CRLF, mixed
-// separators (incl. lone CR), UTF-8 multibyte at line boundaries, empty
-// text, trailing newline, consecutive empty lines, and no-newline text.
-static const char *ep_corpora[] = {
-    "alpha\nbeta\ngamma",
-    "alpha\r\nbeta\r\ngamma",
-    "a\nbb\r\nccc\rdddd",
-    "h\xC3\xB6la\nw\xC3\xB6rld\n\xC3\xB6",
-    "",
-    "trailing\n",
-    "\n\n\n",
-    "one line without newline",
-};
-#define EP_CORPUS_COUNT_ (sizeof(ep_corpora) / sizeof(ep_corpora[0]))
 
 // ============================================================================
 // Window equivalence: the offset-0 entry reproduces wlx_text_build_lines

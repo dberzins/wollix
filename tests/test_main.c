@@ -16,6 +16,7 @@ static int test_span_assert_hits = 0;
 #include "tests.h"
 #include "test_mock_backend.h"
 #include "fixtures/recorder.h"
+#include "fixtures/text.h"
 #include "fixtures/editor.h"
 
 // Test files (pure math - no backend needed)
@@ -122,6 +123,7 @@ static int test_span_assert_hits = 0;
 #include "test_wasm_schedule.c"
 
 // WASM measurement cache: whole-string measures answered without the host
+#include "fixtures/wasm_host.h"
 #include "test_wasm_text_cache.c"
 #include "test_cache_index.c"
 

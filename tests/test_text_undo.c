@@ -1056,29 +1056,6 @@ static WLX_Text_Undo_Journal *tue_journal(WLX_Context *ctx) {
     return ctx->text_undo.count > 0 ? &ctx->text_undo.items[0] : NULL;
 }
 
-// Index parity: the editor's hard-line index equals a fresh scan of the
-// document, and every retained geometry entry is keyed by a live line.
-static bool tue_index_consistent(WLX_Context *ctx, const char *doc, size_t len) {
-    WLX_Line_Index *idx = ev_index(ctx);
-    if (idx == NULL || idx->count == 0 || idx->offsets[0] != 0) return false;
-    size_t line = 0;
-    for (size_t i = 0; i < len; i++) {
-        if (doc[i] != '\n') continue;
-        line++;
-        if (line >= idx->count || idx->offsets[line] != i + 1) return false;
-    }
-    if (line + 1 != idx->count) return false;
-    const WLX_Text_Geom_Store *g = &idx->geom;
-    for (size_t i = 0; i < g->count; i++) {
-        const WLX_Text_Geom_Entry *e = &g->entries[i];
-        if (!e->used) continue;
-        size_t ln = wlx_line_index_line_of(idx, e->line_start);
-        if (ln >= idx->count || idx->offsets[ln] != e->line_start) return false;
-        size_t next = ln + 1 < idx->count ? idx->offsets[ln + 1] : len;
-        if (e->line_next != next) return false;
-    }
-    return true;
-}
 
 // Build parity: one idle frame of the editor draws exactly the text runs
 // (bytes and positions) a fresh context builds from the same bytes at the

@@ -9,7 +9,9 @@
 //   gc_  test_editor_geom_cache.c: frames that count measure calls, the
 //        geometry store's checks;
 //   wo_  test_editor_windowed_origin.c: frames over a counting measure,
-//        the window's origin, giant one-line documents.
+//        the window's origin, giant one-line documents;
+//   ew_  test_editor_wrap.c: frames with the wrap controls;
+//   tue_ test_text_undo.c: the index's parity with a fresh scan.
 
 #ifndef TESTS_FIXTURES_EDITOR_H_
 #define TESTS_FIXTURES_EDITOR_H_
@@ -413,6 +415,65 @@ static void wo_assert_origin_exact(WLX_Context *ctx, size_t line_start) {
     WLX_Text_Geom_Entry *e = wo_entry(ctx, line_start);
     ASSERT_TRUE(e != NULL);
     ASSERT_EQ_F(WO_UNIT_W_ * (float)e->origin_rel, e->origin_x, 0.01f);
+}
+
+// ============================================================================
+// ew_: test_editor_wrap.c
+// ============================================================================
+
+// Editor call with wrap controls; same fixture geometry as ev_editor.
+static bool ew_editor(WLX_Context *ctx, char *buf, size_t cap, size_t *len, uint32_t revision,
+                      bool wrap, bool line_numbers) {
+    bool focused = false;
+    (void)wlx_editor_impl(ctx, NULL, buf, cap, len,
+        wlx_default_editor_opt(.content_padding = 4, .font_size = 10,
+            .border_width = 0, .revision = revision, .out_focused = &focused,
+            .wrap = wrap, .line_numbers = line_numbers),
+        __FILE__, __LINE__);
+    return focused;
+}
+
+static bool ew_frame_full(WLX_Context *ctx, char *buf, size_t cap, size_t *len, uint32_t rev,
+                          bool wrap, bool line_numbers,
+                          int mx, int my, bool down, bool clicked, float wheel) {
+    test_frame_begin_full(ctx, mx, my, down, clicked, wheel, NULL, NULL, NULL, 0, NULL);
+    wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+    bool focused = ew_editor(ctx, buf, cap, len, rev, wrap, line_numbers);
+    wlx_layout_end(ctx);
+    test_frame_end(ctx);
+    return focused;
+}
+
+static bool ew_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *len, uint32_t rev) {
+    return ew_frame_full(ctx, buf, cap, len, rev, true, false, 200, 50, false, false, 0.0f);
+}
+
+// ============================================================================
+// tue_: test_text_undo.c
+// ============================================================================
+
+// Index parity: the editor's hard-line index equals a fresh scan of the
+// document, and every retained geometry entry is keyed by a live line.
+static bool tue_index_consistent(WLX_Context *ctx, const char *doc, size_t len) {
+    WLX_Line_Index *idx = ev_index(ctx);
+    if (idx == NULL || idx->count == 0 || idx->offsets[0] != 0) return false;
+    size_t line = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (doc[i] != '\n') continue;
+        line++;
+        if (line >= idx->count || idx->offsets[line] != i + 1) return false;
+    }
+    if (line + 1 != idx->count) return false;
+    const WLX_Text_Geom_Store *g = &idx->geom;
+    for (size_t i = 0; i < g->count; i++) {
+        const WLX_Text_Geom_Entry *e = &g->entries[i];
+        if (!e->used) continue;
+        size_t ln = wlx_line_index_line_of(idx, e->line_start);
+        if (ln >= idx->count || idx->offsets[ln] != e->line_start) return false;
+        size_t next = ln + 1 < idx->count ? idx->offsets[ln + 1] : len;
+        if (e->line_next != next) return false;
+    }
+    return true;
 }
 
 #endif // TESTS_FIXTURES_EDITOR_H_
