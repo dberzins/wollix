@@ -259,6 +259,7 @@ test: $(TEST_BIN) $(SINGLE_PASS_BIN) $(HARD_ASSERT_BIN) $(CONFIG_OVERRIDE_BIN) $
 	./$(FRAME_CHECK_BIN)
 	./$(DEFAULTS_ONCE_BIN)
 	./$(CPP_PATH_BIN)
+	node --test $(TEST_DIR)/web_host.test.mjs
 
 $(TEST_BIN): $(TEST_DIR)/test_main.c $(wildcard $(TEST_DIR)/*.c) $(wildcard $(TEST_DIR)/*.h) $(DASHBOARD_HEADERS) wollix.h wollix_editor.h wollix_wasm.h
 	$(CC) $(BASE_CFLAGS) -I. -o $@ $(TEST_DIR)/test_main.c $(TEST_DIR)/test_second_tu.c -lm

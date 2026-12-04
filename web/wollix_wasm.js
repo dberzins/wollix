@@ -32,7 +32,7 @@ const TINT_FILTER_PROBE_RGB = 0x7F7F7F;
 // field after keys_down. wollix_wasm.h static-asserts the same offsets, so a
 // mismatch fails the wasm build rather than the demo; the struct, the
 // asserts and this table change in one commit.
-const INPUT_OFFSETS = {
+export const INPUT_OFFSETS = {
     mouse_x:              0,   // int32
     mouse_y:              4,   // int32
     mouse_down:           8,   // bool (uint8)

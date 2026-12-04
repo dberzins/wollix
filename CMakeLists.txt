@@ -151,6 +151,16 @@ if(WOLLIX_BUILD_TESTS)
                   OPTIONS ${_wollix_warn_cxx})
   target_compile_features(test_cpp_path PRIVATE cxx_std_11)
 
+  # The web host's decisions (the frame scheduler, the input writer, the
+  # advances algorithm) under node --test, as `make test` runs them. node is
+  # required: a test that skipped without it would pass vacuously.
+  find_program(WOLLIX_NODE node)
+  if(NOT WOLLIX_NODE)
+    message(FATAL_ERROR "WOLLIX_BUILD_TESTS needs node for the web host tests")
+  endif()
+  add_test(NAME web_host COMMAND ${WOLLIX_NODE} --test tests/web_host.test.mjs
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
   # The installed package, used the way a consumer meets it: install this
   # build into a scratch prefix, build tests/cmake_consumer against it with
   # find_package and wollix::wollix alone, run the result, and read the

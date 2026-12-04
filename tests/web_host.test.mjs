@@ -1,0 +1,283 @@
+// web_host.test.mjs - the web host's decisions under node --test, without
+// a browser: the frame scheduler on a fake clock and fake timers, the input
+// writer on a plain ArrayBuffer, and the advances algorithm on stub
+// measures. Run by `make test`.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+    createScheduler, writeInputState, fillAdvances, INPUT_OFFSETS,
+} from "../web/wollix_wasm.js";
+
+// ----------------------------------------------------------------------------
+// The scheduler
+// ----------------------------------------------------------------------------
+
+// A page stand-in: animation frames and timers queue here until a test runs
+// them; the clock is set by hand.
+function fakePage() {
+    const page = { t: 0, rafs: [], timers: new Map(), nextId: 1 };
+    page.env = {
+        now: () => page.t,
+        raf: (cb) => { page.rafs.push(cb); },
+        setTimeout: (cb, ms) => { const id = page.nextId++; page.timers.set(id, { cb, ms }); return id; },
+        clearTimeout: (id) => { page.timers.delete(id); },
+        onFrame: () => {},
+    };
+    return page;
+}
+
+// Runs the requested animation frame at ts as the host's onFrame does: the
+// entry gate, then a frame whose application asks for `asks` (undefined:
+// asks nothing), then scheduleNext. Returns whether the frame ran.
+function runFrame(page, sched, ts, asks) {
+    assert.equal(page.rafs.length, 1, "one animation frame requested");
+    page.rafs.shift();
+    page.t = ts;
+    if (!sched.admit(ts)) return false;
+    sched.state.scheduled = null;
+    sched.state.inFrame = true;
+    if (asks !== undefined) sched.schedule(asks);
+    sched.state.inFrame = false;
+    sched.scheduleNext(ts);
+    return true;
+}
+
+function fireOnlyTimer(page) {
+    assert.equal(page.timers.size, 1, "one wake timer armed");
+    const [id, t] = [...page.timers][0];
+    page.timers.delete(id);
+    t.cb();
+    return t.ms;
+}
+
+test("a frame that asks for nothing negative rests: no frame, no timer", () => {
+    const page = fakePage();
+    const sched = createScheduler(page.env);
+    sched.wake();
+    assert.ok(runFrame(page, sched, 16, -1));
+    assert.equal(page.rafs.length, 0);
+    assert.equal(page.timers.size, 0);
+    // Input wakes it.
+    sched.wake();
+    assert.equal(page.rafs.length, 1);
+});
+
+test("zero, NaN or no schedule run the next tick", () => {
+    for (const asks of [0, NaN, undefined]) {
+        const page = fakePage();
+        const sched = createScheduler(page.env);
+        sched.wake();
+        assert.ok(runFrame(page, sched, 16, asks));
+        assert.equal(page.rafs.length, 1, `asks ${asks}`);
+        assert.equal(page.timers.size, 0, `asks ${asks}`);
+    }
+});
+
+test("a positive schedule arms one timer and runs at its deadline", () => {
+    const page = fakePage();
+    const sched = createScheduler(page.env);
+    sched.wake();
+    assert.ok(runFrame(page, sched, 1000, 0.5));
+    assert.equal(page.rafs.length, 0);
+    assert.equal(fireOnlyTimer(page), 500);
+    // The tick after the timer can be a fraction short: it waits.
+    assert.equal(runFrame(page, sched, 1499.9, undefined), false);
+    assert.ok(runFrame(page, sched, 1500, -1));
+    assert.ok(sched.waited(), "the wait was the application's");
+});
+
+test("an input wake runs the frame before a pending deadline", () => {
+    const page = fakePage();
+    const sched = createScheduler(page.env);
+    sched.wake();
+    assert.ok(runFrame(page, sched, 1000, 2));
+    sched.wake();
+    assert.equal(page.timers.size, 0, "the request replaces the timer");
+    assert.ok(runFrame(page, sched, 1100, -1));
+});
+
+test("a second wake while a frame is pending requests nothing more", () => {
+    const page = fakePage();
+    const sched = createScheduler(page.env);
+    sched.wake();
+    sched.wake();
+    sched.requestFrame();
+    assert.equal(page.rafs.length, 1);
+});
+
+test("a schedule between frames only brings a frame sooner", () => {
+    const page = fakePage();
+    const sched = createScheduler(page.env);
+    sched.wake();
+    assert.ok(runFrame(page, sched, 0, -1));
+    page.t = 100;
+    sched.schedule(-1);                      // negative: nothing
+    assert.equal(page.rafs.length + page.timers.size, 0);
+    sched.schedule(1);                       // arms a timer due at 1100
+    assert.equal(page.timers.size, 1);
+    sched.schedule(2);                       // later: kept as it was
+    assert.equal([...page.timers.values()][0].ms, 1000);
+    sched.schedule(0.5);                     // sooner: replaces it
+    assert.equal(page.timers.size, 1);
+    assert.equal([...page.timers.values()][0].ms, 500);
+    sched.schedule(0);                       // now
+    assert.equal(page.rafs.length, 1);
+    assert.equal(page.timers.size, 0);
+});
+
+test("continuous mode ignores the schedule; a hold requests no frame", () => {
+    const page = fakePage();
+    const sched = createScheduler(page.env);
+    sched.state.forceContinuous = true;
+    sched.wake();
+    assert.ok(runFrame(page, sched, 16, -1));
+    assert.equal(page.rafs.length, 1);
+
+    const held = fakePage();
+    const s2 = createScheduler(held.env);
+    s2.state.holdFrames = true;
+    s2.wake();
+    assert.equal(held.rafs.length, 0);
+    s2.state.holdFrames = false;
+    s2.wake();
+    assert.equal(held.rafs.length, 1);
+});
+
+// ----------------------------------------------------------------------------
+// The input writer
+// ----------------------------------------------------------------------------
+
+function freshInput() {
+    return {
+        mouseX: 0, mouseY: 0,
+        mouseDown: false, prevMouseDown: false,
+        rightDown: false, prevRightDown: false,
+        middleDown: false, prevMiddleDown: false,
+        wheelDelta: 0, wheelDeltaX: 0,
+        keysDown: new Uint8Array(64), keysPressed: new Uint8Array(64),
+        keysRepeated: new Uint8Array(64),
+        modifiers: 0,
+        textInput: "", preedit: "", preeditCursor: -1, preeditSel: -1,
+    };
+}
+
+test("a click is the frame a button went down; the next frame holds it", () => {
+    const buf = new ArrayBuffer(2048);
+    const u8 = new Uint8Array(buf);
+    const base = 64;
+    const input = freshInput();
+    input.mouseDown = true;
+    input.rightDown = true;
+    writeInputState(buf, base, input);
+    assert.equal(u8[base + INPUT_OFFSETS.mouse_down], 1);
+    assert.equal(u8[base + INPUT_OFFSETS.mouse_clicked], 1);
+    assert.equal(u8[base + INPUT_OFFSETS.mouse_right_clicked], 1);
+    assert.equal(u8[base + INPUT_OFFSETS.mouse_middle_clicked], 0);
+    writeInputState(buf, base, input);       // still held
+    assert.equal(u8[base + INPUT_OFFSETS.mouse_down], 1);
+    assert.equal(u8[base + INPUT_OFFSETS.mouse_clicked], 0);
+    assert.equal(u8[base + INPUT_OFFSETS.mouse_right_clicked], 0);
+    input.middleDown = true;
+    writeInputState(buf, base, input);
+    assert.equal(u8[base + INPUT_OFFSETS.mouse_middle_clicked], 1);
+});
+
+test("the input record lands at its offsets and the per-frame fields reset", () => {
+    const buf = new ArrayBuffer(2048);
+    const base = 128;
+    const i32 = new Int32Array(buf), u8 = new Uint8Array(buf);
+    const f32 = new Float32Array(buf), u32 = new Uint32Array(buf);
+    const input = freshInput();
+    input.mouseX = -7; input.mouseY = 300;
+    input.wheelDelta = 1.5; input.wheelDeltaX = -2;
+    input.keysDown[3] = 1; input.keysPressed[3] = 1; input.keysRepeated[4] = 1;
+    input.modifiers = 5;
+    input.textInput = "abé";
+    input.preedit = "x"; input.preeditCursor = 1; input.preeditSel = 0;
+    writeInputState(buf, base, input);
+    assert.equal(i32[(base + INPUT_OFFSETS.mouse_x) >> 2], -7);
+    assert.equal(i32[(base + INPUT_OFFSETS.mouse_y) >> 2], 300);
+    assert.equal(f32[(base + INPUT_OFFSETS.wheel_delta) >> 2], 1.5);
+    assert.equal(f32[(base + INPUT_OFFSETS.wheel_delta_x) >> 2], -2);
+    assert.equal(u8[base + INPUT_OFFSETS.keys_down + 3], 1);
+    assert.equal(u8[base + INPUT_OFFSETS.keys_pressed + 3], 1);
+    assert.equal(u8[base + INPUT_OFFSETS.keys_repeated + 4], 1);
+    assert.equal(u32[(base + INPUT_OFFSETS.modifiers) >> 2], 5);
+    const t = base + INPUT_OFFSETS.text_input;
+    assert.deepEqual([...u8.subarray(t, t + 5)], [0x61, 0x62, 0xC3, 0xA9, 0]);
+    assert.equal(i32[(base + INPUT_OFFSETS.preedit_cursor) >> 2], 1);
+    // Reset for the next frame.
+    assert.equal(input.wheelDelta, 0);
+    assert.equal(input.keysPressed[3], 0);
+    assert.equal(input.keysRepeated[4], 0);
+    assert.equal(input.textInput, "");
+    assert.equal(input.keysDown[3], 1, "a held key stays down");
+});
+
+test("committed text past its field is cut at a sequence boundary and terminated", () => {
+    const buf = new ArrayBuffer(2048);
+    const base = 0;
+    const u8 = new Uint8Array(buf);
+    u8.fill(0xAA);
+    const input = freshInput();
+    input.textInput = "é".repeat(200);  // 400 bytes into 128
+    writeInputState(buf, base, input);
+    const t = base + INPUT_OFFSETS.text_input;
+    const field = u8.subarray(t, t + 128);
+    const end = field.indexOf(0);
+    assert.equal(end, 126, "63 whole two-byte sequences");
+    assert.ok(field.subarray(end).every((b) => b === 0), "the rest is zeroed");
+});
+
+// ----------------------------------------------------------------------------
+// The advances algorithm
+// ----------------------------------------------------------------------------
+
+function unitEnds(str) {
+    const bytes = new TextEncoder().encode(str);
+    const ends = [];
+    let i = 0;
+    for (const ch of str) {
+        i += new TextEncoder().encode(ch).length;
+        ends.push(i);
+    }
+    return { bytes, ends: Uint32Array.from(ends) };
+}
+
+test("an additive face sums its per-unit widths", () => {
+    const { bytes, ends } = unitEnds("abéc");
+    const out = new Float32Array(ends.length);
+    const n = fillAdvances(bytes, 0, bytes.length, ends, ends.length, out, {
+        additive: true,
+        asciiWidth: () => 10,
+        unitWidth: () => 12,
+        measure: (s) => [...s].reduce((w, ch) => w + (ch.charCodeAt(0) < 0x80 ? 10 : 12), 0),
+    });
+    assert.equal(n, 4);
+    assert.deepEqual([...out], [10, 20, 32, 42]);
+});
+
+test("an additive face whose run disagrees with its sum falls back to prefixes", () => {
+    const { bytes, ends } = unitEnds("aéb");
+    const out = new Float32Array(ends.length);
+    fillAdvances(bytes, 0, bytes.length, ends, ends.length, out, {
+        additive: true,
+        asciiWidth: () => 10,
+        unitWidth: () => 10,
+        measure: (s) => [...s].length * 10 + 3,   // a kern the sum misses
+    });
+    assert.deepEqual([...out], [13, 23, 33]);
+});
+
+test("word split measures inside a word whole and adds spaces", () => {
+    const { bytes, ends } = unitEnds("ab cd");
+    const out = new Float32Array(ends.length);
+    fillAdvances(bytes, 0, bytes.length, ends, ends.length, out, {
+        additive: false,
+        asciiWidth: (b) => (b === 0x20 ? 4 : 10),
+        unitWidth: () => 10,
+        measure: (s) => s.length * 10 - (s.length > 1 ? 1 : 0),   // kerned pairs
+    });
+    assert.deepEqual([...out], [10, 19, 23, 33, 42]);
+});
