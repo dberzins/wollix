@@ -43,6 +43,10 @@ On a multi-config generator (Visual Studio, the Windows/MSVC leg) the build
 and test steps each take the configuration: `cmake --build build --config Debug`
 and `ctest --test-dir build -C Debug`.
 
+[tests/README.md](tests/README.md) maps the tests tree: the runner and the
+standalone programs, how to run one suite by name, the shared fixtures, and
+where a new test goes.
+
 ## Adding a widget
 
 A widget touches these places; the check that holds each one is named in
