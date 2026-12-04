@@ -9,6 +9,8 @@
 //   rec_nth(WLX_CMD_TEXTURE, i)     the i-th call of one kind
 //   rec_last(WLX_CMD_RECT)          the last call of one kind
 //   rec_log[0 .. rec_len)           every call, in call order
+//   rec_find, rec_find_color, rec_find_text   an index into the log, or -1
+//   rec_ctx_init, rec_frame_begin, rec_frame_end, rec_marker   frames over it
 //
 // rec_nth and rec_last return a zeroed call (type WLX_CMD_TYPE_COUNT) when
 // there is no such call, so a test reads zeros instead of crashing; assert
@@ -201,6 +203,69 @@ static inline WLX_Backend rec_backend(void) {
     b.begin_scissor           = rec_begin_scissor;
     b.end_scissor             = rec_end_scissor;
     return b;
+}
+
+// ============================================================================
+// Frames over the recorder, and lookups by position in the log
+// ============================================================================
+
+// A context with the recording backend and no theme, root rect w x h.
+static inline void rec_ctx_init(WLX_Context *ctx, float w, float h) {
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->backend = rec_backend();
+    ctx->rect = wlx_rect(0, 0, w, h);
+}
+
+// test_frame_begin on an empty log.
+static inline void rec_frame_begin(WLX_Context *ctx, int mx, int my,
+                                   bool mouse_down, bool mouse_clicked) {
+    rec_reset();
+    test_frame_begin(ctx, mx, my, mouse_down, mouse_clicked);
+}
+
+// Ends every open layout, then the frame; the replay fills the log.
+static inline void rec_frame_end(WLX_Context *ctx) {
+    while (ctx->arena.layouts.count > 0) {
+        wlx_layout_end(ctx);
+    }
+    wlx_end(ctx);
+}
+
+// The index of the first call of a kind at or after start, or -1.
+static inline int rec_find(WLX_Cmd_Type type, size_t start) {
+    for (size_t i = start; i < rec_len; i++) {
+        if (rec_log[i].type == type) return (int)i;
+    }
+    return -1;
+}
+
+// The index of the first rect in exactly color c at or after start, or -1.
+static inline int rec_find_color(WLX_Color c, size_t start) {
+    for (size_t i = start; i < rec_len; i++) {
+        if (rec_log[i].type == WLX_CMD_RECT && wlx_color_eq(rec_log[i].color, c)) return (int)i;
+    }
+    return -1;
+}
+
+// The index of the first text containing substr at or after start, or -1.
+static inline int rec_find_text(const char *substr, size_t start) {
+    for (size_t i = start; i < rec_len; i++) {
+        if (rec_log[i].type == WLX_CMD_TEXT && strstr(rec_log[i].text, substr) != NULL) return (int)i;
+    }
+    return -1;
+}
+
+// Marker colors, one per slot, so a test finds each slot's rect by color.
+static const WLX_Color MARK_A = {250, 1, 1, 255};
+static const WLX_Color MARK_B = {1, 250, 1, 255};
+static const WLX_Color MARK_C = {1, 1, 250, 255};
+static const WLX_Color MARK_D = {250, 250, 1, 255};
+
+// Takes the next slot and fills its rect in color c.
+static inline void rec_marker(WLX_Context *ctx, WLX_Color c, float h) {
+    WLX_Widget_Rect wg = wlx_widget_begin(ctx, (WLX_Widget_Layout){.pos = -1, .span = 1, .height = h},
+                                          __FILE__, __LINE__);
+    wlx_draw_rect(ctx, wg.rect, c);
 }
 
 #endif // TESTS_FIXTURES_RECORDER_H_

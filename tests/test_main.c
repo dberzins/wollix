@@ -87,8 +87,7 @@ static int test_span_assert_hits = 0;
 #include "test_cmd_replay.c"
 
 // Opt-in layout clip (scissor recording, panel-clip parity, balanced
-// nesting). Included after test_cmd_replay.c to reuse the crec_* recording
-// backend.
+// nesting)
 #include "test_layout_clip.c"
 
 // Slot and grid cell decoration / style overrides

@@ -1,9 +1,7 @@
-// test_layout_clip.c - opt-in layout clip (scissor stream + pointer gating)
-// + segmented progress containment
+// test_layout_clip.c - opt-in layout clip (scissor stream + pointer gating),
+// read through the shared recorder (tests/fixtures/recorder.h).
 //
-// Included from test_main.c (single TU build) AFTER test_cmd_replay.c so the
-// crec_* recording backend (crec_ctx_init, crec_frame_begin, crec_find, the
-// MARK_* colors, and the _crec_log buffer) is available here.
+// Included from test_main.c (single TU build).
 
 // ============================================================================
 // Helpers
@@ -21,8 +19,8 @@ static inline bool clip_rect_contains(WLX_Rect outer, WLX_Rect inner) {
 // Count recorded scissor commands of a given type.
 static inline int clip_count_cmd(WLX_Cmd_Type type) {
     int n = 0;
-    for (size_t i = 0; i < _crec_count; i++) {
-        if (_crec_log[i].type == type) n++;
+    for (size_t i = 0; i < rec_len; i++) {
+        if (rec_log[i].type == type) n++;
     }
     return n;
 }
@@ -30,8 +28,8 @@ static inline int clip_count_cmd(WLX_Cmd_Type type) {
 // Index of the last recorded command of a given type, -1 when none.
 static inline int clip_last_cmd(WLX_Cmd_Type type) {
     int last = -1;
-    for (size_t i = 0; i < _crec_count; i++) {
-        if (_crec_log[i].type == type) last = (int)i;
+    for (size_t i = 0; i < rec_len; i++) {
+        if (rec_log[i].type == type) last = (int)i;
     }
     return last;
 }
@@ -44,25 +42,25 @@ static inline int clip_last_cmd(WLX_Cmd_Type type) {
 // layout content rect (post-padding) and one matching SCISSOR_END.
 TEST(layout_clip_emits_scissor_on_content_rect) {
     WLX_Context ctx;
-    crec_ctx_init(&ctx, 400, 300);
+    rec_ctx_init(&ctx, 400, 300);
 
-    crec_frame_begin(&ctx, 0, 0, false, false);
+    rec_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin(&ctx, 1, WLX_VERT, .clip = true, .padding = 10);
         // The top layout rect is the post-padding content rect = scissor rect.
         WLX_Rect content = wlx_parent_rect(&ctx);
-        crec_marker(&ctx, MARK_A, 40);
+        rec_marker(&ctx, MARK_A, 40);
     wlx_layout_end(&ctx);
     wlx_end(&ctx);
 
     ASSERT_EQ_INT(1, clip_count_cmd(WLX_CMD_SCISSOR_BEGIN));
     ASSERT_EQ_INT(1, clip_count_cmd(WLX_CMD_SCISSOR_END));
 
-    int sb = crec_find(WLX_CMD_SCISSOR_BEGIN, 0);
+    int sb = rec_find(WLX_CMD_SCISSOR_BEGIN, 0);
     ASSERT_TRUE(sb >= 0);
-    ASSERT_EQ_RECT(_crec_log[sb].rect, content, 0.5f);
+    ASSERT_EQ_RECT(rec_log[sb].rect, content, 0.5f);
 
     // The SCISSOR_END follows the SCISSOR_BEGIN.
-    int se = crec_find(WLX_CMD_SCISSOR_END, (size_t)sb + 1);
+    int se = rec_find(WLX_CMD_SCISSOR_END, (size_t)sb + 1);
     ASSERT_TRUE(se >= 0);
     wlx_context_destroy(&ctx);
 }
@@ -70,16 +68,16 @@ TEST(layout_clip_emits_scissor_on_content_rect) {
 // A default (no-clip) layout records no scissor commands at all.
 TEST(layout_no_clip_emits_no_scissor) {
     WLX_Context ctx;
-    crec_ctx_init(&ctx, 400, 300);
+    rec_ctx_init(&ctx, 400, 300);
 
-    crec_frame_begin(&ctx, 0, 0, false, false);
+    rec_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
-        crec_marker(&ctx, MARK_A, 40);
+        rec_marker(&ctx, MARK_A, 40);
     wlx_layout_end(&ctx);
     wlx_end(&ctx);
 
-    ASSERT_EQ_INT(-1, crec_find(WLX_CMD_SCISSOR_BEGIN, 0));
-    ASSERT_EQ_INT(-1, crec_find(WLX_CMD_SCISSOR_END, 0));
+    ASSERT_EQ_INT(-1, rec_find(WLX_CMD_SCISSOR_BEGIN, 0));
+    ASSERT_EQ_INT(-1, rec_find(WLX_CMD_SCISSOR_END, 0));
     wlx_context_destroy(&ctx);
 }
 
@@ -88,25 +86,25 @@ TEST(layout_no_clip_emits_no_scissor) {
 // first; the layout clip rect is contained by it).
 TEST(layout_clip_nested_intersects_scroll_panel) {
     WLX_Context ctx;
-    crec_ctx_init(&ctx, 400, 600);
+    rec_ctx_init(&ctx, 400, 600);
 
-    crec_frame_begin(&ctx, 0, 0, false, false);
+    rec_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
         wlx_scroll_panel_begin(&ctx, 200.0f, .height = 120.0f);
             wlx_layout_begin(&ctx, 1, WLX_VERT, .clip = true, .padding = 8);
-                crec_marker(&ctx, MARK_A, 40);
+                rec_marker(&ctx, MARK_A, 40);
             wlx_layout_end(&ctx);
         wlx_scroll_panel_end(&ctx);
     wlx_layout_end(&ctx);
     wlx_end(&ctx);
 
     // First scissor: the scroll panel viewport. Second: the clip layout.
-    int sb_panel = crec_find(WLX_CMD_SCISSOR_BEGIN, 0);
+    int sb_panel = rec_find(WLX_CMD_SCISSOR_BEGIN, 0);
     ASSERT_TRUE(sb_panel >= 0);
-    int sb_layout = crec_find(WLX_CMD_SCISSOR_BEGIN, (size_t)sb_panel + 1);
+    int sb_layout = rec_find(WLX_CMD_SCISSOR_BEGIN, (size_t)sb_panel + 1);
     ASSERT_TRUE(sb_layout >= 0);
 
-    ASSERT_TRUE(clip_rect_contains(_crec_log[sb_panel].rect, _crec_log[sb_layout].rect));
+    ASSERT_TRUE(clip_rect_contains(rec_log[sb_panel].rect, rec_log[sb_layout].rect));
     wlx_context_destroy(&ctx);
 }
 
@@ -114,14 +112,14 @@ TEST(layout_clip_nested_intersects_scroll_panel) {
 // balanced scissor pair on the panel content rect (single release owner).
 TEST(panel_clip_parity_after_refactor) {
     WLX_Context ctx;
-    crec_ctx_init(&ctx, 400, 300);
+    rec_ctx_init(&ctx, 400, 300);
 
-    crec_frame_begin(&ctx, 0, 0, false, false);
+    rec_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
         wlx_panel_begin(&ctx, .clip = true);
             // No title -> the top layout rect is the panel content rect.
             WLX_Rect content = wlx_parent_rect(&ctx);
-            crec_marker(&ctx, MARK_A, 40);
+            rec_marker(&ctx, MARK_A, 40);
         wlx_panel_end(&ctx);
     wlx_layout_end(&ctx);
     wlx_end(&ctx);
@@ -129,27 +127,27 @@ TEST(panel_clip_parity_after_refactor) {
     ASSERT_EQ_INT(1, clip_count_cmd(WLX_CMD_SCISSOR_BEGIN));
     ASSERT_EQ_INT(1, clip_count_cmd(WLX_CMD_SCISSOR_END));
 
-    int sb = crec_find(WLX_CMD_SCISSOR_BEGIN, 0);
+    int sb = rec_find(WLX_CMD_SCISSOR_BEGIN, 0);
     ASSERT_TRUE(sb >= 0);
-    ASSERT_EQ_RECT(_crec_log[sb].rect, content, 0.5f);
+    ASSERT_EQ_RECT(rec_log[sb].rect, content, 0.5f);
     wlx_context_destroy(&ctx);
 }
 
 // A panel without .clip emits no scissor (the refactor must not leak a scissor).
 TEST(panel_no_clip_emits_no_scissor) {
     WLX_Context ctx;
-    crec_ctx_init(&ctx, 400, 300);
+    rec_ctx_init(&ctx, 400, 300);
 
-    crec_frame_begin(&ctx, 0, 0, false, false);
+    rec_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
         wlx_panel_begin(&ctx);
-            crec_marker(&ctx, MARK_A, 40);
+            rec_marker(&ctx, MARK_A, 40);
         wlx_panel_end(&ctx);
     wlx_layout_end(&ctx);
     wlx_end(&ctx);
 
-    ASSERT_EQ_INT(-1, crec_find(WLX_CMD_SCISSOR_BEGIN, 0));
-    ASSERT_EQ_INT(-1, crec_find(WLX_CMD_SCISSOR_END, 0));
+    ASSERT_EQ_INT(-1, rec_find(WLX_CMD_SCISSOR_BEGIN, 0));
+    ASSERT_EQ_INT(-1, rec_find(WLX_CMD_SCISSOR_END, 0));
     wlx_context_destroy(&ctx);
 }
 
@@ -163,15 +161,15 @@ TEST(panel_no_clip_emits_no_scissor) {
 // scissor disabled (no leak).
 TEST(layout_clip_stack_balanced) {
     WLX_Context ctx;
-    crec_ctx_init(&ctx, 400, 600);
+    rec_ctx_init(&ctx, 400, 600);
 
-    crec_frame_begin(&ctx, 0, 0, false, false);
+    rec_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin(&ctx, 2, WLX_VERT, .clip = true);
-        crec_marker(&ctx, MARK_A, 40);
+        rec_marker(&ctx, MARK_A, 40);
         wlx_layout_begin(&ctx, 2, WLX_VERT, .clip = true, .padding = 6);
-            crec_marker(&ctx, MARK_B, 40);
+            rec_marker(&ctx, MARK_B, 40);
             wlx_layout_begin(&ctx, 1, WLX_VERT, .clip = true, .padding = 4);
-                crec_marker(&ctx, MARK_C, 40);
+                rec_marker(&ctx, MARK_C, 40);
             wlx_layout_end(&ctx);
         wlx_layout_end(&ctx);
     wlx_layout_end(&ctx);
@@ -302,38 +300,38 @@ TEST(layout_clip_gates_click_visible_sibling_wins) {
 // BEGIN(panel, within clip), END, BEGIN(clip re-arm), MARK_B, END, MARK_C.
 TEST(layout_clip_scroll_panel_scissor_intersects_and_rearms) {
     WLX_Context ctx;
-    crec_ctx_init(&ctx, 400, 600);
+    rec_ctx_init(&ctx, 400, 600);
 
-    crec_frame_begin(&ctx, 0, 0, false, false);
+    rec_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin_s(&ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(60), WLX_SLOT_PX(300)),
                        .padding = 0, .gap = 0);
         wlx_layout_begin_s(&ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(100), WLX_SLOT_PX(40)),
                            .padding = 0, .gap = 0, .clip = true);                 // clip 0..60
             wlx_scroll_panel_begin(&ctx, 500.0f, .height = 100.0f, .padding = 0); // 0..100 overflows
-                crec_marker(&ctx, MARK_A, 40);
+                rec_marker(&ctx, MARK_A, 40);
             wlx_scroll_panel_end(&ctx);
-            crec_marker(&ctx, MARK_B, 40);                                        // 100..140, still inside the clip layout
+            rec_marker(&ctx, MARK_B, 40);                                        // 100..140, still inside the clip layout
         wlx_layout_end(&ctx);
-        crec_marker(&ctx, MARK_C, 40);                                            // after the clip layout
+        rec_marker(&ctx, MARK_C, 40);                                            // after the clip layout
     wlx_layout_end(&ctx);
     wlx_end(&ctx);
 
     // The panel's scissor lies within the clip layout's.
-    int sb_clip = crec_find(WLX_CMD_SCISSOR_BEGIN, 0);
+    int sb_clip = rec_find(WLX_CMD_SCISSOR_BEGIN, 0);
     ASSERT_TRUE(sb_clip >= 0);
-    int sb_panel = crec_find(WLX_CMD_SCISSOR_BEGIN, (size_t)sb_clip + 1);
+    int sb_panel = rec_find(WLX_CMD_SCISSOR_BEGIN, (size_t)sb_clip + 1);
     ASSERT_TRUE(sb_panel >= 0);
-    ASSERT_TRUE(clip_rect_contains(_crec_log[sb_clip].rect, _crec_log[sb_panel].rect));
+    ASSERT_TRUE(clip_rect_contains(rec_log[sb_clip].rect, rec_log[sb_panel].rect));
 
     // After the panel's END, the clip rect is re-armed before MARK_B draws.
-    int se_panel = crec_find(WLX_CMD_SCISSOR_END, (size_t)sb_panel + 1);
+    int se_panel = rec_find(WLX_CMD_SCISSOR_END, (size_t)sb_panel + 1);
     ASSERT_TRUE(se_panel >= 0);
-    int sb_rearm = crec_find(WLX_CMD_SCISSOR_BEGIN, (size_t)se_panel + 1);
-    int mb = crec_find_color(MARK_B, 0);
+    int sb_rearm = rec_find(WLX_CMD_SCISSOR_BEGIN, (size_t)se_panel + 1);
+    int mb = rec_find_color(MARK_B, 0);
     ASSERT_TRUE(mb >= 0);
     ASSERT_TRUE(sb_rearm >= 0 && sb_rearm < mb);
-    ASSERT_EQ_F(_crec_log[sb_rearm].rect.y, _crec_log[sb_clip].rect.y, 0.01f);
-    ASSERT_EQ_F(_crec_log[sb_rearm].rect.h, _crec_log[sb_clip].rect.h, 0.01f);
+    ASSERT_EQ_F(rec_log[sb_rearm].rect.y, rec_log[sb_clip].rect.y, 0.01f);
+    ASSERT_EQ_F(rec_log[sb_rearm].rect.h, rec_log[sb_clip].rect.h, 0.01f);
 
     // Balanced: clip enter, panel enter, re-arm = 3 begins; panel and clip
     // ends = 2 ends; the frame finishes with the scissor disabled.
@@ -397,23 +395,23 @@ TEST(layout_clip_gates_wheel) {
 // post-padding content rect and one SCISSOR_END.
 TEST(layout_auto_clip_emits_scissor_on_content_rect) {
     WLX_Context ctx;
-    crec_ctx_init(&ctx, 400, 300);
+    rec_ctx_init(&ctx, 400, 300);
 
-    crec_frame_begin(&ctx, 0, 0, false, false);
+    rec_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin_auto(&ctx, WLX_VERT, 40, .clip = true, .padding = 10);
         WLX_Rect content = wlx_parent_rect(&ctx);
-        crec_marker(&ctx, MARK_A, 40);
+        rec_marker(&ctx, MARK_A, 40);
     wlx_layout_end(&ctx);
     wlx_end(&ctx);
 
     ASSERT_EQ_INT(1, clip_count_cmd(WLX_CMD_SCISSOR_BEGIN));
     ASSERT_EQ_INT(1, clip_count_cmd(WLX_CMD_SCISSOR_END));
-    int sb = crec_find(WLX_CMD_SCISSOR_BEGIN, 0);
+    int sb = rec_find(WLX_CMD_SCISSOR_BEGIN, 0);
     ASSERT_TRUE(sb >= 0);
-    ASSERT_EQ_F(_crec_log[sb].rect.x, content.x, 0.01f);
-    ASSERT_EQ_F(_crec_log[sb].rect.y, content.y, 0.01f);
-    ASSERT_EQ_F(_crec_log[sb].rect.w, content.w, 0.01f);
-    ASSERT_EQ_F(_crec_log[sb].rect.h, content.h, 0.01f);
+    ASSERT_EQ_F(rec_log[sb].rect.x, content.x, 0.01f);
+    ASSERT_EQ_F(rec_log[sb].rect.y, content.y, 0.01f);
+    ASSERT_EQ_F(rec_log[sb].rect.w, content.w, 0.01f);
+    ASSERT_EQ_F(rec_log[sb].rect.h, content.h, 0.01f);
     wlx_context_destroy(&ctx);
 }
 
