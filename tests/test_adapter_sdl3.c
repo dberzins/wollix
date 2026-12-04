@@ -1054,7 +1054,28 @@ TEST(sdl3_wait_frame_waits_out_a_timed_request) {
     sa_close(win);
 }
 
-// A frame that is due now is not waited for, events or no events.
+// The median time wlx_sdl3_wait_frame takes over 21 calls with the queue
+// empty. A call that does not wait returns in microseconds; the shortest
+// wait it can make is a 1 ms timeout. The median keeps a one-off
+// preemption on a loaded machine from deciding.
+static Uint64 sa_median_wait_ns(WLX_Context *ctx) {
+    Uint64 t[21];
+    for (int i = 0; i < 21; i++) {
+        sa_drain_events();
+        Uint64 t0 = SDL_GetTicksNS();
+        wlx_sdl3_wait_frame(ctx);
+        t[i] = SDL_GetTicksNS() - t0;
+    }
+    for (int i = 1; i < 21; i++) {
+        for (int j = i; j > 0 && t[j - 1] > t[j]; j--) {
+            Uint64 x = t[j]; t[j] = t[j - 1]; t[j - 1] = x;
+        }
+    }
+    return t[10];
+}
+
+// A frame that is due now is not waited for at all, not even for the
+// shortest timeout: the call returns without blocking.
 TEST(sdl3_wait_frame_returns_at_once_when_a_frame_is_due) {
     SDL_Window *win = sa_open(200, 100);
     ASSERT_TRUE(win != NULL);
@@ -1064,17 +1085,12 @@ TEST(sdl3_wait_frame_returns_at_once_when_a_frame_is_due) {
     sa_drain_events();
     sa_static_frame(ctx);                      // a context's first frame asks for the next
     ASSERT_EQ_F(0.0f, wlx_frame_delay(ctx), 0.0f);
-    sa_drain_events();
-    Uint64 t0 = SDL_GetTicks();
-    wlx_sdl3_wait_frame(ctx);
-    ASSERT_TRUE(SDL_GetTicks() - t0 < 200);
+    ASSERT_TRUE(sa_median_wait_ns(ctx) < 500000);
 
     for (int i = 0; i < 4; i++) { sa_drain_events(); sa_static_frame(ctx); }
     wlx_request_frame(ctx);                    // asked for after wlx_end
-    sa_drain_events();
-    t0 = SDL_GetTicks();
-    wlx_sdl3_wait_frame(ctx);
-    ASSERT_TRUE(SDL_GetTicks() - t0 < 200);
+    ASSERT_EQ_F(0.0f, wlx_frame_delay(ctx), 0.0f);
+    ASSERT_TRUE(sa_median_wait_ns(ctx) < 500000);
 
     wlx_context_destroy(ctx);
     free(ctx);
