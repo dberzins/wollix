@@ -928,11 +928,12 @@ keep pinned.
   undo stack was empty) and the tip (whenever the redo stack was empty),
   and the caret pair within bounds.
 
-Beside it: `tests/test_undo_disabled.c` (own translation unit,
-`WLX_TEXT_UNDO_ENTRIES 0`: builds, edits, no cache, chords inert),
-`tests/test_config_override.c` (both caps honoured when predefined) and
-`tests/test_hard_assert.c` (`NDEBUG`: each primitive called with an offset
-past the length dies with `SIGABRT`, not `SIGSEGV`).
+Beside it, three programs under `tests/standalone/`:
+`test_undo_disabled.c` (own translation unit, `WLX_TEXT_UNDO_ENTRIES 0`:
+builds, edits, no cache, chords inert), `test_config_override.c` (both
+caps honoured when predefined) and `test_hard_assert.c` (`NDEBUG`: each
+primitive called with an offset past the length dies with `SIGABRT`,
+not `SIGSEGV`).
 
 ---
 

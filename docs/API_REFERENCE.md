@@ -4264,9 +4264,9 @@ wlx_layout_begin_impl(ctx, 2, WLX_VERT, lo, __FILE__, __LINE__);
 on MSVC, `/std:c11 /Zc:preprocessor` (Visual Studio 2019 16.8 or later).
 The C++ translation units need nothing beyond the include path (and no
 `-pedantic-errors`, for the anonymous structs above). `make test` builds
-and runs `tests/test_cpp_path.cpp`, a C++11 caller over the implementation
-compiled as C11, on both g++ and clang++; the Windows CI leg runs it
-under `cl`.
+and runs `tests/standalone/test_cpp_path.cpp`, a C++11 caller over the
+implementation compiled as C11, on both g++ and clang++; the Windows CI
+leg runs it under `cl`.
 
 ---
 

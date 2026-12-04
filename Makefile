@@ -235,17 +235,20 @@ release: layout
 
 # ── Tests ────────────────────────────────────────────────────────────────────
 TEST_DIR = tests
+# The programs that build as their own translation unit, each under its own
+# flags or overrides; every other tests/*.c is included by the runner.
+SOLO_DIR = $(TEST_DIR)/standalone
 TEST_BIN = $(TEST_DIR)/test_runner
-SINGLE_PASS_BIN = $(TEST_DIR)/test_single_pass
-HARD_ASSERT_BIN = $(TEST_DIR)/test_hard_assert
-CONFIG_OVERRIDE_BIN = $(TEST_DIR)/test_config_override
-OFFSET_STACK_OVERRIDE_BIN = $(TEST_DIR)/test_offset_stack_override
-UNDO_DISABLED_BIN = $(TEST_DIR)/test_undo_disabled
-FRAME_CHECK_BIN = $(TEST_DIR)/test_frame_check
-DEFAULTS_ONCE_BIN = $(TEST_DIR)/test_defaults_once
-CPP_PATH_BIN = $(TEST_DIR)/test_cpp_path
-TEST_SDL3_BIN = $(TEST_DIR)/test_adapter_sdl3
-TEST_RAYLIB_BIN = $(TEST_DIR)/test_adapter_raylib
+SINGLE_PASS_BIN = $(SOLO_DIR)/test_single_pass
+HARD_ASSERT_BIN = $(SOLO_DIR)/test_hard_assert
+CONFIG_OVERRIDE_BIN = $(SOLO_DIR)/test_config_override
+OFFSET_STACK_OVERRIDE_BIN = $(SOLO_DIR)/test_offset_stack_override
+UNDO_DISABLED_BIN = $(SOLO_DIR)/test_undo_disabled
+FRAME_CHECK_BIN = $(SOLO_DIR)/test_frame_check
+DEFAULTS_ONCE_BIN = $(SOLO_DIR)/test_defaults_once
+CPP_PATH_BIN = $(SOLO_DIR)/test_cpp_path
+TEST_SDL3_BIN = $(SOLO_DIR)/test_adapter_sdl3
+TEST_RAYLIB_BIN = $(SOLO_DIR)/test_adapter_raylib
 
 # One list, mirrored by the CMake test list in CMakeLists.txt: a binary added
 # here is added there in the same commit, and vice versa.
@@ -269,55 +272,55 @@ $(TEST_BIN): $(TEST_DIR)/test_main.c $(wildcard $(TEST_DIR)/*.c) $(wildcard $(TE
 test-single-pass: $(SINGLE_PASS_BIN)
 	./$(SINGLE_PASS_BIN)
 
-$(SINGLE_PASS_BIN): $(TEST_DIR)/test_single_pass.c wollix.h
-	$(CC) $(BASE_CFLAGS) -DWLX_SLOT_SINGLE_PASS_CLAMP -I. -o $@ $(TEST_DIR)/test_single_pass.c -lm
+$(SINGLE_PASS_BIN): $(SOLO_DIR)/test_single_pass.c wollix.h
+	$(CC) $(BASE_CFLAGS) -DWLX_SLOT_SINGLE_PASS_CLAMP -I. -I$(TEST_DIR) -o $@ $(SOLO_DIR)/test_single_pass.c -lm
 
 # Release-build guard coverage: WLX_HARD_ASSERT must fire with NDEBUG defined,
 # while plain assert() compiles out. Built as its own translation unit.
-$(HARD_ASSERT_BIN): $(TEST_DIR)/test_hard_assert.c $(TEST_DIR)/tests.h $(TEST_DIR)/test_mock_backend.h wollix.h wollix_editor.h
-	$(CC) $(BASE_CFLAGS) -DNDEBUG -I. -o $@ $(TEST_DIR)/test_hard_assert.c -lm
+$(HARD_ASSERT_BIN): $(SOLO_DIR)/test_hard_assert.c $(TEST_DIR)/tests.h $(TEST_DIR)/test_mock_backend.h wollix.h wollix_editor.h
+	$(CC) $(BASE_CFLAGS) -DNDEBUG -I. -I$(TEST_DIR) -o $@ $(SOLO_DIR)/test_hard_assert.c -lm
 
 # The documented limit macros must honor a pre-include user definition. Built
 # as its own translation unit; the overrides live in the test source itself.
-$(CONFIG_OVERRIDE_BIN): $(TEST_DIR)/test_config_override.c wollix.h
-	$(CC) $(BASE_CFLAGS) -I. -o $@ $(TEST_DIR)/test_config_override.c -lm
+$(CONFIG_OVERRIDE_BIN): $(SOLO_DIR)/test_config_override.c wollix.h
+	$(CC) $(BASE_CFLAGS) -I. -I$(TEST_DIR) -o $@ $(SOLO_DIR)/test_config_override.c -lm
 
 # A CONTENT layout under a lowered WLX_OFFSET_STACK_LIMIT takes its solver
 # block from the byte scratch that holds its sizes copy. Built as its own
 # translation unit with the override in the test source itself.
-$(OFFSET_STACK_OVERRIDE_BIN): $(TEST_DIR)/test_offset_stack_override.c $(TEST_DIR)/test_mock_backend.h wollix.h
-	$(CC) $(BASE_CFLAGS) -I. -o $@ $(TEST_DIR)/test_offset_stack_override.c -lm
+$(OFFSET_STACK_OVERRIDE_BIN): $(SOLO_DIR)/test_offset_stack_override.c $(TEST_DIR)/test_mock_backend.h wollix.h
+	$(CC) $(BASE_CFLAGS) -I. -I$(TEST_DIR) -o $@ $(SOLO_DIR)/test_offset_stack_override.c -lm
 
 # The undo journal compiles out at WLX_TEXT_UNDO_ENTRIES 0: the text widgets
 # build and edit without history and the undo chords are inert. Built as its
 # own translation unit with the override in the test source itself.
-$(UNDO_DISABLED_BIN): $(TEST_DIR)/test_undo_disabled.c $(TEST_DIR)/test_mock_backend.h wollix.h wollix_editor.h
-	$(CC) $(BASE_CFLAGS) -I. -o $@ $(TEST_DIR)/test_undo_disabled.c -lm
+$(UNDO_DISABLED_BIN): $(SOLO_DIR)/test_undo_disabled.c $(TEST_DIR)/test_mock_backend.h wollix.h wollix_editor.h
+	$(CC) $(BASE_CFLAGS) -I. -I$(TEST_DIR) -o $@ $(SOLO_DIR)/test_undo_disabled.c -lm
 
 # WLX_FRAME_CHECK: the core reports a frame that drew something new although
 # no input arrived and no frame request was due. Built as its own translation
 # unit with the switch and a capturing print sink in the test source itself.
-$(FRAME_CHECK_BIN): $(TEST_DIR)/test_frame_check.c $(TEST_DIR)/test_mock_backend.h wollix.h
-	$(CC) $(BASE_CFLAGS) -I. -o $@ $(TEST_DIR)/test_frame_check.c -lm
+$(FRAME_CHECK_BIN): $(SOLO_DIR)/test_frame_check.c $(TEST_DIR)/test_mock_backend.h wollix.h
+	$(CC) $(BASE_CFLAGS) -I. -I$(TEST_DIR) -o $@ $(SOLO_DIR)/test_frame_check.c -lm
 
 # Every option default macro sets each designator once, and every option
 # struct has a wlx_*_opt_defaults function: the declaration TU is built with
 # the initializer-override warning promoted to an error (the inverse of
 # BASE_CFLAGS); the implementation TU keeps the normal flags.
-$(DEFAULTS_ONCE_BIN): $(TEST_DIR)/test_defaults_once.c $(TEST_DIR)/test_defaults_once_impl.c $(TEST_DIR)/option_structs.h wollix.h wollix_editor.h
-	$(CC) $(BASE_CFLAGS) $(DEFAULTS_ONCE_FLAGS) -I. -c -o $(TEST_DIR)/test_defaults_once.o $(TEST_DIR)/test_defaults_once.c
-	$(CC) $(BASE_CFLAGS) -I. -c -o $(TEST_DIR)/test_defaults_once_impl.o $(TEST_DIR)/test_defaults_once_impl.c
-	$(CC) -o $@ $(TEST_DIR)/test_defaults_once.o $(TEST_DIR)/test_defaults_once_impl.o -lm
-	rm -f $(TEST_DIR)/test_defaults_once.o $(TEST_DIR)/test_defaults_once_impl.o
+$(DEFAULTS_ONCE_BIN): $(SOLO_DIR)/test_defaults_once.c $(SOLO_DIR)/test_defaults_once_impl.c $(TEST_DIR)/option_structs.h wollix.h wollix_editor.h
+	$(CC) $(BASE_CFLAGS) $(DEFAULTS_ONCE_FLAGS) -I. -I$(TEST_DIR) -c -o $(SOLO_DIR)/test_defaults_once.o $(SOLO_DIR)/test_defaults_once.c
+	$(CC) $(BASE_CFLAGS) -I. -I$(TEST_DIR) -c -o $(SOLO_DIR)/test_defaults_once_impl.o $(SOLO_DIR)/test_defaults_once_impl.c
+	$(CC) -o $@ $(SOLO_DIR)/test_defaults_once.o $(SOLO_DIR)/test_defaults_once_impl.o -lm
+	rm -f $(SOLO_DIR)/test_defaults_once.o $(SOLO_DIR)/test_defaults_once_impl.o
 
 # The documented C++ path: a C++11 caller TU over the public halves of the
 # headers and the mock backend, linked against the implementation compiled
 # as C11 in its own TU (the defaults-once implementation TU, reused as is).
-$(CPP_PATH_BIN): $(TEST_DIR)/test_cpp_path.cpp $(TEST_DIR)/test_defaults_once_impl.c $(TEST_DIR)/test_mock_backend.h $(TEST_DIR)/option_structs.h wollix.h wollix_editor.h
-	$(CXX) $(CXX_GATE_FLAGS) -I. -I$(TEST_DIR) -c -o $(TEST_DIR)/test_cpp_path.o $(TEST_DIR)/test_cpp_path.cpp
-	$(CC) $(BASE_CFLAGS) -I. -c -o $(TEST_DIR)/test_cpp_path_impl.o $(TEST_DIR)/test_defaults_once_impl.c
-	$(CXX) -o $@ $(TEST_DIR)/test_cpp_path.o $(TEST_DIR)/test_cpp_path_impl.o -lm
-	rm -f $(TEST_DIR)/test_cpp_path.o $(TEST_DIR)/test_cpp_path_impl.o
+$(CPP_PATH_BIN): $(SOLO_DIR)/test_cpp_path.cpp $(SOLO_DIR)/test_defaults_once_impl.c $(TEST_DIR)/test_mock_backend.h $(TEST_DIR)/option_structs.h wollix.h wollix_editor.h
+	$(CXX) $(CXX_GATE_FLAGS) -I. -I$(TEST_DIR) -c -o $(SOLO_DIR)/test_cpp_path.o $(SOLO_DIR)/test_cpp_path.cpp
+	$(CC) $(BASE_CFLAGS) -I. -I$(TEST_DIR) -c -o $(SOLO_DIR)/test_cpp_path_impl.o $(SOLO_DIR)/test_defaults_once_impl.c
+	$(CXX) -o $@ $(SOLO_DIR)/test_cpp_path.o $(SOLO_DIR)/test_cpp_path_impl.o -lm
+	rm -f $(SOLO_DIR)/test_cpp_path.o $(SOLO_DIR)/test_cpp_path_impl.o
 
 PERF_TEST_BIN = $(TEST_DIR)/test_runner_perf
 
@@ -327,7 +330,7 @@ PERF_TEST_BIN = $(TEST_DIR)/test_runner_perf
 test-sdl3: $(TEST_SDL3_BIN)
 	./$(TEST_SDL3_BIN)
 
-$(TEST_SDL3_BIN): $(TEST_DIR)/test_adapter_sdl3.c $(TEST_DIR)/tests.h wollix.h wollix_sdl3.h
+$(TEST_SDL3_BIN): $(SOLO_DIR)/test_adapter_sdl3.c $(TEST_DIR)/tests.h wollix.h wollix_sdl3.h
 	$(CC) $(SDL3_CFLAGS) $(SDL3_INCLUDES) -I$(TEST_DIR) -o $@ $< $(SDL3_LDFLAGS) $(SDL3_LIBS)
 
 # The Raylib adapter's input path and wait helper against a scripted
@@ -337,7 +340,7 @@ $(TEST_SDL3_BIN): $(TEST_DIR)/test_adapter_sdl3.c $(TEST_DIR)/tests.h wollix.h w
 test-raylib: $(TEST_RAYLIB_BIN)
 	./$(TEST_RAYLIB_BIN)
 
-$(TEST_RAYLIB_BIN): $(TEST_DIR)/test_adapter_raylib.c $(TEST_DIR)/tests.h $(TEST_DIR)/test_mock_backend.h wollix.h wollix_raylib.h
+$(TEST_RAYLIB_BIN): $(SOLO_DIR)/test_adapter_raylib.c $(TEST_DIR)/tests.h $(TEST_DIR)/test_mock_backend.h wollix.h wollix_raylib.h
 	$(CC) $(BASE_CFLAGS) $(INCLUDES) -I$(TEST_DIR) -o $@ $< -lm
 
 # The SDL3 translation units compiled once as a release build makes them:
@@ -350,7 +353,7 @@ check-sdl3-ndebug:
 	$(CC) $(SDL3_NDEBUG_FLAGS) $(SDL3_INCLUDES) -c -o /dev/null $(DEMO_DIR)/sdl3_demo.c
 	$(CC) $(SDL3_NDEBUG_FLAGS) $(SDL3_INCLUDES) -DWLX_GALLERY_SDL3 -c -o /dev/null $(DEMO_DIR)/gallery.c
 	$(CC) $(SDL3_NDEBUG_FLAGS) $(SDL3_INCLUDES) -DWLX_PERF -DWLX_DASHBOARD_SDL3 -c -o /dev/null $(DASHBOARD_DIR)/dashboard.c
-	$(CC) $(SDL3_NDEBUG_FLAGS) $(SDL3_INCLUDES) -I$(TEST_DIR) -c -o /dev/null $(TEST_DIR)/test_adapter_sdl3.c
+	$(CC) $(SDL3_NDEBUG_FLAGS) $(SDL3_INCLUDES) -I$(TEST_DIR) -c -o /dev/null $(SOLO_DIR)/test_adapter_sdl3.c
 
 perf-test: $(PERF_TEST_BIN)
 	./$(PERF_TEST_BIN)
@@ -392,13 +395,13 @@ $(TEST_ASAN_BIN): $(TEST_DIR)/test_main.c $(wildcard $(TEST_DIR)/*.c) $(wildcard
 # Editor perf gate: frame cost flat with document size (100 KB vs 10 MB),
 # idle frames free of O(document) work. Optimized build, headless (mock
 # backend), structural bounds enforced by the binary's exit code.
-PERF_EDITOR_BIN = $(TEST_DIR)/perf_editor
+PERF_EDITOR_BIN = $(SOLO_DIR)/perf_editor
 
 perf-editor: $(PERF_EDITOR_BIN)
 	./$(PERF_EDITOR_BIN)
 
-$(PERF_EDITOR_BIN): $(TEST_DIR)/perf_editor.c $(TEST_DIR)/test_mock_backend.h wollix.h wollix_editor.h
-	$(CC) $(BASE_CFLAGS) -O2 -I. -I$(TEST_DIR) -o $@ $(TEST_DIR)/perf_editor.c -lm
+$(PERF_EDITOR_BIN): $(SOLO_DIR)/perf_editor.c $(TEST_DIR)/test_mock_backend.h wollix.h wollix_editor.h
+	$(CC) $(BASE_CFLAGS) -O2 -I. -I$(TEST_DIR) -o $@ $(SOLO_DIR)/perf_editor.c -lm
 
 test-demos: $(DEFAULT_TARGETS) $(DASHBOARD_BIN)
 	@echo "All demos built successfully."

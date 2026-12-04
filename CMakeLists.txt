@@ -126,28 +126,28 @@ if(WOLLIX_BUILD_TESTS)
   # The runner's second TU includes wollix.h without the implementation and
   # calls the entries a custom widget uses from there.
   wollix_add_test(test_runner SOURCES tests/test_main.c tests/test_second_tu.c)
-  wollix_add_test(test_single_pass SOURCES tests/test_single_pass.c
+  wollix_add_test(test_single_pass SOURCES tests/standalone/test_single_pass.c
                   DEFINES WLX_SLOT_SINGLE_PASS_CLAMP)
   # Death checks fork a child per guard; POSIX only.
   if(NOT WIN32)
-    wollix_add_test(test_hard_assert SOURCES tests/test_hard_assert.c DEFINES NDEBUG)
+    wollix_add_test(test_hard_assert SOURCES tests/standalone/test_hard_assert.c DEFINES NDEBUG)
   endif()
-  wollix_add_test(test_config_override SOURCES tests/test_config_override.c)
-  wollix_add_test(test_offset_stack_override SOURCES tests/test_offset_stack_override.c)
-  wollix_add_test(test_undo_disabled SOURCES tests/test_undo_disabled.c)
-  wollix_add_test(test_frame_check SOURCES tests/test_frame_check.c)
+  wollix_add_test(test_config_override SOURCES tests/standalone/test_config_override.c)
+  wollix_add_test(test_offset_stack_override SOURCES tests/standalone/test_offset_stack_override.c)
+  wollix_add_test(test_undo_disabled SOURCES tests/standalone/test_undo_disabled.c)
+  wollix_add_test(test_frame_check SOURCES tests/standalone/test_frame_check.c)
   # The declarations TU is built with the override warning promoted to an
   # error (every default macro sets each designator once); the implementation
   # TU keeps the normal flags because the library's own macro calls override
   # defaults on purpose. MSVC has no such warning.
-  wollix_add_test(test_defaults_once SOURCES tests/test_defaults_once.c
-                                             tests/test_defaults_once_impl.c)
-  set_source_files_properties(tests/test_defaults_once.c PROPERTIES COMPILE_OPTIONS
+  wollix_add_test(test_defaults_once SOURCES tests/standalone/test_defaults_once.c
+                                             tests/standalone/test_defaults_once_impl.c)
+  set_source_files_properties(tests/standalone/test_defaults_once.c PROPERTIES COMPILE_OPTIONS
     "$<$<C_COMPILER_ID:GNU>:-Werror=override-init>;$<$<C_COMPILER_ID:Clang,AppleClang>:-Werror=initializer-overrides>")
   # The documented C++ path: a C++11 caller over the implementation compiled
   # as C11 in its own translation unit.
-  wollix_add_test(test_cpp_path SOURCES tests/test_cpp_path.cpp
-                                        tests/test_defaults_once_impl.c
+  wollix_add_test(test_cpp_path SOURCES tests/standalone/test_cpp_path.cpp
+                                        tests/standalone/test_defaults_once_impl.c
                   OPTIONS ${_wollix_warn_cxx})
   target_compile_features(test_cpp_path PRIVATE cxx_std_11)
 

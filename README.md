@@ -243,8 +243,9 @@ clang++ -std=c++11 -I. -I ~/opt/raylib/include -c main.cpp
 clang++ -o hello wollix_impl.o main.o -L ~/opt/raylib/lib -lraylib -lm -lpthread -ldl -lrt -lX11
 ```
 
-`make test` compiles this path on every run (`tests/test_cpp_path.cpp`, a
-C++11 caller linked against the implementation compiled as C11). See
+`make test` compiles this path on every run
+(`tests/standalone/test_cpp_path.cpp`, a C++11 caller linked against
+the implementation compiled as C11). See
 [docs/API_REFERENCE.md](docs/API_REFERENCE.md#calling-from-c) for the
 list of `_impl` entries.
 
