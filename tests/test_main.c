@@ -337,7 +337,8 @@ static int test_span_assert_hits = 0;
 #include "test_debug_sink.c"
 #include "test_content_scale.c"
 
-int main(void) {
+int main(int argc, char **argv) {
+    tests_select_suites(argc, argv);
     RUN_SUITE(layout_math);
     RUN_SUITE(slot_redistribute);
     RUN_SUITE(color);
