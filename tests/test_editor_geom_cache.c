@@ -180,6 +180,21 @@ static size_t gc_stream_line(const WLX_Text_Build_Inputs *in_base,
     return n;
 }
 
+// A warm store measures nothing: once a pass has left every line in the
+// store at these inputs, streaming the store again makes no backend
+// measure call. Equal records alone would not show the store was used: a
+// replay that always declined would fall back to measuring and still match.
+static void gc_assert_warm_store_measures_nothing(const WLX_Text_Build_Inputs *with_geom,
+    WLX_Line_Index *idx)
+{
+    gc_calls = 0;
+    for (size_t line = 0; line < idx->count; line++) {
+        WLX_Text_Line_Record r[64];
+        (void)gc_stream_line(with_geom, idx, line, r, 64);
+    }
+    ASSERT_EQ_INT(0, (long)gc_calls);
+}
+
 // Compare the retained-store stream against the measuring stream for every
 // line of the current document at the given no-wrap virtual width.
 static void gc_assert_linear_equivalence(WLX_Context *ctx, const char *doc,
@@ -205,6 +220,7 @@ static void gc_assert_linear_equivalence(WLX_Context *ctx, const char *doc,
         ASSERT_EQ_INT((long)nb, (long)na);
         if (na == 1) gc_assert_records_equal(&ra, &rb);
     }
+    gc_assert_warm_store_measures_nothing(&with_geom, idx);
 }
 
 TEST(geom_linear_records_match_measuring_build_across_reach) {
@@ -285,6 +301,7 @@ TEST(geom_wrap_rows_match_measuring_build) {
         ASSERT_EQ_INT((long)nb, (long)na);
         for (size_t r = 0; r < na; r++) gc_assert_records_equal(&ra[r], &rb[r]);
     }
+    gc_assert_warm_store_measures_nothing(&with_geom, idx);
     gc_assert_store_keys_valid(&ctx, len);
     wlx_context_destroy(&ctx);
 }
@@ -363,6 +380,7 @@ TEST(geom_wrap_rows_match_measuring_build_on_prose) {
             if (r + 1 < na) ASSERT_TRUE(ra[r].advance_w <= ra[r].measured_w);
         }
     }
+    gc_assert_warm_store_measures_nothing(&with_geom, idx);
     // The 74-byte token fills the band and its space does not fit: with
     // no earlier opportunity the space opens the next row.
     {
