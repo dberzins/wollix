@@ -22,13 +22,8 @@ TEST(marker_set_by_the_macro_and_kept_by_copies) {
     WLX_Button_Opt copy2 = copy;
     ASSERT_TRUE(copy2.from_defaults);
     ASSERT_EQ_INT(copy2.content_align, WLX_CENTER);
-
-    // A zero-initialised struct is the documented trap: zeros, not defaults.
-    WLX_Button_Opt zero;
-    memset(&zero, 0, sizeof(zero));
-    ASSERT_FALSE(zero.from_defaults);
-    ASSERT_FALSE(zero.wrap);
-    ASSERT_EQ_INT(zero.span, 0);
+    // A zeroed struct, the documented trap, is caught where it reaches a
+    // widget: marker_zeroed_struct_warns_once_per_site.
 }
 
 #ifdef WLX_DEBUG

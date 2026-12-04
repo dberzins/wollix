@@ -25,15 +25,25 @@ TEST(perf_disabled_ptr_null) {
     wlx_context_destroy(&ctx);
 }
 
-// Normal test frame produces no perf side effects visible from the mock
-// backend (no output written, no assertions fired).  This is a compile-time
-// and smoke check only - the test passes if it reaches the end.
+// The instrumentation leaves the frame's drawing alone: the one rect the
+// frame records reaches the backend once, at its rect and in its colour,
+// and a build without WLX_PERF keeps no perf record.
 TEST(perf_disabled_frame_clean) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
+    test_stream_install(&ctx);
+    test_stream_reset();
     test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_draw_rect(&ctx, wlx_rect(0, 0, 100, 100), WLX_WHITE);
+    wlx_draw_rect(&ctx, wlx_rect(10, 20, 100, 50), WLX_WHITE);
     test_frame_end(&ctx);
+    Test_Stream s = test_stream_take();
+    ASSERT_EQ_INT(1, s.count);
+    ASSERT_EQ_INT(1, s.cmds[0].kind);
+    ASSERT_EQ_RECT(s.cmds[0].rect, wlx_rect(10, 20, 100, 50), 0.0f);
+    ASSERT_EQ_COLOR(s.cmds[0].color, WLX_WHITE);
+#ifndef WLX_PERF
+    ASSERT_TRUE(ctx.perf == NULL);
+#endif
     wlx_context_destroy(&ctx);
 }
 
