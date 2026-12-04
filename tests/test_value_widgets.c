@@ -4,96 +4,15 @@
 // Included from test_main.c (single TU build).
 
 // ============================================================================
-// Recording stubs for draw-call verification
-// ============================================================================
-
-static int _wgt_draw_rect_count;
-static WLX_Rect _wgt_draw_rect_last;
-static WLX_Color _wgt_draw_rect_last_color;
-
-// Per-call log so tests can inspect individual cell rects/colors (segmented mode).
-#define WGT_REC_MAX 64
-static WLX_Rect  _wgt_rect_log[WGT_REC_MAX];
-static WLX_Color _wgt_rect_color_log[WGT_REC_MAX];
-
-static void wgt_rec_draw_rect(WLX_Rect r, WLX_Color c, void *user) {
-    (void)user;
-    if (_wgt_draw_rect_count < WGT_REC_MAX) {
-        _wgt_rect_log[_wgt_draw_rect_count] = r;
-        _wgt_rect_color_log[_wgt_draw_rect_count] = c;
-    }
-    _wgt_draw_rect_count++;
-    _wgt_draw_rect_last = r;
-    _wgt_draw_rect_last_color = c;
-}
-
-static int _wgt_draw_rect_rounded_count;
-static float _wgt_draw_rect_rounded_last_rn;
-static WLX_Color _wgt_draw_rect_rounded_last_color;
-
-static void wgt_rec_draw_rect_rounded(WLX_Rect r, float roundness, int segments, WLX_Color c, void *user) {
-    (void)user;
-    (void)r; (void)segments;
-    _wgt_draw_rect_rounded_count++;
-    _wgt_draw_rect_rounded_last_rn = roundness;
-    _wgt_draw_rect_rounded_last_color = c;
-}
-
-static int _wgt_draw_rect_rounded_lines_count;
-
-static void wgt_rec_draw_rect_rounded_lines(WLX_Rect r, float roundness, int segments, float thick, WLX_Color c, void *user) {
-    (void)user;
-    (void)r; (void)roundness; (void)segments; (void)thick; (void)c;
-    _wgt_draw_rect_rounded_lines_count++;
-}
-
-static int _wgt_draw_circle_count;
-static float _wgt_draw_circle_last_radius;
-
-static void wgt_rec_draw_circle(float cx, float cy, float radius, int segments, WLX_Color c, void *user) {
-    (void)user;
-    (void)cx; (void)cy; (void)segments; (void)c;
-    _wgt_draw_circle_count++;
-    _wgt_draw_circle_last_radius = radius;
-}
-
-static int _wgt_draw_ring_count;
-
-static void wgt_rec_draw_ring(float cx, float cy, float inner_r, float outer_r, int segments, WLX_Color c, void *user) {
-    (void)user;
-    (void)cx; (void)cy; (void)inner_r; (void)outer_r; (void)segments; (void)c;
-    _wgt_draw_ring_count++;
-}
-
-static void wgt_rec_reset(void) {
-    _wgt_draw_rect_count = 0;
-    _wgt_draw_rect_rounded_count = 0;
-    _wgt_draw_rect_rounded_lines_count = 0;
-    _wgt_draw_circle_count = 0;
-    _wgt_draw_circle_last_radius = 0;
-    _wgt_draw_ring_count = 0;
-}
-
-static WLX_Backend wgt_rec_backend(void) {
-    WLX_Backend b = mock_backend();
-    b.draw_rect = wgt_rec_draw_rect;
-    b.draw_rect_rounded = wgt_rec_draw_rect_rounded;
-    b.draw_rect_rounded_lines = wgt_rec_draw_rect_rounded_lines;
-    b.draw_circle = wgt_rec_draw_circle;
-    b.draw_ring = wgt_rec_draw_ring;
-    return b;
-}
-
-// ============================================================================
 // Slider tests
 // ============================================================================
 
 TEST(slider_default_thumb_is_compact) {
     // Dark theme has roundness = 0, so the thumb renders as a rounded rect
     // (roundness 0), not a circle.
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     ctx.theme = &wlx_theme_dark;
     ctx.rect = wlx_rect(0, 0, 400, 300);
     test_frame_begin(&ctx, 0, 0, false, false);
@@ -104,16 +23,16 @@ TEST(slider_default_thumb_is_compact) {
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
 
-    ASSERT_TRUE(_wgt_draw_rect_rounded_count >= 1);
-    ASSERT_EQ_INT(_wgt_draw_circle_count, 0);
-    ASSERT_EQ_F(_wgt_draw_rect_rounded_last_rn, 0.0f, 0.001f);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT_ROUNDED) >= 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_CIRCLE), 0);
+    ASSERT_EQ_F(rec_last(WLX_CMD_RECT_ROUNDED)->roundness, 0.0f, 0.001f);
     wlx_context_destroy(&ctx);
 }
 
 TEST(slider_explicit_zero_roundness_stays_sharp) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     ctx.theme = &wlx_theme_dark;
     ctx.rect = wlx_rect(0, 0, 400, 300);
     test_frame_begin(&ctx, 0, 0, false, false);
@@ -124,8 +43,8 @@ TEST(slider_explicit_zero_roundness_stays_sharp) {
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
 
-    ASSERT_EQ_INT(_wgt_draw_circle_count, 0);
-    ASSERT_EQ_F(_wgt_draw_rect_rounded_last_rn, 0.0f, 0.001f);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_CIRCLE), 0);
+    ASSERT_EQ_F(rec_last(WLX_CMD_RECT_ROUNDED)->roundness, 0.0f, 0.001f);
     wlx_context_destroy(&ctx);
 }
 
@@ -271,9 +190,9 @@ TEST(slider_label_takes_content_align) {
 // ============================================================================
 
 TEST(progress_clamps_value) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     ctx.theme = &wlx_theme_dark;
     ctx.rect = wlx_rect(0, 0, 400, 300);
     test_frame_begin(&ctx, 0, 0, false, false);
@@ -287,14 +206,14 @@ TEST(progress_clamps_value) {
     test_frame_end(&ctx);
 
     // Both should have drawn without issues
-    ASSERT_TRUE(_wgt_draw_rect_count >= 2 || _wgt_draw_rect_rounded_count >= 2);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT) >= 2 || rec_count(WLX_CMD_RECT_ROUNDED) >= 2);
     wlx_context_destroy(&ctx);
 }
 
 TEST(progress_zero_draws_no_fill) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     WLX_Theme theme = wlx_theme_dark;
     theme.roundness = 0;
     theme.rounded_segments = 0;
@@ -308,14 +227,14 @@ TEST(progress_zero_draws_no_fill) {
     test_frame_end(&ctx);
 
     // With sharp corners and value=0: only 1 draw_rect for the track, no fill
-    ASSERT_EQ_INT(_wgt_draw_rect_count, 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_RECT), 1);
     wlx_context_destroy(&ctx);
 }
 
 TEST(progress_full_draws_fill) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     WLX_Theme theme = wlx_theme_dark;
     theme.roundness = 0;
     theme.rounded_segments = 0;
@@ -329,7 +248,7 @@ TEST(progress_full_draws_fill) {
     test_frame_end(&ctx);
 
     // Track + fill = 2 draw_rect calls
-    ASSERT_EQ_INT(_wgt_draw_rect_count, 2);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_RECT), 2);
     wlx_context_destroy(&ctx);
 }
 
@@ -376,9 +295,9 @@ TEST(progress_filled_count_rounds_and_clamps) {
 TEST(progress_nan_value_fills_nothing) {
     ASSERT_EQ_INT(wlx_progress_filled_count(NAN, 16), 0);
 
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     WLX_Theme theme = wlx_theme_dark;
     theme.roundness = 0;
     theme.rounded_segments = 0;
@@ -397,10 +316,10 @@ TEST(progress_nan_value_fills_nothing) {
     test_frame_end(&ctx);
 
     // Segmented: four track cells. Continuous: the track alone.
-    ASSERT_EQ_INT(_wgt_draw_rect_count, 5);
-    for (int i = 0; i < _wgt_draw_rect_count; i++) {
-        ASSERT_EQ_COLOR(_wgt_rect_color_log[i], track_c);
-        ASSERT_TRUE(isfinite(_wgt_rect_log[i].w));
+    ASSERT_EQ_INT(rec_count(WLX_CMD_RECT), 5);
+    for (size_t i = 0; i < rec_count(WLX_CMD_RECT); i++) {
+        ASSERT_EQ_COLOR(rec_nth(WLX_CMD_RECT, i)->color, track_c);
+        ASSERT_TRUE(isfinite(rec_nth(WLX_CMD_RECT, i)->rect.w));
     }
     wlx_context_destroy(&ctx);
 }
@@ -525,9 +444,9 @@ TEST(progress_cells_within_track_normal) {
 // Render path: 4 segments at value 0.5 draws exactly 4 cells (no track box),
 // the first 2 use fill_color and the last 2 use track_color.
 TEST(progress_segmented_half_colors_cells) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     WLX_Theme theme = wlx_theme_dark;
     theme.roundness = 0;
     theme.rounded_segments = 0;
@@ -545,19 +464,19 @@ TEST(progress_segmented_half_colors_cells) {
     test_frame_end(&ctx);
 
     // Exactly 4 cells, no continuous track box.
-    ASSERT_EQ_INT(_wgt_draw_rect_count, 4);
-    ASSERT_EQ_COLOR(_wgt_rect_color_log[0], fill_c);
-    ASSERT_EQ_COLOR(_wgt_rect_color_log[1], fill_c);
-    ASSERT_EQ_COLOR(_wgt_rect_color_log[2], track_c);
-    ASSERT_EQ_COLOR(_wgt_rect_color_log[3], track_c);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_RECT), 4);
+    ASSERT_EQ_COLOR(rec_nth(WLX_CMD_RECT, 0)->color, fill_c);
+    ASSERT_EQ_COLOR(rec_nth(WLX_CMD_RECT, 1)->color, fill_c);
+    ASSERT_EQ_COLOR(rec_nth(WLX_CMD_RECT, 2)->color, track_c);
+    ASSERT_EQ_COLOR(rec_nth(WLX_CMD_RECT, 3)->color, track_c);
     wlx_context_destroy(&ctx);
 }
 
 // Render path: value 0 -> all cells inactive (track_color), no fill.
 TEST(progress_segmented_zero_all_track_color) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     WLX_Theme theme = wlx_theme_dark;
     theme.roundness = 0;
     theme.rounded_segments = 0;
@@ -574,16 +493,16 @@ TEST(progress_segmented_zero_all_track_color) {
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
 
-    ASSERT_EQ_INT(_wgt_draw_rect_count, 4);
-    for (int i = 0; i < 4; i++) ASSERT_EQ_COLOR(_wgt_rect_color_log[i], track_c);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_RECT), 4);
+    for (int i = 0; i < 4; i++) ASSERT_EQ_COLOR(rec_nth(WLX_CMD_RECT, i)->color, track_c);
     wlx_context_destroy(&ctx);
 }
 
 // Render path: value 1 -> all cells active (fill_color).
 TEST(progress_segmented_full_all_fill_color) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     WLX_Theme theme = wlx_theme_dark;
     theme.roundness = 0;
     theme.rounded_segments = 0;
@@ -600,8 +519,8 @@ TEST(progress_segmented_full_all_fill_color) {
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
 
-    ASSERT_EQ_INT(_wgt_draw_rect_count, 4);
-    for (int i = 0; i < 4; i++) ASSERT_EQ_COLOR(_wgt_rect_color_log[i], fill_c);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_RECT), 4);
+    for (int i = 0; i < 4; i++) ASSERT_EQ_COLOR(rec_nth(WLX_CMD_RECT, i)->color, fill_c);
     wlx_context_destroy(&ctx);
 }
 
@@ -646,7 +565,7 @@ static bool _test_toggle_frame(WLX_Context *ctx, bool *val) {
 
 TEST(toggle_click_flips_value) {
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     ctx.theme = &wlx_theme_dark;
     ctx.rect = wlx_rect(0, 0, 400, 300);
     bool val = false;
@@ -692,9 +611,9 @@ TEST(toggle_click_flips_value) {
 }
 
 TEST(toggle_draws_active_track_when_on) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     ctx.theme = &wlx_theme_dark;
     ctx.rect = wlx_rect(0, 0, 400, 300);
     bool val = true;
@@ -706,8 +625,8 @@ TEST(toggle_draws_active_track_when_on) {
     test_frame_end(&ctx);
 
     // Track (pill shape) goes through draw_rect_rounded; thumb (square) through draw_circle
-    ASSERT_TRUE(_wgt_draw_rect_rounded_count >= 1);
-    ASSERT_TRUE(_wgt_draw_circle_count >= 1);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT_ROUNDED) >= 1);
+    ASSERT_TRUE(rec_count(WLX_CMD_CIRCLE) >= 1);
     wlx_context_destroy(&ctx);
 }
 
@@ -781,7 +700,7 @@ static bool _test_radio_frame(WLX_Context *ctx, int *active) {
 
 TEST(radio_click_sets_active_index) {
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     ctx.theme = &wlx_theme_dark;
     ctx.rect = wlx_rect(0, 0, 400, 300);
     int active = 0;
@@ -808,9 +727,9 @@ TEST(radio_click_sets_active_index) {
 }
 
 TEST(radio_selected_draws_fill) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     ctx.theme = &wlx_theme_dark;
     ctx.rect = wlx_rect(0, 0, 400, 300);
     int active = 0;
@@ -822,15 +741,15 @@ TEST(radio_selected_draws_fill) {
     test_frame_end(&ctx);
 
     // Ring (draw_ring) + fill circle (draw_circle) for selected state
-    ASSERT_TRUE(_wgt_draw_circle_count >= 1);
-    ASSERT_TRUE(_wgt_draw_ring_count >= 1);
+    ASSERT_TRUE(rec_count(WLX_CMD_CIRCLE) >= 1);
+    ASSERT_TRUE(rec_count(WLX_CMD_RING) >= 1);
     wlx_context_destroy(&ctx);
 }
 
 TEST(radio_unselected_no_fill) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     ctx.theme = &wlx_theme_dark;
     ctx.rect = wlx_rect(0, 0, 400, 300);
     int active = 1;  // something else selected
@@ -842,8 +761,8 @@ TEST(radio_unselected_no_fill) {
     test_frame_end(&ctx);
 
     // Ring drawn but no fill circle
-    ASSERT_TRUE(_wgt_draw_ring_count >= 1);
-    ASSERT_EQ_INT(_wgt_draw_circle_count, 0);
+    ASSERT_TRUE(rec_count(WLX_CMD_RING) >= 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_CIRCLE), 0);
     wlx_context_destroy(&ctx);
 }
 
@@ -940,9 +859,9 @@ TEST(widget_id_stack_balanced) {
 }
 
 TEST(widget_opacity_applied_to_fill) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     WLX_Theme theme = wlx_theme_dark;
     theme.roundness = 0;
     theme.rounded_segments = 0;
@@ -956,7 +875,7 @@ TEST(widget_opacity_applied_to_fill) {
     test_frame_end(&ctx);
 
     // opacity=0.5 applied to alpha=255 -> 128; draw_rect must record it
-    ASSERT_EQ_INT(_wgt_draw_rect_last_color.a, 128);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_RECT)->color.a, 128);
     wlx_context_destroy(&ctx);
 }
 

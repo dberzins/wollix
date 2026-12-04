@@ -19,59 +19,6 @@
 // Included from test_main.c (single TU build).
 
 // ============================================================================
-// Recording stubs: capture texture, text, and rect draws.
-// ============================================================================
-
-static int       _cp_tex_count;
-static WLX_Rect  _cp_tex_dst;
-static int       _cp_text_count;
-static float     _cp_text_x;
-static float     _cp_text_y;
-static int       _cp_rect_count;
-static WLX_Rect  _cp_last_rect;
-
-static void cp_rec_draw_texture(WLX_Texture tex, WLX_Rect src, WLX_Rect dst, WLX_Color tint, void *user) {
-    (void)user;
-    (void)tex; (void)src; (void)tint;
-    _cp_tex_count++;
-    _cp_tex_dst = dst;
-}
-
-static void cp_rec_draw_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style style, void *user) {
-    (void)text_len;
-    (void)user;
-    (void)text; (void)style;
-    _cp_text_count++;
-    _cp_text_x = x;
-    _cp_text_y = y;
-}
-
-static void cp_rec_draw_rect(WLX_Rect r, WLX_Color c, void *user) {
-    (void)user;
-    (void)c;
-    _cp_rect_count++;
-    _cp_last_rect = r;
-}
-
-static void cp_rec_reset(void) {
-    _cp_tex_count   = 0;
-    _cp_tex_dst     = (WLX_Rect){0};
-    _cp_text_count  = 0;
-    _cp_text_x      = 0;
-    _cp_text_y      = 0;
-    _cp_rect_count  = 0;
-    _cp_last_rect   = (WLX_Rect){0};
-}
-
-static WLX_Backend cp_rec_backend(void) {
-    WLX_Backend b = mock_backend();
-    b.draw_texture = cp_rec_draw_texture;
-    b.draw_text    = cp_rec_draw_text;
-    b.draw_rect    = cp_rec_draw_rect;
-    return b;
-}
-
-// ============================================================================
 // Test fixtures
 // ============================================================================
 
@@ -81,14 +28,14 @@ static WLX_Texture cp_make_texture(int w, int h) {
 
 static void cp_ctx_init(WLX_Context *ctx) {
     memset(ctx, 0, sizeof(*ctx));
-    ctx->backend = cp_rec_backend();
+    ctx->backend = rec_backend();
     ctx->theme   = &wlx_theme_dark;
     ctx->rect    = wlx_rect(0, 0, 200, 200);
 }
 
 // Begin a frame on a 200x200 root, single vertical slot, mouse out.
 static void cp_begin(WLX_Context *ctx) {
-    cp_rec_reset();
+    rec_reset();
     cp_ctx_init(ctx);
     test_frame_begin(ctx, -1, -1, false, false);
     wlx_layout_begin(ctx, 1, WLX_VERT);
@@ -120,8 +67,8 @@ TEST(content_padding_label_default_zero_inset) {
               .texture_scale = WLX_IMAGE_SCALE_STRETCH);
     cp_end(&ctx);
 
-    ASSERT_EQ_INT(_cp_tex_count, 1);
-    ASSERT_EQ_RECT(_cp_tex_dst, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
 }
 
 TEST(content_padding_button_default_zero_inset) {
@@ -131,8 +78,8 @@ TEST(content_padding_button_default_zero_inset) {
                .texture_scale = WLX_IMAGE_SCALE_STRETCH);
     cp_end(&ctx);
 
-    ASSERT_EQ_INT(_cp_tex_count, 1);
-    ASSERT_EQ_RECT(_cp_tex_dst, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
 }
 
 // ============================================================================
@@ -147,7 +94,7 @@ TEST(content_padding_uniform_insets_all_sides_equally) {
                .content_padding = 12);
     cp_end(&ctx);
 
-    ASSERT_EQ_RECT(_cp_tex_dst, ((WLX_Rect){12, 12, 176, 176}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){12, 12, 176, 176}), 0.001f);
 }
 
 // ============================================================================
@@ -166,7 +113,7 @@ TEST(content_padding_asymmetric_per_side) {
     cp_end(&ctx);
 
     // wr = (0, 0, 200, 200); insets {4, 16, 4, 16} -> (16, 4, 168, 192).
-    ASSERT_EQ_RECT(_cp_tex_dst, ((WLX_Rect){16, 4, 168, 192}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){16, 4, 168, 192}), 0.001f);
 }
 
 // ============================================================================
@@ -184,7 +131,7 @@ TEST(content_padding_per_side_overrides_uniform) {
     cp_end(&ctx);
 
     // insets {0, 8, 8, 8} -> (8, 0, 184, 192).
-    ASSERT_EQ_RECT(_cp_tex_dst, ((WLX_Rect){8, 0, 184, 192}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){8, 0, 184, 192}), 0.001f);
 }
 
 // ============================================================================
@@ -194,7 +141,7 @@ TEST(content_padding_per_side_overrides_uniform) {
 
 TEST(content_padding_theme_opt_in_uses_theme_padding) {
     WLX_Context ctx;
-    cp_rec_reset();
+    rec_reset();
     cp_ctx_init(&ctx);
     WLX_Theme custom = cp_theme_padded();
     ctx.theme = &custom;
@@ -207,7 +154,7 @@ TEST(content_padding_theme_opt_in_uses_theme_padding) {
     test_frame_end(&ctx);
 
     // theme.padding = 6 -> insets {6, 6, 6, 6} -> (6, 6, 188, 188).
-    ASSERT_EQ_RECT(_cp_tex_dst, ((WLX_Rect){6, 6, 188, 188}), 0.001f);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){6, 6, 188, 188}), 0.001f);
 
     wlx_context_destroy(&ctx);
 }
@@ -219,7 +166,7 @@ TEST(content_padding_theme_opt_in_uses_theme_padding) {
 
 TEST(content_padding_clamp_scales_oversized_pair) {
     WLX_Context ctx;
-    cp_rec_reset();
+    rec_reset();
     cp_ctx_init(&ctx);
     test_frame_begin(&ctx, -1, -1, false, false);
     wlx_layout_begin_s(&ctx, WLX_HORZ, WLX_SIZES(WLX_SLOT_PX(20), WLX_SLOT_FLEX(1)));
@@ -232,11 +179,11 @@ TEST(content_padding_clamp_scales_oversized_pair) {
 
     // wr = (0, 0, 20, 200). left+right = 24 > 20 -> scale by 20/24:
     //   left = 10, right = 10 -> content_rect = (10, 0, 0, 200).
-    ASSERT_EQ_INT(_cp_tex_count, 1);
-    ASSERT_EQ_F(_cp_tex_dst.x, 10.0f, 0.001f);
-    ASSERT_EQ_F(_cp_tex_dst.w, 0.0f, 0.001f);
-    ASSERT_TRUE(_cp_tex_dst.w >= 0.0f);
-    ASSERT_EQ_F(_cp_tex_dst.h, 200.0f, 0.001f);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->rect.x, 10.0f, 0.001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->rect.w, 0.0f, 0.001f);
+    ASSERT_TRUE(rec_last(WLX_CMD_TEXTURE)->rect.w >= 0.0f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->rect.h, 200.0f, 0.001f);
 
     wlx_context_destroy(&ctx);
 }
@@ -254,8 +201,8 @@ TEST(content_padding_label_chrome_rect_equals_wr) {
               .content_padding = 20);
     cp_end(&ctx);
 
-    ASSERT_TRUE(_cp_rect_count >= 1);
-    ASSERT_EQ_RECT(_cp_last_rect, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT) >= 1);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_RECT)->rect, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
 }
 
 TEST(content_padding_button_chrome_rect_equals_wr) {
@@ -266,8 +213,8 @@ TEST(content_padding_button_chrome_rect_equals_wr) {
 
     // Button always fills (theme surface). Even with content_padding=20 the
     // chrome rect must still equal wr.
-    ASSERT_TRUE(_cp_rect_count >= 1);
-    ASSERT_EQ_RECT(_cp_last_rect, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT) >= 1);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_RECT)->rect, ((WLX_Rect){0, 0, 200, 200}), 0.001f);
 }
 
 // ============================================================================
@@ -289,7 +236,7 @@ TEST(content_padding_hit_rect_covers_full_wr) {
     cp_ctx_init(&ctx);
 
     // Frame 1: press at (10, 10) - in wr, outside content_rect.
-    cp_rec_reset();
+    rec_reset();
     test_frame_begin(&ctx, 10, 10, true, true);
     bool press = cp_padded_button(&ctx);
     test_frame_end(&ctx);
@@ -297,7 +244,7 @@ TEST(content_padding_hit_rect_covers_full_wr) {
 
     // Frame 2: release at the same position. Click fires because the
     // interaction call uses wr, not content_rect.
-    cp_rec_reset();
+    rec_reset();
     test_frame_begin(&ctx, 10, 10, false, false);
     bool release = cp_padded_button(&ctx);
     test_frame_end(&ctx);
@@ -320,8 +267,8 @@ TEST(content_padding_image_only_dst_inset_by_padding) {
                .content_padding = 20);
     cp_end(&ctx);
 
-    ASSERT_EQ_INT(_cp_tex_count, 1);
-    ASSERT_EQ_RECT(_cp_tex_dst, ((WLX_Rect){20, 20, 160, 160}), 0.001f);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){20, 20, 160, 160}), 0.001f);
 }
 
 // ============================================================================
@@ -341,11 +288,11 @@ TEST(content_padding_image_plus_text_uses_content_rect) {
                .content_padding = 10);
     cp_end(&ctx);
 
-    ASSERT_EQ_INT(_cp_tex_count, 1);
-    ASSERT_EQ_RECT(_cp_tex_dst, ((WLX_Rect){10, 75, 50, 50}), 0.001f);
-    ASSERT_TRUE(_cp_text_count >= 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){10, 75, 50, 50}), 0.001f);
+    ASSERT_TRUE(rec_count(WLX_CMD_TEXT) >= 1);
     // Text draw x-origin reflects the padded image+gap offset.
-    ASSERT_EQ_F(_cp_text_x, 70.0f, 0.001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXT)->rect.x, 70.0f, 0.001f);
 }
 
 // ============================================================================
@@ -363,8 +310,8 @@ TEST(content_padding_composes_with_slot_padding) {
                .content_padding = 8);   // inner (content) padding
     cp_end(&ctx);
 
-    ASSERT_EQ_INT(_cp_tex_count, 1);
-    ASSERT_EQ_RECT(_cp_tex_dst, ((WLX_Rect){12, 12, 176, 176}), 0.001f);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->rect, ((WLX_Rect){12, 12, 176, 176}), 0.001f);
 }
 
 // ============================================================================
