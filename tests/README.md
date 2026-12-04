@@ -40,8 +40,12 @@ it above the suite's results.
   (`test_ctx_init`, `test_frame_begin`, `test_frame_end`) and a recording
   stream for comparing two widgets' draw calls.
 - `fixtures/recorder.h`: the mock backend with every draw call recorded
-  (`rec_backend`, `rec_reset`, `rec_count`, `rec_nth`, `rec_last`), for
-  tests that check what a frame drew.
+  (`rec_backend`, `rec_reset`, `rec_count`, `rec_nth`, `rec_last`,
+  `rec_find`), its frame helpers and marker colors, for tests that check
+  what a frame drew.
+- `fixtures/editor.h`: the editor fixtures several files share: `ev_`
+  (frames, the editor's state and index, captures), `gc_` (frames that
+  count measure calls) and `wo_` (the window's origin).
 - `option_structs.h`: every option struct, listed once; the defaults and
   sentinel tests and `make docs-check` read it.
 
@@ -50,8 +54,8 @@ it above the suite's results.
 - **A test in an existing file:** write the `TEST`, then add its
   `RUN_TEST` to the file's `SUITE`.
 - **A new runner file:** include it from `test_main.c` and add its
-  `RUN_SUITE` to `main`. A file that reuses another file's helpers is
-  included after it; the include comments in `test_main.c` say which.
+  `RUN_SUITE` to `main`. A helper a second file needs moves under
+  `fixtures/`, rather than being reached through include order.
 - **A standalone program:** put it under `standalone/`, give it a rule
   in the Makefile's `test` list and a `wollix_add_test` line in
   `CMakeLists.txt`. The two lists mirror each other.
