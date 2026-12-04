@@ -76,8 +76,8 @@ static int test_span_assert_hits = 0;
 // rounding, separator, layout background
 #include "test_rounding.c"
 
-// Phase 2 widgets: progress, toggle, radio
-#include "test_widgets.c"
+// The value widgets: slider, progress, toggle, radio
+#include "test_value_widgets.c"
 
 // Circle/ring dispatch routing
 #include "test_circle_dispatch.c"
@@ -85,9 +85,9 @@ static int test_span_assert_hits = 0;
 // Draw command replay tests
 #include "test_cmd_replay.c"
 
-// Opt-in layout clip (scissor recording, panel-clip parity, balanced nesting)
-// and segmented progress cell containment. Included after test_cmd_replay.c to
-// reuse the crec_* recording backend.
+// Opt-in layout clip (scissor recording, panel-clip parity, balanced
+// nesting). Included after test_cmd_replay.c to reuse the crec_* recording
+// backend.
 #include "test_layout_clip.c"
 
 // Slot and grid cell decoration / style overrides
@@ -193,7 +193,7 @@ static int test_span_assert_hits = 0;
 // wlx_progress: per-widget chrome shifts in unison with the resolved
 // content_rect; hit-rect on checkbox keeps using wr when full_slot_hit is
 // set; progress clamps track height to the inset rect.
-#include "test_missing_padding.c"
+#include "test_value_widget_padding.c"
 
 // Disabled-state model: interaction gating, hover-tint suppression,
 // brightness + opacity transforms, sentinel inheritance, theme defaults,
@@ -366,11 +366,10 @@ int main(int argc, char **argv) {
     RUN_SUITE(panel);
     RUN_SUITE(opacity_stack);
     RUN_SUITE(rounding);
-    RUN_SUITE(widgets);
+    RUN_SUITE(value_widgets);
     RUN_SUITE(circle_dispatch);
     RUN_SUITE(cmd_replay);
     RUN_SUITE(layout_clip);
-    RUN_SUITE(progress_bounds);
     RUN_SUITE(slot_style);
     RUN_SUITE(slot_rect);
     RUN_SUITE(per_side_border);
@@ -402,7 +401,7 @@ int main(int argc, char **argv) {
     RUN_SUITE(content_padding);
     RUN_SUITE(padding_alignment);
     RUN_SUITE(inputbox_padding);
-    RUN_SUITE(missing_padding);
+    RUN_SUITE(value_widget_padding);
     RUN_SUITE(disabled_state);
     RUN_SUITE(dashboard_tokens);
     RUN_SUITE(dashboard_theme);

@@ -1,4 +1,6 @@
-// test_widgets.c - tests for Phase 2 widgets: progress, toggle, radio.
+// test_value_widgets.c - the widgets that show or set a value: slider,
+// progress (its segmented cells included), toggle and radio. Also a few
+// checks every widget shares: the id stack, opacity, hover brightness.
 // Included from test_main.c (single TU build).
 
 // ============================================================================
@@ -458,6 +460,68 @@ TEST(progress_cell_rect_narrow_clamps_to_1px) {
     ASSERT_TRUE(c0.w >= 1.0f);
 }
 
+// ============================================================================
+// Segmented progress containment (wlx_progress_cell_rect)
+// ============================================================================
+
+// At a track narrower than segments + (segments-1)*gap, every cell stays
+// within the track: x >= track.x and x + w <= track.x + track.w, w >= 0.
+TEST(progress_cells_within_track_narrow) {
+    WLX_Rect track = { 10.0f, 5.0f, 20.0f, 8.0f };
+    int segments = 8;
+    float gap = 4.0f; // 8 + 7*4 = 36 > 20 -> gap compression + clamp engage
+    float right = track.x + track.w;
+
+    for (int i = 0; i < segments; i++) {
+        WLX_Rect cell = wlx_progress_cell_rect(track, segments, gap, i);
+        ASSERT_TRUE(cell.x >= track.x - 0.01f);
+        ASSERT_TRUE(cell.x + cell.w <= right + 0.01f);
+        ASSERT_TRUE(cell.w >= 0.0f);
+    }
+}
+
+// An extreme degenerate width (gaps almost fill the track, cells floored to
+// 1px) still produces only in-bounds cells; trailing cells collapse to zero.
+TEST(progress_cells_clamp_degenerate) {
+    WLX_Rect track = { 0.0f, 0.0f, 9.0f, 6.0f };
+    int segments = 5;
+    float gap = 2.0f;
+    float right = track.x + track.w;
+
+    for (int i = 0; i < segments; i++) {
+        WLX_Rect cell = wlx_progress_cell_rect(track, segments, gap, i);
+        ASSERT_TRUE(cell.x >= track.x - 0.01f);
+        ASSERT_TRUE(cell.x + cell.w <= right + 0.01f);
+        ASSERT_TRUE(cell.w >= 0.0f);
+    }
+}
+
+// At a comfortable width, cells tile the track without exceeding it, each cell
+// keeps at least 1px, and the nominal gap is preserved between cells.
+TEST(progress_cells_within_track_normal) {
+    WLX_Rect track = { 0.0f, 0.0f, 200.0f, 10.0f };
+    int segments = 5;
+    float gap = 4.0f;
+    float right = track.x + track.w;
+
+    WLX_Rect prev = {0};
+    for (int i = 0; i < segments; i++) {
+        WLX_Rect cell = wlx_progress_cell_rect(track, segments, gap, i);
+        ASSERT_TRUE(cell.x >= track.x - 0.01f);
+        ASSERT_TRUE(cell.x + cell.w <= right + 0.01f);
+        ASSERT_TRUE(cell.w >= 1.0f);
+        if (i > 0) {
+            float actual_gap = cell.x - (prev.x + prev.w);
+            ASSERT_EQ_F(actual_gap, gap, 0.5f);
+        }
+        prev = cell;
+    }
+
+    // The last cell ends exactly at the track's right edge.
+    WLX_Rect last = wlx_progress_cell_rect(track, segments, gap, segments - 1);
+    ASSERT_EQ_F(last.x + last.w, right, 0.5f);
+}
+
 // Render path: 4 segments at value 0.5 draws exactly 4 cells (no track box),
 // the first 2 use fill_color and the last 2 use track_color.
 TEST(progress_segmented_half_colors_cells) {
@@ -837,7 +901,7 @@ TEST(radio_fallback_second_level) {
 // Toggle alignment tests
 // ============================================================================
 
-TEST(toggle_align_left_positions_at_slot_left) {
+TEST(toggle_resolve_keeps_content_align) {
     WLX_Context ctx = {0};
     ctx.backend = mock_backend();
     ctx.theme = &wlx_theme_dark;
@@ -848,8 +912,8 @@ TEST(toggle_align_left_positions_at_slot_left) {
     WLX_Toggle_Opt resolved = opt;
     wlx_resolve_opt_toggle(&tmp, &resolved);
 
-    // With WLX_LEFT, content starts at left of the slot.
-    // Verify resolve doesn't clobber the align field.
+    // Resolving the theme keeps an alignment the caller set; where the
+    // glyph lands for each alignment is glyph_widgets_place_the_glyph_by_alignment.
     ASSERT_EQ_INT(resolved.content_align, WLX_LEFT);
 }
 
@@ -1001,7 +1065,7 @@ TEST(checkbox_border_color_widget_specific_first) {
 // Suite
 // ============================================================================
 
-SUITE(widgets) {
+SUITE(value_widgets) {
     RUN_TEST(slider_default_thumb_is_compact);
     RUN_TEST(slider_explicit_zero_roundness_stays_sharp);
     RUN_TEST(slider_enabled_press_drag_release_updates_value);
@@ -1019,6 +1083,9 @@ SUITE(widgets) {
     RUN_TEST(progress_cell_rect_last_absorbs_remainder);
     RUN_TEST(progress_cell_rect_single_segment);
     RUN_TEST(progress_cell_rect_narrow_clamps_to_1px);
+    RUN_TEST(progress_cells_within_track_narrow);
+    RUN_TEST(progress_cells_clamp_degenerate);
+    RUN_TEST(progress_cells_within_track_normal);
     RUN_TEST(progress_segmented_half_colors_cells);
     RUN_TEST(progress_segmented_zero_all_track_color);
     RUN_TEST(progress_segmented_full_all_fill_color);
@@ -1029,7 +1096,7 @@ SUITE(widgets) {
     RUN_TEST(toggle_resolves_theme_defaults);
     RUN_TEST(toggle_fallback_first_level);
     RUN_TEST(toggle_fallback_second_level);
-    RUN_TEST(toggle_align_left_positions_at_slot_left);
+    RUN_TEST(toggle_resolve_keeps_content_align);
     RUN_TEST(radio_click_sets_active_index);
     RUN_TEST(radio_selected_draws_fill);
     RUN_TEST(radio_unselected_no_fill);

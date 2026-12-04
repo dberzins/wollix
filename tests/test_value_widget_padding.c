@@ -1,9 +1,8 @@
-// test_missing_padding.c - tests for content_padding* on the
-// remaining widgets: wlx_checkbox, wlx_radio, wlx_toggle, wlx_slider,
+// test_value_widget_padding.c - content_padding* on the value
+// widgets: wlx_checkbox, wlx_radio, wlx_toggle, wlx_slider,
 // wlx_progress. The inset shrinks only the inner content (chrome
 // glyph + label, or just the track) while the slot contribution
-// stays put. Hit-rect contracts match the per-widget convention
-// documented for the rollout.
+// stays put. Each widget keeps its own hit-rect convention.
 //
 // Included from test_main.c (single TU build).
 
@@ -129,7 +128,7 @@ static WLX_Theme mp_theme_padded(void) {
 // First recorded draw_rect is the checkbox fill.
 // ============================================================================
 
-TEST(missing_padding_checkbox_default_zero_inset) {
+TEST(value_padding_checkbox_default_zero_inset) {
     WLX_Context ctx;
     mp_begin(&ctx);
     bool checked = false;
@@ -141,7 +140,7 @@ TEST(missing_padding_checkbox_default_zero_inset) {
     ASSERT_EQ_F(_mp_rects[0].w, 16.0f, 0.001f);
 }
 
-TEST(missing_padding_checkbox_uniform_shifts_glyph) {
+TEST(value_padding_checkbox_uniform_shifts_glyph) {
     WLX_Context ctx;
     mp_begin(&ctx);
     bool checked = false;
@@ -154,7 +153,7 @@ TEST(missing_padding_checkbox_uniform_shifts_glyph) {
     ASSERT_EQ_F(_mp_rects[0].w, 16.0f, 0.001f);
 }
 
-TEST(missing_padding_checkbox_asymmetric_per_side) {
+TEST(value_padding_checkbox_asymmetric_per_side) {
     WLX_Context ctx;
     mp_begin(&ctx);
     bool checked = false;
@@ -168,7 +167,7 @@ TEST(missing_padding_checkbox_asymmetric_per_side) {
     ASSERT_EQ_F(_mp_rects[0].y, 112.0f, 0.001f);
 }
 
-TEST(missing_padding_checkbox_theme_opt_in) {
+TEST(value_padding_checkbox_theme_opt_in) {
     WLX_Context ctx;
     mp_rec_reset();
     mp_ctx_init(&ctx);
@@ -187,7 +186,7 @@ TEST(missing_padding_checkbox_theme_opt_in) {
     wlx_context_destroy(&ctx);
 }
 
-TEST(missing_padding_checkbox_clamp_on_tight_slot) {
+TEST(value_padding_checkbox_clamp_on_tight_slot) {
     WLX_Context ctx;
     mp_rec_reset();
     mp_ctx_init(&ctx);
@@ -213,7 +212,7 @@ static bool mp_padded_checkbox(WLX_Context *ctx, bool *checked) {
     return clicked;
 }
 
-TEST(missing_padding_checkbox_hit_rect_uses_wr_when_full_slot_hit) {
+TEST(value_padding_checkbox_hit_rect_uses_wr_when_full_slot_hit) {
     // full_slot_hit defaults to true. With content_padding = 40 the chrome
     // glyph sits inside the inset, but a click anywhere in the full slot
     // must still register because the hit rect uses wr, not content_rect.
@@ -245,7 +244,7 @@ TEST(missing_padding_checkbox_hit_rect_uses_wr_when_full_slot_hit) {
 // theme default). First recorded rounded-lines call is the ring.
 // ============================================================================
 
-TEST(missing_padding_radio_default_zero_inset) {
+TEST(value_padding_radio_default_zero_inset) {
     WLX_Context ctx;
     mp_begin(&ctx);
     int active = -1;
@@ -257,7 +256,7 @@ TEST(missing_padding_radio_default_zero_inset) {
     ASSERT_EQ_F(_mp_rings[0].w, 16.0f, 0.001f);
 }
 
-TEST(missing_padding_radio_uniform_shifts_ring) {
+TEST(value_padding_radio_uniform_shifts_ring) {
     WLX_Context ctx;
     mp_begin(&ctx);
     int active = -1;
@@ -270,7 +269,7 @@ TEST(missing_padding_radio_uniform_shifts_ring) {
     ASSERT_EQ_F(_mp_rings[0].w, 16.0f, 0.001f);
 }
 
-TEST(missing_padding_radio_theme_opt_in) {
+TEST(value_padding_radio_theme_opt_in) {
     WLX_Context ctx;
     mp_rec_reset();
     mp_ctx_init(&ctx);
@@ -294,7 +293,7 @@ TEST(missing_padding_radio_theme_opt_in) {
 // First recorded rounded call is the track.
 // ============================================================================
 
-TEST(missing_padding_toggle_default_zero_inset) {
+TEST(value_padding_toggle_default_zero_inset) {
     WLX_Context ctx;
     mp_begin(&ctx);
     bool on = false;
@@ -307,7 +306,7 @@ TEST(missing_padding_toggle_default_zero_inset) {
     ASSERT_EQ_F(_mp_rounded[0].w, 32.0f, 0.001f);
 }
 
-TEST(missing_padding_toggle_uniform_shifts_track) {
+TEST(value_padding_toggle_uniform_shifts_track) {
     WLX_Context ctx;
     mp_begin(&ctx);
     bool on = false;
@@ -320,7 +319,7 @@ TEST(missing_padding_toggle_uniform_shifts_track) {
     ASSERT_EQ_F(_mp_rounded[0].w, 32.0f, 0.001f);
 }
 
-TEST(missing_padding_toggle_asymmetric_per_side) {
+TEST(value_padding_toggle_asymmetric_per_side) {
     WLX_Context ctx;
     mp_begin(&ctx);
     bool on = false;
@@ -339,7 +338,7 @@ TEST(missing_padding_toggle_asymmetric_per_side) {
 // show_value=false the track spans content_rect.w.
 // ============================================================================
 
-TEST(missing_padding_slider_default_zero_inset) {
+TEST(value_padding_slider_default_zero_inset) {
     WLX_Context ctx;
     mp_begin(&ctx);
     float value = 0.0f;
@@ -351,7 +350,7 @@ TEST(missing_padding_slider_default_zero_inset) {
     ASSERT_EQ_F(_mp_rounded[0].w, 200.0f, 0.001f);
 }
 
-TEST(missing_padding_slider_uniform_shifts_track) {
+TEST(value_padding_slider_uniform_shifts_track) {
     WLX_Context ctx;
     mp_begin(&ctx);
     float value = 0.0f;
@@ -367,7 +366,7 @@ TEST(missing_padding_slider_uniform_shifts_track) {
     ASSERT_EQ_F(_mp_rounded[0].y, 97.0f, 0.001f);
 }
 
-TEST(missing_padding_slider_asymmetric_per_side) {
+TEST(value_padding_slider_asymmetric_per_side) {
     WLX_Context ctx;
     mp_begin(&ctx);
     float value = 0.0f;
@@ -386,7 +385,7 @@ TEST(missing_padding_slider_asymmetric_per_side) {
 // First recorded draw_rect is the track.
 // ============================================================================
 
-TEST(missing_padding_progress_default_zero_inset) {
+TEST(value_padding_progress_default_zero_inset) {
     WLX_Context ctx;
     mp_begin(&ctx);
     wlx_progress(&ctx, 0.0f);
@@ -399,7 +398,7 @@ TEST(missing_padding_progress_default_zero_inset) {
     ASSERT_EQ_F(_mp_rects[0].y, 97.0f, 0.001f);
 }
 
-TEST(missing_padding_progress_uniform_shifts_track) {
+TEST(value_padding_progress_uniform_shifts_track) {
     WLX_Context ctx;
     mp_begin(&ctx);
     wlx_progress(&ctx, 0.0f, .content_padding = 20);
@@ -412,7 +411,7 @@ TEST(missing_padding_progress_uniform_shifts_track) {
     ASSERT_EQ_F(_mp_rects[0].y, 97.0f, 0.001f);
 }
 
-TEST(missing_padding_progress_track_height_clamped_to_content_rect) {
+TEST(value_padding_progress_track_height_clamped_to_content_rect) {
     // 10px tall slot with track_height=20 and no padding: track clamps to
     // content_rect.h = 10 instead of overflowing. Override min_height to 1
     // so the slot is not forced taller than 10 by the resolver default.
@@ -438,7 +437,7 @@ TEST(missing_padding_progress_track_height_clamped_to_content_rect) {
 // every side, putting it at x = 12.
 // ============================================================================
 
-TEST(missing_padding_slot_plus_content_compose_on_checkbox) {
+TEST(value_padding_slot_plus_content_compose_on_checkbox) {
     WLX_Context ctx;
     mp_begin(&ctx);
     bool checked = false;
@@ -454,24 +453,24 @@ TEST(missing_padding_slot_plus_content_compose_on_checkbox) {
 // Suite registration
 // ============================================================================
 
-SUITE(missing_padding) {
-    RUN_TEST(missing_padding_checkbox_default_zero_inset);
-    RUN_TEST(missing_padding_checkbox_uniform_shifts_glyph);
-    RUN_TEST(missing_padding_checkbox_asymmetric_per_side);
-    RUN_TEST(missing_padding_checkbox_theme_opt_in);
-    RUN_TEST(missing_padding_checkbox_clamp_on_tight_slot);
-    RUN_TEST(missing_padding_checkbox_hit_rect_uses_wr_when_full_slot_hit);
-    RUN_TEST(missing_padding_radio_default_zero_inset);
-    RUN_TEST(missing_padding_radio_uniform_shifts_ring);
-    RUN_TEST(missing_padding_radio_theme_opt_in);
-    RUN_TEST(missing_padding_toggle_default_zero_inset);
-    RUN_TEST(missing_padding_toggle_uniform_shifts_track);
-    RUN_TEST(missing_padding_toggle_asymmetric_per_side);
-    RUN_TEST(missing_padding_slider_default_zero_inset);
-    RUN_TEST(missing_padding_slider_uniform_shifts_track);
-    RUN_TEST(missing_padding_slider_asymmetric_per_side);
-    RUN_TEST(missing_padding_progress_default_zero_inset);
-    RUN_TEST(missing_padding_progress_uniform_shifts_track);
-    RUN_TEST(missing_padding_progress_track_height_clamped_to_content_rect);
-    RUN_TEST(missing_padding_slot_plus_content_compose_on_checkbox);
+SUITE(value_widget_padding) {
+    RUN_TEST(value_padding_checkbox_default_zero_inset);
+    RUN_TEST(value_padding_checkbox_uniform_shifts_glyph);
+    RUN_TEST(value_padding_checkbox_asymmetric_per_side);
+    RUN_TEST(value_padding_checkbox_theme_opt_in);
+    RUN_TEST(value_padding_checkbox_clamp_on_tight_slot);
+    RUN_TEST(value_padding_checkbox_hit_rect_uses_wr_when_full_slot_hit);
+    RUN_TEST(value_padding_radio_default_zero_inset);
+    RUN_TEST(value_padding_radio_uniform_shifts_ring);
+    RUN_TEST(value_padding_radio_theme_opt_in);
+    RUN_TEST(value_padding_toggle_default_zero_inset);
+    RUN_TEST(value_padding_toggle_uniform_shifts_track);
+    RUN_TEST(value_padding_toggle_asymmetric_per_side);
+    RUN_TEST(value_padding_slider_default_zero_inset);
+    RUN_TEST(value_padding_slider_uniform_shifts_track);
+    RUN_TEST(value_padding_slider_asymmetric_per_side);
+    RUN_TEST(value_padding_progress_default_zero_inset);
+    RUN_TEST(value_padding_progress_uniform_shifts_track);
+    RUN_TEST(value_padding_progress_track_height_clamped_to_content_rect);
+    RUN_TEST(value_padding_slot_plus_content_compose_on_checkbox);
 }
