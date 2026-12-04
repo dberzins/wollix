@@ -14,10 +14,6 @@
 // Test fixtures
 // ============================================================================
 
-static WLX_Texture ibi_make_texture(int w, int h) {
-    return (WLX_Texture){ .handle = 0, .width = w, .height = h };
-}
-
 static void ibi_ctx_init(WLX_Context *ctx, float w, float h) {
     memset(ctx, 0, sizeof(*ctx));
     ctx->backend = rec_backend();
@@ -74,7 +70,7 @@ TEST(inputbox_icon_leading_anchors_left) {
     char buf[64] = "";
     ibi_begin(&ctx, 200, 200);
     wlx_inputbox(&ctx, NULL, buf, sizeof(buf), .font_size = 16,
-                 .texture = ibi_make_texture(20, 20),
+                 .texture = rec_texture(20, 20),
                  .image_size = 20, .image_text_gap = 8,
                  .image_placement = WLX_IMAGE_PLACEMENT_LEFT);
     ibi_end(&ctx);
@@ -90,7 +86,7 @@ TEST(inputbox_icon_trailing_anchors_right) {
     char buf[64] = "";
     ibi_begin(&ctx, 200, 200);
     wlx_inputbox(&ctx, NULL, buf, sizeof(buf), .font_size = 16,
-                 .texture = ibi_make_texture(20, 20),
+                 .texture = rec_texture(20, 20),
                  .image_size = 20, .image_text_gap = 8,
                  .image_placement = WLX_IMAGE_PLACEMENT_RIGHT);
     ibi_end(&ctx);
@@ -110,7 +106,7 @@ TEST(inputbox_icon_centered_vertically_top_align) {
     char buf[64] = "";
     ibi_begin(&ctx, 200, 200);
     wlx_inputbox(&ctx, NULL, buf, sizeof(buf), .font_size = 16,
-                 .texture = ibi_make_texture(20, 20),
+                 .texture = rec_texture(20, 20),
                  .image_size = 20, .image_text_gap = 8,
                  .content_align = WLX_TOP_LEFT);
     ibi_end(&ctx);
@@ -124,7 +120,7 @@ TEST(inputbox_icon_centered_vertically_bottom_align) {
     char buf[64] = "";
     ibi_begin(&ctx, 200, 200);
     wlx_inputbox(&ctx, NULL, buf, sizeof(buf), .font_size = 16,
-                 .texture = ibi_make_texture(20, 20),
+                 .texture = rec_texture(20, 20),
                  .image_size = 20, .image_text_gap = 8,
                  .content_align = WLX_BOTTOM_LEFT);
     ibi_end(&ctx);
@@ -141,7 +137,7 @@ TEST(inputbox_icon_default_tint_white) {
     char buf[64] = "";
     ibi_begin(&ctx, 200, 200);
     wlx_inputbox(&ctx, "", buf, sizeof(buf), .font_size = 16,
-                 .texture = ibi_make_texture(20, 20), .image_size = 20);
+                 .texture = rec_texture(20, 20), .image_size = 20);
     ibi_end(&ctx);
 
     ASSERT_EQ_INT(1, rec_count(WLX_CMD_TEXTURE));
@@ -154,7 +150,7 @@ TEST(inputbox_icon_explicit_tint_passes_through) {
     WLX_Color want = (WLX_Color){ 200, 100, 50, 255 };
     ibi_begin(&ctx, 200, 200);
     wlx_inputbox(&ctx, "", buf, sizeof(buf), .font_size = 16,
-                 .texture = ibi_make_texture(20, 20), .image_size = 20,
+                 .texture = rec_texture(20, 20), .image_size = 20,
                  .texture_tint = want);
     ibi_end(&ctx);
 
@@ -171,7 +167,7 @@ TEST(inputbox_icon_tiny_field_no_negative_dims) {
     char buf[64] = "abcdef";
     ibi_begin(&ctx, 28, 28);
     wlx_inputbox(&ctx, "", buf, sizeof(buf), .font_size = 16,
-                 .texture = ibi_make_texture(20, 20),
+                 .texture = rec_texture(20, 20),
                  .image_size = 20, .image_text_gap = 8);
     ibi_end(&ctx);
 

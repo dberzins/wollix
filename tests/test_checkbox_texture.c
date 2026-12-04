@@ -10,10 +10,6 @@
 // Test fixtures
 // ============================================================================
 
-static WLX_Texture cbtx_make_texture(int w, int h) {
-    return (WLX_Texture){ .handle = 0, .width = w, .height = h };
-}
-
 // Sharp-corner theme so the native path uses draw_rect (not draw_rect_rounded).
 // This keeps assertions on "native chrome happened" simple.
 static WLX_Theme cbtx_sharp_theme;
@@ -47,26 +43,26 @@ static void cbtx_end(WLX_Context *ctx) {
 
 TEST(checkbox_texture_mode_active_both_drawable) {
     ASSERT_TRUE(wlx_checkbox_texture_mode_active(
-        cbtx_make_texture(32, 32),
-        cbtx_make_texture(32, 32)));
+        rec_texture(32, 32),
+        rec_texture(32, 32)));
 }
 
 TEST(checkbox_texture_mode_inactive_when_unchecked_missing) {
     ASSERT_FALSE(wlx_checkbox_texture_mode_active(
-        cbtx_make_texture(32, 32),
-        cbtx_make_texture(0, 0)));
+        rec_texture(32, 32),
+        rec_texture(0, 0)));
 }
 
 TEST(checkbox_texture_mode_inactive_when_checked_missing) {
     ASSERT_FALSE(wlx_checkbox_texture_mode_active(
-        cbtx_make_texture(0, 0),
-        cbtx_make_texture(32, 32)));
+        rec_texture(0, 0),
+        rec_texture(32, 32)));
 }
 
 TEST(checkbox_texture_mode_inactive_when_both_missing) {
     ASSERT_FALSE(wlx_checkbox_texture_mode_active(
-        cbtx_make_texture(0, 0),
-        cbtx_make_texture(0, 0)));
+        rec_texture(0, 0),
+        rec_texture(0, 0)));
 }
 
 // ============================================================================
@@ -129,7 +125,7 @@ TEST(checkbox_texture_checked_state_uses_checked_src_and_tint) {
     WLX_Context ctx;
     cbtx_begin(&ctx, -1, -1);
     bool checked = true;
-    WLX_Texture atlas = cbtx_make_texture(64, 64);
+    WLX_Texture atlas = rec_texture(64, 64);
     wlx_checkbox(&ctx, "Sync", &checked,
         .tex_checked       = atlas,
         .tex_unchecked     = atlas,
@@ -153,7 +149,7 @@ TEST(checkbox_texture_unchecked_state_uses_unchecked_src_and_tint) {
     WLX_Context ctx;
     cbtx_begin(&ctx, -1, -1);
     bool checked = false;
-    WLX_Texture atlas = cbtx_make_texture(64, 64);
+    WLX_Texture atlas = rec_texture(64, 64);
     wlx_checkbox(&ctx, "Sync", &checked,
         .tex_checked       = atlas,
         .tex_unchecked     = atlas,
@@ -177,8 +173,8 @@ TEST(checkbox_texture_unset_src_falls_back_to_full_texture_checked) {
     WLX_Context ctx;
     cbtx_begin(&ctx, -1, -1);
     bool checked = true;
-    WLX_Texture tex_c = cbtx_make_texture(48, 24);
-    WLX_Texture tex_u = cbtx_make_texture(48, 24);
+    WLX_Texture tex_c = rec_texture(48, 24);
+    WLX_Texture tex_u = rec_texture(48, 24);
     wlx_checkbox(&ctx, "Hi", &checked,
         .tex_checked   = tex_c,
         .tex_unchecked = tex_u);
@@ -195,8 +191,8 @@ TEST(checkbox_texture_unset_src_falls_back_to_full_texture_unchecked) {
     WLX_Context ctx;
     cbtx_begin(&ctx, -1, -1);
     bool checked = false;
-    WLX_Texture tex_c = cbtx_make_texture(48, 24);
-    WLX_Texture tex_u = cbtx_make_texture(20, 40);
+    WLX_Texture tex_c = rec_texture(48, 24);
+    WLX_Texture tex_u = rec_texture(20, 40);
     wlx_checkbox(&ctx, "Hi", &checked,
         .tex_checked   = tex_c,
         .tex_unchecked = tex_u);
@@ -211,7 +207,7 @@ TEST(checkbox_texture_unset_tint_resolves_to_white) {
     WLX_Context ctx;
     cbtx_begin(&ctx, -1, -1);
     bool checked = true;
-    WLX_Texture tex = cbtx_make_texture(32, 32);
+    WLX_Texture tex = rec_texture(32, 32);
     wlx_checkbox(&ctx, "Hi", &checked,
         .tex_checked   = tex,
         .tex_unchecked = tex);
@@ -228,7 +224,7 @@ TEST(checkbox_texture_opacity_folds_into_tint_alpha) {
     WLX_Context ctx;
     cbtx_begin(&ctx, -1, -1);
     bool checked = true;
-    WLX_Texture tex = cbtx_make_texture(32, 32);
+    WLX_Texture tex = rec_texture(32, 32);
     wlx_checkbox(&ctx, "Hi", &checked,
         .tex_checked   = tex,
         .tex_unchecked = tex,
@@ -249,8 +245,8 @@ TEST(checkbox_missing_unchecked_falls_back_to_native) {
     cbtx_begin(&ctx, -1, -1);
     bool checked = false;
     wlx_checkbox(&ctx, "Hi", &checked,
-        .tex_checked   = cbtx_make_texture(32, 32),
-        .tex_unchecked = cbtx_make_texture(0, 0));
+        .tex_checked   = rec_texture(32, 32),
+        .tex_unchecked = rec_texture(0, 0));
     cbtx_end(&ctx);
 
     // No texture draw and the native box fill ran.
@@ -263,8 +259,8 @@ TEST(checkbox_missing_checked_falls_back_to_native) {
     cbtx_begin(&ctx, -1, -1);
     bool checked = true;
     wlx_checkbox(&ctx, "Hi", &checked,
-        .tex_checked   = cbtx_make_texture(0, 0),
-        .tex_unchecked = cbtx_make_texture(32, 32));
+        .tex_checked   = rec_texture(0, 0),
+        .tex_unchecked = rec_texture(32, 32));
     cbtx_end(&ctx);
 
     // No texture draw; native box + checkmark lines ran.
@@ -294,7 +290,7 @@ TEST(checkbox_texture_hover_does_not_modulate_tint) {
     // Mouse inside the widget rect so inter.hover resolves true.
     cbtx_begin(&ctx, 100, 100);
     bool checked = true;
-    WLX_Texture tex = cbtx_make_texture(32, 32);
+    WLX_Texture tex = rec_texture(32, 32);
     WLX_Color explicit_tint = WLX_RGBA(123, 200, 77, 255);
     wlx_checkbox(&ctx, "Hi", &checked,
         .tex_checked      = tex,
@@ -314,7 +310,7 @@ TEST(checkbox_texture_check_color_not_used_in_texture_branch) {
     WLX_Context ctx;
     cbtx_begin(&ctx, -1, -1);
     bool checked = true;
-    WLX_Texture tex = cbtx_make_texture(32, 32);
+    WLX_Texture tex = rec_texture(32, 32);
     WLX_Color distinctive = WLX_RGBA(7, 8, 9, 255);
     wlx_checkbox(&ctx, "Hi", &checked,
         .tex_checked      = tex,
@@ -347,7 +343,7 @@ TEST(checkbox_texture_mode_consumes_one_slot) {
 
     bool a = true;
     bool b = false;
-    WLX_Texture tex = cbtx_make_texture(32, 32);
+    WLX_Texture tex = rec_texture(32, 32);
 
     wlx_layout_begin(&ctx, 2, WLX_VERT);
     wlx_checkbox(&ctx, "A", &a, .tex_checked = tex, .tex_unchecked = tex);

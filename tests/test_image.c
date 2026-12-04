@@ -6,10 +6,6 @@
 // Test fixture
 // ============================================================================
 
-static WLX_Texture img_make_texture(int w, int h) {
-    return (WLX_Texture){ .handle = 0, .width = w, .height = h };
-}
-
 // Begin a frame on a square 200x200 root and open a single-slot vertical
 // layout. The widget rect equals the root rect.
 static void img_begin_square(WLX_Context *ctx) {
@@ -35,7 +31,7 @@ static void img_end(WLX_Context *ctx) {
 TEST(image_stretch_dst_matches_widget_rect) {
     WLX_Context ctx;
     img_begin_square(&ctx);
-    wlx_image(&ctx, img_make_texture(64, 32));
+    wlx_image(&ctx, rec_texture(64, 32));
     img_end(&ctx);
 
     ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 1);
@@ -45,7 +41,7 @@ TEST(image_stretch_dst_matches_widget_rect) {
 TEST(image_default_src_covers_full_texture) {
     WLX_Context ctx;
     img_begin_square(&ctx);
-    wlx_image(&ctx, img_make_texture(64, 32));
+    wlx_image(&ctx, rec_texture(64, 32));
     img_end(&ctx);
 
     ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->src, ((WLX_Rect){0, 0, 64, 32}), 0.001f);
@@ -54,7 +50,7 @@ TEST(image_default_src_covers_full_texture) {
 TEST(image_custom_src_subrect_passed_through) {
     WLX_Context ctx;
     img_begin_square(&ctx);
-    wlx_image(&ctx, img_make_texture(128, 128),
+    wlx_image(&ctx, rec_texture(128, 128),
         .src = { 10, 20, 30, 40 });
     img_end(&ctx);
 
@@ -69,7 +65,7 @@ TEST(image_custom_src_subrect_passed_through) {
 TEST(image_none_top_left) {
     WLX_Context ctx;
     img_begin_square(&ctx);
-    wlx_image(&ctx, img_make_texture(50, 50),
+    wlx_image(&ctx, rec_texture(50, 50),
         .scale = WLX_IMAGE_SCALE_NONE, .content_align = WLX_TOP_LEFT);
     img_end(&ctx);
 
@@ -79,7 +75,7 @@ TEST(image_none_top_left) {
 TEST(image_none_center) {
     WLX_Context ctx;
     img_begin_square(&ctx);
-    wlx_image(&ctx, img_make_texture(50, 50),
+    wlx_image(&ctx, rec_texture(50, 50),
         .scale = WLX_IMAGE_SCALE_NONE, .content_align = WLX_CENTER);
     img_end(&ctx);
 
@@ -89,7 +85,7 @@ TEST(image_none_center) {
 TEST(image_none_bottom_right) {
     WLX_Context ctx;
     img_begin_square(&ctx);
-    wlx_image(&ctx, img_make_texture(50, 50),
+    wlx_image(&ctx, rec_texture(50, 50),
         .scale = WLX_IMAGE_SCALE_NONE, .content_align = WLX_BOTTOM_RIGHT);
     img_end(&ctx);
 
@@ -104,7 +100,7 @@ TEST(image_fit_landscape_source_pillarboxes_vertically) {
     // 100x50 source, 200x200 widget: scale 2x to (200, 100), centered.
     WLX_Context ctx;
     img_begin_square(&ctx);
-    wlx_image(&ctx, img_make_texture(100, 50),
+    wlx_image(&ctx, rec_texture(100, 50),
         .scale = WLX_IMAGE_SCALE_FIT, .content_align = WLX_CENTER);
     img_end(&ctx);
 
@@ -116,7 +112,7 @@ TEST(image_fit_portrait_source_letterboxes_horizontally) {
     // 50x100 source, 200x200 widget: scale 2x to (100, 200), centered.
     WLX_Context ctx;
     img_begin_square(&ctx);
-    wlx_image(&ctx, img_make_texture(50, 100),
+    wlx_image(&ctx, rec_texture(50, 100),
         .scale = WLX_IMAGE_SCALE_FIT, .content_align = WLX_CENTER);
     img_end(&ctx);
 
@@ -127,7 +123,7 @@ TEST(image_fit_portrait_source_letterboxes_horizontally) {
 TEST(image_fit_align_top_left_anchors_to_origin) {
     WLX_Context ctx;
     img_begin_square(&ctx);
-    wlx_image(&ctx, img_make_texture(100, 50),
+    wlx_image(&ctx, rec_texture(100, 50),
         .scale = WLX_IMAGE_SCALE_FIT, .content_align = WLX_TOP_LEFT);
     img_end(&ctx);
 
@@ -143,7 +139,7 @@ TEST(image_fill_landscape_source_horizontal_crop_center) {
     // Narrow s.w to 100, anchor center -> src.x = 50.
     WLX_Context ctx;
     img_begin_square(&ctx);
-    wlx_image(&ctx, img_make_texture(200, 100),
+    wlx_image(&ctx, rec_texture(200, 100),
         .scale = WLX_IMAGE_SCALE_FILL, .content_align = WLX_CENTER);
     img_end(&ctx);
 
@@ -154,7 +150,7 @@ TEST(image_fill_landscape_source_horizontal_crop_center) {
 TEST(image_fill_landscape_horizontal_crop_left_anchor) {
     WLX_Context ctx;
     img_begin_square(&ctx);
-    wlx_image(&ctx, img_make_texture(200, 100),
+    wlx_image(&ctx, rec_texture(200, 100),
         .scale = WLX_IMAGE_SCALE_FILL, .content_align = WLX_LEFT);
     img_end(&ctx);
 
@@ -164,7 +160,7 @@ TEST(image_fill_landscape_horizontal_crop_left_anchor) {
 TEST(image_fill_landscape_horizontal_crop_right_anchor) {
     WLX_Context ctx;
     img_begin_square(&ctx);
-    wlx_image(&ctx, img_make_texture(200, 100),
+    wlx_image(&ctx, rec_texture(200, 100),
         .scale = WLX_IMAGE_SCALE_FILL, .content_align = WLX_RIGHT);
     img_end(&ctx);
 
@@ -176,7 +172,7 @@ TEST(image_fill_portrait_source_vertical_crop_center) {
     // Narrow s.h to 100, anchor center -> src.y = 50.
     WLX_Context ctx;
     img_begin_square(&ctx);
-    wlx_image(&ctx, img_make_texture(100, 200),
+    wlx_image(&ctx, rec_texture(100, 200),
         .scale = WLX_IMAGE_SCALE_FILL, .content_align = WLX_CENTER);
     img_end(&ctx);
 
@@ -187,7 +183,7 @@ TEST(image_fill_portrait_source_vertical_crop_center) {
 TEST(image_fill_portrait_vertical_crop_top_anchor) {
     WLX_Context ctx;
     img_begin_square(&ctx);
-    wlx_image(&ctx, img_make_texture(100, 200),
+    wlx_image(&ctx, rec_texture(100, 200),
         .scale = WLX_IMAGE_SCALE_FILL, .content_align = WLX_TOP);
     img_end(&ctx);
 
@@ -197,7 +193,7 @@ TEST(image_fill_portrait_vertical_crop_top_anchor) {
 TEST(image_fill_portrait_vertical_crop_bottom_anchor) {
     WLX_Context ctx;
     img_begin_square(&ctx);
-    wlx_image(&ctx, img_make_texture(100, 200),
+    wlx_image(&ctx, rec_texture(100, 200),
         .scale = WLX_IMAGE_SCALE_FILL, .content_align = WLX_BOTTOM);
     img_end(&ctx);
 
@@ -208,7 +204,7 @@ TEST(image_fill_matching_aspect_no_crop) {
     // 100x100 source (aspect 1:1), 200x200 widget: src untouched.
     WLX_Context ctx;
     img_begin_square(&ctx);
-    wlx_image(&ctx, img_make_texture(100, 100),
+    wlx_image(&ctx, rec_texture(100, 100),
         .scale = WLX_IMAGE_SCALE_FILL, .content_align = WLX_CENTER);
     img_end(&ctx);
 
@@ -223,7 +219,7 @@ TEST(image_fill_matching_aspect_no_crop) {
 TEST(image_default_tint_resolves_to_white) {
     WLX_Context ctx;
     img_begin_square(&ctx);
-    wlx_image(&ctx, img_make_texture(50, 50));
+    wlx_image(&ctx, rec_texture(50, 50));
     img_end(&ctx);
 
     // WLX_WHITE is (255, 255, 255, 255); default opacity 1.0 leaves it unchanged.
@@ -236,7 +232,7 @@ TEST(image_default_tint_resolves_to_white) {
 TEST(image_explicit_tint_passes_through) {
     WLX_Context ctx;
     img_begin_square(&ctx);
-    wlx_image(&ctx, img_make_texture(50, 50),
+    wlx_image(&ctx, rec_texture(50, 50),
         .tint = WLX_RGBA(200, 100, 50, 255));
     img_end(&ctx);
 
@@ -255,7 +251,7 @@ TEST(image_opacity_stack_folds_into_tint_alpha) {
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     wlx_push_opacity(&ctx, 0.5f);
-    wlx_image(&ctx, img_make_texture(50, 50));
+    wlx_image(&ctx, rec_texture(50, 50));
     wlx_pop_opacity(&ctx);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
@@ -269,7 +265,7 @@ TEST(image_opacity_stack_folds_into_tint_alpha) {
 TEST(image_explicit_opacity_overrides_default) {
     WLX_Context ctx;
     img_begin_square(&ctx);
-    wlx_image(&ctx, img_make_texture(50, 50),
+    wlx_image(&ctx, rec_texture(50, 50),
         .tint = WLX_RGBA(255, 255, 255, 200), .opacity = 0.5f);
     img_end(&ctx);
 

@@ -22,10 +22,6 @@
 // Test fixtures
 // ============================================================================
 
-static WLX_Texture cp_make_texture(int w, int h) {
-    return (WLX_Texture){ .handle = 0, .width = w, .height = h };
-}
-
 static void cp_ctx_init(WLX_Context *ctx) {
     memset(ctx, 0, sizeof(*ctx));
     ctx->backend = rec_backend();
@@ -63,7 +59,7 @@ static WLX_Theme cp_theme_padded(void) {
 TEST(content_padding_label_default_zero_inset) {
     WLX_Context ctx;
     cp_begin(&ctx);
-    wlx_label(&ctx, "", .texture = cp_make_texture(50, 50),
+    wlx_label(&ctx, "", .texture = rec_texture(50, 50),
               .texture_scale = WLX_IMAGE_SCALE_STRETCH);
     cp_end(&ctx);
 
@@ -74,7 +70,7 @@ TEST(content_padding_label_default_zero_inset) {
 TEST(content_padding_button_default_zero_inset) {
     WLX_Context ctx;
     cp_begin(&ctx);
-    wlx_button(&ctx, "", .texture = cp_make_texture(50, 50),
+    wlx_button(&ctx, "", .texture = rec_texture(50, 50),
                .texture_scale = WLX_IMAGE_SCALE_STRETCH);
     cp_end(&ctx);
 
@@ -89,7 +85,7 @@ TEST(content_padding_button_default_zero_inset) {
 TEST(content_padding_uniform_insets_all_sides_equally) {
     WLX_Context ctx;
     cp_begin(&ctx);
-    wlx_button(&ctx, "", .texture = cp_make_texture(50, 50),
+    wlx_button(&ctx, "", .texture = rec_texture(50, 50),
                .texture_scale = WLX_IMAGE_SCALE_STRETCH,
                .content_padding = 12);
     cp_end(&ctx);
@@ -104,7 +100,7 @@ TEST(content_padding_uniform_insets_all_sides_equally) {
 TEST(content_padding_asymmetric_per_side) {
     WLX_Context ctx;
     cp_begin(&ctx);
-    wlx_button(&ctx, "", .texture = cp_make_texture(50, 50),
+    wlx_button(&ctx, "", .texture = rec_texture(50, 50),
                .texture_scale = WLX_IMAGE_SCALE_STRETCH,
                .content_padding_top = 4,
                .content_padding_right = 16,
@@ -124,7 +120,7 @@ TEST(content_padding_asymmetric_per_side) {
 TEST(content_padding_per_side_overrides_uniform) {
     WLX_Context ctx;
     cp_begin(&ctx);
-    wlx_button(&ctx, "", .texture = cp_make_texture(50, 50),
+    wlx_button(&ctx, "", .texture = rec_texture(50, 50),
                .texture_scale = WLX_IMAGE_SCALE_STRETCH,
                .content_padding = 8,
                .content_padding_top = 0);
@@ -147,7 +143,7 @@ TEST(content_padding_theme_opt_in_uses_theme_padding) {
     ctx.theme = &custom;
     test_frame_begin(&ctx, -1, -1, false, false);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_button(&ctx, "", .texture = cp_make_texture(50, 50),
+    wlx_button(&ctx, "", .texture = rec_texture(50, 50),
                .texture_scale = WLX_IMAGE_SCALE_STRETCH,
                .content_padding = WLX_PADDING_USE_THEME);
     wlx_layout_end(&ctx);
@@ -170,7 +166,7 @@ TEST(content_padding_clamp_scales_oversized_pair) {
     cp_ctx_init(&ctx);
     test_frame_begin(&ctx, -1, -1, false, false);
     wlx_layout_begin_s(&ctx, WLX_HORZ, WLX_SIZES(WLX_SLOT_PX(20), WLX_SLOT_FLEX(1)));
-    wlx_button(&ctx, "", .texture = cp_make_texture(20, 200),
+    wlx_button(&ctx, "", .texture = rec_texture(20, 200),
                .texture_scale = WLX_IMAGE_SCALE_STRETCH,
                .content_padding_left = 12,
                .content_padding_right = 12);
@@ -262,7 +258,7 @@ TEST(content_padding_hit_rect_covers_full_wr) {
 TEST(content_padding_image_only_dst_inset_by_padding) {
     WLX_Context ctx;
     cp_begin(&ctx);
-    wlx_button(&ctx, "", .texture = cp_make_texture(50, 50),
+    wlx_button(&ctx, "", .texture = rec_texture(50, 50),
                .texture_scale = WLX_IMAGE_SCALE_STRETCH,
                .content_padding = 20);
     cp_end(&ctx);
@@ -282,7 +278,7 @@ TEST(content_padding_image_only_dst_inset_by_padding) {
 TEST(content_padding_image_plus_text_uses_content_rect) {
     WLX_Context ctx;
     cp_begin(&ctx);
-    wlx_button(&ctx, "Save", .texture = cp_make_texture(50, 50),
+    wlx_button(&ctx, "Save", .texture = rec_texture(50, 50),
                .image_size = 50, .image_text_gap = 10, .font_size = 16,
                .image_placement = WLX_IMAGE_PLACEMENT_LEFT,
                .content_padding = 10);
@@ -304,7 +300,7 @@ TEST(content_padding_image_plus_text_uses_content_rect) {
 TEST(content_padding_composes_with_slot_padding) {
     WLX_Context ctx;
     cp_begin(&ctx);
-    wlx_button(&ctx, "", .texture = cp_make_texture(50, 50),
+    wlx_button(&ctx, "", .texture = rec_texture(50, 50),
                .texture_scale = WLX_IMAGE_SCALE_STRETCH,
                .padding = 4,            // outer (slot) padding
                .content_padding = 8);   // inner (content) padding

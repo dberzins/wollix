@@ -1444,11 +1444,11 @@ TEST(image_unloaded_texture_reports_and_keeps_its_slot) {
     ctx.rect = wlx_rect(0, 0, 200, 200);
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin(&ctx, 2, WLX_VERT);
-    wlx_image(&ctx, img_make_texture(0, 0));
+    wlx_image(&ctx, rec_texture(0, 0));
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
     ASSERT_TRUE(es_same_file(es_last.file));
-    wlx_image(&ctx, img_make_texture(50, 50));
+    wlx_image(&ctx, rec_texture(50, 50));
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
     ASSERT_EQ_INT(1, es_count);

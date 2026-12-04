@@ -12,10 +12,6 @@
 // Test fixtures
 // ============================================================================
 
-static WLX_Texture li_make_texture(int w, int h) {
-    return (WLX_Texture){ .handle = 0, .width = w, .height = h };
-}
-
 // Initialize a fresh 200x200 ctx without starting a frame.
 static void li_ctx_init(WLX_Context *ctx) {
     memset(ctx, 0, sizeof(*ctx));
@@ -73,7 +69,7 @@ TEST(label_image_text_only_with_show_background_emits_chrome) {
 TEST(label_image_image_plus_text_emits_one_texture_and_text) {
     WLX_Context ctx;
     li_begin(&ctx);
-    wlx_label(&ctx, "Saved", .texture = li_make_texture(50, 50),
+    wlx_label(&ctx, "Saved", .texture = rec_texture(50, 50),
               .image_size = 50, .image_text_gap = 10, .font_size = 16);
     li_end(&ctx);
 
@@ -99,7 +95,7 @@ TEST(label_image_image_plus_text_emits_one_texture_and_text) {
 TEST(label_image_placement_left) {
     WLX_Context ctx;
     li_begin(&ctx);
-    wlx_label(&ctx, "Save", .texture = li_make_texture(50, 50),
+    wlx_label(&ctx, "Save", .texture = rec_texture(50, 50),
               .image_size = 50, .image_text_gap = 10, .font_size = 16,
               .image_placement = WLX_IMAGE_PLACEMENT_LEFT);
     li_end(&ctx);
@@ -110,7 +106,7 @@ TEST(label_image_placement_left) {
 TEST(label_image_placement_right) {
     WLX_Context ctx;
     li_begin(&ctx);
-    wlx_label(&ctx, "Save", .texture = li_make_texture(50, 50),
+    wlx_label(&ctx, "Save", .texture = rec_texture(50, 50),
               .image_size = 50, .image_text_gap = 10, .font_size = 16,
               .image_placement = WLX_IMAGE_PLACEMENT_RIGHT);
     li_end(&ctx);
@@ -121,7 +117,7 @@ TEST(label_image_placement_right) {
 TEST(label_image_placement_top) {
     WLX_Context ctx;
     li_begin(&ctx);
-    wlx_label(&ctx, "Save", .texture = li_make_texture(50, 50),
+    wlx_label(&ctx, "Save", .texture = rec_texture(50, 50),
               .image_size = 50, .image_text_gap = 10, .font_size = 16,
               .image_placement = WLX_IMAGE_PLACEMENT_TOP);
     li_end(&ctx);
@@ -132,7 +128,7 @@ TEST(label_image_placement_top) {
 TEST(label_image_placement_bottom) {
     WLX_Context ctx;
     li_begin(&ctx);
-    wlx_label(&ctx, "Save", .texture = li_make_texture(50, 50),
+    wlx_label(&ctx, "Save", .texture = rec_texture(50, 50),
               .image_size = 50, .image_text_gap = 10, .font_size = 16,
               .image_placement = WLX_IMAGE_PLACEMENT_BOTTOM);
     li_end(&ctx);
@@ -150,7 +146,7 @@ TEST(label_image_image_text_gap_default_is_font_derived) {
     WLX_Context ctx;
     li_begin(&ctx);
     // Omit image_text_gap so the resolver derives it from font_size.
-    wlx_label(&ctx, "Save", .texture = li_make_texture(50, 50),
+    wlx_label(&ctx, "Save", .texture = rec_texture(50, 50),
               .image_size = 50, .font_size = 16,
               .image_placement = WLX_IMAGE_PLACEMENT_RIGHT);
     li_end(&ctx);
@@ -167,7 +163,7 @@ TEST(label_image_image_text_gap_default_is_font_derived) {
 TEST(label_image_image_only_emits_one_texture_no_text) {
     WLX_Context ctx;
     li_begin(&ctx);
-    wlx_label(&ctx, "", .texture = li_make_texture(50, 50),
+    wlx_label(&ctx, "", .texture = rec_texture(50, 50),
               .content_align = WLX_CENTER);
     li_end(&ctx);
 
@@ -178,7 +174,7 @@ TEST(label_image_image_only_emits_one_texture_no_text) {
 TEST(label_image_image_only_uses_full_label_rect_when_image_size_unset) {
     WLX_Context ctx;
     li_begin(&ctx);
-    wlx_label(&ctx, "", .texture = li_make_texture(50, 50),
+    wlx_label(&ctx, "", .texture = rec_texture(50, 50),
               .texture_scale = WLX_IMAGE_SCALE_STRETCH);
     li_end(&ctx);
 
@@ -189,7 +185,7 @@ TEST(label_image_image_only_uses_full_label_rect_when_image_size_unset) {
 TEST(label_image_image_only_explicit_size_anchors_via_align) {
     WLX_Context ctx;
     li_begin(&ctx);
-    wlx_label(&ctx, "", .texture = li_make_texture(50, 50),
+    wlx_label(&ctx, "", .texture = rec_texture(50, 50),
               .texture_scale = WLX_IMAGE_SCALE_STRETCH,
               .image_size = 50, .content_align = WLX_CENTER);
     li_end(&ctx);
@@ -204,7 +200,7 @@ TEST(label_image_image_only_explicit_size_anchors_via_align) {
 TEST(label_image_custom_texture_src_passed_through) {
     WLX_Context ctx;
     li_begin(&ctx);
-    wlx_label(&ctx, "", .texture = li_make_texture(128, 128),
+    wlx_label(&ctx, "", .texture = rec_texture(128, 128),
               .texture_src = { 10, 20, 30, 40 },
               .texture_scale = WLX_IMAGE_SCALE_STRETCH);
     li_end(&ctx);
@@ -222,7 +218,7 @@ static void li_capture_label_rects(WLX_Image_Scale scale, int tex_w, int tex_h,
                                    WLX_Rect *out_src, WLX_Rect *out_dst) {
     WLX_Context ctx;
     li_begin(&ctx);
-    wlx_label(&ctx, "", .texture = li_make_texture(tex_w, tex_h),
+    wlx_label(&ctx, "", .texture = rec_texture(tex_w, tex_h),
               .texture_scale = scale, .content_align = WLX_CENTER);
     li_end(&ctx);
     *out_src = rec_last(WLX_CMD_TEXTURE)->src;
@@ -236,7 +232,7 @@ static void li_capture_image_rects(WLX_Image_Scale scale, int tex_w, int tex_h,
     li_ctx_init(&ctx);
     test_frame_begin(&ctx, -1, -1, false, false);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_image(&ctx, li_make_texture(tex_w, tex_h),
+    wlx_image(&ctx, rec_texture(tex_w, tex_h),
               .scale = scale, .content_align = WLX_CENTER);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
@@ -284,7 +280,7 @@ TEST(label_image_scale_none_parity_with_wlx_image) {
 TEST(label_image_empty_texture_with_text_falls_back_to_text_only) {
     WLX_Context ctx;
     li_begin(&ctx);
-    wlx_label(&ctx, "Hello", .texture = li_make_texture(0, 0));
+    wlx_label(&ctx, "Hello", .texture = rec_texture(0, 0));
     li_end(&ctx);
 
     ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 0);
@@ -294,7 +290,7 @@ TEST(label_image_empty_texture_with_text_falls_back_to_text_only) {
 TEST(label_image_empty_texture_with_empty_text_emits_no_content) {
     WLX_Context ctx;
     li_begin(&ctx);
-    wlx_label(&ctx, "", .texture = li_make_texture(0, 0));
+    wlx_label(&ctx, "", .texture = rec_texture(0, 0));
     li_end(&ctx);
 
     ASSERT_EQ_INT(rec_count(WLX_CMD_TEXTURE), 0);
@@ -305,7 +301,7 @@ TEST(label_image_empty_texture_with_empty_text_emits_no_content) {
 TEST(label_image_empty_texture_empty_text_chrome_still_draws_when_configured) {
     WLX_Context ctx;
     li_begin(&ctx);
-    wlx_label(&ctx, "", .texture = li_make_texture(0, 0),
+    wlx_label(&ctx, "", .texture = rec_texture(0, 0),
               .show_background = true);
     li_end(&ctx);
 
@@ -321,7 +317,7 @@ TEST(label_image_empty_texture_empty_text_chrome_still_draws_when_configured) {
 TEST(label_image_default_texture_tint_resolves_to_white) {
     WLX_Context ctx;
     li_begin(&ctx);
-    wlx_label(&ctx, "", .texture = li_make_texture(50, 50));
+    wlx_label(&ctx, "", .texture = rec_texture(50, 50));
     li_end(&ctx);
 
     ASSERT_EQ_INT(rec_last(WLX_CMD_TEXTURE)->color.r, 255);
@@ -333,7 +329,7 @@ TEST(label_image_default_texture_tint_resolves_to_white) {
 TEST(label_image_explicit_texture_tint_passes_through) {
     WLX_Context ctx;
     li_begin(&ctx);
-    wlx_label(&ctx, "", .texture = li_make_texture(50, 50),
+    wlx_label(&ctx, "", .texture = rec_texture(50, 50),
               .texture_tint = WLX_RGBA(180, 90, 40, 255));
     li_end(&ctx);
 
@@ -350,7 +346,7 @@ TEST(label_image_opacity_stack_folds_into_texture_tint_alpha) {
     test_frame_begin(&ctx, -1, -1, false, false);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     wlx_push_opacity(&ctx, 0.5f);
-    wlx_label(&ctx, "", .texture = li_make_texture(50, 50));
+    wlx_label(&ctx, "", .texture = rec_texture(50, 50));
     wlx_pop_opacity(&ctx);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
@@ -373,7 +369,7 @@ TEST(label_image_hover_brightens_chrome_only_when_show_background_true) {
     li_ctx_init(&ctx_a);
     test_frame_begin(&ctx_a, -1, -1, false, false);
     wlx_layout_begin(&ctx_a, 1, WLX_VERT);
-    wlx_label(&ctx_a, "", .texture = li_make_texture(50, 50),
+    wlx_label(&ctx_a, "", .texture = rec_texture(50, 50),
               .show_background = true);
     wlx_layout_end(&ctx_a);
     test_frame_end(&ctx_a);
@@ -387,7 +383,7 @@ TEST(label_image_hover_brightens_chrome_only_when_show_background_true) {
     li_ctx_init(&ctx_b);
     test_frame_begin(&ctx_b, 100, 100, false, false);
     wlx_layout_begin(&ctx_b, 1, WLX_VERT);
-    wlx_label(&ctx_b, "", .texture = li_make_texture(50, 50),
+    wlx_label(&ctx_b, "", .texture = rec_texture(50, 50),
               .show_background = true);
     wlx_layout_end(&ctx_b);
     test_frame_end(&ctx_b);
@@ -412,7 +408,7 @@ TEST(label_image_no_chrome_when_show_background_false) {
     li_ctx_init(&ctx);
     test_frame_begin(&ctx, 100, 100, false, false);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_label(&ctx, "Hover me", .texture = li_make_texture(50, 50));
+    wlx_label(&ctx, "Hover me", .texture = rec_texture(50, 50));
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
 
@@ -431,9 +427,9 @@ TEST(label_image_consumes_one_slot_per_call) {
     li_ctx_init(&ctx);
     test_frame_begin(&ctx, -1, -1, false, false);
     wlx_layout_begin(&ctx, 2, WLX_VERT);
-    wlx_label(&ctx, "", .texture = li_make_texture(50, 50),
+    wlx_label(&ctx, "", .texture = rec_texture(50, 50),
               .texture_scale = WLX_IMAGE_SCALE_STRETCH);
-    wlx_label(&ctx, "", .texture = li_make_texture(50, 50),
+    wlx_label(&ctx, "", .texture = rec_texture(50, 50),
               .texture_scale = WLX_IMAGE_SCALE_STRETCH);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
@@ -468,7 +464,7 @@ static bool li_label_then_button(WLX_Context *ctx, WLX_Texture tex) {
 TEST(label_image_does_not_consume_clicks_from_sibling_button) {
     WLX_Context ctx;
     li_ctx_init(&ctx);
-    WLX_Texture tex = li_make_texture(50, 50);
+    WLX_Texture tex = rec_texture(50, 50);
 
     // Two-slot vertical layout: label in the top half (y in [0, 100)),
     // button in the bottom half (y in [100, 200)). Cursor at (100, 150)

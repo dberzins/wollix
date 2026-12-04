@@ -189,6 +189,12 @@ static void rec_end_scissor(void *user) {
     (void)rec_push(WLX_CMD_SCISSOR_END);
 }
 
+// A texture of a size, with no pixels behind it: the recorder keeps the
+// call, nothing draws.
+static inline WLX_Texture rec_texture(int w, int h) {
+    return (WLX_Texture){ .handle = 0, .width = w, .height = h };
+}
+
 static inline WLX_Backend rec_backend(void) {
     WLX_Backend b = mock_backend();
     b.draw_rect               = rec_draw_rect;
