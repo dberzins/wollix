@@ -1603,6 +1603,7 @@ In `WLX_Editor_Opt`:
 | `border_color` / `border_focus_color` / `cursor_color` / `selection_color` | `WLX_Color` | `{0}` | Chrome colors with the same theme fallbacks as `wlx_inputbox`. |
 | `span_color` / `span_color_user` | `WLX_Text_Span_Color_Fn` / `void *` | `NULL` | Per-span colour callback (syntax highlighting), asked at draw time for the visible records only and never retained; a zero colour is `front_color`. See "Per-span colour" below. |
 | `out_focused` | `bool *` | `NULL` | Receives this frame's focus state. |
+| `out_view` | `WLX_Editor_View *` | `NULL` | Receives the caret, the selection, the caret's line, the line count and the visible lines. See "Reading the caret and the view" below. |
 | `read_only` | `bool` | `false` | Rejects all edits while focus, caret, selection, and copy keep working. |
 | `wrap` | `bool` | `false` | Wrapped mode: hard lines break into rows at the band width, at word boundaries (after the last space or tab that fits; inside a word only when it is wider than the band; an overflowing space or tab never hangs - the row cuts at the previous whitespace or the whitespace opens the next row, so the caret always stays inside the band). Horizontal scrolling disappears (nothing overflows sideways); vertical motion, hit-tests, and caret-follow work in visual rows; the vertical thumb becomes an approximation (see below). Toggleable at runtime — caret and selection are byte offsets and survive the switch. |
 | `show_scrollbar` | `bool` | `true` | Draw draggable scrollbars while content overflows. The vertical thumb is **exact** (from the line count) when unwrapped and an approximation under `.wrap`; the horizontal one is proportional to the widest line seen so far (see below). |
@@ -1612,6 +1613,39 @@ In `WLX_Editor_Opt`:
 
 All shared placement, sizing, typography, and color fields also apply. Text
 is always top-left anchored; `content_align` places only the label.
+
+### Reading the caret and the view
+
+`.out_view` points at a `WLX_Editor_View` the editor fills on every call:
+enough for a status line, without a pass over the document.
+
+```c
+WLX_Editor_View view;
+wlx_editor(ctx, NULL, doc, doc_cap, &doc_len, .out_view = &view);
+
+char status[96];
+snprintf(status, sizeof(status), "Line %zu of %zu, byte %zu, lines %zu-%zu shown",
+    view.line + 1, view.line_count, view.cursor - view.line_start + 1,
+    view.first_visible + 1, view.last_visible + 1);
+wlx_label(ctx, status);
+```
+
+- The selection runs between `anchor` and `cursor`, in either order, and is
+  empty when they are equal. `cursor` is the caret.
+- **Stored offsets go out of date.** The offsets are right for the buffer as
+  the call returned it. When a later `wlx_editor` returns `true`, or you
+  change the buffer, offsets you kept (a search hit, a bookmark) no longer
+  match their text: look them up again.
+- **The column is yours to count.** The byte column is
+  `cursor - line_start`. Counting characters costs the length of that
+  stretch, which can be long in a log or a minified file, so the editor
+  leaves it to the application that wants it:
+
+```c
+size_t column = 0;                           // UTF-8 characters before the caret
+for (size_t i = view.line_start; i < view.cursor; i++)
+    if (((unsigned char)doc[i] & 0xC0) != 0x80) column++;
+```
 
 ### Per-span colour
 

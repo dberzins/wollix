@@ -3370,12 +3370,42 @@ mode toggles.
 | `selection_color` | `WLX_Color` | `{0}` | Selection fill. `{0}` = theme `input.selection`, then translucent accent |
 | `span_color` / `span_color_user` | `WLX_Text_Span_Color_Fn` / `void *` | `NULL` | Per-span colour callback (syntax highlighting): asked at draw time for the visible records only, never retained; zero colour = `front_color`; span colours take the disabled shift and opacity. See "Per-span colour" in the text section |
 | `out_focused` | `bool *` | `NULL` | Receives this frame's focus state |
+| `out_view` | `WLX_Editor_View *` | `NULL` | Receives the caret, the selection, the caret's line, the line count and the visible lines (below) |
 | `read_only` | `bool` | `false` | Rejects mutations; focus, caret, selection, copy keep working |
 | `show_scrollbar` | `bool` | `true` | Draggable scrollbars while overflowing (vertical exact unwrapped / approximate wrapped, horizontal approximate) |
 | `line_numbers` | `bool` | `false` | Leading line-number gutter; gutter presses never touch caret, selection, or focus |
 | `tab_columns` | `int` | `4` | Tab-stop width in space-advance columns |
 | `revision` | `uint32_t` | `0` | External-mutation guard; bump after out-of-widget buffer edits (rebuilds the line index and drops the undo history) |
 | `id` | `const char *` | `NULL` | Explicit widget ID. `NULL` = auto from call-site |
+
+### `WLX_Editor_View`
+
+```c
+typedef struct {
+    size_t cursor;         // the caret: the selection's moving end
+    size_t anchor;         // the selection's fixed end; equals cursor when empty
+    size_t line;           // the caret's line
+    size_t line_start;     // that line's first byte
+    size_t line_count;     // lines in the document; 0 = the editor was not laid out
+    size_t first_visible;  // the first and the last line with a part inside
+    size_t last_visible;   // the text area
+} WLX_Editor_View;
+```
+
+What `.out_view` receives. Every call writes the whole struct.
+
+- **Offsets** are byte offsets into the buffer as the call returns it, this
+  frame's edits included. They lie within `*length` and on a grapheme
+  cluster boundary, and hold until the buffer next changes.
+- **Lines** are hard lines, wrapped or not, counted from 0 (the gutter
+  counts from 1). A document that ends in a newline has an empty last line.
+- **`line_count`** is at least 1 once the editor laid out its text, so 0
+  means it did not this frame (a NULL buffer, or out of memory), and the
+  other fields are 0 too.
+
+There is no column: `cursor - line_start` is the byte column, and
+[WIDGETS.md](WIDGETS.md#reading-the-caret-and-the-view) shows how to count
+characters.
 
 ---
 

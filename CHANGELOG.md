@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **The editor reports its caret and what it shows.** `.out_view` on
+  `wlx_editor` points at a `WLX_Editor_View` that every call fills: the
+  caret and the selection, the caret's line and its first byte, the number
+  of lines, and the first and last visible line. Offsets lie in the
+  document as the call returns it, on a grapheme cluster boundary, even
+  when the document shrank behind an unfocused editor. Reading them costs
+  no pass over the document.
+
 ## [0.11.0] - 2026-12-12
 
 The cleanup release: a smaller and more regular public API, fonts on the

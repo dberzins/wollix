@@ -96,6 +96,23 @@ typedef struct {
     size_t bottom_start_off;      // anchor line's start byte, edit-shifted
 } WLX_Editor_State;
 
+// Where an editor's caret is and what it shows, reported through the
+// out_view option. Offsets are byte offsets into the caller's buffer as the
+// call returns it, this frame's edits included; they lie within *length, on
+// a grapheme cluster boundary, and hold until the buffer next changes. Lines
+// are hard lines, wrapped or not, counted from 0 (the gutter counts from 1).
+typedef struct {
+    size_t cursor;         // the caret: the selection's moving end
+    size_t anchor;         // the selection's fixed end; equals cursor when empty
+    size_t line;           // the caret's line
+    size_t line_start;     // that line's first byte (cursor - line_start is the byte column)
+    size_t line_count;     // lines in the document, never 0 once the editor laid
+                           // out its text; 0 = it did not this frame, and the
+                           // other fields are 0 too
+    size_t first_visible;  // the first and the last line with a part inside
+    size_t last_visible;   // the text area
+} WLX_Editor_View;
+
 // Editor widget: a windowed text editor over a caller-owned flat buffer
 // with an explicit length in/out. The widget renders and edits only the
 // visible window, so frame cost is O(viewport) regardless of the document
@@ -142,6 +159,11 @@ typedef struct {
 
     // Optional out-param: receives this frame's focus state.
     bool *out_focused;  // [Z]
+
+    // Optional out-param: receives the caret, the selection, the caret's
+    // line, the line count and the visible lines (see WLX_Editor_View). Every
+    // call writes it whole, a skipped widget's included.
+    WLX_Editor_View *out_view;  // [Z]
 
     // Read-only mode: focus, selection, and copy keep working; every
     // mutation is rejected.
@@ -195,6 +217,7 @@ typedef struct {
         .span_color = NULL, \
         .span_color_user = NULL, \
         .out_focused = NULL, \
+        .out_view = NULL, \
         .read_only = false, \
         .show_scrollbar = true, \
         .line_numbers = false, \
@@ -238,7 +261,8 @@ WLXDEF WLX_Editor_Opt wlx_editor_opt_defaults(void);
 //   3. scroll              wlx_editor_scroll_limits, wlx_editor_scroll_resolve
 //   4. pointer             wlx_editor_caret_input
 //   5. caret follow        wlx_editor_reveal_linear / _wrapped
-//   6. window build        wlx_editor_window_build_linear / _wrapped
+//   6. window build        wlx_editor_window_build_linear / _wrapped,
+//                          wlx_editor_report_view
 //   7. draw                the selection (wlx_text_draw_range),
 //                          wlx_editor_draw_preedit, wlx_editor_draw_window,
 //                          wlx_editor_draw_gutter,
@@ -2792,6 +2816,39 @@ static void wlx_editor_caret_stage(const WLX_Editor_Call *f, WLX_Editor_Scroll *
     if (caret_moved || ed->changed) state->caret.cursor_blink_time = 0.0f;
 }
 
+// Fill the caller's view report. It runs after the window build, the last
+// writer of the scroll anchor. The caret pair is clamped in the report, not
+// in the state: an unfocused editor leaves its caret where it was when the
+// document shrinks behind it. A line counts as visible when one of its
+// records shows more than the row tolerance inside the band (the records
+// include overscan); a band with no records reports the anchor's line.
+static void wlx_editor_report_view(const WLX_Editor_Call *f,
+    const WLX_Text_Line_Record *lines, size_t win_count)
+{
+    WLX_Editor_View *view = f->opt->out_view;
+    const WLX_Line_Index *idx = f->idx;
+    const WLX_Editor_State *state = f->state;
+    WLX_Rect band = f->eb.band;
+    if (view == NULL || idx == NULL || idx->count == 0) return;
+    view->cursor = wlx_text_normalize_cursor_offset(f->doc, f->doc_len, state->caret.cursor_pos);
+    view->anchor = wlx_text_normalize_cursor_offset(f->doc, f->doc_len, state->caret.selection_anchor);
+    view->line = wlx_line_index_line_of(idx, view->cursor);
+    view->line_start = idx->offsets[view->line];
+    view->line_count = idx->count;
+    size_t first = 0, last = win_count;
+    while (first < win_count
+        && lines[first].origin_y + f->line_h <= band.y + WLX_EDITOR_ROW_EPSILON) first++;
+    while (last > first
+        && lines[last - 1].origin_y >= band.y + band.h - WLX_EDITOR_ROW_EPSILON) last--;
+    if (last > first) {
+        view->first_visible = wlx_line_index_line_of(idx, lines[first].source_start);
+        view->last_visible = wlx_line_index_line_of(idx, lines[last - 1].source_start);
+    } else {
+        view->first_visible = state->first_line < idx->count ? state->first_line : idx->count - 1;
+        view->last_visible = view->first_visible;
+    }
+}
+
 // The window build and the draw: only the visible lines (plus overscan)
 // become line records, then the selection, the composition, the text,
 // the gutter, the carets and the scrollbars draw from them.
@@ -2820,6 +2877,8 @@ static void wlx_editor_build_and_draw(const WLX_Editor_Call *f, WLX_Editor_Scrol
         && state->first_line < line_count) {
         win_count = wlx_editor_window_build_linear(f, &lines);
     }
+
+    wlx_editor_report_view(f, lines, win_count);
 
     // Selection highlight under the text, drawn for the visible window
     // records only (their visible ranges bound every measure).
@@ -2952,6 +3011,7 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
     size_t *length, WLX_Editor_Opt opt, const char *file, int line)
 {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_editor", "wlx_editor_opt_defaults", file, line);
+    if (opt.out_view != NULL) wlx_zero_struct(*opt.out_view);
     if (!WLX_CONTRACT_AT(ctx, buffer != NULL && length != NULL, WLX_ERR_BAD_ARGUMENT,
             "wlx_editor: buffer and length must not be NULL; the widget is skipped", file, line))
         return false;

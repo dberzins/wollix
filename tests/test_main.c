@@ -320,6 +320,11 @@ static int test_span_assert_hits = 0;
 // wo_* fixtures, so it follows test_editor_windowed_origin.c.
 #include "test_editor_span_color.c"
 
+// wlx_editor's surface for the application: the view report (.out_view)
+// over the caret, the selection and the visible lines. Reuses ev_state, so
+// it follows test_editor_view.c.
+#include "test_editor_surface.c"
+
 // Composition input on the text widgets: the no-composition identity
 // pins on the inputbox, textarea and editor (linear and wrapped), then the
 // tentative span, its journal exclusion, the commit, the adopt-on-blur
@@ -430,6 +435,7 @@ int main(int argc, char **argv) {
     RUN_SUITE(advances_parity);
     RUN_SUITE(editor_windowed_origin);
     RUN_SUITE(editor_span_color);
+    RUN_SUITE(editor_surface);
     RUN_SUITE(ime);
     RUN_SUITE(fuzz_text);
     RUN_SUITE(frame_time);
