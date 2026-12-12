@@ -118,7 +118,8 @@ typedef struct {
     // for the visible records only, never retained; NULL = one colour.
     // The application owns the tokenizer and its state. A zero colour means
     // front_color; any other takes the widget's disabled shift and opacity
-    // like front_color. A span's end inside a grapheme cluster moves forward
+    // like front_color. Every byte of a visible row is asked about, from its
+    // first. A span's end inside a grapheme cluster moves forward
     // to the cluster's end, so q->offset is always a cluster boundary and no
     // cluster draws in two colours.
     WLX_Text_Span_Color_Fn span_color;  // [Z]
@@ -131,6 +132,8 @@ typedef struct {
     // empty line, no fill to the right edge. A span that covers part of a
     // grapheme cluster paints the whole cluster, so a hit inside one shows;
     // q->offset is where the last answer ended, which can be inside a cluster.
+    // Text out of view is not asked about: a row's first offset can lie
+    // anywhere in the row, in the middle of a hit too.
     WLX_Text_Span_Color_Fn span_back_color;  // [Z]
     void *span_back_color_user;  // [Z]
 
@@ -2916,13 +2919,48 @@ static bool wlx_text_span_rect(const WLX_Text_Span_Draw_Args *a, size_t lo, size
     return true;
 }
 
+// Where the stored units that end at or before x, from the record's start, end
+// themselves; the record's start when there is none. Stored advances never
+// decrease, so it is looked up.
+static size_t wlx_text_span_stored_at(const WLX_Text_Span_Draw_Args *a, float x)
+{
+    const WLX_Text_Geom_Entry *e = a->entry;
+    size_t lo = 0, hi = e->units;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (e->advances[mid] <= x) lo = mid + 1; else hi = mid;
+    }
+    return lo > 0 ? e->line_start + e->unit_ends[lo - 1] : a->line->visible_start;
+}
+
+// The bytes of the arguments' record that show in the band, widened to whole
+// units. An unwrapped record can start far left of the view and end far right
+// of it, so its edges are looked up in the stored advances. A wrapped row is
+// taken whole: it is about as wide as the view, and its entry holds the advances
+// of all the line's rows, each from its own start. So is a record without one.
+static void wlx_editor_span_in_view(const WLX_Editor_Call *f,
+    const WLX_Text_Span_Draw_Args *a, size_t *start, size_t *end)
+{
+    const WLX_Text_Line_Record *line = a->line;
+    *start = line->visible_start;
+    *end = line->visible_end;
+    if (f->mode != WLX_EDITOR_MODE_LINEAR || a->entry == NULL) return;
+    float left = f->eb.band.x - line->origin_x;
+    size_t lo = wlx_text_span_stored_at(a, left);
+    size_t hi = wlx_text_unit_next(a->text, a->len, wlx_text_span_stored_at(a, left + f->eb.band.w));
+    if (lo > *start) *start = lo < *end ? lo : *end;
+    if (hi < *end) *end = hi;
+}
+
 // The span backgrounds of the window records, under the selection and the
 // text. They are drawn by themselves, so the text is never cut at a
-// background's edge and draws as it does without them. The walk follows the
-// callback's own ends and only the rectangle widens to whole clusters: a span
-// that lies inside one still shows, and a cluster two spans share is painted
-// once, by the first. The clip opens with the first rectangle, so spans that
-// paint nothing record nothing.
+// background's edge and draws as it does without them. Only the text in view
+// is asked about. The walk follows the callback's own ends and only the
+// rectangle widens to whole clusters: a span that lies inside one still shows,
+// and a cluster two spans share is painted once, by the first - the answers
+// after it inside the same cluster are passed over, so a cluster's ends are
+// looked up once however many spans it holds. The clip opens with the first
+// rectangle, so spans that paint nothing record nothing.
 static void wlx_editor_draw_backgrounds(const WLX_Editor_Call *f,
     const WLX_Text_Line_Record *lines, size_t count)
 {
@@ -2938,23 +2976,23 @@ static void wlx_editor_draw_backgrounds(const WLX_Editor_Call *f,
     for (size_t i = 0; i < count; i++) {
         if (!wlx_editor_span_record(f, &lines[i], &args)) continue;
         size_t ve = lines[i].visible_end;
-        size_t painted = lines[i].visible_start;
-        size_t pos = painted;
-        while (pos < ve) {
+        size_t pos, stop;
+        wlx_editor_span_in_view(f, &args, &pos, &stop);
+        size_t painted = pos;   // up to here nothing more is painted; a cluster's end
+        while (pos < stop) {
             WLX_Color color = {0};
             size_t from = pos;
             pos = wlx_text_span_ask(&args, from, ve, &color);
             if (pos <= from) break;
             if (color.a != 0) color = wlx_text_span_piece_color(&args, color);
-            if (color.a == 0) continue;
+            if (color.a == 0 || pos <= painted) continue;
 
-            size_t lo = wlx_text_normalize_cursor_offset(doc, len, from);
+            size_t lo = from > painted ? wlx_text_normalize_cursor_offset(doc, len, from) : painted;
             size_t hi = wlx_text_unit_ceil(doc, len, pos);
-            if (lo < painted) lo = painted;
             if (hi > ve) hi = ve;
+            painted = hi;
             WLX_Rect r;
             if (!wlx_text_span_rect(&args, lo, hi, &r)) continue;
-            painted = hi;
             if (r.x >= band.x + band.w || r.x + r.w <= band.x) continue;
             if (!clipped) {
                 sc = wlx_scissor_scope_begin(f->ctx, band);

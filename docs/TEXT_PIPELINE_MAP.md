@@ -308,7 +308,8 @@ hit-testing).
     draw. The text draw hands each visible record to
     `wlx_text_draw_record_spans` with its covering entry. The span
     callbacks are asked in these two draws and nowhere else
-    (`.span_back_color` in the first, `.span_color` in the text draw) —
+    (`.span_back_color` in the first, for the text in the band only;
+    `.span_color` in the text draw, for whole records) —
     after every geometry consumer above — and their answers are never
     retained.
 20. Carets and scrollbars (`wlx_editor_draw_carets_and_bars`): on

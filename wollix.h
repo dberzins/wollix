@@ -798,8 +798,10 @@ typedef WLX_Text_Style (*WLX_Style_Transform_Fn)(WLX_Text_Style style, void *use
 
 // Per-span colour (syntax highlighting, search hits): one span of a text
 // widget's document and where it starts, asked by the widget at draw time for
-// the visible records only, walking each record from its first byte. offset
-// lies inside the hard line [line_start, line_next).
+// the visible records only. Within a record the offsets increase, each where
+// the last answer ended; how much of a record is asked about is up to the
+// option the callback is set on. offset lies inside the hard line
+// [line_start, line_next).
 typedef struct {
     const char *text;    // the document
     size_t length;       // its length

@@ -1774,8 +1774,8 @@ typedef struct {
 
 static WLX_Color hit_back(const WLX_Text_Span_Query *q, size_t *span_end, void *user) {
     const Hits *hits = (const Hits *)user;
-    // The first hit that ends after the offset. It can start before it: a row
-    // can begin in the middle of a hit.
+    // The first hit that ends after the offset. It can start before it: a row,
+    // or the part of it in view, can begin in the middle of a hit.
     size_t lo = 0, hi = hits->count;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
@@ -1804,6 +1804,7 @@ Where the two options differ:
 | A zero colour | The widget's `front_color` | Paints nothing, like any colour without alpha |
 | A span's edge inside a grapheme cluster | Moves forward to the cluster's end | Moves outward, so a hit inside a cluster marks the whole character |
 | `q->offset` | Always a cluster boundary | Where the last answer ended |
+| What is asked about | Every byte of a visible row | Only the part of it in view |
 | The text | Cut at every edge | Never cut; it draws as it does without the option |
 
 What else to know:
@@ -1813,9 +1814,13 @@ What else to know:
 - **The selection stays visible.** It is drawn over the background, and the
   theme's selection colour is translucent, so both show. Translucent marks also
   work in light and dark themes; check that the text stays readable on them.
-- **Every visible row is asked about on every frame,** from its first byte, and
-  nothing is kept. Look hits up with a search, as above, rather than a walk
-  over the whole list. The cost follows the rows in view, not the document.
+- **Every visible row is asked about on every frame,** and nothing is kept. Look
+  hits up with a search, as above, rather than a walk over the whole list. The
+  cost follows the text in view, not the document.
+- **The first question of a row can lie in the middle of a hit:** a wrapped row
+  starts wherever the line broke, and a row scrolled sideways is asked about
+  from the left edge of the view. A callback that looks for the needle itself,
+  without a list, has to start up to a needle's length before `q->offset`.
 - **Hits go out of date when the text changes.** The callback is handed the text
   with this frame's edits, while the list is from before them. Search again when
   `wlx_editor` returns true.

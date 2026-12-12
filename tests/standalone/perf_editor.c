@@ -515,6 +515,46 @@ typedef struct {
     bool has_end;
 } Traffic_Result;
 
+// Every combining mark (two bytes) a background span of its own.
+static WLX_Color cluster_span_color(const WLX_Text_Span_Query *q, size_t *span_end, void *user) {
+    (void)user;
+    *span_end = q->offset + 2 < q->limit ? q->offset + 2 : q->limit;
+    WLX_Color mark = { 200, 160, 0, 110 };
+    return mark;
+}
+
+// The cost of an idle frame whose one line is a letter with 4,000 marks, all
+// of them spans: one character on screen, painted once. The cluster's ends are
+// looked up once, so the cost grows with the spans and not with their square.
+static double cluster_frame_ms(void) {
+    enum { CLUSTER_MARKS = 4000, CLUSTER_FRAMES = 5 };
+    static char doc[2 + CLUSTER_MARKS * 2 + 64];
+    size_t len = 0;
+    doc[len++] = 'e';
+    for (int i = 0; i < CLUSTER_MARKS; i++) {
+        doc[len++] = (char)0xCC;   // U+0301
+        doc[len++] = (char)0x81;
+    }
+    doc[len] = '\0';
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 800, 600);
+    double best = -1.0;
+    for (int i = 0; i < CLUSTER_FRAMES; i++) {
+        double t0 = now_ms();
+        test_frame_begin(&ctx, 40, 40, false, false);
+        wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+        (void)wlx_editor_impl(&ctx, NULL, doc, sizeof(doc), &len,
+            wlx_default_editor_opt(.font_size = 16, .span_back_color = cluster_span_color),
+            "perf_editor_cluster", 1);
+        wlx_layout_end(&ctx);
+        test_frame_end(&ctx);
+        double ms = now_ms() - t0;
+        if (best < 0.0 || ms < best) best = ms;
+    }
+    wlx_context_destroy(&ctx);
+    return best;
+}
+
 static Traffic_Result run_traffic_case(const char *name, char *buf, size_t cap,
                                        size_t *len, bool wrap, bool with_end,
                                        bool advances, bool highlighted) {
@@ -960,6 +1000,13 @@ int main(void) {
         failures++;
     }
 
+    double cluster_ms = cluster_frame_ms();
+    printf("one character of 4,000 marks, each a background: %.4fms\n", cluster_ms);
+    if (cluster_ms > 10.0) {
+        fprintf(stderr, "FAIL: backgrounds inside one character cost more than 10ms a frame\n");
+        failures++;
+    }
+
     free(small);
     free(large);
 
@@ -1100,13 +1147,15 @@ int main(void) {
     failures += traffic_check(tl_w.name, "vscroll", tl_w.vscroll, 2, 2);
     failures += traffic_check(tl_w.name, "typing", tl_w.typing, 42, 4000);      // (36/3444)
 
-    // Giant-line envelope on both measurement paths, plain and coloured:
+    // Giant-line envelope on both measurement paths, plain and with each hook:
     // END reaches the line's true end and parked-depth cost is
     // scroll_x-independent.
     failures += envelope_check("giant no-wrap", &tg_nw);
     failures += envelope_check("giant nw +adv", &ta_gnw);
     failures += envelope_check("giant nw hl", &th_gnw);
     failures += envelope_check("giant nw +adv hl", &tha_gnw);
+    failures += envelope_check("giant nw bg", &tb_gnw);
+    failures += envelope_check("giant nw +adv bg", &tba_gnw);
 
     // Reach extension through the callback must beat per-unit whole-prefix
     // measuring by an order of magnitude in bytes, not merely dent it.

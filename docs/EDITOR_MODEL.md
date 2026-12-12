@@ -667,8 +667,8 @@ document sits at a hundred entries against caches of thousands).
 ### The background
 
 `.span_back_color` (with `.span_back_color_user`) takes the same callback
-type and is asked by the same rules, for the same records. It is not a
-second colour of a piece: it has a pass of its own
+type and is asked about the same records. It is not a second colour of a
+piece: it has a pass of its own
 (`wlx_editor_draw_backgrounds`), the first of the draw, for two reasons.
 
 - **The selection is drawn before the text.** A rectangle drawn with its
@@ -684,10 +684,18 @@ whole clusters. A hit inside a cluster therefore marks the whole character,
 where the text rule would pass over it. Two spans that share a cluster paint
 it once, the first one's.
 
-A rectangle is the one a selection of the same bytes has: the record's
-height, between two x positions from `wlx_text_record_x_at`, both stored or
-both measured. A rectangle outside the band is not recorded, and the clip
-opens with the first one that is, so a callback that paints nothing leaves
+Only the text in the band is asked about. An unwrapped record can start far
+left of the view and end far right of it, and text has to be drawn whole to
+keep its shape, but a background does not: `wlx_editor_span_in_view` looks the
+two edges of the band up in the stored advances, and the walk runs between
+them. The first `offset` of a record is therefore a cluster boundary anywhere
+in it. A cluster's two ends are looked up once, however many spans lie inside
+it.
+
+A rectangle is the one a selection of the same bytes has, as far as it shows:
+the record's height, between two x positions from `wlx_text_record_x_at`, both
+stored or both measured. A rectangle outside the band is not recorded, and the
+clip opens with the first one that is, so a callback that paints nothing leaves
 the command stream as it was. `make perf-editor` runs every traffic workload
 with every word a background as well, against the plain workloads' bounds.
 

@@ -44,7 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   - Marks show without the focus, lie under the selection, and never change how
     the text itself is drawn.
   - A hit inside a grapheme cluster marks the whole character.
-  - The cost follows the rows in view, not the document or the number of hits.
+  - The cost follows the text in view, not the document or the number of hits.
 
 ### Fixed
 

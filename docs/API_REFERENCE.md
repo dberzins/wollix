@@ -602,10 +602,10 @@ typedef WLX_Color (*WLX_Text_Span_Color_Fn)(const WLX_Text_Span_Query *q,
 The callback type behind `wlx_editor`'s `.span_color` / `.span_color_user`
 (syntax highlighting) and `.span_back_color` / `.span_back_color_user`
 (search hits). A text widget asks it at draw time, for the visible records
-only, walking each record from its first byte: return the colour of the
-bytes from `q->offset` and set `*span_end` past the span's last byte
-(greater than `q->offset`, at most `q->length`; it arrives preset to
-`q->limit`). The core clips the end to `q->limit` and advances one text unit
+only: return the colour of the bytes from `q->offset` and set `*span_end`
+past the span's last byte (greater than `q->offset`, at most `q->length`; it
+arrives preset to `q->limit`). The next question about the record starts where
+this answer ended. The core clips the end to `q->limit` and advances one text unit
 when it does not progress (an assertion under `WLX_DEBUG`). A non-zero colour
 takes the widget's disabled shift and effective opacity like its own colours.
 Colours are asked every frame and never retained; the application owns the
@@ -613,7 +613,8 @@ tokenizer, or the list of hits, and its state. Edges are placed from the
 retained advances, so geometry is unchanged and steady frames measure
 nothing more.
 
-- **As a text colour,** a zero colour means the widget's `front_color`. An end
+- **As a text colour,** a zero colour means the widget's `front_color`. Each
+  visible record is walked whole, from its first byte. An end
   inside a grapheme cluster snaps forward to the cluster's end, so no cluster
   draws in two colours and `q->offset` is always a cluster boundary. The
   context's style transform still applies afterwards, at the boundary. A
@@ -622,8 +623,9 @@ nothing more.
 - **As a background,** a zero or fully transparent colour paints nothing. A
   span that covers part of a cluster paints the whole cluster, and `q->offset`
   is where the last answer ended, which can be inside one. The text is not cut
-  at a background's edge. Do not rely on the order in which the two callbacks
-  run, or on being asked about text outside the view.
+  at a background's edge. Text out of view is not asked about, so a record's
+  first `q->offset` can lie anywhere in it, in the middle of a hit too. Do not
+  rely on the order in which the two callbacks run.
 
 See `docs/EDITOR_MODEL.md` §11 and `docs/WIDGETS.md` "Per-span colour" and
 "Per-span background".

@@ -120,8 +120,8 @@ typedef struct {
 
 static WLX_Color sb_hit_back(const WLX_Text_Span_Query *q, size_t *span_end, void *user) {
     const SB_Hits *hits = (const SB_Hits *)user;
-    // The first hit that ends after the offset. It can start before it: a row
-    // can begin in the middle of a hit.
+    // The first hit that ends after the offset. It can start before it: a row,
+    // or the part of it in view, can begin in the middle of a hit.
     size_t lo = 0, hi = hits->count;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
@@ -541,6 +541,90 @@ static void span_back_in_a_giant_line_case(WLX_Context *ctx) {
 }
 TEST(span_back_in_a_giant_line) { sb_both(span_back_in_a_giant_line_case); }
 
+// Every byte a span of its own, and a log of which were asked about.
+static size_t sb_first_asked, sb_last_asked, sb_asked_limit, sb_text_limit;
+
+static WLX_Color sb_bytewise(const WLX_Text_Span_Query *q, size_t *span_end, void *user) {
+    (void)user;
+    if (sb_asked++ == 0) sb_first_asked = q->offset;
+    sb_last_asked = q->offset;
+    sb_asked_limit = q->limit;
+    *span_end = q->offset + 1;
+    return sb_color;
+}
+
+// The limit the text colour hook is given for the same row.
+static WLX_Color sb_limit_probe(const WLX_Text_Span_Query *q, size_t *span_end, void *user) {
+    (void)span_end;
+    (void)user;
+    sb_text_limit = q->limit;
+    return (WLX_Color){0};
+}
+
+// A long unwrapped line is asked about where it shows, not from its start and
+// not to its end, whether the answers paint or not. The text at both edges of
+// the view is painted as far as it shows.
+TEST(span_back_asks_about_the_text_in_view) {
+    WLX_Context ctx;
+    sb_init(&ctx);
+    sb_reset(false);
+    memset(sb_doc, 'x', 900);
+    sb_len = 900;
+    sb_idle(&ctx);
+    sb_reveal(&ctx, WLX_EDITOR_REVEAL_NEAREST, 500, 501);
+    sb_back = sb_bytewise;
+    sb_text = sb_limit_probe;
+    for (int paints = 0; paints < 2; paints++) {
+        sb_color = paints ? SB_HIT : (WLX_Color){0};
+        sb_asked = 0;
+        sb_idle(&ctx);
+        sb_collect();
+        ASSERT_TRUE(sb_asked >= 77 && sb_asked <= 80);   // 383 px of 5 px columns
+        ASSERT_TRUE(sb_first_asked > 420 && sb_first_asked <= 500 && sb_last_asked >= 500);
+        ASSERT_EQ_INT((long)sb_text_limit, (long)sb_asked_limit);   // still the row's end
+        ASSERT_TRUE(sb_asked_limit > sb_last_asked + 10);
+        ASSERT_EQ_F(sb_covered(9.0f, 392.0f, 4.0f), paints ? 383.0f : 0.0f, 0.05f);
+    }
+    sb_text = NULL;
+    // A hit that starts left of the view, and one that ends right of it.
+    size_t first = sb_first_asked, last = sb_last_asked;
+    sb_at[0] = first - 5;
+    sb_at[1] = last - 3;
+    sb_mark((SB_Hits){ .at = sb_at, .count = 2, .length = 8, .current = 0 });
+    sb_idle(&ctx);
+    sb_collect();
+    ASSERT_EQ_INT(2, sb_paint_count);
+    ASSERT_EQ_F(sb_paint[0].x, 9.0f, 0.01f);
+    ASSERT_TRUE(sb_paint[0].w > 10.0f && sb_paint[0].w <= 15.01f);
+    ASSERT_EQ_F(sb_paint[1].x + sb_paint[1].w, 392.0f, 0.01f);
+    ASSERT_TRUE(sb_paint[1].w > 10.0f && sb_paint[1].w <= 20.01f);
+    wlx_context_destroy(&ctx);
+}
+
+// A wrapped row can be wider than the view when one character is. The rows
+// keep their stored advances each from its own start, so no row's edges may be
+// looked up among another's: every row is painted whole, whatever its place.
+TEST(span_back_paints_wrapped_rows_wider_than_the_view) {
+    for (size_t lead = 0; lead <= 8; lead++) {
+        WLX_Context ctx;
+        sb_init(&ctx);
+        sb_reset(true);
+        sb_width = 50.0f;   // 42 px of text area; a family is 18 bytes, 90 px
+        memset(sb_doc, 'a', lead);
+        sb_len = lead + (size_t)snprintf(sb_doc + lead, 64, "%s", GR_FAMILY "bcd" GR_FAMILY "ef");
+        sb_color = SB_HIT;
+        sb_back = sb_constant;
+        sb_idle(&ctx);
+        sb_collect();
+        size_t rows = rec_count(WLX_CMD_TEXT);
+        ASSERT_TRUE(rows >= 4);
+        ASSERT_EQ_INT((long)rows, sb_paint_count);
+        for (size_t i = 0; i < rows; i++)
+            ASSERT_EQ_F(sb_paint[i].y, rec_nth(WLX_CMD_TEXT, i)->rect.y, 0.01f);
+        wlx_context_destroy(&ctx);
+    }
+}
+
 // ============================================================================
 // Clusters and answers
 // ============================================================================
@@ -579,6 +663,26 @@ static void span_back_paints_whole_clusters_case(WLX_Context *ctx) {
     ASSERT_EQ_INT(1, (long)rec_count_color(WLX_CMD_RECT, SB_HIT));
 }
 TEST(span_back_paints_whole_clusters) { sb_both(span_back_paints_whole_clusters_case); }
+
+// Spans that start inside a cluster another one has painted and go on past
+// it: each paints what is new, so nothing is painted twice.
+static WLX_Color sb_three_bytes(const WLX_Text_Span_Query *q, size_t *span_end, void *user) {
+    (void)user;
+    *span_end = q->offset + 3 < q->limit ? q->offset + 3 : q->limit;
+    return SB_HIT;
+}
+
+static void span_back_goes_on_past_a_shared_cluster_case(WLX_Context *ctx) {
+    sb_set("a" GR_MARK GR_MARK "bc");   // a cluster of 5 bytes; spans [0,3) [3,6) [6,7)
+    sb_back = sb_three_bytes;
+    sb_idle(ctx);
+    sb_collect();
+    ASSERT_EQ_INT(3, sb_paint_count);
+    SB_EXPECT_PAINT(0, sb_x(0), 4.0f, 25.0f);
+    SB_EXPECT_PAINT(1, sb_x(5), 4.0f, 5.0f);
+    SB_EXPECT_PAINT(2, sb_x(6), 4.0f, 5.0f);
+}
+TEST(span_back_goes_on_past_a_shared_cluster) { sb_both(span_back_goes_on_past_a_shared_cluster_case); }
 
 // An answering machine for every kind of end, and a log of the questions.
 typedef enum { SB_STALL, SB_BACK, SB_BYTE, SB_PAST_ROW, SB_PAST_DOC, SB_MIXED, SB_ANSWERS } SB_Answer;
@@ -962,7 +1066,10 @@ SUITE(editor_span_back) {
     RUN_TEST(span_back_crosses_a_line_break);
     RUN_TEST(span_back_on_and_beside_tabs);
     RUN_TEST(span_back_in_a_giant_line);
+    RUN_TEST(span_back_asks_about_the_text_in_view);
+    RUN_TEST(span_back_paints_wrapped_rows_wider_than_the_view);
     RUN_TEST(span_back_paints_whole_clusters);
+    RUN_TEST(span_back_goes_on_past_a_shared_cluster);
     RUN_TEST(span_back_survives_any_answer);
     RUN_TEST(span_back_recipe_takes_stale_hits);
     RUN_TEST(span_back_lies_under_the_selection);
