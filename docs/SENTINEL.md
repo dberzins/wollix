@@ -44,7 +44,7 @@ installs `0` / `{0}`; the resolver replaces it.
 | `corner_radius` | `0` | pixel-radius mode off; `roundness` drives rounding |
 | `rounded_corners` | `0` | all corners |
 | `min_width`, `min_height`, `max_width`, `max_height` | `0` | unconstrained |
-| pointers and ids (`id`, `out_focused`, `out_view`, `interact_out`, textures) | `NULL` / `{0}` | none |
+| pointers and ids (`id`, `out_focused`, `out_view`, `request`, `interact_out`, textures) | `NULL` / `{0}` | none |
 
 For multi-level color fallbacks use `wlx_color_or(a, b)`: `a` if non-zero,
 otherwise `b`.

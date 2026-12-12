@@ -113,6 +113,30 @@ typedef struct {
     size_t last_visible;   // the text area
 } WLX_Editor_View;
 
+// How a request brings its offset into view. Sideways, both scroll the least
+// distance that shows it.
+typedef enum {
+    WLX_EDITOR_REVEAL_NONE = 0,  // leave the view alone
+    WLX_EDITOR_REVEAL_NEAREST,   // scroll the least distance that shows the row whole
+    WLX_EDITOR_REVEAL_CENTER,    // centre the row, unless it already shows whole
+} WLX_Editor_Reveal;
+
+// What an application asks of an editor, through the request option: set the
+// selection, bring an offset into view, or both ("go to"). The two are
+// independent - select never scrolls, reveal never moves the caret - and
+// neither changes the focus or needs it. Offsets refer to the buffer as it
+// is passed to the call; one past the end reads as the end, one inside a
+// grapheme cluster as its start. The call applies the request in that frame
+// and zeroes it, so set it once for each jump. A zeroed request asks for
+// nothing.
+typedef struct {
+    bool select;               // set the selection: cursor is the caret, equal
+    size_t anchor, cursor;     // offsets an empty one. It applies before this
+                               // frame's keys; no effect during a composition
+    WLX_Editor_Reveal reveal;  // bring offset into view
+    size_t offset;             // moves with this frame's edits, as its text does
+} WLX_Editor_Request;
+
 // Editor widget: a windowed text editor over a caller-owned flat buffer
 // with an explicit length in/out. The widget renders and edits only the
 // visible window, so frame cost is O(viewport) regardless of the document
@@ -164,6 +188,12 @@ typedef struct {
     // line, the line count and the visible lines (see WLX_Editor_View). Every
     // call writes it whole, a skipped widget's included.
     WLX_Editor_View *out_view;  // [Z]
+
+    // Optional request, applied and zeroed by the call (see
+    // WLX_Editor_Request). It waits, untouched, while the editor is not
+    // called. One made without any input needs wlx_request_frame, or a loop
+    // that rests between frames does not run the frame that applies it.
+    WLX_Editor_Request *request;  // [Z]
 
     // Read-only mode: focus, selection, and copy keep working; every
     // mutation is rejected.
@@ -218,6 +248,7 @@ typedef struct {
         .span_color_user = NULL, \
         .out_focused = NULL, \
         .out_view = NULL, \
+        .request = NULL, \
         .read_only = false, \
         .show_scrollbar = true, \
         .line_numbers = false, \
@@ -253,14 +284,16 @@ WLXDEF WLX_Editor_Opt wlx_editor_opt_defaults(void);
 // docs/EDITOR_MODEL.md explains the model.
 //
 // One frame of wlx_editor_impl, stage by stage:
-//   1. options and edits   wlx_resolve_opt_editor; wlx_editor_edit_stage
+//   1. options and edits   wlx_resolve_opt_editor; wlx_editor_request_take
+//                          and wlx_editor_select; wlx_editor_edit_stage
 //                          (keys, typing, undo, composition), before any
 //                          geometry, against the pre-edit line index
 //   2. sync                wlx_editor_index_sync, wlx_editor_resolve_band,
 //                          wlx_editor_geom_env_sync
 //   3. scroll              wlx_editor_scroll_limits, wlx_editor_scroll_resolve
 //   4. pointer             wlx_editor_caret_input
-//   5. caret follow        wlx_editor_reveal_linear / _wrapped
+//   5. reveal              wlx_editor_reveal_linear / _wrapped: the caret
+//                          after it moved, or a request's offset
 //   6. window build        wlx_editor_window_build_linear / _wrapped,
 //                          wlx_editor_report_view
 //   7. draw                the selection (wlx_text_draw_range),
@@ -280,7 +313,7 @@ WLXDEF WLX_Editor_Opt wlx_editor_opt_defaults(void);
 //   anchor         (first_line, y_frac)         (first_line, first_row, y_frac)
 //   horizontal     scroll_x over a windowed     none
 //                  measure origin
-//   caret follow   wlx_editor_reveal_linear     wlx_editor_reveal_wrapped
+//   reveal         wlx_editor_reveal_linear     wlx_editor_reveal_wrapped
 //   window build   wlx_editor_window_build_     wlx_editor_window_build_
 //                  linear                       wrapped
 //   bottom clamp   the scroll limit             the bottom anchor, filled
@@ -384,6 +417,7 @@ typedef struct WLX_Editor_Call {
     WLX_Interaction inter;
     WLX_Editor_Band eb;
     const WLX_Text_Build_Inputs *wrap_inputs; // frame-stack wrap inputs; meaningful when WRAPPED
+    WLX_Editor_Request request;    // the caller's, taken and zeroed before the edits
     WLX_Editor_Mode mode;
     size_t line_count;
     float content_h;
@@ -1193,8 +1227,8 @@ static float wlx_editor_wrap_bottom_pseudo(const WLX_Editor_Call *f)
 // ----------------------------------------------------------------------------
 // Stage 1: options and edits
 //
-// Option resolution, then the edit stage: motion keys, typing, deletion, undo
-// and composition, run before any geometry.
+// Option resolution, the caller's request, then the edit stage: motion keys,
+// typing, deletion, undo and composition, run before any geometry.
 // ----------------------------------------------------------------------------
 
 static void wlx_resolve_opt_editor(const WLX_Context *ctx, WLX_Editor_Opt *opt) {
@@ -1230,6 +1264,53 @@ typedef struct {
     size_t pre_len;            // the document length before the edit
     bool pre_probe_ok;         // the index matched the pre-edit bytes
 } WLX_Editor_Edit;
+
+// Take the caller's request: copied for this frame and zeroed at once, so no
+// path applies it twice. An editor that will not lay out its text (no index
+// record, no font size) leaves it for a later call. That is decided here,
+// before the edits, because the selection applies ahead of them.
+static WLX_Editor_Request wlx_editor_request_take(const WLX_Editor_Opt *opt,
+    const WLX_Line_Index *idx)
+{
+    WLX_Editor_Request rq;
+    wlx_zero_struct(rq);
+    if (opt->request == NULL || idx == NULL || opt->font_size <= 0) return rq;
+    rq = *opt->request;
+    wlx_zero_struct(*opt->request);
+    return rq;
+}
+
+// Apply a requested selection, ahead of the frame's keys so they act on it.
+// The caret is latched as already followed: the request moves the view only
+// through its reveal half, whether or not the editor has the focus. A
+// drag-select in progress ends, or it would pull the caret back to the
+// pointer. While a composition string is in the buffer the caret is the
+// input method's, and the request leaves it there.
+static void wlx_editor_select(WLX_Text_Edit_State *st, const char *doc, size_t doc_len,
+    size_t anchor, size_t cursor)
+{
+    if (wlx_text_edit_composing(st)) return;
+    st->cursor_pos = wlx_text_normalize_cursor_offset(doc, doc_len, cursor);
+    st->selection_anchor = wlx_text_normalize_cursor_offset(doc, doc_len, anchor);
+    st->prev_cursor_pos = st->cursor_pos;
+    st->preferred_x_valid = false;
+    st->cursor_blink_time = 0.0f;
+    wlx_text_edit_gesture_end(st);
+}
+
+// Where a request's reveal offset is after this frame's edits: at or past
+// the edit it moves with its text, inside the replaced bytes it falls back
+// to their start, before them it stays.
+static size_t wlx_editor_request_target(const WLX_Editor_Edit *ed, size_t offset)
+{
+    const WLX_Text_Edit_Span *sp = &ed->span;
+    if (offset > ed->pre_len) offset = ed->pre_len;
+    if (sp->edited) {
+        if (offset >= sp->old_end) offset = offset - sp->old_end + sp->new_end;
+        else if (offset > sp->start) offset = sp->start;
+    }
+    return wlx_text_normalize_cursor_offset(ed->doc, ed->doc_len, offset);
+}
 
 static bool wlx_editor_motion_vertical(const WLX_Editor_Call *f,
     float motion_w, size_t page_lines, bool shift)
@@ -2006,11 +2087,19 @@ static bool wlx_editor_caret_input(const WLX_Editor_Call *f, WLX_Editor_Scroll *
 }
 
 // ----------------------------------------------------------------------------
-// Stage 5: caret follow
+// Stage 5: reveal
 //
 // Bringing an offset into view, wrapped and unwrapped: the caret's, after it
-// moved.
+// moved, or a request's.
 // ----------------------------------------------------------------------------
+
+// Rows shown above a centred one: half of the whole rows the band holds
+// besides it, the odd one below.
+static size_t wlx_editor_center_lead(const WLX_Editor_Call *f)
+{
+    size_t band_rows = (size_t)(f->eb.band.h / f->line_h);
+    return band_rows > 0 ? (band_rows - 1) / 2 : 0;
+}
 
 // Bring an offset into view, wrapped: a row above the window anchors to its
 // top; one below bottom-aligns via the backward fill, which doubles as the
@@ -2022,8 +2111,11 @@ static bool wlx_editor_caret_input(const WLX_Editor_Call *f, WLX_Editor_Scroll *
 // band shorter than a row skips that: it can show no row whole, so it shows
 // the top of the target's row, where revealing the top and bottom-aligning
 // would undo each other on every caret move. (A drag that is auto-scrolling
-// skips the caret's follow at the call site.)
-static void wlx_editor_reveal_wrapped(const WLX_Editor_Call *f, size_t offset)
+// skips the caret's follow at the call site.) With center, a row that does
+// not show whole is centred instead of aligned to the nearer edge, again
+// through the backward fill; the window build's bottom clamp covers the
+// document's end.
+static void wlx_editor_reveal_wrapped(const WLX_Editor_Call *f, size_t offset, bool center)
 {
     const WLX_Text_Build_Inputs *wrap_inputs = f->wrap_inputs;
     const WLX_Line_Index *idx = f->idx;
@@ -2049,11 +2141,8 @@ static void wlx_editor_reveal_wrapped(const WLX_Editor_Call *f, size_t offset)
             && (target_row < state->first_row
                 || (target_row == state->first_row
                     && state->y_frac * line_h > WLX_EDITOR_ROW_EPSILON)));
-    if (above) {
-        state->first_line = target_line;
-        state->first_row = target_row;
-        state->y_frac = 0.0f;
-    } else {
+    bool below = false;
+    if (!above) {
         size_t rows_between = 0;
         bool far = target_line - state->first_line > band_rows + WLX_EDITOR_FAR_JUMP_SLACK_ROWS;
         if (!far) {
@@ -2064,21 +2153,31 @@ static void wlx_editor_reveal_wrapped(const WLX_Editor_Call *f, size_t offset)
         }
         if (!far) rows_between = rows_between + target_row - state->first_row;
         float target_bottom = ((float)rows_between + 1.0f - state->y_frac) * line_h;
-        if (far || target_bottom > band_h + WLX_EDITOR_ROW_EPSILON) {
-            size_t need = (size_t)ceilf(band_h / line_h);
-            size_t a_line = 0, a_row = 0;
-            float y_frac = 0.0f;
-            size_t got = wlx_editor_bottom_align(f, target_line, target_row, need,
-                &a_line, &a_row, &y_frac);
-            if (got >= need && need > 0) {
-                state->first_line = a_line;
-                state->first_row = a_row;
-                state->y_frac = y_frac;
-            } else {
-                state->first_line = 0;
-                state->first_row = 0;
-                state->y_frac = 0.0f;
-            }
+        below = far || target_bottom > band_h + WLX_EDITOR_ROW_EPSILON;
+    }
+
+    if (center && (above || below)) {
+        (void)wlx_editor_wrap_fill_backward(wrap_inputs, idx, target_line, target_row,
+            wlx_editor_center_lead(f) + 1, &state->first_line, &state->first_row);
+        state->y_frac = 0.0f;
+    } else if (above) {
+        state->first_line = target_line;
+        state->first_row = target_row;
+        state->y_frac = 0.0f;
+    } else if (below) {
+        size_t need = (size_t)ceilf(band_h / line_h);
+        size_t a_line = 0, a_row = 0;
+        float y_frac = 0.0f;
+        size_t got = wlx_editor_bottom_align(f, target_line, target_row, need,
+            &a_line, &a_row, &y_frac);
+        if (got >= need && need > 0) {
+            state->first_line = a_line;
+            state->first_row = a_row;
+            state->y_frac = y_frac;
+        } else {
+            state->first_line = 0;
+            state->first_row = 0;
+            state->y_frac = 0.0f;
         }
     }
 }
@@ -2088,9 +2187,13 @@ static void wlx_editor_reveal_wrapped(const WLX_Editor_Call *f, size_t offset)
 // cap-bounded prefix measure of the target's line against scroll_x. A band
 // shorter than a row shows the top of the target's line, as the wrapped
 // reveal does: aligning the line's top and its bottom undid each other on
-// every caret move.
+// every caret move. With center, a line that does not show whole is centred
+// instead of aligned to the nearer edge. That works in lines from the
+// anchor, not in pixels from the document's top: those are too coarse in a
+// float at a million lines to tell a line that just shows whole from one
+// that does not.
 static void wlx_editor_reveal_linear(const WLX_Editor_Call *f,
-    WLX_Editor_Scroll *scr, size_t offset)
+    WLX_Editor_Scroll *scr, size_t offset, bool center)
 {
     WLX_Editor_State *state = f->state;
     const WLX_Line_Index *idx = f->idx;
@@ -2104,13 +2207,29 @@ static void wlx_editor_reveal_linear(const WLX_Editor_Call *f,
     size_t target_line = wlx_line_index_line_of(idx, offset);
     float target_top = (float)target_line * line_h;
     bool whole_row = band.h + WLX_EDITOR_ROW_EPSILON >= line_h;
-    if (!whole_row || target_top < *scroll_y) {
-        *scroll_y = target_top;
-    } else if (target_top + line_h > *scroll_y + band.h) {
-        *scroll_y = target_top + line_h - band.h;
+    if (center && whole_row) {
+        float top = ((float)((ptrdiff_t)target_line - (ptrdiff_t)state->first_line)
+            - state->y_frac) * line_h;
+        if (top < -WLX_EDITOR_ROW_EPSILON
+            || top + line_h > band.h + WLX_EDITOR_ROW_EPSILON) {
+            size_t lead = wlx_editor_center_lead(f);
+            state->first_line = target_line > lead ? target_line - lead : 0;
+            state->y_frac = 0.0f;
+            *scroll_y = (float)state->first_line * line_h;
+            if (*scroll_y > max_scroll_y) {
+                *scroll_y = max_scroll_y;
+                wlx_editor_anchor_set_scroll_y(f, *scroll_y);
+            }
+        }
+    } else {
+        if (!whole_row || target_top < *scroll_y) {
+            *scroll_y = target_top;
+        } else if (target_top + line_h > *scroll_y + band.h) {
+            *scroll_y = target_top + line_h - band.h;
+        }
+        *scroll_y = wlx_clampf(*scroll_y, 0.0f, max_scroll_y);
+        wlx_editor_anchor_set_scroll_y(f, *scroll_y);
     }
-    *scroll_y = wlx_clampf(*scroll_y, 0.0f, max_scroll_y);
-    wlx_editor_anchor_set_scroll_y(f, *scroll_y);
 
     size_t line_start = idx->offsets[target_line];
     size_t text_end = wlx_editor_line_text_end(doc, doc_len, idx, target_line);
@@ -2780,8 +2899,9 @@ static WLX_Text_Geom_Env wlx_editor_geom_env(const WLX_Context *ctx, WLX_Text_St
     return genv;
 }
 
-// Caret input and caret-follow: the pointer and the keys move the caret,
-// then a caret change drags the view after it.
+// Caret input, then the reveal: the pointer and the keys move the caret, and
+// a caret change drags the view after it, unless a request names the offset
+// to show.
 static void wlx_editor_caret_stage(const WLX_Editor_Call *f, WLX_Editor_Scroll *scr,
     const WLX_Editor_Edit *ed)
 {
@@ -2807,10 +2927,20 @@ static void wlx_editor_caret_stage(const WLX_Editor_Call *f, WLX_Editor_Scroll *
     // (wlx_text_edit_view_held, plus the horizontal thumb here).
     bool follow = idx != NULL && idx->count > 0 && !state->hbar.active
         && wlx_text_edit_follow_due(&state->caret, inter.focused, ed->changed, caret_moved);
+    // A request's offset takes the caret's place. It asks for neither the
+    // focus nor a free view, and it wins the frame over the wheel and a held
+    // thumb, which have already scrolled above.
+    bool center = false;
+    size_t target = state->caret.cursor_pos;
+    if (f->request.reveal != WLX_EDITOR_REVEAL_NONE && idx != NULL && idx->count > 0) {
+        follow = true;
+        center = f->request.reveal == WLX_EDITOR_REVEAL_CENTER;
+        target = wlx_editor_request_target(ed, f->request.offset);
+    }
     if (follow && mode == WLX_EDITOR_MODE_WRAPPED) {
-        wlx_editor_reveal_wrapped(f, state->caret.cursor_pos);
+        wlx_editor_reveal_wrapped(f, target, center);
     } else if (follow && mode == WLX_EDITOR_MODE_LINEAR) {
-        wlx_editor_reveal_linear(f, scr, state->caret.cursor_pos);
+        wlx_editor_reveal_linear(f, scr, target, center);
     }
     wlx_text_edit_caret_latch(&state->caret, inter.focused);
     if (caret_moved || ed->changed) state->caret.cursor_blink_time = 0.0f;
@@ -2908,7 +3038,8 @@ static void wlx_editor_build_and_draw(const WLX_Editor_Call *f, WLX_Editor_Scrol
 // input and follow, the window build, and the draw.
 static void wlx_editor_run(WLX_Context *ctx, const WLX_Editor_Opt *opt,
     WLX_Editor_State *state, WLX_Interaction inter, WLX_Line_Index *idx,
-    const WLX_Editor_Edit *ed, WLX_Text_Style ts, WLX_Rect input_rect, float border_inset)
+    const WLX_Editor_Edit *ed, const WLX_Editor_Request *request, WLX_Text_Style ts,
+    WLX_Rect input_rect, float border_inset)
 {
     const char *doc = ed->doc;
     size_t doc_len = ed->doc_len;
@@ -2976,6 +3107,7 @@ static void wlx_editor_run(WLX_Context *ctx, const WLX_Editor_Opt *opt,
         .tab_advance = tab_advance, .input_rect = input_rect, .inter = inter,
         .eb = eb, .wrap_inputs = &wrap_inputs, .mode = mode,
         .line_count = line_count, .content_h = content_h,
+        .request = *request,
         .margs = { ctx, doc, doc_len, ts, tab_advance, 0.0f },
     };
     WLX_Editor_Scroll scr = {0};
@@ -3077,6 +3209,9 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
     // owner and the input anchor (it equals persistent.id: both are
     // wlx_widget_id of this call site).
     WLX_Line_Index *idx = wlx_editor_index_get(ctx, inter.id);
+    WLX_Editor_Request request = wlx_editor_request_take(&opt, idx);
+    if (request.select)
+        wlx_editor_select(&state->caret, buffer, *length, request.anchor, request.cursor);
     WLX_Editor_Edit ed = wlx_editor_edit_stage(ctx, &opt, state, inter, idx,
         buffer, buffer_cap, length);
     bool changed = ed.changed;
@@ -3090,7 +3225,7 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
     WLX_Rect input_rect = field.input_rect;
 
     if (opt.font_size > 0) {
-        wlx_editor_run(ctx, &opt, state, inter, idx, &ed, ts, input_rect,
+        wlx_editor_run(ctx, &opt, state, inter, idx, &ed, &request, ts, input_rect,
             field.border_inset);
     }
 

@@ -200,7 +200,19 @@ static void check_frame(void) {
             size_t len = strlen(doc);
             WLX_Editor_Opt eo = wlx_editor_opt_defaults();
             eo.wrap = true;
+            WLX_Editor_View view = WLX_Editor_View();
+            WLX_Editor_Request request = WLX_Editor_Request();
+            request.select = true;
+            request.anchor = 12;
+            request.cursor = 18;
+            request.reveal = WLX_EDITOR_REVEAL_NEAREST;
+            request.offset = 12;
+            eo.out_view = &view;
+            eo.request = &request;
             (void)wlx_editor_impl(&ctx, "doc", doc, sizeof(doc), &len, eo, __FILE__, __LINE__);
+            CHECK(view.anchor == 12 && view.cursor == 18);
+            CHECK(view.line == 1 && view.line_start == 12 && view.line_count == 3);
+            CHECK(!request.select && request.reveal == WLX_EDITOR_REVEAL_NONE);
         }
         wlx_scroll_panel_end(&ctx);
     }

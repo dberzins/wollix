@@ -244,7 +244,10 @@ hit-testing).
 4. Interaction rect (starts after the previous frame's gutter width);
    interaction fetch.
 5. Multi-click clock advance.
-6. **Edits** (`wlx_editor_edit_stage`) — before any geometry, so
+6. The caller's request (`.request`) is copied and zeroed
+   (`wlx_editor_request_take`) and its selection applied
+   (`wlx_editor_select`), ahead of the keys. Then **edits**
+   (`wlx_editor_edit_stage`) — before any geometry, so
    index, window, and caret see the mutated buffer: the pre-edit index
    probe, then the shared edit phase (`wlx_text_edit_phase`: the keys
    on a focused frame, a composition span held without focus adopted);
@@ -288,11 +291,14 @@ hit-testing).
     `wlx_editor_reveal_linear` (which decomposes at its site) with the
     caret as the offset to bring into view, gated off while either thumb
     is held or a drag-select auto-scrolls (`wlx_text_edit_follow_due` and
-    the horizontal thumb).
+    the horizontal thumb). A request's reveal runs the same function,
+    ungated, with its own offset, moved through step 6's edit span
+    (`wlx_editor_request_target`).
 17. Document-rebuilt reach release (`max_line_w`, `h_reach_open`).
 18. Window build (wrapped or linear) — produces the frame's records;
     the wrapped build's bottom clamp may rewrite the anchor and the
-    final `scroll_y` (the one sanctioned mid-build write).
+    final `scroll_y` (the one sanctioned mid-build write). The caller's
+    view report (`.out_view`, `wlx_editor_report_view`) reads the result.
 19. Selection draw, composition decoration (`wlx_editor_draw_preedit`),
     text draw, gutter draw. The text draw hands each
     visible record to `wlx_text_draw_record_spans` with the covering
@@ -335,8 +341,8 @@ Summary only — the site-local comments carry the full rationale.
 
 | Value | Written by (phase) | Read by |
 |---|---|---|
-| `scroll_y` (derived view of the anchor; pseudo-pixels under wrap) | Derived in scroll limits (13); wheel/thumb (14); mouse auto-scroll (15); linear caret-follow (16); wrapped window build's bottom clamp (18) — every writer decomposes into the anchor at its site | Caret input (15), caret-follow (16), window builds (18), carets and bars (20) |
-| Anchor `(first_line, first_row, y_frac)` (persistent, THE authoritative scroll state) | Wrap-toggle remap (3); anchor clamp (12); limits clamp normalization (13); gesture-site decomposes (14-16); wrapped caret-follow (16); wrapped build bottom clamp (18) | Scroll limits (13), wrap hit/auto-scroll (15), wrapped caret-follow (16), window builds (18), gutter (19), linear caret placement (20) |
+| `scroll_y` (derived view of the anchor; pseudo-pixels under wrap) | Derived in scroll limits (13); wheel/thumb (14); mouse auto-scroll (15); linear reveal (16); wrapped window build's bottom clamp (18) — every writer decomposes into the anchor at its site | Caret input (15), caret-follow (16), window builds (18), carets and bars (20) |
+| Anchor `(first_line, first_row, y_frac)` (persistent, THE authoritative scroll state) | Wrap-toggle remap (3); anchor clamp (12); limits clamp normalization (13); gesture-site decomposes (14-16); wrapped reveal, and the linear one when it centres (16); wrapped build bottom clamp (18) | Scroll limits (13), wrap hit/auto-scroll (15), wrapped caret-follow (16), window builds (18), gutter (19), linear caret placement (20) |
 | `h_reach_open` (persistent, cross-frame) | Both window builds (18); rebuilt-document release (17) | Next frame: band resolve (10, bar visibility), scroll limits (13, open reach limit) |
 | `max_line_w` (persistent, monotone per document generation) | Grown by the linear window build (18); zeroed by the rebuilt-document release (17) | Band resolve (10), scroll limits (13), carets and bars (20, thumb range) |
 | Wrapped bottom anchor cache (persistent, end-relative) | Filled on a miss by scroll limits (13) or the wrapped build's bottom clamp (18); shifted or dropped by the index rebuild (9); dropped by the environment check (11) | Scroll limits (13, thumb range end), wrapped build bottom clamp (18) |

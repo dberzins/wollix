@@ -16,6 +16,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   document as the call returns it, on a grapheme cluster boundary, even
   when the document shrank behind an unfocused editor. Reading them costs
   no pass over the document.
+- **An application can tell the editor where to go.** `.request` on
+  `wlx_editor` points at a `WLX_Editor_Request`: set the selection, bring an
+  offset into view, or both. The call applies it in that frame and zeroes
+  it.
+  - It works in the editor's first frame, without the focus, and in a
+    read-only editor. A jump costs what paging costs, at any document size.
+  - `WLX_EDITOR_REVEAL_NEAREST` scrolls the least distance that shows the
+    row. `WLX_EDITOR_REVEAL_CENTER` centres it, unless it already shows.
+  - Setting the selection never scrolls, and a reveal never moves the
+    caret.
 
 ## [0.11.0] - 2026-12-12
 

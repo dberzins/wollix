@@ -1,6 +1,7 @@
 // perf_editor.c - wlx_editor perf gate: frame cost must be flat with the
 // document size (100 KB vs 10 MB / 1M lines), idle frames must run no
-// O(document) work (index rebuild counter stays put), and scroll cost is
+// O(document) work (index rebuild counter stays put), and the cost of a
+// scroll, and of a jump to an offset anywhere in the document, is
 // O(viewport). Both modes are gated: no-wrap and wrapped, plus a wrapped
 // pathological single-hard-line document whose per-line budget bounds the
 // frame. Build: make perf-editor. Prints per-phase frame averages and
@@ -118,14 +119,19 @@ static WLX_Color hl_span_color(const WLX_Text_Span_Query *q, size_t *span_end, v
 // Frames pass hl_span_color to the editor while set.
 static bool g_highlight;
 
+// The editor's request in every frame below: empty, except on a jump.
+static WLX_Editor_Request g_request;
+
 typedef struct {
     double first_frame_ms; // includes the initial index build
     double idle_avg_ms;
     double scroll_avg_ms;
+    double reveal_avg_ms;  // a jump to an offset, spread over the document
     double edit_avg_ms;    // keystroke at offset 0: memmove + index tail shift
     double compose_avg_ms; // composition frame at offset 0: drop + re-apply the span
     double held_avg_ms;    // a held composition string at offset 0: the span stays
     uint32_t rebuilds_after_idle;
+    uint32_t rebuilds_after_reveal; // must equal rebuilds_after_idle
     uint32_t rebuilds_after_edits; // must equal rebuilds_after_idle: typing patches
     uint32_t patches_after_edits;
     uint32_t rebuilds_after_compose; // must equal rebuilds_after_idle: composing patches
@@ -139,7 +145,7 @@ static void run_frame_input(WLX_Context *ctx, char *buf, size_t cap, size_t *len
         NULL, NULL, NULL, 0, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     (void)wlx_editor_impl(ctx, NULL, buf, cap, len,
-        wlx_default_editor_opt(.font_size = 16, .wrap = wrap,
+        wlx_default_editor_opt(.font_size = 16, .wrap = wrap, .request = &g_request,
             .span_color = g_highlight ? hl_span_color : NULL), "perf_editor", 1);
     wlx_layout_end(ctx);
     test_frame_end(ctx);
@@ -200,6 +206,28 @@ static Perf_Result run_case(char *buf, size_t cap, size_t *len, int frames, bool
         if (scroll < r.scroll_avg_ms) r.scroll_avg_ms = scroll;
     }
     r.rebuilds_after_idle = ctx.editor_indices.count > 0
+        ? ctx.editor_indices.items[0].rebuilds : 0;
+
+    // Jumps: each frame centres another offset, in a fixed scattered order,
+    // so every one brings in a viewport of lines. The last goes back to the
+    // start for the edits below.
+    r.reveal_avg_ms = 1e9;
+    for (int rep = 0; rep < 3; rep++) {
+        size_t pick = 12345;
+        t0 = now_ms();
+        for (int i = 0; i < frames; i++) {
+            pick = (pick * 1103515245u + 12345u) & 0x7FFFFFFFu;
+            g_request.reveal = WLX_EDITOR_REVEAL_CENTER;
+            g_request.offset = pick % *len;
+            run_frame(&ctx, buf, cap, len, 0.0f, wrap);
+        }
+        double reveal = (now_ms() - t0) / frames;
+        if (reveal < r.reveal_avg_ms) r.reveal_avg_ms = reveal;
+    }
+    g_request.reveal = WLX_EDITOR_REVEAL_NEAREST;
+    g_request.offset = 0;
+    run_frame(&ctx, buf, cap, len, 0.0f, wrap);
+    r.rebuilds_after_reveal = ctx.editor_indices.count > 0
         ? ctx.editor_indices.items[0].rebuilds : 0;
 
     // Editing worst case: focus at the document start, then one typed
@@ -779,6 +807,10 @@ int main(void) {
     printf("%-22s %10.4fms %10.4fms %10.4fms %10.4fms %10.4fms %10.4fms\n", "scroll frame avg",
         rs.scroll_avg_ms, rl.scroll_avg_ms, ws.scroll_avg_ms, wl.scroll_avg_ms, wm.scroll_avg_ms,
         hs.scroll_avg_ms);
+    printf("%-22s %10.4fms %10.4fms %10.4fms %10.4fms %10.4fms %10.4fms  (a jump anywhere)\n",
+        "reveal frame avg",
+        rs.reveal_avg_ms, rl.reveal_avg_ms, ws.reveal_avg_ms, wl.reveal_avg_ms, wm.reveal_avg_ms,
+        hs.reveal_avg_ms);
     printf("%-22s %10.4fms %10.4fms %10.4fms %10.4fms %10.4fms %10.4fms  (keystroke at offset 0)\n",
         "edit frame avg",
         rs.edit_avg_ms, rl.edit_avg_ms, ws.edit_avg_ms, wl.edit_avg_ms, wm.edit_avg_ms,
@@ -787,6 +819,10 @@ int main(void) {
         rs.rebuilds_after_idle, rl.rebuilds_after_idle,
         ws.rebuilds_after_idle, wl.rebuilds_after_idle, wm.rebuilds_after_idle,
         hs.rebuilds_after_idle);
+    printf("%-22s %11u %12u %12u %12u %12u %12u\n", "rebuilds after reveal",
+        rs.rebuilds_after_reveal, rl.rebuilds_after_reveal,
+        ws.rebuilds_after_reveal, wl.rebuilds_after_reveal, wm.rebuilds_after_reveal,
+        hs.rebuilds_after_reveal);
     printf("%-22s %11u %12u %12u %12u %12u %12u\n", "rebuilds after edits",
         rs.rebuilds_after_edits, rl.rebuilds_after_edits,
         ws.rebuilds_after_edits, wl.rebuilds_after_edits, wm.rebuilds_after_edits,
@@ -835,6 +871,10 @@ int main(void) {
     {
         const Perf_Result *typed[] = { &rs, &rl, &ws, &wl, &wm, &hs };
         for (size_t i = 0; i < sizeof(typed) / sizeof(typed[0]); i++) {
+            if (typed[i]->rebuilds_after_reveal != typed[i]->rebuilds_after_idle) {
+                fprintf(stderr, "FAIL: a jump rebuilt the line index (case %zu)\n", i);
+                failures++;
+            }
             if (typed[i]->rebuilds_after_edits != typed[i]->rebuilds_after_idle) {
                 fprintf(stderr, "FAIL: a typing frame rebuilt the line index (case %zu)\n", i);
                 failures++;
@@ -865,6 +905,14 @@ int main(void) {
         fprintf(stderr, "FAIL: scroll frame cost grows with document size\n");
         failures++;
     }
+    if (rl.reveal_avg_ms > rs.reveal_avg_ms * 3.0 + 0.05) {
+        fprintf(stderr, "FAIL: the cost of a jump grows with document size\n");
+        failures++;
+    }
+    if (wl.reveal_avg_ms > ws.reveal_avg_ms * 3.0 + 0.05) {
+        fprintf(stderr, "FAIL: the cost of a wrapped jump grows with document size\n");
+        failures++;
+    }
     if (wl.idle_avg_ms > ws.idle_avg_ms * 3.0 + 0.05) {
         fprintf(stderr, "FAIL: wrapped idle frame cost grows with document size\n");
         failures++;
@@ -876,7 +924,7 @@ int main(void) {
     // The single-line document has no size peer; its bound is absolute:
     // the per-line budget keeps wrapped steady-state frames sub-frame-
     // budget even when the whole document is one hard line.
-    if (wm.idle_avg_ms > 2.0 || wm.scroll_avg_ms > 2.0) {
+    if (wm.idle_avg_ms > 2.0 || wm.scroll_avg_ms > 2.0 || wm.reveal_avg_ms > 2.0) {
         fprintf(stderr, "FAIL: wrapped mega-line frame cost exceeds budget bound\n");
         failures++;
     }

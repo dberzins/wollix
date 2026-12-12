@@ -321,8 +321,10 @@ static int test_span_assert_hits = 0;
 #include "test_editor_span_color.c"
 
 // wlx_editor's surface for the application: the view report (.out_view)
-// over the caret, the selection and the visible lines. Reuses ev_state, so
-// it follows test_editor_view.c.
+// over the caret, the selection and the visible lines, and the request
+// (.request) that sets the selection and brings an offset into view, beside
+// edits, gestures and compositions. Reuses ev_state, so it follows
+// test_editor_view.c.
 #include "test_editor_surface.c"
 
 // Composition input on the text widgets: the no-composition identity

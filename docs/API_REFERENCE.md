@@ -3371,6 +3371,7 @@ mode toggles.
 | `span_color` / `span_color_user` | `WLX_Text_Span_Color_Fn` / `void *` | `NULL` | Per-span colour callback (syntax highlighting): asked at draw time for the visible records only, never retained; zero colour = `front_color`; span colours take the disabled shift and opacity. See "Per-span colour" in the text section |
 | `out_focused` | `bool *` | `NULL` | Receives this frame's focus state |
 | `out_view` | `WLX_Editor_View *` | `NULL` | Receives the caret, the selection, the caret's line, the line count and the visible lines (below) |
+| `request` | `WLX_Editor_Request *` | `NULL` | Asks the editor to set the selection or to bring an offset into view; applied and zeroed by the call (below) |
 | `read_only` | `bool` | `false` | Rejects mutations; focus, caret, selection, copy keep working |
 | `show_scrollbar` | `bool` | `true` | Draggable scrollbars while overflowing (vertical exact unwrapped / approximate wrapped, horizontal approximate) |
 | `line_numbers` | `bool` | `false` | Leading line-number gutter; gutter presses never touch caret, selection, or focus |
@@ -3406,6 +3407,44 @@ What `.out_view` receives. Every call writes the whole struct.
 There is no column: `cursor - line_start` is the byte column, and
 [WIDGETS.md](WIDGETS.md#reading-the-caret-and-the-view) shows how to count
 characters.
+
+### `WLX_Editor_Request`
+
+```c
+typedef enum {
+    WLX_EDITOR_REVEAL_NONE = 0,  // leave the view alone
+    WLX_EDITOR_REVEAL_NEAREST,   // scroll the least distance that shows the row whole
+    WLX_EDITOR_REVEAL_CENTER,    // centre the row, unless it already shows whole
+} WLX_Editor_Reveal;
+
+typedef struct {
+    bool select;               // set the selection: cursor is the caret
+    size_t anchor, cursor;
+    WLX_Editor_Reveal reveal;  // bring offset into view
+    size_t offset;
+} WLX_Editor_Request;
+```
+
+What `.request` asks. The call applies it in that frame and zeroes it; a
+zeroed request asks for nothing.
+
+- **The two halves are independent.** `select` never scrolls. `reveal` never
+  moves the caret or the selection. "Go to" uses both. Neither needs or
+  changes the focus, and both work in a read-only editor.
+- **Offsets** refer to the buffer as it is passed to the call. One past the
+  end reads as the end, and one inside a grapheme cluster as its start.
+- **Beside this frame's input:** the selection applies before the keys, so
+  typing in the same frame replaces it. The reveal offset moves with the
+  frame's edits, as its text does. The reveal wins the frame over the wheel
+  and a held scrollbar thumb, and the thumb takes the view back on the next.
+- **During a composition** the caret is the input method's, and `select` has
+  no effect. `reveal` still scrolls.
+- **It waits only for its editor.** While the editor is not called, or is
+  skipped, the request stays as it is.
+
+In a wrapped line longer than `WLX_TEXT_LINE_MAX_UNITS`, an offset past the
+budget has no row; the last row stands in for it. Usage is in
+[WIDGETS.md](WIDGETS.md#going-to-a-place).
 
 ---
 

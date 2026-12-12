@@ -36,6 +36,7 @@ invariant registry contributors must preserve, see
 10. [Configuration](#10-configuration)
 11. [Per-Span Colour](#11-per-span-colour)
 12. [Composition](#12-composition)
+13. [Readout and Requests](#13-readout-and-requests)
 
 ---
 
@@ -739,3 +740,56 @@ caret outside the built window is placed just past the band edge on its
 side without building its row, and the anchor pins it to that edge. An
 empty document places and draws the caret at the band origin in both
 modes.
+
+---
+
+## 13. Readout and Requests
+
+An application reads the editor through `.out_view` and steers it through
+`.request`. Both pass byte offsets between the caller and the widget, so
+what matters is when in the frame each one is read:
+
+```
+ buffer as passed in                              buffer as returned
+        |                                                  |
+   select --> edits --> index --> scroll --> reveal --> window build --> view report
+                |                              ^
+                +---- the edit span moves -----+
+                      the reveal offset
+```
+
+- **The selection applies first**, against the bytes the caller computed it
+  from. The frame's keys then act on it, as on any selection.
+- **The reveal offset crosses the edits.** It moves by the same span that
+  patches the line index and shifts the retained geometry (Section 2): at or
+  past the edit it moves with its text, inside the replaced bytes it falls
+  back to their start, before them it stays.
+- **The report comes last**, after the window build, which may still move the
+  scroll anchor (Section 7). Its offsets are the returned buffer's.
+
+No offset of the caller's outlives the call. The request is copied and zeroed
+before the edits, and it is never held for a later frame, where the text
+under it could have changed.
+
+**One definition of "in view".** Caret-follow and a request run the same two
+functions, one per mode, with the caret or the requested offset as the target.
+What differs is the trigger. The follow needs the focus, a caret that moved and
+a view no gesture holds; a request needs none of them.
+
+- `select` records the caret as already followed. Without that, a selection
+  set in a focused editor would scroll the view at once, and one set in an
+  unfocused editor on some later frame, when the focus arrives.
+- `CENTER` leaves a row that shows whole where it is. Otherwise it places
+  `(n - 1) / 2` whole rows above the target's, `n` being the whole rows the
+  band holds, and the document's ends clamp it. It counts rows from the scroll
+  anchor, never pixels from the document's top: a float no longer holds those
+  exactly at a million lines.
+
+**The report's caret may differ from the state's.** An unfocused editor leaves
+its caret alone when the document shrinks or changes behind it, and clamps it
+when the focus comes back. The report clamps its own copy, so a caller can
+index its buffer with it at any time.
+
+**Cost.** The report is two binary searches of the line index for the caret and
+the visible records' lines. A reveal costs what a page move costs, the lines
+that come into view, at any document size; `make perf-editor` bounds it.
