@@ -2,9 +2,11 @@
 // flat buffer. Generates synthetic documents (press 1 = ~100 KB, 2 = ~10 MB /
 // 1,000,000 lines, 3 = one multi-megabyte hard line) or loads a file passed
 // as argv[1]; W toggles wrapped mode. Frame cost stays O(viewport) whatever
-// the document size. The loop waits between frames (wlx_raylib_wait_frame),
-// so an untouched window costs nothing; F2 asks for every frame instead
-// (wlx_request_frame) and shows the frame rate.
+// the document size. The status line reads the caret, the selection and the
+// visible lines from the editor (.out_view), and F3 goes to the next long
+// line, selected and centred (.request). The loop waits between frames
+// (wlx_raylib_wait_frame), so an untouched window costs nothing; F2 asks for
+// every frame instead (wlx_request_frame) and shows the frame rate.
 
 #include <stddef.h>
 #include <stdint.h>
@@ -31,6 +33,8 @@ static size_t doc_cap = 0;
 static size_t doc_len = 0;
 static uint32_t doc_revision = 0;
 static bool wrap_mode = false;
+static WLX_Editor_View view;    // where the caret is and what shows, from the last frame
+static WLX_Editor_Request go;   // where F3 asks to go; the editor zeroes it once there
 static bool wait_mode = true;   // false: ask for every frame, as an animation would
 static double rate_from = 0.0;  // when the loop last switched between waiting and not
 
@@ -82,6 +86,32 @@ static void generate_mega_line(size_t target_bytes) {
     printf("generated one %zu-byte line\n", doc_len);
 }
 
+// The next line after the caret's of LONG_LINE bytes or more, going round at
+// the document's end.
+#define LONG_LINE 200
+static bool find_long_line(size_t *start, size_t *end) {
+    if (doc_len == 0) return false;
+    // Last frame's offset: a document swapped in since may be shorter.
+    size_t line = view.line_start <= doc_len ? view.line_start : 0;
+    for (bool round = false;;) {
+        const char *newline = (const char *)memchr(doc_buf + line, '\n', doc_len - line);
+        size_t next = newline != NULL ? (size_t)(newline - doc_buf) + 1 : doc_len;
+        if (next >= doc_len) {
+            if (round) return false;
+            round = true;
+            next = 0;
+        }
+        newline = (const char *)memchr(doc_buf + next, '\n', doc_len - next);
+        size_t stop = newline != NULL ? (size_t)(newline - doc_buf) : doc_len;
+        if (stop - next >= LONG_LINE) {
+            *start = next;
+            *end = stop;
+            return true;
+        }
+        line = next;
+    }
+}
+
 static void load_file(const char *path) {
     FILE *f = fopen(path, "rb");
     if (f == NULL) { printf("cannot open %s\n", path); return; }
@@ -124,6 +154,13 @@ int main(int argc, char **argv) {
         if (IsKeyPressed(KEY_TWO)) generate_document(1000000);   // ~10 MB / 1M lines
         if (IsKeyPressed(KEY_THREE)) generate_mega_line(4u << 20); // one ~4 MB line
         if (IsKeyPressed(KEY_W)) wrap_mode = !wrap_mode;
+        size_t long_start, long_end;
+        if (IsKeyPressed(KEY_F3) && find_long_line(&long_start, &long_end)) {
+            go = (WLX_Editor_Request){
+                .select = true, .anchor = long_end, .cursor = long_start,
+                .reveal = WLX_EDITOR_REVEAL_CENTER, .offset = long_start,
+            };
+        }
         if (IsKeyPressed(KEY_F2)) {
             wait_mode = !wait_mode;
             rate_from = GetTime();
@@ -139,8 +176,9 @@ int main(int argc, char **argv) {
             BeginDrawing();
                 ClearBackground(ctx->theme->background);
 
-                wlx_layout_begin(ctx, 3, WLX_VERT,
-                    .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(30), WLX_SLOT_PX(26), WLX_SLOT_FLEX(1) });
+                wlx_layout_begin(ctx, 4, WLX_VERT,
+                    .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(30), WLX_SLOT_PX(26),
+                                                WLX_SLOT_FLEX(1), WLX_SLOT_PX(24) });
 
                     // A loop that waits has no frame rate to show; the
                     // readout is for the continuous loop. GetFPS averages
@@ -161,7 +199,7 @@ int main(int argc, char **argv) {
                         .back_color = ctx->theme->background, .content_align = WLX_LEFT);
 
                     char hint[200];
-                    snprintf(hint, sizeof(hint), "%s | %s",
+                    snprintf(hint, sizeof(hint), "F3: next long line | %s | %s",
                         wrap_mode
                             ? "wrapped rows; the vertical thumb maps hard lines (documented approximation)"
                             : "drag the scrollbars; the vertical thumb is exact from the line count",
@@ -174,8 +212,20 @@ int main(int argc, char **argv) {
                     if (doc_buf != NULL) {
                         wlx_editor(ctx, NULL, doc_buf, doc_cap, &doc_len,
                             .font_size = 18, .revision = doc_revision,
-                            .wrap = wrap_mode, .line_numbers = wrap_mode);
+                            .wrap = wrap_mode, .line_numbers = wrap_mode,
+                            .out_view = &view, .request = &go);
                     }
+
+                    // This frame's, since the label comes after the editor.
+                    char status[160];
+                    size_t selected = view.cursor > view.anchor
+                        ? view.cursor - view.anchor : view.anchor - view.cursor;
+                    snprintf(status, sizeof(status),
+                        "line %zu of %zu, byte %zu | %zu bytes selected | showing lines %zu to %zu",
+                        view.line + 1, view.line_count, view.cursor - view.line_start + 1,
+                        selected, view.first_visible + 1, view.last_visible + 1);
+                    wlx_label(ctx, status,
+                        .font_size = 14, .back_color = ctx->theme->background, .content_align = WLX_LEFT);
 
                 wlx_layout_end(ctx);
 

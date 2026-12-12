@@ -165,7 +165,6 @@ typedef struct {
     // Editor view (the document itself lives at file scope; see
     // g_dashboard_editor_buf)
     size_t   editor_len;          // authoritative document length, in and out
-    size_t   editor_lines;        // line count for the stats caption
     uint32_t editor_revision;     // bumped when the demo swaps the document
     int      editor_doc;          // DASHBOARD_EDITOR_DOC_*: which picker is active
     bool     editor_line_numbers; // gutter toggle
@@ -1950,16 +1949,6 @@ static void section_components(WLX_Context *ctx, const Dashboard_Tokens *tk,
 #define DASHBOARD_EDITOR_CAP (1u << 20)
 static char g_dashboard_editor_buf[DASHBOARD_EDITOR_CAP];
 
-// Hard line count for the stats caption. The demo documents are LF-only, so
-// a plain '\n' count is exact here (the widget itself handles CRLF).
-static size_t dashboard_editor_count_lines(const char *s, size_t len) {
-    size_t lines = 1;
-    for (size_t i = 0; i < len; i++) {
-        if (s[i] == '\n') lines++;
-    }
-    return lines;
-}
-
 // The startup document: a self-describing snippet with tabs (next-tab-stop
 // rendering) and one deliberately long line for horizontal scrolling.
 static const char dashboard_editor_sample[] =
@@ -2000,7 +1989,6 @@ static void dashboard_editor_set_sample(Dashboard_Demo_State *st) {
     size_t len = sizeof(dashboard_editor_sample) - 1;
     memcpy(g_dashboard_editor_buf, dashboard_editor_sample, len + 1);
     st->editor_len = len;
-    st->editor_lines = dashboard_editor_count_lines(g_dashboard_editor_buf, len);
     st->editor_doc = DASHBOARD_EDITOR_DOC_SAMPLE;
     st->editor_revision++;
 }
@@ -2023,7 +2011,6 @@ static void dashboard_editor_generate(Dashboard_Demo_State *st, size_t target_li
     }
     g_dashboard_editor_buf[off] = '\0';
     st->editor_len = off;
-    st->editor_lines = dashboard_editor_count_lines(g_dashboard_editor_buf, off);
     st->editor_doc = DASHBOARD_EDITOR_DOC_GENERATED;
     st->editor_revision++;
 }
@@ -2068,7 +2055,6 @@ static void dashboard_editor_prose(Dashboard_Demo_State *st) {
     }
     g_dashboard_editor_buf[off] = '\0';
     st->editor_len = off;
-    st->editor_lines = dashboard_editor_count_lines(g_dashboard_editor_buf, off);
     st->editor_doc = DASHBOARD_EDITOR_DOC_PROSE;
     st->editor_revision++;
 }
@@ -2160,7 +2146,10 @@ static void section_editor(WLX_Context *ctx, const Dashboard_Tokens *tk,
                 // (dashboard_syntax.h); the generated and prose documents stay
                 // in one colour.
                 bool syntax = st->editor_doc == DASHBOARD_EDITOR_DOC_SAMPLE;
-                if (wlx_editor(ctx, NULL, g_dashboard_editor_buf, DASHBOARD_EDITOR_CAP,
+                // The stats caption below reads the line count from its view
+                // report.
+                WLX_Editor_View ed_view;
+                (void)wlx_editor(ctx, NULL, g_dashboard_editor_buf, DASHBOARD_EDITOR_CAP,
                         &st->editor_len, .id = "ed-editor",
                         .content_padding = 6, .font = mono_font, .font_size = mono_px,
                         .back_color = tk->color.field, .border_color = tk->color.field_border,
@@ -2171,15 +2160,12 @@ static void section_editor(WLX_Context *ctx, const Dashboard_Tokens *tk,
                         .wrap = st->editor_wrap,
                         .span_color = syntax ? dashboard_syntax_span : NULL,
                         .span_color_user = (void *)tk,
-                        .revision = st->editor_revision)) {
-                    st->editor_lines = dashboard_editor_count_lines(
-                        g_dashboard_editor_buf, st->editor_len);
-                }
+                        .revision = st->editor_revision, .out_view = &ed_view);
 
                 char ed_stats[96];
                 snprintf(ed_stats, sizeof(ed_stats),
                     "%u lines - %u of %u KB - revision %u",
-                    (unsigned)st->editor_lines,
+                    (unsigned)ed_view.line_count,
                     (unsigned)(st->editor_len / 1024u),
                     (unsigned)(DASHBOARD_EDITOR_CAP / 1024u),
                     (unsigned)st->editor_revision);

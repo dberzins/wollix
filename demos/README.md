@@ -16,7 +16,7 @@ README for the full target list.
 | [checkbox.c](checkbox.c) | Six boolean toggles showing checkbox state management |
 | [checkbox_tex.c](checkbox_tex.c) | Texture-based checkboxes with programmatically generated checked/unchecked icons |
 | [input.c](input.c) | Multi-field form (username, password, email, phone, address, comments) with focus tracking |
-| [editor.c](editor.c) | `wlx_editor` windowed text editor (`wollix_editor.h` extension): generated 100 KB and 10 MB documents plus file loading; `W` toggles wrap mode. The loop rests between frames (`wlx_raylib_wait_frame`); `F2` asks for every frame and shows the frame rate |
+| [editor.c](editor.c) | `wlx_editor` windowed text editor (`wollix_editor.h` extension): generated 100 KB and 10 MB documents plus file loading; `W` toggles wrap mode, `F3` goes to the next long line (`.request`), and a status line reads the caret and the visible lines (`.out_view`). The loop rests between frames (`wlx_raylib_wait_frame`); `F2` asks for every frame and shows the frame rate |
 | [slider.c](slider.c) | Volume, brightness, RGB, and speed sliders with colored thumbs and a live color preview |
 | [border_demo.c](border_demo.c) | Border system showcase covering labels, buttons, widgets, checkboxes, input boxes, sliders, and scroll panels |
 | [scroll_panel.c](scroll_panel.c) | Scrollable list of 30 items using auto content height (`-1`), custom scrollbar colors |

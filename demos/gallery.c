@@ -305,7 +305,6 @@ struct Gallery_State {
     // Editor (document buffer lives at file scope; the demo owns the
     // buffer, the length, and the revision, like a real embedder)
     size_t   editor_len;
-    size_t   editor_lines;
     uint32_t editor_revision;
     bool     editor_line_numbers;
     bool     editor_read_only;
@@ -1526,16 +1525,6 @@ static void section_inputbox(WLX_Context *ctx, Gallery_State *st) {
 #define GALLERY_EDITOR_CAP (1u << 20)
 static char g_gallery_editor_buf[GALLERY_EDITOR_CAP];
 
-// Hard line count for the stats row. The gallery documents are LF-only, so
-// a plain '\n' count is exact here (the widget itself handles CRLF).
-static size_t gallery_editor_count_lines(const char *s, size_t len) {
-    size_t lines = 1;
-    for (size_t i = 0; i < len; i++) {
-        if (s[i] == '\n') lines++;
-    }
-    return lines;
-}
-
 // The startup document: a self-describing snippet with tabs (next-tab-stop
 // rendering) and one deliberately long line for horizontal scrolling.
 static const char gallery_editor_sample[] =
@@ -1566,7 +1555,6 @@ static void gallery_editor_load_sample(Gallery_State *st) {
     size_t len = sizeof(gallery_editor_sample) - 1;
     memcpy(g_gallery_editor_buf, gallery_editor_sample, len + 1);
     st->editor_len = len;
-    st->editor_lines = gallery_editor_count_lines(g_gallery_editor_buf, len);
     st->editor_revision++;
 }
 
@@ -1588,7 +1576,6 @@ static void gallery_editor_generate(Gallery_State *st, size_t target_lines) {
     }
     g_gallery_editor_buf[off] = '\0';
     st->editor_len = off;
-    st->editor_lines = gallery_editor_count_lines(g_gallery_editor_buf, off);
     st->editor_revision++;
 }
 
@@ -1632,7 +1619,6 @@ static void gallery_editor_load_prose(Gallery_State *st) {
     }
     g_gallery_editor_buf[off] = '\0';
     st->editor_len = off;
-    st->editor_lines = gallery_editor_count_lines(g_gallery_editor_buf, off);
     st->editor_revision++;
 }
 
@@ -1707,21 +1693,19 @@ static void section_editor(WLX_Context *ctx, Gallery_State *st) {
                 .height = DESC_H, .font_size = SMALL_FS,
                 .front_color = semantic.color_text_2);
 
-            if (wlx_editor(ctx, NULL, g_gallery_editor_buf, GALLERY_EDITOR_CAP,
+            WLX_Editor_View ed_view;
+            (void)wlx_editor(ctx, NULL, g_gallery_editor_buf, GALLERY_EDITOR_CAP,
                     &st->editor_len, .id = "gallery-editor",
                     .content_padding = 6, .font_size = fs,
                     .line_numbers = st->editor_line_numbers,
                     .read_only = st->editor_read_only,
                     .wrap = st->editor_wrap,
-                    .revision = st->editor_revision)) {
-                st->editor_lines = gallery_editor_count_lines(
-                    g_gallery_editor_buf, st->editor_len);
-            }
+                    .revision = st->editor_revision, .out_view = &ed_view);
 
             char ed_stats[96];
             snprintf(ed_stats, sizeof(ed_stats),
                 "%u lines - %u of %u KB - revision %u",
-                (unsigned)st->editor_lines,
+                (unsigned)ed_view.line_count,
                 (unsigned)(st->editor_len / 1024u),
                 (unsigned)(GALLERY_EDITOR_CAP / 1024u),
                 (unsigned)st->editor_revision);
