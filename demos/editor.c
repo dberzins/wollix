@@ -4,9 +4,11 @@
 // as argv[1]; W toggles wrapped mode. Frame cost stays O(viewport) whatever
 // the document size. The status line reads the caret, the selection and the
 // visible lines from the editor (.out_view), and F3 goes to the next long
-// line, selected and centred (.request). The loop waits between frames
-// (wlx_raylib_wait_frame), so an untouched window costs nothing; F2 asks for
-// every frame instead (wlx_request_frame) and shows the frame rate.
+// line, selected and centred (.request), and marks it (.span_back_color): an
+// editor without the focus does not draw its selection, but it does draw the
+// mark. The loop waits between frames (wlx_raylib_wait_frame), so an
+// untouched window costs nothing; F2 asks for every frame instead
+// (wlx_request_frame) and shows the frame rate.
 
 #include <stddef.h>
 #include <stdint.h>
@@ -35,8 +37,16 @@ static uint32_t doc_revision = 0;
 static bool wrap_mode = false;
 static WLX_Editor_View view;    // where the caret is and what shows, from the last frame
 static WLX_Editor_Request go;   // where F3 asks to go; the editor zeroes it once there
+static size_t mark_start, mark_end;  // the line F3 found; equal: none
 static bool wait_mode = true;   // false: ask for every frame, as an animation would
 static double rate_from = 0.0;  // when the loop last switched between waiting and not
+
+// The buffer holds other text: the editor rebuilds its line index when the
+// revision moves, and the mark's offsets mean nothing in the new text.
+static void document_replaced(void) {
+    doc_revision++;
+    mark_start = mark_end = 0;
+}
 
 // Generate target_lines synthetic lines (~11 bytes each). Every 1000th line
 // gets a long tail so horizontal scrolling has something to reach.
@@ -62,7 +72,7 @@ static void generate_document(size_t target_lines) {
     }
     buf[off] = '\0';
     doc_len = off;
-    doc_revision++;
+    document_replaced();
     printf("generated %zu lines, %zu bytes\n", target_lines, doc_len);
 }
 
@@ -82,7 +92,7 @@ static void generate_mega_line(size_t target_bytes) {
     buf[off++] = '\n';
     buf[off] = '\0';
     doc_len = off;
-    doc_revision++;
+    document_replaced();
     printf("generated one %zu-byte line\n", doc_len);
 }
 
@@ -112,6 +122,18 @@ static bool find_long_line(size_t *start, size_t *end) {
     }
 }
 
+// The editor's background callback: the marked line, and nothing around it.
+static WLX_Color mark_back(const WLX_Text_Span_Query *q, size_t *span_end, void *user) {
+    (void)user;
+    if (mark_start >= q->limit || mark_end <= q->offset) return (WLX_Color){0};
+    if (mark_start > q->offset) {   // the text before the mark
+        *span_end = mark_start;
+        return (WLX_Color){0};
+    }
+    if (mark_end < q->limit) *span_end = mark_end;
+    return (WLX_Color){ 230, 170, 0, 90 };
+}
+
 static void load_file(const char *path) {
     FILE *f = fopen(path, "rb");
     if (f == NULL) { printf("cannot open %s\n", path); return; }
@@ -127,7 +149,7 @@ static void load_file(const char *path) {
     doc_len = fread(buf, 1, (size_t)size, f);
     buf[doc_len] = '\0';
     fclose(f);
-    doc_revision++;
+    document_replaced();
     printf("loaded %s: %zu bytes\n", path, doc_len);
 }
 
@@ -156,6 +178,8 @@ int main(int argc, char **argv) {
         if (IsKeyPressed(KEY_W)) wrap_mode = !wrap_mode;
         size_t long_start, long_end;
         if (IsKeyPressed(KEY_F3) && find_long_line(&long_start, &long_end)) {
+            mark_start = long_start;
+            mark_end = long_end;
             go = (WLX_Editor_Request){
                 .select = true, .anchor = long_end, .cursor = long_start,
                 .reveal = WLX_EDITOR_REVEAL_CENTER,
@@ -200,9 +224,9 @@ int main(int argc, char **argv) {
                         .back_color = ctx->theme->background, .content_align = WLX_LEFT);
 
                     char hint[200];
-                    snprintf(hint, sizeof(hint), "F3: next long line | %s | %s",
+                    snprintf(hint, sizeof(hint), "F3: mark the next long line | %s | %s",
                         wrap_mode
-                            ? "wrapped rows; the vertical thumb maps hard lines (documented approximation)"
+                            ? "wrapped rows; the vertical thumb maps hard lines (approximate)"
                             : "drag the scrollbars; the vertical thumb is exact from the line count",
                         wait_mode
                             ? "F2: waiting when idle, so no frame rate"
@@ -211,10 +235,12 @@ int main(int argc, char **argv) {
                         .font_size = 14, .back_color = ctx->theme->background, .content_align = WLX_LEFT);
 
                     if (doc_buf != NULL) {
-                        wlx_editor(ctx, NULL, doc_buf, doc_cap, &doc_len,
+                        bool edited = wlx_editor(ctx, NULL, doc_buf, doc_cap, &doc_len,
                             .font_size = 18, .revision = doc_revision,
                             .wrap = wrap_mode, .line_numbers = wrap_mode,
-                            .out_view = &view, .request = &go);
+                            .out_view = &view, .request = &go,
+                            .span_back_color = mark_back);
+                        if (edited) mark_start = mark_end = 0;   // out of date too
                     }
 
                     // This frame's, since the label comes after the editor.
