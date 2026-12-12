@@ -322,11 +322,11 @@ typedef struct {
     // edits and line-count changes before the anchor line keep it valid
     // (the start byte shifts with them); an edit reaching the anchor
     // line, a measurement-environment change (band width, font, line
-    // height), or a change in the band's row need invalidates it, and
-    // the next use walks at most a band of hard lines backward from the
+    // height), or a change in the band's height invalidates it, and the
+    // next use walks at most a band of hard lines backward from the
     // document end.
     bool bottom_valid;
-    size_t bottom_need;           // band rows the anchor fills: ceil(band.h / line_h)
+    float bottom_band_h;          // the band height it was filled for
     size_t bottom_lines_from_end; // line_count - 1 - anchor line
     size_t bottom_row;            // anchor row within that line
     size_t bottom_rows;           // that line's row count
@@ -1191,7 +1191,7 @@ static void wlx_editor_wrap_bottom_anchor(const WLX_Editor_Call *f,
     float line_h = f->line_h;
     size_t need = (size_t)ceilf(band_h / line_h);
     if (need == 0) need = 1;
-    if (!state->bottom_valid || state->bottom_need != need
+    if (!state->bottom_valid || state->bottom_band_h != band_h
         || state->bottom_lines_from_end >= f->line_count) {
         size_t last_line = f->line_count - 1;
         size_t last_rows = wlx_editor_wrap_line_rows(f->wrap_inputs, idx, last_line);
@@ -1200,7 +1200,7 @@ static void wlx_editor_wrap_bottom_anchor(const WLX_Editor_Call *f,
         (void)wlx_editor_bottom_align(f, last_line, last_rows - 1, need,
             &a_line, &a_row, &y_frac);
         state->bottom_valid = true;
-        state->bottom_need = need;
+        state->bottom_band_h = band_h;
         state->bottom_lines_from_end = last_line - a_line;
         state->bottom_row = a_row;
         state->bottom_rows = a_line == last_line ? last_rows

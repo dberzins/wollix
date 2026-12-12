@@ -258,6 +258,31 @@ static void view_reports_visible_lines_case(WLX_Context *ctx) {
 }
 TEST(editor_view_reports_visible_lines) { vr_both(view_reports_visible_lines_case); }
 
+// The document's end stays the end when the text area's height changes by
+// part of a row: growing, it takes the part from above, and shrunk, the
+// wheel still reaches the last line whole.
+static void view_at_the_end_follows_the_height_case(WLX_Context *ctx) {
+    vr_fill(100);
+    vr_reveal(ctx, WLX_EDITOR_REVEAL_NEAREST, vr_len);
+    ASSERT_EQ_F(0.8f, ev_state(ctx)->y_frac, 0.001f);
+    vr_height = 96.0f;
+    vr_idle(ctx);
+    vr_reveal(ctx, WLX_EDITOR_REVEAL_NEAREST, vr_len);
+    ASSERT_EQ_INT(92, (long)ev_state(ctx)->first_line);
+    ASSERT_EQ_F(0.2f, ev_state(ctx)->y_frac, 0.001f);
+    vr_height = 97.0f;
+    vr_idle(ctx);
+    ASSERT_EQ_INT(92, (long)ev_state(ctx)->first_line);
+    ASSERT_EQ_F(0.1f, ev_state(ctx)->y_frac, 0.001f);
+    VR_ASSERT_VISIBLE(92, 100);
+    vr_height = 91.0f;
+    WLX_Input_State in = { .mouse_x = 200, .mouse_y = 50, .wheel_delta = -1.0f };
+    vr_frame_input(ctx, &in);
+    ASSERT_EQ_INT(92, (long)ev_state(ctx)->first_line);
+    ASSERT_EQ_F(0.7f, ev_state(ctx)->y_frac, 0.001f);
+}
+TEST(editor_view_at_the_end_follows_the_height) { vr_both(view_at_the_end_follows_the_height_case); }
+
 static void view_visible_lines_of_short_documents_case(WLX_Context *ctx) {
     vr_fill(3);
     vr_idle(ctx);
@@ -848,6 +873,7 @@ SUITE(editor_surface) {
     RUN_TEST(editor_view_stays_in_a_document_cut_short);
     RUN_TEST(editor_view_lies_on_a_cluster_boundary);
     RUN_TEST(editor_view_reports_visible_lines);
+    RUN_TEST(editor_view_at_the_end_follows_the_height);
     RUN_TEST(editor_view_visible_lines_of_short_documents);
     RUN_TEST(editor_view_of_an_editor_without_height);
     RUN_TEST(editor_view_counts_hard_lines_not_rows);

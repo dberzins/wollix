@@ -43,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   scrolled more than about a thousand characters to the right of the caret,
   in a line of several thousand, an arrow key took an unwrapped `wlx_editor`
   to column 1024 instead of to the caret.
+- **A wrapped editor keeps its last row whole when its height changes.** At
+  the document's end, a height changed by less than a row left the last row
+  of a `.wrap` editor cut, or a gap below it, until the height changed by
+  more.
 
 ## [0.11.0] - 2026-12-12
 
