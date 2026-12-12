@@ -9,7 +9,7 @@ vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO dberzins/wollix
     REF v0.11.0
-    SHA512 0
+    SHA512 f719b2a838c74f636b3abb1a10ff637556c12e010c76da9bdecb773dd444e18642f539cd535ffb45458005ea0e6a78de46ca1786719aca5cf03b06f2bfef652f
     HEAD_REF main
 )
 
