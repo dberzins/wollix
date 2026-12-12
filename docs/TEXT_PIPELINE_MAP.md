@@ -284,9 +284,11 @@ hit-testing).
     past the last row for the build's structural backfill instead).
 15. Caret and selection input (`wlx_editor_caret_input` with the
     mouse callbacks); mouse auto-scroll decomposes at its site.
-16. Caret-follow, wrapped or linear (the linear follow decomposes at
-    its site), gated off while either thumb is held or a drag-select
-    auto-scrolls (`wlx_text_edit_follow_due` and the horizontal thumb).
+16. Caret-follow: `wlx_editor_reveal_wrapped` or
+    `wlx_editor_reveal_linear` (which decomposes at its site) with the
+    caret as the offset to bring into view, gated off while either thumb
+    is held or a drag-select auto-scrolls (`wlx_text_edit_follow_due` and
+    the horizontal thumb).
 17. Document-rebuilt reach release (`max_line_w`, `h_reach_open`).
 18. Window build (wrapped or linear) — produces the frame's records;
     the wrapped build's bottom clamp may rewrite the anchor and the

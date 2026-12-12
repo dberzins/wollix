@@ -237,7 +237,7 @@ WLXDEF WLX_Editor_Opt wlx_editor_opt_defaults(void);
 //                          wlx_editor_geom_env_sync
 //   3. scroll              wlx_editor_scroll_limits, wlx_editor_scroll_resolve
 //   4. pointer             wlx_editor_caret_input
-//   5. caret follow        wlx_editor_caret_follow_linear / _wrapped
+//   5. caret follow        wlx_editor_reveal_linear / _wrapped
 //   6. window build        wlx_editor_window_build_linear / _wrapped
 //   7. draw                the selection (wlx_text_draw_range),
 //                          wlx_editor_draw_preedit, wlx_editor_draw_window,
@@ -256,8 +256,7 @@ WLXDEF WLX_Editor_Opt wlx_editor_opt_defaults(void);
 //   anchor         (first_line, y_frac)         (first_line, first_row, y_frac)
 //   horizontal     scroll_x over a windowed     none
 //                  measure origin
-//   caret follow   wlx_editor_caret_follow_     wlx_editor_caret_follow_
-//                  linear                       wrapped
+//   caret follow   wlx_editor_reveal_linear     wlx_editor_reveal_wrapped
 //   window build   wlx_editor_window_build_     wlx_editor_window_build_
 //                  linear                       wrapped
 //   bottom clamp   the scroll limit             the bottom anchor, filled
@@ -266,7 +265,7 @@ WLXDEF WLX_Editor_Opt wlx_editor_opt_defaults(void);
 // The anchor rule: every gesture writes its scroll motion into the anchor
 // at its own site - pixel motion through wlx_editor_anchor_set_scroll_y,
 // wrapped row motion through wlx_editor_anchor_scroll_rows. Placements
-// write (line, row, y_frac) whole: the wrapped caret-follow, the thumb's
+// write (line, row, y_frac) whole: the wrapped reveal, the thumb's
 // track-end anchor and the frame's anchor clamp. The wrapped window
 // build's bottom clamp is the one write made mid-build.
 // ============================================================================
@@ -1985,66 +1984,67 @@ static bool wlx_editor_caret_input(const WLX_Editor_Call *f, WLX_Editor_Scroll *
 // ----------------------------------------------------------------------------
 // Stage 5: caret follow
 //
-// Bringing a moved caret into view, wrapped and unwrapped.
+// Bringing an offset into view, wrapped and unwrapped: the caret's, after it
+// moved.
 // ----------------------------------------------------------------------------
 
-// Row-space caret-follow: a caret above the window anchors its row to the
-// top; one below bottom-aligns it via the backward fill, which doubles as
-// the far-jump re-anchor (Ctrl+End) - the line-distance early-out keeps
-// the walk O(viewport). The anchor row itself counts as above while
-// y_frac hides part of it: the bottom anchor of a document a fraction of
-// a row taller than the band is (0, 0, y_frac), and a Ctrl+Home onto that
-// row would otherwise leave the first line cut off. A band shorter than a
-// row skips that: it can show no row whole, so it shows the top of the
-// caret's row, where revealing the top and bottom-aligning would undo
-// each other on every caret move. (A drag that is auto-scrolling skips
-// this follow at the call site.)
-static void wlx_editor_caret_follow_wrapped(const WLX_Editor_Call *f)
+// Bring an offset into view, wrapped: a row above the window anchors to its
+// top; one below bottom-aligns via the backward fill, which doubles as the
+// far-jump re-anchor (Ctrl+End) - the line-distance early-out keeps the walk
+// O(viewport). Neither the caret nor the selection changes. The anchor row
+// itself counts as above while y_frac hides part of it: the bottom anchor of
+// a document a fraction of a row taller than the band is (0, 0, y_frac), and
+// a Ctrl+Home onto that row would otherwise leave the first line cut off. A
+// band shorter than a row skips that: it can show no row whole, so it shows
+// the top of the target's row, where revealing the top and bottom-aligning
+// would undo each other on every caret move. (A drag that is auto-scrolling
+// skips the caret's follow at the call site.)
+static void wlx_editor_reveal_wrapped(const WLX_Editor_Call *f, size_t offset)
 {
     const WLX_Text_Build_Inputs *wrap_inputs = f->wrap_inputs;
     const WLX_Line_Index *idx = f->idx;
     WLX_Editor_State *state = f->state;
     float band_h = f->eb.band.h;
     float line_h = f->line_h;
-    size_t caret_line = wlx_line_index_line_of(idx, state->caret.cursor_pos);
-    WLX_Text_Line_Record crec;
-    size_t caret_row = wlx_editor_wrap_caret_row(wrap_inputs, idx, caret_line,
-        state->caret.cursor_pos, &crec);
+    size_t target_line = wlx_line_index_line_of(idx, offset);
+    WLX_Text_Line_Record rec;
+    size_t target_row = wlx_editor_wrap_caret_row(wrap_inputs, idx, target_line,
+        offset, &rec);
     size_t band_rows = (size_t)(band_h / line_h);
     if (band_rows < 1) band_rows = 1;
     bool whole_row = band_h + WLX_EDITOR_ROW_EPSILON >= line_h;
     if (!whole_row) {
-        state->first_line = caret_line;
-        state->first_row = caret_row;
+        state->first_line = target_line;
+        state->first_row = target_row;
         state->y_frac = 0.0f;
         return;
     }
 
-    bool above = caret_line < state->first_line
-        || (caret_line == state->first_line
-            && (caret_row < state->first_row
-                || (caret_row == state->first_row
+    bool above = target_line < state->first_line
+        || (target_line == state->first_line
+            && (target_row < state->first_row
+                || (target_row == state->first_row
                     && state->y_frac * line_h > WLX_EDITOR_ROW_EPSILON)));
     if (above) {
-        state->first_line = caret_line;
-        state->first_row = caret_row;
+        state->first_line = target_line;
+        state->first_row = target_row;
         state->y_frac = 0.0f;
     } else {
         size_t rows_between = 0;
-        bool far = caret_line - state->first_line > band_rows + WLX_EDITOR_FAR_JUMP_SLACK_ROWS;
+        bool far = target_line - state->first_line > band_rows + WLX_EDITOR_FAR_JUMP_SLACK_ROWS;
         if (!far) {
-            for (size_t l = state->first_line; l < caret_line; l++) {
+            for (size_t l = state->first_line; l < target_line; l++) {
                 rows_between += wlx_editor_wrap_line_rows(wrap_inputs, idx, l);
                 if (rows_between > band_rows + state->first_row + WLX_EDITOR_FAR_JUMP_SLACK_ROWS) { far = true; break; }
             }
         }
-        if (!far) rows_between = rows_between + caret_row - state->first_row;
-        float caret_bottom = ((float)rows_between + 1.0f - state->y_frac) * line_h;
-        if (far || caret_bottom > band_h + WLX_EDITOR_ROW_EPSILON) {
+        if (!far) rows_between = rows_between + target_row - state->first_row;
+        float target_bottom = ((float)rows_between + 1.0f - state->y_frac) * line_h;
+        if (far || target_bottom > band_h + WLX_EDITOR_ROW_EPSILON) {
             size_t need = (size_t)ceilf(band_h / line_h);
             size_t a_line = 0, a_row = 0;
             float y_frac = 0.0f;
-            size_t got = wlx_editor_bottom_align(f, caret_line, caret_row, need,
+            size_t got = wlx_editor_bottom_align(f, target_line, target_row, need,
                 &a_line, &a_row, &y_frac);
             if (got >= need && need > 0) {
                 state->first_line = a_line;
@@ -2059,13 +2059,14 @@ static void wlx_editor_caret_follow_wrapped(const WLX_Editor_Call *f)
     }
 }
 
-// Linear caret-follow, both axes: the vertical from index arithmetic
-// against the pixel scroll, the horizontal from a cap-bounded prefix
-// measure of the caret's line against scroll_x. A band shorter than a row
-// shows the top of the caret's line, as the wrapped follow does: aligning
-// the line's top and its bottom undid each other on every caret move.
-static void wlx_editor_caret_follow_linear(const WLX_Editor_Call *f,
-    WLX_Editor_Scroll *scr)
+// Bring an offset into view, unwrapped, on both axes: the vertical from
+// index arithmetic against the pixel scroll, the horizontal from a
+// cap-bounded prefix measure of the target's line against scroll_x. A band
+// shorter than a row shows the top of the target's line, as the wrapped
+// reveal does: aligning the line's top and its bottom undid each other on
+// every caret move.
+static void wlx_editor_reveal_linear(const WLX_Editor_Call *f,
+    WLX_Editor_Scroll *scr, size_t offset)
 {
     WLX_Editor_State *state = f->state;
     const WLX_Line_Index *idx = f->idx;
@@ -2076,29 +2077,29 @@ static void wlx_editor_caret_follow_linear(const WLX_Editor_Call *f,
     WLX_Rect band = f->eb.band;
     float max_scroll_y = scr->max_scroll_y;
     float *scroll_y = &scr->scroll_y;
-    size_t caret_line = wlx_line_index_line_of(idx, state->caret.cursor_pos);
-    float caret_top = (float)caret_line * line_h;
+    size_t target_line = wlx_line_index_line_of(idx, offset);
+    float target_top = (float)target_line * line_h;
     bool whole_row = band.h + WLX_EDITOR_ROW_EPSILON >= line_h;
-    if (!whole_row || caret_top < *scroll_y) {
-        *scroll_y = caret_top;
-    } else if (caret_top + line_h > *scroll_y + band.h) {
-        *scroll_y = caret_top + line_h - band.h;
+    if (!whole_row || target_top < *scroll_y) {
+        *scroll_y = target_top;
+    } else if (target_top + line_h > *scroll_y + band.h) {
+        *scroll_y = target_top + line_h - band.h;
     }
     *scroll_y = wlx_clampf(*scroll_y, 0.0f, max_scroll_y);
     wlx_editor_anchor_set_scroll_y(f, *scroll_y);
 
-    size_t line_start = idx->offsets[caret_line];
-    size_t text_end = wlx_editor_line_text_end(doc, doc_len, idx, caret_line);
-    size_t cx_off = state->caret.cursor_pos < text_end ? state->caret.cursor_pos : text_end;
-    float caret_x = wlx_editor_caret_x(&f->margs, geom, wlx_line_index_next(idx, caret_line, doc_len),
-        line_start, cx_off, WLX_TEXT_X_ANCHORED);
-    float caret_margin = WLX_TEXT_CARET_ROOM;
-    if (caret_x < state->scroll_x) {
-        state->scroll_x = caret_x;
-    } else if (caret_x + caret_margin > state->scroll_x + band.w) {
+    size_t line_start = idx->offsets[target_line];
+    size_t text_end = wlx_editor_line_text_end(doc, doc_len, idx, target_line);
+    size_t x_off = offset < text_end ? offset : text_end;
+    float target_x = wlx_editor_caret_x(&f->margs, geom, wlx_line_index_next(idx, target_line, doc_len),
+        line_start, x_off, WLX_TEXT_X_ANCHORED);
+    float margin = WLX_TEXT_CARET_ROOM;
+    if (target_x < state->scroll_x) {
+        state->scroll_x = target_x;
+    } else if (target_x + margin > state->scroll_x + band.w) {
         // May exceed the current max: the measured reach opens as the next
         // build sees the deeper prefix.
-        state->scroll_x = caret_x + caret_margin - band.w;
+        state->scroll_x = target_x + margin - band.w;
     }
     if (state->scroll_x < 0.0f) state->scroll_x = 0.0f;
 }
@@ -2783,9 +2784,9 @@ static void wlx_editor_caret_stage(const WLX_Editor_Call *f, WLX_Editor_Scroll *
     bool follow = idx != NULL && idx->count > 0 && !state->hbar.active
         && wlx_text_edit_follow_due(&state->caret, inter.focused, ed->changed, caret_moved);
     if (follow && mode == WLX_EDITOR_MODE_WRAPPED) {
-        wlx_editor_caret_follow_wrapped(f);
+        wlx_editor_reveal_wrapped(f, state->caret.cursor_pos);
     } else if (follow && mode == WLX_EDITOR_MODE_LINEAR) {
-        wlx_editor_caret_follow_linear(f, scr);
+        wlx_editor_reveal_linear(f, scr, state->caret.cursor_pos);
     }
     wlx_text_edit_caret_latch(&state->caret, inter.focused);
     if (caret_moved || ed->changed) state->caret.cursor_blink_time = 0.0f;
