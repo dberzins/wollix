@@ -38,6 +38,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   - Setting the selection never scrolls, and a reveal never moves the
     caret.
   - A reveal in an editor that has no room for text waits until it has.
+- **The editor can mark search hits.** `.span_back_color` (with
+  `.span_back_color_user`) on `wlx_editor` paints behind spans of the text. It
+  takes the same kind of callback as `.span_color` and works beside it.
+  - Marks show without the focus, lie under the selection, and never change how
+    the text itself is drawn.
+  - A hit inside a grapheme cluster marks the whole character.
+  - The cost follows the rows in view, not the document or the number of hits.
 
 ### Fixed
 

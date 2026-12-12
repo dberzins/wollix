@@ -93,6 +93,12 @@ static void count_error(const WLX_Error *err, void *user) {
     (void)err;
     (*(int *)user)++;
 }
+static WLX_Color count_back(const WLX_Text_Span_Query *q, size_t *span_end, void *user) {
+    (*(int *)user)++;
+    *span_end = q->line_next;
+    WLX_Color color = { 200, 160, 0, 110 };
+    return color;
+}
 static WLX_Text_Style count_transform(WLX_Text_Style style, void *user) {
     (*(int *)user)++;
     return style;
@@ -210,11 +216,15 @@ static void check_frame(void) {
             request.offset_end = 18;
             eo.out_view = &view;
             eo.request = &request;
+            int backs = 0;
+            eo.span_back_color = count_back;
+            eo.span_back_color_user = &backs;
             (void)wlx_editor_impl(&ctx, "doc", doc, sizeof(doc), &len, eo, __FILE__, __LINE__);
             CHECK(view.anchor == 12 && view.cursor == 18);
             CHECK(view.line == 1 && view.line_start == 12 && view.line_count == 3);
             CHECK(!request.select && request.reveal == WLX_EDITOR_REVEAL_NONE
                 && request.offset_end == 0);
+            CHECK(backs == 2);
         }
         wlx_scroll_panel_end(&ctx);
     }

@@ -116,10 +116,23 @@ typedef struct {
 
     // Optional per-span colour (syntax highlighting): asked at draw time
     // for the visible records only, never retained; NULL = one colour.
-    // The application owns the tokenizer and its state. Span colours take
-    // the widget's disabled shift and opacity like front_color.
+    // The application owns the tokenizer and its state. A zero colour means
+    // front_color; any other takes the widget's disabled shift and opacity
+    // like front_color. A span's end inside a grapheme cluster moves forward
+    // to the cluster's end, so q->offset is always a cluster boundary and no
+    // cluster draws in two colours.
     WLX_Text_Span_Color_Fn span_color;  // [Z]
     void *span_color_user;  // [Z]
+
+    // Optional per-span background (search hits): asked like span_color and
+    // independent of it, drawn under the selection and the text; NULL = none.
+    // A zero or fully transparent colour paints nothing; any other takes the
+    // disabled shift and the opacity. Only text is painted: no line break, no
+    // empty line, no fill to the right edge. A span that covers part of a
+    // grapheme cluster paints the whole cluster, so a hit inside one shows;
+    // q->offset is where the last answer ended, which can be inside a cluster.
+    WLX_Text_Span_Color_Fn span_back_color;  // [Z]
+    void *span_back_color_user;  // [Z]
 
     // Optional out-param: receives this frame's focus state.
     bool *out_focused;  // [Z]
@@ -188,6 +201,8 @@ typedef struct {
         .selection_color = {0}, \
         .span_color = NULL, \
         .span_color_user = NULL, \
+        .span_back_color = NULL, \
+        .span_back_color_user = NULL, \
         .out_focused = NULL, \
         .out_view = NULL, \
         .request = NULL, \
@@ -240,7 +255,8 @@ WLXDEF WLX_Editor_Opt wlx_editor_opt_defaults(void);
 //                          wlx_editor_settle, which places a reveal again
 //                          when the build changed what it was placed on;
 //                          wlx_editor_report_view
-//   7. draw                the selection (wlx_text_draw_range),
+//   7. draw                wlx_editor_draw_backgrounds, the selection
+//                          (wlx_text_draw_range),
 //                          wlx_editor_draw_preedit, wlx_editor_draw_window,
 //                          wlx_editor_draw_gutter,
 //                          wlx_editor_draw_carets_and_bars
@@ -2617,8 +2633,9 @@ static size_t wlx_editor_window_build_linear(const WLX_Editor_Call *f,
 // ----------------------------------------------------------------------------
 // Stage 7: draw
 //
-// The record piece drawer (tab boundaries and colour spans), the window's
-// text, the composition, the gutter, the caret and the scrollbars.
+// The record piece drawer (tab boundaries and colour spans), the span
+// backgrounds, the window's text, the composition, the gutter, the caret and
+// the scrollbars.
 // ----------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -2676,7 +2693,7 @@ typedef struct {
     size_t line_index;                  // hard line facts the query carries
     size_t line_start;
     size_t line_next;
-    WLX_Text_Span_Color_Fn span_color;  // NULL -> one span in the base colour
+    WLX_Text_Span_Color_Fn span_color;  // the callback asked; NULL -> one span, no colour
     void *span_user;
     const WLX_Theme *theme;
     bool disabled;
@@ -2873,6 +2890,80 @@ static bool wlx_editor_span_record(const WLX_Editor_Call *f,
         }
     }
     return true;
+}
+
+// The rectangle behind the bytes [lo, hi) of the arguments' record, the one a
+// selection of those bytes has: the record's height, between the two x the
+// edge rule gives (wlx_text_record_x_at), both stored or both measured. False
+// when the range has no width.
+static bool wlx_text_span_rect(const WLX_Text_Span_Draw_Args *a, size_t lo, size_t hi,
+    WLX_Rect *out)
+{
+    if (lo >= hi) return false;
+    const WLX_Text_Line_Record *line = a->line;
+    size_t start = line->visible_start;
+    float x0 = 0.0f, x1 = 0.0f;
+    bool stored = a->entry != NULL
+        && wlx_text_record_x_at(NULL, a->entry, start, lo, &x0)
+        && wlx_text_record_x_at(NULL, a->entry, start, hi, &x1);
+    if (!stored) {
+        WLX_Text_Measure_Args m = { a->ctx, a->text, a->len, a->ts, a->tab_advance, line->line_h };
+        if (!wlx_text_record_x_at(&m, NULL, start, lo, &x0)
+            || !wlx_text_record_x_at(&m, NULL, start, hi, &x1)) return false;
+    }
+    if (x1 <= x0) return false;
+    *out = (WLX_Rect){ line->origin_x + x0, line->origin_y, x1 - x0, line->line_h };
+    return true;
+}
+
+// The span backgrounds of the window records, under the selection and the
+// text. They are drawn by themselves, so the text is never cut at a
+// background's edge and draws as it does without them. The walk follows the
+// callback's own ends and only the rectangle widens to whole clusters: a span
+// that lies inside one still shows, and a cluster two spans share is painted
+// once, by the first. The clip opens with the first rectangle, so spans that
+// paint nothing record nothing.
+static void wlx_editor_draw_backgrounds(const WLX_Editor_Call *f,
+    const WLX_Text_Line_Record *lines, size_t count)
+{
+    WLX_Rect band = f->eb.band;
+    const char *doc = f->doc;
+    size_t len = f->doc_len;
+    if (f->opt->span_back_color == NULL || lines == NULL || len == 0) return;
+
+    WLX_Text_Span_Draw_Args args = wlx_editor_span_args(f,
+        f->opt->span_back_color, f->opt->span_back_color_user);
+    WLX_Scissor_Scope sc = {0};
+    bool clipped = false;
+    for (size_t i = 0; i < count; i++) {
+        if (!wlx_editor_span_record(f, &lines[i], &args)) continue;
+        size_t ve = lines[i].visible_end;
+        size_t painted = lines[i].visible_start;
+        size_t pos = painted;
+        while (pos < ve) {
+            WLX_Color color = {0};
+            size_t from = pos;
+            pos = wlx_text_span_ask(&args, from, ve, &color);
+            if (pos <= from) break;
+            if (color.a != 0) color = wlx_text_span_piece_color(&args, color);
+            if (color.a == 0) continue;
+
+            size_t lo = wlx_text_normalize_cursor_offset(doc, len, from);
+            size_t hi = wlx_text_unit_ceil(doc, len, pos);
+            if (lo < painted) lo = painted;
+            if (hi > ve) hi = ve;
+            WLX_Rect r;
+            if (!wlx_text_span_rect(&args, lo, hi, &r)) continue;
+            painted = hi;
+            if (r.x >= band.x + band.w || r.x + r.w <= band.x) continue;
+            if (!clipped) {
+                sc = wlx_scissor_scope_begin(f->ctx, band);
+                clipped = true;
+            }
+            wlx_draw_rect(f->ctx, r, color);
+        }
+    }
+    if (clipped) wlx_scissor_scope_end(f->ctx, sc);
 }
 
 // Draw the window records clipped to the band (window content routinely
@@ -3229,8 +3320,8 @@ static size_t wlx_editor_settle(WLX_Editor_Call *f, WLX_Editor_Scroll *scr,
     return win_count;
 }
 
-// The draw, from the window's records: the selection, the composition, the
-// text, the gutter, the carets and the scrollbars.
+// The draw, from the window's records: the span backgrounds, the selection,
+// the composition, the text, the gutter, the carets and the scrollbars.
 static void wlx_editor_draw(const WLX_Editor_Call *f, const WLX_Editor_Scroll *scr,
     const WLX_Text_Line_Record *lines, size_t win_count)
 {
@@ -3241,6 +3332,8 @@ static void wlx_editor_draw(const WLX_Editor_Call *f, const WLX_Editor_Scroll *s
     WLX_Interaction inter = f->inter;
     WLX_Rect band = f->eb.band;
     float gutter_w = f->eb.gutter_w;
+
+    wlx_editor_draw_backgrounds(f, lines, win_count);
 
     // Selection highlight under the text, drawn for the visible window
     // records only (their visible ranges bound every measure).

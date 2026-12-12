@@ -15,8 +15,9 @@
 // Traffic counts are exact and machine-independent, so their bounds are
 // tight where the wall-clock bounds must stay generous. Each traffic
 // workload also runs with every word a colour span through the editor's
-// span-colour hook, against the same bounds: colouring places pieces
-// from the stored advances and must cost no measure.
+// span-colour hook, and again with every word a background, against the
+// same bounds: both place their edges from the stored advances and must
+// cost no measure.
 
 #define _POSIX_C_SOURCE 199309L
 
@@ -116,8 +117,10 @@ static WLX_Color hl_span_color(const WLX_Text_Span_Query *q, size_t *span_end, v
     return (q->offset & 2) ? a : b;
 }
 
-// Frames pass hl_span_color to the editor while set.
+// Frames pass hl_span_color to the editor while set: g_highlight as the text
+// colour, g_background as the background (the traffic passes only).
 static bool g_highlight;
+static bool g_background;
 
 // The editor's request in every frame below: empty, except on a jump.
 static WLX_Editor_Request g_request;
@@ -436,7 +439,8 @@ static Traffic traffic_frame_ex(WLX_Context *ctx, char *buf, size_t cap, size_t 
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     (void)wlx_editor_impl(ctx, NULL, buf, cap, len,
         wlx_default_editor_opt(.font_size = 16, .wrap = wrap,
-            .span_color = g_highlight ? hl_span_color : NULL),
+            .span_color = g_highlight ? hl_span_color : NULL,
+            .span_back_color = g_background ? hl_span_color : NULL),
         "perf_editor_traffic", 1);
     wlx_layout_end(ctx);
     unsigned long long cmds = ctx->arena.commands.count;
@@ -669,9 +673,9 @@ static int traffic_check(const char *doc, const char *phase, Traffic t,
 // document end (the bottom anchor behind the thumb's range end), retained
 // from then on. Giant-wrap steady frames carry the band-resolve overflow
 // row probe, which deliberately measures outside the store at the
-// pre-strip width - the recorded residual. The highlighted twins of each
-// workload are checked against the same bounds: colour pieces are placed
-// from the stored advances, so colouring costs no measure.
+// pre-strip width - the recorded residual. The highlighted and background
+// twins of each workload are checked against the same bounds: their edges
+// are placed from the stored advances, so they cost no measure.
 static int traffic_check_fallback(const Traffic_Result *nw, const Traffic_Result *w,
                                   const Traffic_Result *gnw, const Traffic_Result *gw) {
     int failures = 0;
@@ -1039,7 +1043,42 @@ int main(void) {
     traffic_print(&tha_gnw);
     traffic_print(&tha_gw);
 
-    // Fifth pass: the advances callback refuses the "fi" and "fl"
+    // Fifth and sixth passes: every word a background, on both measurement
+    // paths, against the plain bounds. The commands grow by the rectangles,
+    // not by text pieces.
+    printf("with every word a background (span_back_color):\n");
+    g_background = true;
+    prose_len = gen_prose(prose, prose_cap);
+    giant_len = gen_giant(giant, giant_cap);
+    Traffic_Result tb_nw = run_traffic_case("prose nw bg", prose, prose_cap, &prose_len, false, false, false, false);
+    prose_len = gen_prose(prose, prose_cap);
+    Traffic_Result tb_w = run_traffic_case("prose wr bg", prose, prose_cap, &prose_len, true, false, false, false);
+    Traffic_Result tb_gnw = run_traffic_case("giant nw bg", giant, giant_cap, &giant_len, false, true, false, false);
+    giant_len = gen_giant(giant, giant_cap);
+    Traffic_Result tb_gw = run_traffic_case("giant wr bg", giant, giant_cap, &giant_len, true, false, false, false);
+
+    traffic_print(&tb_nw);
+    traffic_print(&tb_w);
+    traffic_print(&tb_gnw);
+    traffic_print(&tb_gw);
+
+    printf("with every word a background and measure_text_advances installed:\n");
+    prose_len = gen_prose(prose, prose_cap);
+    giant_len = gen_giant(giant, giant_cap);
+    Traffic_Result tba_nw = run_traffic_case("prose nw +adv bg", prose, prose_cap, &prose_len, false, false, true, false);
+    prose_len = gen_prose(prose, prose_cap);
+    Traffic_Result tba_w = run_traffic_case("prose wr +adv bg", prose, prose_cap, &prose_len, true, false, true, false);
+    Traffic_Result tba_gnw = run_traffic_case("giant nw +adv bg", giant, giant_cap, &giant_len, false, true, true, false);
+    giant_len = gen_giant(giant, giant_cap);
+    Traffic_Result tba_gw = run_traffic_case("giant wr +adv bg", giant, giant_cap, &giant_len, true, false, true, false);
+    g_background = false;
+
+    traffic_print(&tba_nw);
+    traffic_print(&tba_w);
+    traffic_print(&tba_gnw);
+    traffic_print(&tba_gw);
+
+    // Seventh pass: the advances callback refuses the "fi" and "fl"
     // ligatures. Wrapped prose: a refused row falls to per-unit measures
     // once and its line is retained like any other, so the steady frames
     // hold the advances pass's idle bound.
@@ -1054,6 +1093,8 @@ int main(void) {
     failures += traffic_check_advances(&ta_nw, &ta_w, &ta_gnw, &ta_gw);
     failures += traffic_check_fallback(&th_nw, &th_w, &th_gnw, &th_gw);
     failures += traffic_check_advances(&tha_nw, &tha_w, &tha_gnw, &tha_gw);
+    failures += traffic_check_fallback(&tb_nw, &tb_w, &tb_gnw, &tb_gw);
+    failures += traffic_check_advances(&tba_nw, &tba_w, &tba_gnw, &tba_gw);
     failures += traffic_check(tl_w.name, "idle", tl_w.idle, 2, 2);
     failures += traffic_check(tl_w.name, "held", tl_w.held, 2, 2);
     failures += traffic_check(tl_w.name, "vscroll", tl_w.vscroll, 2, 2);

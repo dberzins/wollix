@@ -1602,6 +1602,7 @@ In `WLX_Editor_Opt`:
 | `content_padding` (+ per-side) | `float` | `WLX_UNSET` (10) | Outer inset, as on `wlx_inputbox`. |
 | `border_color` / `border_focus_color` / `cursor_color` / `selection_color` | `WLX_Color` | `{0}` | Chrome colors with the same theme fallbacks as `wlx_inputbox`. |
 | `span_color` / `span_color_user` | `WLX_Text_Span_Color_Fn` / `void *` | `NULL` | Per-span colour callback (syntax highlighting), asked at draw time for the visible records only and never retained; a zero colour is `front_color`. See "Per-span colour" below. |
+| `span_back_color` / `span_back_color_user` | `WLX_Text_Span_Color_Fn` / `void *` | `NULL` | Per-span background callback (search hits), asked the same way and drawn under the selection and the text; a zero colour paints nothing. See "Per-span background" below. |
 | `out_focused` | `bool *` | `NULL` | Receives this frame's focus state. |
 | `out_view` | `WLX_Editor_View *` | `NULL` | Receives the caret, the selection, the caret's line, the line count and the visible lines. See "Reading the caret and the view" below. |
 | `request` | `WLX_Editor_Request *` | `NULL` | Asks the editor to set the selection or to bring a range into view; applied and zeroed by the call. See "Going to a place" below. |
@@ -1690,8 +1691,8 @@ wlx_editor(ctx, NULL, doc, doc_cap, &doc_len, .request = &go);
 - **It scrolls the editor, not what the editor is in.** Inside a scroll
   panel, the panel stays where it is.
 - **The focus is not involved.** A jump works while a search field keeps the
-  focus. An unfocused editor does not draw its selection, though, so a
-  selected hit shows once the editor has the focus.
+  focus. An unfocused editor does not draw its selection, though: mark the
+  hit with a [background](#per-span-background), which shows either way.
 - **No input, no frame.** A request set by a click or a key is applied by the
   frame that follows it. One set by anything else, such as a search that
   finished in the background, needs `wlx_request_frame` in a loop that rests
@@ -1754,6 +1755,72 @@ The dashboard's editor colours its C sample document this way through a
 small demo-local tokenizer (`demos/dashboard/dashboard_syntax.h`). The
 mechanics — the record piece drawer, its tiers and the seam — are in
 [EDITOR_MODEL.md §11](EDITOR_MODEL.md#11-per-span-colour).
+
+### Per-span background
+
+`.span_back_color` paints behind spans of the text: search hits, a match, a
+range to point at. It takes the same kind of callback as `.span_color`, with a
+`user` pointer of its own. The two are independent, so log levels can colour
+the text while hits mark its background. This one marks a list of hits and
+shows the current one in another colour:
+
+```c
+typedef struct {
+    const size_t *at;   // where each hit starts, in order
+    size_t count;
+    size_t length;      // of every hit
+    size_t current;     // the one the view is at
+} Hits;
+
+static WLX_Color hit_back(const WLX_Text_Span_Query *q, size_t *span_end, void *user) {
+    const Hits *hits = (const Hits *)user;
+    // The first hit that ends after the offset. It can start before it: a row
+    // can begin in the middle of a hit.
+    size_t lo = 0, hi = hits->count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (hits->at[mid] + hits->length <= q->offset) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo == hits->count || hits->at[lo] >= q->limit) return (WLX_Color){0};  // none in this row
+    if (hits->at[lo] > q->offset) {   // the text before the hit
+        *span_end = hits->at[lo];
+        return (WLX_Color){0};
+    }
+    size_t end = hits->at[lo] + hits->length;
+    if (end < q->limit) *span_end = end;
+    return lo == hits->current ? (WLX_Color){ 255, 140, 0, 180 } : (WLX_Color){ 255, 214, 0, 110 };
+}
+
+static Hits hits;   // filled by the application's search
+wlx_editor(ctx, NULL, buf, cap, &len,
+    .span_back_color = hit_back, .span_back_color_user = &hits);
+```
+
+Where the two options differ:
+
+| | `.span_color` | `.span_back_color` |
+|---|---|---|
+| A zero colour | The widget's `front_color` | Paints nothing, like any colour without alpha |
+| A span's edge inside a grapheme cluster | Moves forward to the cluster's end | Moves outward, so a hit inside a cluster marks the whole character |
+| `q->offset` | Always a cluster boundary | Where the last answer ended |
+| The text | Cut at every edge | Never cut; it draws as it does without the option |
+
+What else to know:
+
+- **What is painted.** The text, over the row's full height: the same rectangle
+  a selection has. No line break, no empty line, and no fill to the right edge.
+- **The selection stays visible.** It is drawn over the background, and the
+  theme's selection colour is translucent, so both show. Translucent marks also
+  work in light and dark themes; check that the text stays readable on them.
+- **Every visible row is asked about on every frame,** from its first byte, and
+  nothing is kept. Look hits up with a search, as above, rather than a walk
+  over the whole list. The cost follows the rows in view, not the document.
+- **Hits go out of date when the text changes.** The callback is handed the text
+  with this frame's edits, while the list is from before them. Search again when
+  `wlx_editor` returns true.
+- **No input, no frame.** When hits change without any input, for example when a
+  search finishes in the background, call `wlx_request_frame`.
 
 ### Editing and navigation vocabulary
 

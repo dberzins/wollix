@@ -561,8 +561,9 @@ The editor draws one `WLX_Text_Style`, so by default every record is
 one colour. `.span_color` (with `.span_color_user`) is the hook for
 syntax highlighting: a callback that names the colour of the **span**
 starting at a byte offset, asked at draw time for the visible records
-only. Colour is the only thing it changes — no font, size, spacing or
-background, no geometry, no retained state.
+only. Colour is the only thing it changes — no font, size or spacing, no
+geometry, no retained state. `.span_back_color` is its counterpart behind
+the text, for search hits ("The background" below).
 
 ### The query and the answer
 
@@ -573,7 +574,7 @@ typedef struct {
     size_t line;         // hard line index of the span, 0-based
     size_t line_start;   // the hard line's first byte
     size_t line_next;    // the next hard line's first byte, or length
-    size_t offset;       // the span starts here (a text unit boundary)
+    size_t offset;       // the span starts here
     size_t limit;        // the visible record's end
 } WLX_Text_Span_Query;
 
@@ -589,13 +590,15 @@ colour of the bytes from `offset` and sets `*span_end` past the span's
 last byte; it arrives preset to `limit`, so an untouched end means "to
 the record's end". A zero colour means the widget's `front_color`.
 
-The core enforces every answer, in this order: the end is clipped to
-the document, then to the record's `limit`; an end that is not a text
-unit boundary snaps **forward** to the next one (`wlx_text_unit_next`),
-so a grapheme cluster never draws in two colours; an end at or before
-`offset` advances one unit. The first two are legitimate (a token
-continues past the record, the tokenizer thinks in bytes); the last is
-an application bug, asserted under `WLX_DEBUG` and clamped in release.
+The core enforces every answer. The end is clipped to the document and
+to the record's `limit`, and an end at or before `offset` advances one
+unit (`wlx_text_span_ask`); then an end that is not a text unit boundary
+snaps **forward** to the next one (`wlx_text_span_at`), so a grapheme
+cluster never draws in two colours and `offset` is always a boundary. A
+token that continues past the record, and a tokenizer that thinks in
+bytes, are legitimate; an end that does not advance or lies past the
+document is an application bug, asserted under `WLX_DEBUG` and clamped in
+release.
 Snapping changes only which colour a cluster's bytes draw in — byte
 offsets stay exact everywhere, as in the rest of the pipeline.
 
@@ -660,6 +663,33 @@ count — rows times pieces — and, on the native backends, the number of
 distinct cached runs (one per distinct piece instead of one per row;
 token runs repeat heavily in source code, and the dashboard's sample
 document sits at a hundred entries against caches of thousands).
+
+### The background
+
+`.span_back_color` (with `.span_back_color_user`) takes the same callback
+type and is asked by the same rules, for the same records. It is not a
+second colour of a piece: it has a pass of its own
+(`wlx_editor_draw_backgrounds`), the first of the draw, for two reasons.
+
+- **The selection is drawn before the text.** A rectangle drawn with its
+  piece of text would cover the selection.
+- **The text must not be cut.** Every cut is a seam (above). The pass draws
+  rectangles only, so the text's draw calls are the same with the option on
+  and off.
+
+Nothing is partitioned, so the edges need no snapping to keep a cluster in one
+colour, and they follow the opposite rule: the walk goes on from the
+callback's own end, wherever it lies, and the rectangle widens **outward** to
+whole clusters. A hit inside a cluster therefore marks the whole character,
+where the text rule would pass over it. Two spans that share a cluster paint
+it once, the first one's.
+
+A rectangle is the one a selection of the same bytes has: the record's
+height, between two x positions from `wlx_text_record_x_at`, both stored or
+both measured. A rectangle outside the band is not recorded, and the clip
+opens with the first one that is, so a callback that paints nothing leaves
+the command stream as it was. `make perf-editor` runs every traffic workload
+with every word a background as well, against the plain workloads' bounds.
 
 ---
 

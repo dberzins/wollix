@@ -31,7 +31,7 @@ groups their names by role. One name lives outside wollix.h:
 | T5 Retained geometry | `wlx_text_geom_*` family in four bannered tiers — pure store (`clear`, `env_check`, `edit_shift`, `find`, `find_containing`, `acquire`, `push_unit`, `drop`, `store_free`, the `origin_abs`/`advance_at`/`first_tab_*` reads; never touches ctx), measurement driver over the unit fetch (`extend`, `ensure_width`, `ensure_offset`, `ensure_wrap`), origin policy (`snap_origin`, `set_origin`, `window_linear`, `ensure_caret`, `avg_advance`; the sole view reader), and consumer queries (`x_at` carrying the anchored/passive policy and the far-gap bound, `offset_at_x`, `covering`, `rows_of`) plus replay (`replay_linear`, `wrap_step`); in the pure tier, the two record walks that measure: `wlx_text_record_x_at` (the one record-x rule: stored unit end, else tab-aware prefix) and `wlx_text_record_offset_at_x` (the measuring midpoint rule: `wlx_text_record_offset_bisect` while prefixes grow, else `wlx_text_record_offset_walk`) | The editor's per-hard-line cache of cumulative unit advances (plus row tables under wrap) — the "shaped-line cache"; consumers read the queries, never entry fields |
 | T6 Build kernel | `wlx_text_build_step` (the sequencer), `wlx_text_scan_measure` (the measuring producer: `wlx_text_scan_probe`, the display-text bisection, in front of `wlx_text_scan_walk`, the unit walk), `wlx_text_record_tail` (separator and tail skip), `wlx_text_empty_record`, `wlx_text_build_lines_from`, `wlx_text_build_lines` | The resumable greedy fitter: one step = one line record, fitting cumulative advances from one of three sources (below) |
 | T7 Record consumers | `wlx_text_caret_on_row`, `wlx_text_row_last_caret`, `wlx_text_row_caret_clamp`, `wlx_text_resolve_cursor_from_lines`, `wlx_text_offset_at_point_from_lines`, `wlx_text_word_bounds`, `wlx_line_index_line_of` and `wlx_line_index_next`, `wlx_text_range_extents` | Every geometry answer (caret, hit test, selection, word bounds), all reading the same record arrays |
-| T8 Emission | `wlx_text_align_lines`, `wlx_text_emit_lines`, `wlx_text_lines_need_scissor`, the entry surface: `WLX_Text_Prepare_Opt` (options struct, zero-init = defaults), `wlx_text_prepare_lines_slice` (the one prepare core), `WLX_Text_Prepared` / `wlx_text_prepare` (stack aggregate for prepare-then-consume sites), `wlx_text_offset_at_point` (the test seam that prepares its own records), `wlx_draw_text_fitted_slice` + the NUL adapter `wlx_draw_text_fitted`, `wlx_text_line_scratch`; and in `wollix_editor.h`, `wlx_text_draw_record_spans` (the record piece drawer: tab boundaries plus the span-colour callback's edges, pieces from the stored advances of the caller's covering entry) | Every draw of built records |
+| T8 Emission | `wlx_text_align_lines`, `wlx_text_emit_lines`, `wlx_text_lines_need_scissor`, the entry surface: `WLX_Text_Prepare_Opt` (options struct, zero-init = defaults), `wlx_text_prepare_lines_slice` (the one prepare core), `WLX_Text_Prepared` / `wlx_text_prepare` (stack aggregate for prepare-then-consume sites), `wlx_text_offset_at_point` (the test seam that prepares its own records), `wlx_draw_text_fitted_slice` + the NUL adapter `wlx_draw_text_fitted`, `wlx_text_line_scratch`; and in `wollix_editor.h`, `wlx_text_draw_record_spans` (the record piece drawer: tab boundaries plus the span-colour callback's edges, pieces from the stored advances of the caller's covering entry) and `wlx_text_span_rect` (the rectangle behind a span, for the span backgrounds) | Every draw of built records |
 | T9 Text editing | the edit state's clocks and gestures (caret blink, multi-click, drag scrolling), `wlx_text_draw_range` (the selection band and the composition underline, over the T7 extents), the password field's display offsets, the undo journal ([UNDO_MODEL.md](UNDO_MODEL.md)), the edit layer (`wlx_text_edit_*`: selection, span edits, composition, keys) and the pointer driver (`wlx_text_edit_handle_mouse`) | Editing a buffer through the records: what every text widget calls |
 
 `wollix_editor.h` consumes T1 to T9 through the companion-header
@@ -303,12 +303,14 @@ hit-testing).
     requested range scrolled past the content, it places and builds again
     (steps 13, 16 and 18 once more). The caller's
     view report (`.out_view`, `wlx_editor_report_view`) reads the result.
-19. Selection draw, composition decoration (`wlx_editor_draw_preedit`),
-    text draw, gutter draw. The text draw hands each
-    visible record to `wlx_text_draw_record_spans` with the covering
-    entry it found; the span-colour callback (`.span_color`) is asked
-    there and nowhere else — after every geometry consumer above — and
-    its answers are never retained.
+19. Span background draw (`wlx_editor_draw_backgrounds`), selection draw,
+    composition decoration (`wlx_editor_draw_preedit`), text draw, gutter
+    draw. The text draw hands each visible record to
+    `wlx_text_draw_record_spans` with its covering entry. The span
+    callbacks are asked in these two draws and nowhere else
+    (`.span_back_color` in the first, `.span_color` in the text draw) —
+    after every geometry consumer above — and their answers are never
+    retained.
 20. Carets and scrollbars (`wlx_editor_draw_carets_and_bars`): on
     every focused frame the caret is placed and the composition anchor
     recorded from that placement (`wlx_text_edit_anchor`), whether or not
@@ -446,17 +448,18 @@ deserves extra review care.
     are visible (window band height and the wrap overflow probe use
     pre-strip geometry), preventing bar-visibility feedback. Locked
     by the bar-stability tests in the view suite.
-16. **Colour never touches geometry.** The span-colour callback is
-    consulted only in the draw phase, after every geometry consumer,
-    and its answers are never retained; caret, hit-test, selection,
-    wrap and measure traffic are identical with the hook on and off,
-    and a `NULL` callback draws byte-for-byte what the tab walk drew.
+16. **Colour never touches geometry.** The span callbacks (text colour
+    and background) are consulted only in the draw phase, after every
+    geometry consumer, and their answers are never retained; caret,
+    hit-test, selection, wrap and measure traffic are identical with a
+    hook on and off, and a `NULL` callback draws byte-for-byte what the
+    tab walk drew. A background never cuts the text.
     Every piece edge is a text unit boundary (the core snaps the
     answer before any lookup), so on a covering entry every piece's x
     is a stored advance. Locked by the identity pins and the
-    with/without-hook equivalence tests in the span-colour suite, and
-    by the coloured rows of `make perf-editor` against the plain
-    bounds.
+    with/without-hook equivalence tests in the span-colour and
+    span-background suites, and by the coloured and background rows of
+    `make perf-editor` against the plain bounds.
 17. **The pipeline has no composition concept.** An input method's
     string is a tentative span of ordinary bytes in the widget's
     buffer, applied and dropped by the shared key handler through the

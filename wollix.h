@@ -224,9 +224,9 @@
  *     forward to malloc/calloc/realloc/free.
  *
  * WLX_TEXT_SPAN_ASSERT(cond)  (default: assert under WLX_DEBUG, else no-op)
- *     Checks a span-colour callback answer that does not advance or points
- *     past the document; the answer is clamped either way. Read by
- *     wollix_editor.h's record piece drawer.
+ *     Checks an answer of a span callback (the editor's .span_color and
+ *     .span_back_color) that does not advance or points past the document;
+ *     the answer is clamped either way. Read by wollix_editor.h.
  *
  * ---------------------------------------------------------------------------
  * DEBUG MACROS
@@ -796,10 +796,10 @@ typedef struct {
 // be pure in (style, user) and return a style the backend can render.
 typedef WLX_Text_Style (*WLX_Style_Transform_Fn)(WLX_Text_Style style, void *user);
 
-// Per-span colour (syntax highlighting): one span of a text widget's
-// document and where it starts, asked by the widget at draw time for the
-// visible records only, walking each record from its first byte. offset
-// is a text unit boundary inside the hard line [line_start, line_next).
+// Per-span colour (syntax highlighting, search hits): one span of a text
+// widget's document and where it starts, asked by the widget at draw time for
+// the visible records only, walking each record from its first byte. offset
+// lies inside the hard line [line_start, line_next).
 typedef struct {
     const char *text;    // the document
     size_t length;       // its length
@@ -812,12 +812,12 @@ typedef struct {
 
 // Return the colour of the bytes from q->offset and set *span_end past the
 // span's last byte (greater than q->offset, at most q->length; it arrives
-// preset to q->limit). A zero colour means the widget's front_color. The
-// core clips *span_end to q->limit and snaps it forward to a text unit
-// boundary, so a grapheme cluster never draws in two colours; an end that
-// does not advance is an application bug (asserted under WLX_DEBUG,
-// advanced one unit in release). Colours are asked every frame and never
-// retained: the application owns the tokenizer and its state.
+// preset to q->limit). The core clips *span_end to q->limit; an end that does
+// not advance is an application bug (asserted under WLX_DEBUG, advanced one
+// text unit in release). What a zero colour means, and what happens to an end
+// inside a grapheme cluster, is up to the option the callback is set on.
+// Colours are asked every frame and never retained: the application owns the
+// tokenizer, or the list of hits, and its state.
 typedef WLX_Color (*WLX_Text_Span_Color_Fn)(const WLX_Text_Span_Query *q,
                                             size_t *span_end, void *user);
 

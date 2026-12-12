@@ -591,7 +591,7 @@ typedef struct {
     size_t line;         // hard line index of the span, 0-based
     size_t line_start;   // the hard line's first byte
     size_t line_next;    // the next hard line's first byte, or length
-    size_t offset;       // the span starts here (a text unit boundary)
+    size_t offset;       // the span starts here
     size_t limit;        // the visible record's end; nothing past it draws this call
 } WLX_Text_Span_Query;
 
@@ -600,22 +600,33 @@ typedef WLX_Color (*WLX_Text_Span_Color_Fn)(const WLX_Text_Span_Query *q,
 ```
 
 The callback type behind `wlx_editor`'s `.span_color` / `.span_color_user`
-(syntax highlighting). A text widget asks it at draw time, for the visible
-records only, walking each record from its first byte: return the colour
-of the bytes from `q->offset` and set `*span_end` past the span's last
-byte (greater than `q->offset`, at most `q->length`; it arrives preset to
-`q->limit`). A zero colour means the widget's `front_color`. The core
-clips the end to `q->limit`, snaps it forward to a text unit boundary so
-a grapheme cluster never draws in two colours, and advances one unit when
-it does not progress (an assertion under `WLX_DEBUG`). A non-zero colour
-takes the widget's disabled shift and effective opacity like its own
-colours; the context's style transform still applies afterwards, at the
-boundary. Colours are asked every frame and never retained; the
-application owns the tokenizer and its state. Pieces are placed from the
+(syntax highlighting) and `.span_back_color` / `.span_back_color_user`
+(search hits). A text widget asks it at draw time, for the visible records
+only, walking each record from its first byte: return the colour of the
+bytes from `q->offset` and set `*span_end` past the span's last byte
+(greater than `q->offset`, at most `q->length`; it arrives preset to
+`q->limit`). The core clips the end to `q->limit` and advances one text unit
+when it does not progress (an assertion under `WLX_DEBUG`). A non-zero colour
+takes the widget's disabled shift and effective opacity like its own colours.
+Colours are asked every frame and never retained; the application owns the
+tokenizer, or the list of hits, and its state. Edges are placed from the
 retained advances, so geometry is unchanged and steady frames measure
-nothing more; a kerning pair across a colour edge is lost in the drawn
-glyphs (zero on monospace fonts). See `docs/EDITOR_MODEL.md` §11 and
-`docs/WIDGETS.md` "Per-span colour".
+nothing more.
+
+- **As a text colour,** a zero colour means the widget's `front_color`. An end
+  inside a grapheme cluster snaps forward to the cluster's end, so no cluster
+  draws in two colours and `q->offset` is always a cluster boundary. The
+  context's style transform still applies afterwards, at the boundary. A
+  kerning pair across a colour edge is lost in the drawn glyphs (zero on
+  monospace fonts).
+- **As a background,** a zero or fully transparent colour paints nothing. A
+  span that covers part of a cluster paints the whole cluster, and `q->offset`
+  is where the last answer ended, which can be inside one. The text is not cut
+  at a background's edge. Do not rely on the order in which the two callbacks
+  run, or on being asked about text outside the view.
+
+See `docs/EDITOR_MODEL.md` §11 and `docs/WIDGETS.md` "Per-span colour" and
+"Per-span background".
 
 ### In-tree adapter capabilities
 
@@ -3354,6 +3365,7 @@ mode toggles.
 | `cursor_color` | `WLX_Color` | `{0}` | Caret. `{0}` = theme `input.cursor` |
 | `selection_color` | `WLX_Color` | `{0}` | Selection fill. `{0}` = theme `input.selection`, then translucent accent |
 | `span_color` / `span_color_user` | `WLX_Text_Span_Color_Fn` / `void *` | `NULL` | Per-span colour callback (syntax highlighting): asked at draw time for the visible records only, never retained; zero colour = `front_color`; span colours take the disabled shift and opacity. See "Per-span colour" in the text section |
+| `span_back_color` / `span_back_color_user` | `WLX_Text_Span_Color_Fn` / `void *` | `NULL` | Per-span background callback (search hits): asked like `span_color` and independent of it, drawn under the selection and the text; a zero or fully transparent colour paints nothing. See "Per-span colour" in the text section |
 | `out_focused` | `bool *` | `NULL` | Receives this frame's focus state |
 | `out_view` | `WLX_Editor_View *` | `NULL` | Receives the caret, the selection, the caret's line, the line count and the visible lines (below) |
 | `request` | `WLX_Editor_Request *` | `NULL` | Asks the editor to set the selection or to bring a range into view; applied and zeroed by the call (below) |
