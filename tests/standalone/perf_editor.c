@@ -704,6 +704,16 @@ static int traffic_check(const char *doc, const char *phase, Traffic t,
     return 0;
 }
 
+// The bounds above hold for a hook that draws nothing too, so its rows must
+// record more commands than the plain row of the same workload, and more than
+// the two of a clip around nothing.
+static int traffic_check_draws(const Traffic_Result *plain, const Traffic_Result *hooked) {
+    if (hooked->idle.cmds > plain->idle.cmds + 2) return 0;
+    fprintf(stderr, "FAIL: %s records %llu commands, a clip more than %s at most: the spans draw nothing\n",
+        hooked->name, hooked->idle.cmds, plain->name);
+    return 1;
+}
+
 // Bounds are the 2026-07-13 retained-geometry capture plus ~15% (stage 0
 // baselines in parentheses). Steady frames replay retained line geometry
 // and stop measuring: idle and post-sweep frames issue only the frame's
@@ -1142,6 +1152,14 @@ int main(void) {
     failures += traffic_check_advances(&tha_nw, &tha_w, &tha_gnw, &tha_gw);
     failures += traffic_check_fallback(&tb_nw, &tb_w, &tb_gnw, &tb_gw);
     failures += traffic_check_advances(&tba_nw, &tba_w, &tba_gnw, &tba_gw);
+    const Traffic_Result *draws[][2] = {
+        { &tp_nw, &th_nw }, { &tp_w, &th_w }, { &tg_nw, &th_gnw }, { &tg_w, &th_gw },
+        { &ta_nw, &tha_nw }, { &ta_w, &tha_w }, { &ta_gnw, &tha_gnw }, { &ta_gw, &tha_gw },
+        { &tp_nw, &tb_nw }, { &tp_w, &tb_w }, { &tg_nw, &tb_gnw }, { &tg_w, &tb_gw },
+        { &ta_nw, &tba_nw }, { &ta_w, &tba_w }, { &ta_gnw, &tba_gnw }, { &ta_gw, &tba_gw },
+    };
+    for (size_t i = 0; i < sizeof(draws) / sizeof(draws[0]); i++)
+        failures += traffic_check_draws(draws[i][0], draws[i][1]);
     failures += traffic_check(tl_w.name, "idle", tl_w.idle, 2, 2);
     failures += traffic_check(tl_w.name, "held", tl_w.held, 2, 2);
     failures += traffic_check(tl_w.name, "vscroll", tl_w.vscroll, 2, 2);

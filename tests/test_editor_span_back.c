@@ -534,11 +534,15 @@ static void span_back_in_a_giant_line_case(WLX_Context *ctx) {
         sb_text = NULL;
         sb_idle(ctx);
     }
-    SB_Hits dense = sb_find("a");
-    dense.current = (size_t)-1;
+    // Every other byte a hit, far past both sides of the view: 76 columns show
+    // unwrapped, 74 in each of 9 rows wrapped.
+    SB_Hits dense = { .at = sb_at, .needle = "a", .length = 1, .current = (size_t)-1 };
+    for (size_t i = at > 2000 ? at - 2000 : 0; i < at + 2000; i++)
+        if (sb_doc[i] == 'a') sb_at[dense.count++] = i;
     sb_mark(dense);
     sb_idle(ctx);
     sb_collect();
+    ASSERT_TRUE(sb_paint_count >= (sb_wrap ? 300 : 34) && sb_paint_count <= (sb_wrap ? 380 : 40));
     for (int i = 0; i < sb_paint_count; i++)
         ASSERT_TRUE(sb_paint[i].x + 5.0f > 9.0f && sb_paint[i].x < 392.0f);
 }
