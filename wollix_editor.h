@@ -2645,10 +2645,11 @@ static size_t wlx_editor_window_build_linear(const WLX_Editor_Call *f,
 // measure origin, retains nothing. With no callback the record is one
 // span in the record's colour, which is exactly the tab walk.
 //
-// A callback's answer is enforced here, in this order: the end is clipped
-// to the document and to the record's visible end, snapped forward to a
-// text unit boundary (a grapheme cluster never draws in two colours), and
-// advanced one unit when it does not progress. A zero colour draws in the
+// A callback's answer is enforced before it is used: the end is clipped to
+// the document and to the record's visible end, advanced one text unit when
+// it does not progress (wlx_text_span_ask), and snapped forward to a unit
+// boundary, so a grapheme cluster never draws in two colours
+// (wlx_text_span_at). A zero colour draws in the
 // record's style colour; a non-zero colour takes the theme's disabled
 // shift and the widget's effective opacity, the two transforms the
 // widget's own colours went through.
@@ -2703,38 +2704,39 @@ static float wlx_text_span_measure_to(const WLX_Text_Span_Draw_Args *a,
     return x;
 }
 
-// The span that starts at pos: its colour from the span callback (zero
-// without one) and its end, clamped into the record's visible range and
-// snapped up to a unit boundary; an end that cannot advance past pos
-// returns pos.
+// Ask the callback about the text from pos: the colour it answers, and the
+// end of that span, clipped to the document and to the record's visible end.
+// An end that does not advance past pos moves on by one unit. The end lies
+// where the answer put it, inside a cluster too. Without a callback the
+// record is one span and *color stays as it came.
+static size_t wlx_text_span_ask(const WLX_Text_Span_Draw_Args *a, size_t pos, size_t ve,
+    WLX_Color *color)
+{
+    if (a->span_color == NULL) return ve;
+    const char *text = a->text;
+    size_t len = a->len;
+    WLX_Text_Span_Query q = {
+        .text = text, .length = len, .line = a->line_index,
+        .line_start = a->line_start, .line_next = a->line_next,
+        .offset = pos, .limit = ve,
+    };
+    size_t end = ve;
+    *color = a->span_color(&q, &end, a->span_user);
+    WLX_TEXT_SPAN_ASSERT(end > pos && end <= len
+        && "span callback: the span end must advance past the offset and stay inside the document");
+    if (end > len) end = len;
+    if (end <= pos) end = wlx_text_unit_next(text, len, pos);
+    return end < ve ? end : ve;
+}
+
+// The span that starts at the unit boundary pos, for drawing text: its
+// colour (zero without a callback) and its end snapped up to a unit
+// boundary; an end that cannot advance past pos returns pos.
 static size_t wlx_text_span_at(const WLX_Text_Span_Draw_Args *a, size_t pos, size_t ve,
     WLX_Color *color)
 {
-    const char *text = a->text;
-    size_t len = a->len;
-    size_t end = ve;
-    if (a->span_color != NULL) {
-        WLX_Text_Span_Query q = {
-            .text = text, .length = len, .line = a->line_index,
-            .line_start = a->line_start, .line_next = a->line_next,
-            .offset = pos, .limit = ve,
-        };
-        size_t raw_end = ve;
-        *color = a->span_color(&q, &raw_end, a->span_user);
-        WLX_TEXT_SPAN_ASSERT(raw_end > pos && raw_end <= len
-            && "span_color: the span end must advance past the offset and stay inside the document");
-        end = raw_end;
-        if (end > len) end = len;
-        if (end > ve) end = ve;
-        end = wlx_text_unit_ceil(text, len, end);
-        if (end > ve) end = ve;
-        if (end <= pos) {
-            end = wlx_text_unit_next(text, len, pos);
-            if (end > ve) end = ve;
-            if (end <= pos) return pos;
-        }
-    }
-    return end;
+    size_t end = wlx_text_unit_ceil(a->text, a->len, wlx_text_span_ask(a, pos, ve, color));
+    return end < ve ? end : ve;
 }
 
 static void wlx_text_draw_record_spans(const WLX_Text_Span_Draw_Args *a)
@@ -2828,57 +2830,69 @@ static void wlx_text_draw_record_spans(const WLX_Text_Span_Draw_Args *a)
     }
 }
 
+// The span drawing arguments every record of the frame shares, for one
+// callback (NULL = none). wlx_editor_span_record fills in the rest.
+static WLX_Text_Span_Draw_Args wlx_editor_span_args(const WLX_Editor_Call *f,
+    WLX_Text_Span_Color_Fn fn, void *user)
+{
+    WLX_Text_Span_Draw_Args args = {
+        .ctx = f->ctx, .text = f->doc, .len = f->doc_len, .ts = f->ts,
+        .tab_advance = f->tab_advance,
+        .span_color = fn, .span_user = user,
+        .theme = f->ctx->theme, .disabled = f->opt->disabled, .opacity = f->opt->opacity,
+    };
+    return args;
+}
+
+// Point the arguments at one window record: its hard line, and the covering
+// entry its stored advances come from. The entry must span the record's
+// range within its measured span ([origin_rel, scan_rel)) or its tab answer
+// and advances are not authoritative for this record. False for a record
+// that shows no text: an empty one, or one outside the band.
+static bool wlx_editor_span_record(const WLX_Editor_Call *f,
+    const WLX_Text_Line_Record *line, WLX_Text_Span_Draw_Args *args)
+{
+    WLX_Rect band = f->eb.band;
+    const WLX_Line_Index *idx = f->idx;
+    if (line->empty_visual) return false;
+    if (!(line->origin_y + line->line_h > band.y && line->origin_y < band.y + band.h)) return false;
+
+    args->line = line;
+    args->entry = NULL;
+    args->line_index = 0;
+    args->line_start = 0;
+    args->line_next = args->len;
+    if (idx != NULL && idx->count > 0) {
+        size_t li = wlx_line_index_line_of(idx, line->visible_start);
+        args->line_index = li;
+        args->line_start = idx->offsets[li];
+        args->line_next = wlx_line_index_next(idx, li, args->len);
+        if (f->geom != NULL) {
+            args->entry = wlx_text_geom_covering(f->geom, line->visible_start,
+                line->visible_end, args->line_next);
+        }
+    }
+    return true;
+}
+
 // Draw the window records clipped to the band (window content routinely
 // overflows it on both axes): each visible record goes to the record
 // piece drawer (above), which cuts it at tab boundaries and at the edges
 // of the optional colour spans and places the pieces from the stored
-// advances of the covering entry found here (measuring only without
-// one). A passive consumer: reads via find only, never moves a measure
-// origin, retains no colour.
+// advances of the record's covering entry (measuring only without one). A
+// passive consumer: reads via find only, never moves a measure origin,
+// retains no colour.
 static void wlx_editor_draw_window(const WLX_Editor_Call *f,
     const WLX_Text_Line_Record *lines, size_t count)
 {
-    WLX_Context *ctx = f->ctx;
-    WLX_Rect band = f->eb.band;
-    const char *doc = f->doc;
-    size_t len = f->doc_len;
-    const WLX_Line_Index *idx = f->idx;
-    WLX_Text_Geom_Store *geom = f->geom;
-    if (lines == NULL || count == 0 || len == 0) return;
-
-    WLX_Text_Span_Draw_Args args = {
-        .ctx = ctx, .text = doc, .len = len, .ts = f->ts,
-        .tab_advance = f->tab_advance,
-        .span_color = f->opt->span_color, .span_user = f->opt->span_color_user,
-        .theme = ctx->theme, .disabled = f->opt->disabled, .opacity = f->opt->opacity,
-    };
-    WLX_Scissor_Scope sc = wlx_scissor_scope_begin(ctx, band);
+    if (lines == NULL || count == 0 || f->doc_len == 0) return;
+    WLX_Text_Span_Draw_Args args = wlx_editor_span_args(f,
+        f->opt->span_color, f->opt->span_color_user);
+    WLX_Scissor_Scope sc = wlx_scissor_scope_begin(f->ctx, f->eb.band);
     for (size_t i = 0; i < count; i++) {
-        const WLX_Text_Line_Record *line = &lines[i];
-        if (line->empty_visual) continue;
-        if (!(line->origin_y + line->line_h > band.y && line->origin_y < band.y + band.h)) continue;
-
-        // Covering entry: must span the record's range within its measured
-        // span ([origin_rel, scan_rel)) or its tab answer and advances are
-        // not authoritative for this record.
-        args.line = line;
-        args.entry = NULL;
-        args.line_index = 0;
-        args.line_start = 0;
-        args.line_next = len;
-        if (idx != NULL && idx->count > 0) {
-            size_t li = wlx_line_index_line_of(idx, line->visible_start);
-            args.line_index = li;
-            args.line_start = idx->offsets[li];
-            args.line_next = wlx_line_index_next(idx, li, len);
-            if (geom != NULL) {
-                args.entry = wlx_text_geom_covering(geom, line->visible_start,
-                    line->visible_end, args.line_next);
-            }
-        }
-        wlx_text_draw_record_spans(&args);
+        if (wlx_editor_span_record(f, &lines[i], &args)) wlx_text_draw_record_spans(&args);
     }
-    wlx_scissor_scope_end(ctx, sc);
+    wlx_scissor_scope_end(f->ctx, sc);
 }
 
 // A composition string in progress, over the selection band and under
