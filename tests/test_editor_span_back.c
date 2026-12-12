@@ -754,6 +754,49 @@ TEST(span_back_is_the_selections_rectangle) {
     ASSERT_TRUE(compared > 200);
 }
 
+// A row without stored advances measures both edges from the row's start: tab
+// stops count, and a run keeps the spacing a sum of its parts would lose. No
+// other test gets here, since the editor stores every row it shows, so the
+// rectangle is asked for directly.
+TEST(span_back_measures_a_row_without_stored_advances) {
+    WLX_Context ctx;
+    sb_init(&ctx);
+    sb_reset(false);
+    sb_kern = true;
+    ctx.backend.measure_text = sb_measure;
+    sb_set("xAVA\tTo");
+    WLX_Text_Line_Record rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.visible_start = 1;
+    rec.visible_end = sb_len;
+    rec.origin_x = 9.0f;
+    rec.origin_y = 4.0f;
+    rec.line_h = 10.0f;
+    WLX_Text_Span_Draw_Args args;
+    memset(&args, 0, sizeof(args));
+    args.ctx = &ctx;
+    args.text = sb_doc;
+    args.len = sb_len;
+    args.line = &rec;
+    args.ts.font_size = 10;
+    args.tab_advance = 20.0f;
+    static const struct { size_t lo, hi; float x, w; } cases[] = {
+        { 1, 2, 0.0f, 5.25f },     // A
+        { 2, 4, 5.25f, 8.0f },     // VA, in a run of 13.25
+        { 4, 5, 13.25f, 6.75f },   // the tab, up to its stop
+        { 5, 7, 20.0f, 9.25f },    // To
+        { 1, 7, 0.0f, 29.25f },
+    };
+    WLX_Rect got;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        ASSERT_TRUE(wlx_text_span_rect(&args, cases[i].lo, cases[i].hi, &got));
+        ASSERT_EQ_RECT(got, ((WLX_Rect){ 9.0f + cases[i].x, 4.0f, cases[i].w, 10.0f }), 0.01f);
+    }
+    ASSERT_FALSE(wlx_text_span_rect(&args, 3, 3, &got));
+    sb_kern = false;
+    wlx_context_destroy(&ctx);
+}
+
 // The disabled shift and the opacity, as on a text colour; a colour with no
 // alpha paints nothing, before or after them.
 static void span_back_takes_the_visual_state_case(WLX_Context *ctx) {
@@ -925,6 +968,7 @@ SUITE(editor_span_back) {
     RUN_TEST(span_back_lies_under_the_selection);
     RUN_TEST(span_back_lies_under_a_composition);
     RUN_TEST(span_back_is_the_selections_rectangle);
+    RUN_TEST(span_back_measures_a_row_without_stored_advances);
     RUN_TEST(span_back_takes_the_visual_state);
     RUN_TEST(span_back_records_nothing_for_nothing);
     RUN_TEST(span_back_beside_text_colours);
