@@ -247,6 +247,13 @@ post-strip band would let a long line at the window's bottom edge leave
 the window when the bar appears and re-enter when it hides, blinking the
 bar on alternating frames.
 
+The visibility is decided before the window is built, so the frame that
+first measures a long line has no bar, and the next one takes its strip
+from the bottom of the band. Scrolling by hand that is harmless. A frame
+that brings a place into view (a caret move, or a request) would lose
+its bottom row to the bar, the caret's own line after Ctrl+End, so that
+frame counts the bar at once and places the view again (Section 13).
+
 A thumb drag is the same feedback risk on the other axis: the drag maps
 the pointer through the thumb range, whose reach floor follows
 `scroll_x` — the drag's own output. Mapped through the live range, a
@@ -757,35 +764,55 @@ what matters is when in the frame each one is read:
    select --> edits --> index --> scroll --> reveal --> window build --> view report
                 |                              ^
                 +---- the edit span moves -----+
-                      the reveal offset
+                      the reveal's range
 ```
 
 - **The selection applies first**, against the bytes the caller computed it
-  from. The frame's keys then act on it, as on any selection.
-- **The reveal offset crosses the edits.** It moves by the same span that
-  patches the line index and shifts the retained geometry (Section 2): at or
-  past the edit it moves with its text, inside the replaced bytes it falls
-  back to their start, before them it stays.
+  from. The frame's keys then act on it, as on any selection. The exception
+  is a composition in the buffer, which owns the caret (Section 12): the
+  selection waits for the edits and crosses them as the reveal does. It
+  applies if they ended the composition and is dropped if they did not.
+- **The reveal's range crosses the edits.** Its offsets move by the same span
+  that patches the line index and shifts the retained geometry (Section 2):
+  at or past the edit they move with their text, inside the replaced bytes
+  they fall back to their start, before them they stay. Text inserted right
+  at the range's end does not join it.
 - **The report comes last**, after the window build, which may still move the
   scroll anchor (Section 7). Its offsets are the returned buffer's.
 
-No offset of the caller's outlives the call. The request is copied and zeroed
-before the edits, and it is never held for a later frame, where the text
-under it could have changed.
+The widget keeps no offset of the caller's. The request is copied and zeroed
+before the edits, and never held inside for a later frame, where the text
+under it could have changed. A frame that cannot lay out its text (a band
+without room, a line index without memory) has nowhere to show a range. It
+writes the reveal back into the caller's request, its offsets already moved
+across the edits, so that what waits there refers to the buffer the call
+returns. The report says the same thing with a `line_count` of 0.
 
 **One definition of "in view".** Caret-follow and a request run the same two
-functions, one per mode, with the caret or the requested offset as the target.
-What differs is the trigger. The follow needs the focus, a caret that moved and
-a view no gesture holds; a request needs none of them.
+functions, one per mode, with the caret or the requested range as the target; a
+caret is a range of no length. What differs is the trigger. The follow needs
+the focus, a caret that moved and a view no gesture holds; a request needs none
+of them.
 
 - `select` records the caret as already followed. Without that, a selection
   set in a focused editor would scroll the view at once, and one set in an
   unfocused editor on some later frame, when the focus arrives.
-- `CENTER` leaves a row that shows whole where it is. Otherwise it places
-  `(n - 1) / 2` whole rows above the target's, `n` being the whole rows the
-  band holds, and the document's ends clamp it. It counts rows from the scroll
-  anchor, never pixels from the document's top: a float no longer holds those
-  exactly at a million lines.
+- A range that shows whole on an axis does not move the view there. One that
+  does not fit shows from its start.
+- `CENTER` places `(n - r) / 2` whole rows above the range's `r`, `n` being
+  the whole rows the band holds, and the document's ends clamp it. Sideways
+  it goes back to the line's start when the range shows from there, and
+  otherwise leaves as much of the line before the range as after it.
+- Both placements count rows from the scroll anchor, never pixels from the
+  document's top: a float no longer holds those exactly at a million lines.
+
+**A jump settles in its own frame.** Unwrapped, a reveal is placed on widths measured
+so far, and the window build it leads to measures more. `wlx_editor_settle`
+compares the two before anything is drawn. A horizontal bar that is due after
+all takes its strip now, and the target is placed again from where the view
+was, in the band that is left (Section 5). A requested range that scrolled the
+view past the content goes back to the limit. Left to the next frame, the first
+would cover the target and the second would move the view by itself.
 
 **The report's caret may differ from the state's.** An unfocused editor leaves
 its caret alone when the document shrinks or changes behind it, and clamps it

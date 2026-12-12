@@ -1,7 +1,7 @@
 // test_editor_surface.c - what an application reads from wlx_editor
 // (.out_view: the caret, the selection, the caret's line, the line count
 // and the visible lines) and what it asks of it (.request: set the
-// selection, bring an offset into view).
+// selection, bring a range into view).
 //
 // Geometry model (mock backend): glyph 5 px, line 10 px at font_size 10.
 // Fixture: 400x100 context, content_padding 4, border 0 -> text band
@@ -10,6 +10,10 @@
 // VR_LINE, and one line is one row in either mode. Reuses ev_state and
 // ev_index from fixtures/editor.h. Every frame of a test goes through
 // vr_frame, since the editor's state is keyed by its call site.
+//
+// A line in view is not yet a hit in view: the tests of where a reveal lands
+// mark the hit in the document and check the drawn text against the text
+// area, in the jump's frame and in the next (vr_jump).
 
 #define VR_LINE 16
 #define VR_CAP  320000
@@ -19,6 +23,7 @@ static bool     vr_read_only;
 static bool     vr_disabled;
 static bool     vr_no_options;   // leave the options unset
 static float    vr_height;       // the editor's slot
+static float    vr_width;        // the editor's own, -1 = the slot's
 static uint32_t vr_revision;
 static bool     vr_focused;
 static char     vr_doc[VR_CAP];
@@ -33,6 +38,7 @@ static void vr_reset(bool wrap) {
     vr_wrap = wrap;
     vr_read_only = vr_disabled = vr_no_options = vr_focused = false;
     vr_height = 100.0f;
+    vr_width = -1.0f;
     vr_revision = 0;
     vr_font_size = 10;
     vr_buf = vr_doc;
@@ -56,6 +62,7 @@ static bool vr_frame_input(WLX_Context *ctx, const WLX_Input_State *in) {
     bool changed = wlx_editor_impl(ctx, NULL, vr_buf, vr_cap, &vr_len,
         wlx_default_editor_opt(.content_padding = 4, .font_size = vr_font_size, .border_width = 0,
             .wrap = vr_wrap, .read_only = vr_read_only, .disabled = vr_disabled,
+            .width = vr_width,
             .revision = vr_revision, .out_focused = &vr_focused,
             .out_view = vr_no_options ? NULL : &vr_view,
             .request = vr_no_options ? NULL : &vr_request),
@@ -296,8 +303,7 @@ static void view_visible_lines_of_short_documents_case(WLX_Context *ctx) {
 }
 TEST(editor_view_visible_lines_of_short_documents) { vr_both(view_visible_lines_of_short_documents_case); }
 
-// An editor with no room is laid out: the document is known, and the view
-// is where its anchor is.
+// A slot without height still gives the editor its minimum, a row.
 static void view_of_an_editor_without_height_case(WLX_Context *ctx) {
     vr_fill(100);
     vr_idle(ctx);
@@ -452,9 +458,9 @@ TEST(editor_request_centers_a_row_of_a_wrapped_line) {
 }
 
 // At two million 13 px lines a pixel offset from the document's top is past
-// what a float holds exactly; the centred row and the test for a visible one
+// what a float holds exactly; both placements and the test for a visible row
 // are still exact. Seven whole rows fit, three above a centred one.
-TEST(editor_request_centers_exactly_in_a_tall_document) {
+TEST(editor_request_is_exact_in_a_tall_document) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
     vr_reset(false);
@@ -474,6 +480,15 @@ TEST(editor_request_centers_exactly_in_a_tall_document) {
             vr_reveal(&ctx, WLX_EDITOR_REVEAL_CENTER, first + row);
             if (vr_view.first_visible != first) held = false;
         }
+        // The nearest placement from above: the target's line ends on the
+        // band's bottom edge, 92 px down, and asking again moves nothing.
+        vr_reveal(&ctx, WLX_EDITOR_REVEAL_NEAREST, 0);
+        for (int again = 0; again < 2; again++) {
+            vr_reveal(&ctx, WLX_EDITOR_REVEAL_NEAREST, target);
+            WLX_Editor_State *st = ev_state(&ctx);
+            float bottom = ((float)(target - st->first_line) + 1.0f - st->y_frac) * 13.0f;
+            if (fabsf(bottom - 92.0f) > 0.05f) held = false;
+        }
         if (first != target - 3 || y_frac != 0.0f || !held) {
             free(vr_buf);
             ASSERT_EQ_INT((long)target - 3, (long)first);
@@ -485,8 +500,8 @@ TEST(editor_request_centers_exactly_in_a_tall_document) {
     wlx_context_destroy(&ctx);
 }
 
-// A request on an editor with no room is applied, not lost: the target is
-// in view when the editor gets its height.
+// A request on an editor that has only its minimum height is applied, and
+// the target is still in view when the editor grows.
 static void request_survives_an_editor_without_height_case(WLX_Context *ctx) {
     vr_fill(100);
     vr_height = 0.0f;
@@ -557,6 +572,316 @@ TEST(editor_request_past_the_wrapped_budget_shows_the_last_row) {
     ASSERT_EQ_INT((long)first_row, (long)st->first_row);
     wlx_context_destroy(&ctx);
 }
+
+// ============================================================================
+// Where the hit itself lands
+// ============================================================================
+
+// The hit of a test document is written "[...]", once. The draw callback
+// notes where it was drawn and the clip it was drawn under, the text area.
+static struct {
+    bool drawn;
+    float x0, x1, y;
+    WLX_Rect clip, area;
+} vr_hit;
+
+static void vr_clip(WLX_Rect r, void *user) {
+    (void)user;
+    vr_hit.clip = r;
+}
+
+static void vr_draw_text(const char *text, size_t len, float x, float y, WLX_Text_Style style, void *user) {
+    (void)style;
+    (void)user;
+    for (size_t i = 0; i < len; i++) {
+        if (text[i] == '[') {
+            vr_hit.drawn = true;
+            vr_hit.x0 = x + (float)i * 5.0f;
+            vr_hit.y = y;
+            vr_hit.area = vr_hit.clip;
+        }
+        if (text[i] == ']') vr_hit.x1 = x + (float)(i + 1) * 5.0f;
+    }
+}
+
+static void vr_watch_hit(WLX_Context *ctx) {
+    ctx->backend.draw_text = vr_draw_text;
+    ctx->backend.begin_scissor = vr_clip;
+}
+
+static bool vr_hit_is_whole(void) {
+    const WLX_Rect a = vr_hit.area;
+    return vr_hit.drawn && vr_hit.x0 >= a.x - 0.01f && vr_hit.x1 <= a.x + a.w + 0.01f
+        && vr_hit.y >= a.y - 0.5f && vr_hit.y + 10.0f <= a.y + a.h + 0.5f;
+}
+
+// Ask for a range and run two frames: the one that applies the request, and
+// an idle one, which must find nothing left to move.
+static void vr_jump(WLX_Context *ctx, WLX_Editor_Reveal how, size_t start, size_t end) {
+    vr_request.offset_end = end;
+    memset(&vr_hit, 0, sizeof(vr_hit));
+    vr_reveal(ctx, how, start);
+    WLX_Editor_State before = *ev_state(ctx);
+    bool whole = vr_hit_is_whole();
+    memset(&vr_hit, 0, sizeof(vr_hit));
+    vr_idle(ctx);
+    const WLX_Editor_State *st = ev_state(ctx);
+    ASSERT_EQ_INT((long)before.first_line, (long)st->first_line);
+    ASSERT_EQ_INT((long)before.first_row, (long)st->first_row);
+    ASSERT_EQ_F(before.y_frac, st->y_frac, 0.001f);
+    ASSERT_EQ_F(before.scroll_x, st->scroll_x, 0.01f);
+    ASSERT_EQ_INT(whole, vr_hit_is_whole());
+}
+
+// n lines of `width` characters, each 'a' to 'z' by its number, with "[hit]"
+// written over line `line` at column `col`; returns the hit's offset.
+#define VR_HIT_LEN 5
+static size_t vr_fill_hit(size_t n, size_t width, size_t line, size_t col) {
+    vr_len = 0;
+    for (size_t i = 0; i < n; i++) {
+        memset(vr_doc + vr_len, 'a' + (int)(i % 26), width);
+        vr_len += width;
+        vr_doc[vr_len++] = '\n';
+    }
+    size_t hit = line * (width + 1) + col;
+    memcpy(vr_doc + hit, "[hit]", VR_HIT_LEN);
+    vr_revision++;
+    return hit;
+}
+
+// A hit anywhere on a line wider than the editor shows whole, whichever side
+// the view comes from, at either placement.
+static void request_shows_the_hit_from_either_side_case(WLX_Context *ctx) {
+    vr_watch_hit(ctx);
+    static const size_t from[] = { 0, 100, 250, 395 };
+    for (size_t col = 0; col + VR_HIT_LEN <= 400; col += 79) {
+        size_t hit = vr_fill_hit(60, 400, 40, col);
+        size_t line = 40 * 401;
+        for (size_t i = 0; i < sizeof(from) / sizeof(from[0]); i++) {
+            for (int how = WLX_EDITOR_REVEAL_NEAREST; how <= WLX_EDITOR_REVEAL_CENTER; how++) {
+                vr_jump(ctx, WLX_EDITOR_REVEAL_NEAREST, line + from[i], 0);
+                vr_jump(ctx, (WLX_Editor_Reveal)how, hit, hit + VR_HIT_LEN);
+                ASSERT_TRUE(vr_hit_is_whole());
+            }
+        }
+    }
+}
+TEST(editor_request_shows_the_hit_from_either_side) { vr_both(request_shows_the_hit_from_either_side_case); }
+
+// Where it lands: the text area is 373 px wide beside the vertical bar, and
+// a range keeps the 4 px a caret needs past its end.
+TEST(editor_request_places_a_range_sideways) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 100);
+    vr_reset(false);
+    size_t hit = vr_fill_hit(60, 400, 40, 200);      // x 1000 to 1025 of 2000
+    size_t line = 40 * 401;
+    vr_jump(&ctx, WLX_EDITOR_REVEAL_NEAREST, hit, hit + VR_HIT_LEN);
+    WLX_Editor_State *st = ev_state(&ctx);
+    ASSERT_EQ_F(1025.0f + 4.0f - 373.0f, st->scroll_x, 0.01f);
+    // Whole already: neither placement moves it.
+    vr_jump(&ctx, WLX_EDITOR_REVEAL_CENTER, hit, hit + VR_HIT_LEN);
+    ASSERT_EQ_F(1025.0f + 4.0f - 373.0f, st->scroll_x, 0.01f);
+    // From the right: the start on the left edge.
+    vr_jump(&ctx, WLX_EDITOR_REVEAL_NEAREST, line + 390, 0);
+    vr_jump(&ctx, WLX_EDITOR_REVEAL_NEAREST, hit, hit + VR_HIT_LEN);
+    ASSERT_EQ_F(1000.0f, st->scroll_x, 0.01f);
+    // Centred, from either side: as much text before it as after.
+    for (int side = 0; side < 2; side++) {
+        vr_jump(&ctx, WLX_EDITOR_REVEAL_NEAREST, line + (side ? 390 : 0), 0);
+        vr_jump(&ctx, WLX_EDITOR_REVEAL_CENTER, hit, hit + VR_HIT_LEN);
+        ASSERT_EQ_F(1000.0f - (373.0f - 29.0f) / 2.0f, st->scroll_x, 0.01f);
+    }
+    // Where the line's start shows the range too, that is where it goes.
+    vr_jump(&ctx, WLX_EDITOR_REVEAL_CENTER, line + 60, line + 65);
+    ASSERT_EQ_F(0.0f, st->scroll_x, 0.01f);
+    // Near the line's end the text stops the view, in the jump's own frame.
+    vr_jump(&ctx, WLX_EDITOR_REVEAL_CENTER, line + 390, line + 395);
+    ASSERT_EQ_F(2000.0f + 4.0f - 373.0f, st->scroll_x, 0.01f);
+    // Wider than the text area, a range shows from its start.
+    for (int how = WLX_EDITOR_REVEAL_NEAREST; how <= WLX_EDITOR_REVEAL_CENTER; how++) {
+        vr_jump(&ctx, WLX_EDITOR_REVEAL_NEAREST, line, 0);
+        vr_jump(&ctx, (WLX_Editor_Reveal)how, line + 100, line + 300);
+        ASSERT_EQ_F(500.0f, st->scroll_x, 0.01f);
+    }
+    wlx_context_destroy(&ctx);
+}
+
+// A range of several lines. Nine whole rows fit.
+static void request_shows_the_lines_of_a_range_case(WLX_Context *ctx) {
+    vr_fill(100);
+    // From above, its last line on the bottom edge; the newline it ends with
+    // does not count the line after.
+    vr_jump(ctx, WLX_EDITOR_REVEAL_NEAREST, 50 * VR_LINE, 54 * VR_LINE);
+    VR_ASSERT_VISIBLE(44, 53);
+    vr_jump(ctx, WLX_EDITOR_REVEAL_NEAREST, 50 * VR_LINE, 54 * VR_LINE + 1);
+    VR_ASSERT_VISIBLE(45, 54);
+    // From below, its first line on the top edge.
+    vr_jump(ctx, WLX_EDITOR_REVEAL_NEAREST, 20 * VR_LINE, 24 * VR_LINE);
+    VR_ASSERT_VISIBLE(20, 29);
+    // Centred: five lines, two above them.
+    vr_jump(ctx, WLX_EDITOR_REVEAL_CENTER, 50 * VR_LINE, 55 * VR_LINE);
+    VR_ASSERT_VISIBLE(48, 57);
+    vr_jump(ctx, WLX_EDITOR_REVEAL_CENTER, 49 * VR_LINE, 56 * VR_LINE);   // whole: stays
+    VR_ASSERT_VISIBLE(48, 57);
+    vr_jump(ctx, WLX_EDITOR_REVEAL_CENTER, 49 * VR_LINE, 58 * VR_LINE);   // its last line is cut
+    VR_ASSERT_VISIBLE(49, 58);
+    // More lines than fit: from the first, however it is asked.
+    for (int how = WLX_EDITOR_REVEAL_NEAREST; how <= WLX_EDITOR_REVEAL_CENTER; how++) {
+        vr_jump(ctx, (WLX_Editor_Reveal)how, 0, 0);
+        vr_jump(ctx, (WLX_Editor_Reveal)how, 30 * VR_LINE, 90 * VR_LINE);
+        VR_ASSERT_VISIBLE(30, 39);
+        vr_jump(ctx, (WLX_Editor_Reveal)how, 30 * VR_LINE, SIZE_MAX);
+        VR_ASSERT_VISIBLE(30, 39);
+    }
+}
+TEST(editor_request_shows_the_lines_of_a_range) { vr_both(request_shows_the_lines_of_a_range_case); }
+
+// Wrapped, a hit broken over two rows shows both.
+TEST(editor_request_shows_both_rows_of_a_broken_hit) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 100);
+    vr_reset(true);
+    vr_watch_hit(&ctx);
+    size_t hit = vr_fill_hit(30, 200, 20, 72);       // 74 characters a row
+    vr_jump(&ctx, WLX_EDITOR_REVEAL_NEAREST, hit, hit + VR_HIT_LEN);
+    // Rows 20.0 and 20.1, the second on the bottom edge: 9.2 rows up from it.
+    ASSERT_EQ_INT(17, (long)ev_state(&ctx)->first_line);
+    ASSERT_EQ_INT(1, (long)ev_state(&ctx)->first_row);
+    ASSERT_EQ_F(0.8f, ev_state(&ctx)->y_frac, 0.001f);
+    vr_jump(&ctx, WLX_EDITOR_REVEAL_NEAREST, 0, 0);
+    vr_jump(&ctx, WLX_EDITOR_REVEAL_CENTER, hit, hit + VR_HIT_LEN);
+    ASSERT_EQ_INT(19, (long)ev_state(&ctx)->first_line);   // three rows above the two
+    ASSERT_EQ_INT(0, (long)ev_state(&ctx)->first_row);
+    wlx_context_destroy(&ctx);
+}
+
+// Back and forth in one line far longer than the measuring budget: 900
+// characters stay inside what is measured, 1100 and 3000 do not.
+TEST(editor_request_goes_back_in_a_long_line) {
+    static const size_t back[] = { 900, 1100, 3000, 4990 };
+    for (int batched = 0; batched < 2; batched++) {
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 400, 100);
+        if (batched) test_install_mock_advances(&ctx);
+        vr_reset(false);
+        vr_watch_hit(&ctx);
+        for (size_t i = 0; i < sizeof(back) / sizeof(back[0]); i++) {
+            size_t hit = vr_fill_hit(1, 6000, 0, 5000 - back[i]);
+            for (int how = WLX_EDITOR_REVEAL_NEAREST; how <= WLX_EDITOR_REVEAL_CENTER; how++) {
+                vr_jump(&ctx, WLX_EDITOR_REVEAL_CENTER, 5000, 0);
+                ASSERT_FALSE(vr_hit_is_whole());
+                vr_jump(&ctx, (WLX_Editor_Reveal)how, hit, hit + VR_HIT_LEN);
+                ASSERT_TRUE(vr_hit_is_whole());
+                // Asked for as one place: the start of the hit.
+                vr_jump(&ctx, WLX_EDITOR_REVEAL_CENTER, 5000, 0);
+                vr_jump(&ctx, (WLX_Editor_Reveal)how, hit, 0);
+                ASSERT_TRUE(vr_hit.drawn && vr_hit.x0 >= vr_hit.area.x - 0.01f);
+                ASSERT_TRUE(vr_hit.x0 + 4.0f <= vr_hit.area.x + vr_hit.area.w + 0.01f);
+            }
+        }
+        wlx_context_destroy(&ctx);
+    }
+}
+
+// A hit that begins inside what is measured from the line's start and ends
+// past it: the whole of it counts, not the part the budget reaches.
+TEST(editor_request_shows_a_hit_across_the_budget) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 100);
+    vr_reset(false);
+    vr_watch_hit(&ctx);
+    for (size_t col = WLX_TEXT_LINE_MAX_UNITS - 6; col <= WLX_TEXT_LINE_MAX_UNITS + 1; col++) {
+        size_t hit = vr_fill_hit(1, 6000, 0, col);
+        vr_jump(&ctx, WLX_EDITOR_REVEAL_NEAREST, 0, 0);
+        vr_jump(&ctx, WLX_EDITOR_REVEAL_NEAREST, hit, hit + VR_HIT_LEN);
+        ASSERT_TRUE(vr_hit_is_whole());
+    }
+    wlx_context_destroy(&ctx);
+}
+
+// The jump brings in the first lines wider than the editor, so the
+// horizontal bar appears with it: in its frame, not on the next one over the
+// line it went to. The caret's own follow takes the same path.
+TEST(editor_reveal_makes_room_for_a_new_horizontal_bar) {
+    WLX_Context ctx;
+    for (int how = 0; how < 3; how++) {
+        test_ctx_init(&ctx, 400, 100);
+        vr_reset(false);
+        vr_watch_hit(&ctx);
+        vr_fill(50);
+        size_t hit = 0;
+        for (int i = 50; i < 100; i++) {         // the last line is the hit's
+            memset(vr_doc + vr_len, 'x', 200);
+            if (i == 99) {
+                hit = vr_len;
+                memcpy(vr_doc + hit, "[hit]", VR_HIT_LEN);
+            }
+            vr_len += 200;
+            if (i < 99) vr_doc[vr_len++] = '\n';
+        }
+        vr_idle(&ctx);
+        vr_idle(&ctx);
+        VR_ASSERT_VISIBLE(0, 9);
+        if (how < 2) {
+            vr_jump(&ctx, how ? WLX_EDITOR_REVEAL_CENTER : WLX_EDITOR_REVEAL_NEAREST,
+                hit, hit + VR_HIT_LEN);
+            ASSERT_TRUE(vr_hit_is_whole());
+        } else {
+            vr_click(&ctx, 0, 0);
+            vr_key(&ctx, WLX_KEY_END, test_command_mod());
+        }
+        for (int frame = 0; frame < 2; frame++) {
+            // 8.2 rows beside the bar: 91 and 0.8 down to 99.
+            VR_ASSERT_VISIBLE(91, 99);
+            ASSERT_EQ_INT(91, (long)ev_state(&ctx)->first_line);
+            ASSERT_EQ_F(0.8f, ev_state(&ctx)->y_frac, 0.001f);
+            vr_idle(&ctx);
+        }
+        wlx_context_destroy(&ctx);
+    }
+    // Centred among the eight whole rows that are left, as if the bar had
+    // been there from the start: three above.
+    test_ctx_init(&ctx, 400, 100);
+    vr_reset(false);
+    vr_fill_hit(100, 10, 0, 0);
+    memset(vr_doc + 70 * 11 - 1, 'x', 200);      // line 69 runs on to the end of 87
+    vr_revision++;
+    vr_idle(&ctx);
+    vr_idle(&ctx);
+    vr_jump(&ctx, WLX_EDITOR_REVEAL_CENTER, 69 * 11, 69 * 11 + 5);
+    ASSERT_EQ_INT(66, (long)ev_state(&ctx)->first_line);
+    ASSERT_EQ_F(0.0f, ev_state(&ctx)->y_frac, 0.0f);
+    wlx_context_destroy(&ctx);
+}
+
+// An edge inside a cluster reads as the cluster's, outward; an end at or
+// before the start asks for the one place.
+static void request_range_covers_whole_clusters_case(WLX_Context *ctx) {
+    vr_len = 0;
+    for (int i = 0; i < 40; i++) {
+        memset(vr_doc + vr_len, 'a', 200);
+        vr_len += 200;
+        if (i == 30) vr_len += (size_t)snprintf(vr_doc + vr_len, 8, GR_EACUTE);
+        vr_doc[vr_len++] = '\n';
+    }
+    size_t at = 30 * 201 + 200;                  // the cluster: 3 bytes, 15 px on the mock
+    vr_jump(ctx, WLX_EDITOR_REVEAL_NEAREST, at, at + 1);
+    WLX_Editor_State whole = *ev_state(ctx);
+    ASSERT_TRUE(vr_wrap || whole.scroll_x == 1015.0f + 4.0f - 373.0f);
+    vr_jump(ctx, WLX_EDITOR_REVEAL_NEAREST, 0, 0);
+    vr_jump(ctx, WLX_EDITOR_REVEAL_NEAREST, at + 1, at + 3);
+    ASSERT_EQ_F(whole.scroll_x, ev_state(ctx)->scroll_x, 0.01f);
+    ASSERT_EQ_INT((long)whole.first_line, (long)ev_state(ctx)->first_line);
+    static const size_t none[] = { 0, 5, 30 * 201 + 200 };
+    for (size_t i = 0; i < sizeof(none) / sizeof(none[0]); i++) {
+        vr_jump(ctx, WLX_EDITOR_REVEAL_NEAREST, 0, 0);
+        vr_jump(ctx, WLX_EDITOR_REVEAL_NEAREST, at, none[i]);
+        ASSERT_EQ_F(vr_wrap ? 0.0f : 1000.0f + 4.0f - 373.0f, ev_state(ctx)->scroll_x, 0.01f);
+        ASSERT_EQ_INT((long)whole.first_line, (long)ev_state(ctx)->first_line);
+    }
+}
+TEST(editor_request_range_covers_whole_clusters) { vr_both(request_range_covers_whole_clusters_case); }
 
 // ============================================================================
 // Select, alone and with a reveal
@@ -724,6 +1049,48 @@ static void request_offset_rides_the_frames_edit_case(WLX_Context *ctx) {
 }
 TEST(editor_request_offset_rides_the_frames_edit) { vr_both(request_offset_rides_the_frames_edit_case); }
 
+// Both ends of a range ride the edit. Text typed right at its end does not
+// join it; text typed inside it does.
+static void request_range_rides_the_frames_edit_case(WLX_Context *ctx) {
+    vr_fill(100);
+    vr_idle(ctx);
+    vr_click(ctx, 0, 0);
+    static const struct { size_t at, first, last; } cases[] = {
+        { 0,            44, 53 },       // above: lines 50 to 52 are 51 to 53
+        { 50 * VR_LINE, 44, 53 },       // at its start
+        { 51 * VR_LINE, 44, 53 },       // inside: one line more
+        { 53 * VR_LINE, 43, 52 },       // at its end
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        vr_jump(ctx, WLX_EDITOR_REVEAL_NEAREST, 0, 0);
+        vr_ask_select(cases[i].at, cases[i].at);
+        vr_request.reveal = WLX_EDITOR_REVEAL_NEAREST;
+        vr_request.offset = 50 * VR_LINE;
+        vr_request.offset_end = 53 * VR_LINE;
+        ASSERT_TRUE(vr_key(ctx, WLX_KEY_ENTER, 0));
+        VR_ASSERT_VISIBLE((long)cases[i].first, (long)cases[i].last);
+        ASSERT_TRUE(vr_key(ctx, WLX_KEY_Z, test_command_mod()));
+    }
+    // Its tail typed over: what was typed is part of it.
+    vr_jump(ctx, WLX_EDITOR_REVEAL_NEAREST, 0, 0);
+    vr_ask_select(52 * VR_LINE, 53 * VR_LINE);
+    vr_request.reveal = WLX_EDITOR_REVEAL_NEAREST;
+    vr_request.offset = 50 * VR_LINE;
+    vr_request.offset_end = 53 * VR_LINE;
+    ASSERT_TRUE(vr_type(ctx, "a\nb\n"));
+    VR_ASSERT_VISIBLE(44, 53);
+    ASSERT_TRUE(vr_key(ctx, WLX_KEY_Z, test_command_mod()));
+    // The range deleted whole is the place it was.
+    vr_jump(ctx, WLX_EDITOR_REVEAL_NEAREST, 0, 0);
+    vr_ask_select(50 * VR_LINE, 53 * VR_LINE);
+    vr_request.reveal = WLX_EDITOR_REVEAL_NEAREST;
+    vr_request.offset = 50 * VR_LINE;
+    vr_request.offset_end = 53 * VR_LINE;
+    ASSERT_TRUE(vr_key(ctx, WLX_KEY_BACKSPACE, 0));
+    VR_ASSERT_VISIBLE(41, 50);
+}
+TEST(editor_request_range_rides_the_frames_edit) { vr_both(request_range_rides_the_frames_edit_case); }
+
 // ============================================================================
 // A request beside a gesture or a composition
 // ============================================================================
@@ -798,8 +1165,9 @@ static bool vr_compose(WLX_Context *ctx, const char *text, const char *preedit) 
 }
 
 // The caret is the input method's while it holds a string: the selection
-// half does nothing, on held and commit frames alike. The reveal half
-// scrolls.
+// half does nothing. The reveal half scrolls. On the frame the string is
+// committed the caret is free again, and the selection applies after the
+// commit, its offsets moved by it; the view stays where it is.
 static void request_beside_a_composition_case(WLX_Context *ctx) {
     vr_fill(100);
     vr_idle(ctx);
@@ -814,13 +1182,62 @@ static void request_beside_a_composition_case(WLX_Context *ctx) {
     ASSERT_TRUE(vr_request_is_clear());
     VR_ASSERT_SELECTION(7, 7);
     VR_ASSERT_VISIBLE(46, 55);
-    vr_ask_select(0, 4);
-    vr_compose(ctx, "KA", "");
-    ASSERT_TRUE(memcmp(vr_doc, "line KA0000", 11) == 0);
-    VR_ASSERT_SELECTION(7, 7);
+    vr_ask_select(4, 60 * VR_LINE);
+    vr_compose(ctx, "KATA", "");
+    ASSERT_TRUE(memcmp(vr_doc, "line KATA0000", 13) == 0);
+    VR_ASSERT_SELECTION(4, 60 * VR_LINE + 2);
+    VR_ASSERT_VISIBLE(46, 55);
     ASSERT_FALSE(wlx_text_composing(ctx));
+    vr_key(ctx, WLX_KEY_Z, test_command_mod());
+    ASSERT_TRUE(memcmp(vr_doc, "line 0000", 9) == 0);
 }
 TEST(editor_request_beside_a_composition) { vr_both(request_beside_a_composition_case); }
+
+// The document replaced under a string the input method goes on holding: the
+// caret is still its, and the text asked for is not typed over.
+static void request_beside_a_composition_in_a_new_document_case(WLX_Context *ctx) {
+    vr_fill(100);
+    vr_idle(ctx);
+    vr_click(ctx, 5, 0);
+    vr_compose(ctx, "", "ka");
+    vr_fill(90);
+    vr_revision++;
+    size_t len = vr_len;
+    vr_ask_select(50 * VR_LINE, 50 * VR_LINE + 4);
+    vr_compose(ctx, "", "ka");
+    ASSERT_TRUE(wlx_text_composing(ctx));
+    ASSERT_EQ_INT((long)len + 2, (long)vr_len);
+    ASSERT_EQ_INT(0, (long)vr_view.line);
+    ASSERT_TRUE(memcmp(vr_doc + 50 * VR_LINE + 2, "line 0050", 9) == 0);
+}
+TEST(editor_request_beside_a_composition_in_a_new_document) { vr_both(request_beside_a_composition_in_a_new_document_case); }
+
+// Two more frames end a composition: the focus goes elsewhere, which keeps
+// the string as text, and the application replaces the document under it.
+static void request_as_a_composition_ends_case(WLX_Context *ctx) {
+    for (int swap = 0; swap < 2; swap++) {
+        vr_fill(100);
+        vr_revision++;
+        vr_idle(ctx);
+        vr_click(ctx, 5, 0);
+        vr_compose(ctx, "", "ka");
+        ASSERT_TRUE(wlx_text_composing(ctx));
+        if (swap) {
+            vr_fill(90);
+            vr_revision++;
+        }
+        vr_ask_select(50 * VR_LINE, 50 * VR_LINE + 4);
+        if (swap) vr_compose(ctx, "", "");
+        else vr_mouse(ctx, 900, 900, true, true);
+        VR_ASSERT_SELECTION(50 * VR_LINE, 50 * VR_LINE + 4);
+        ASSERT_FALSE(wlx_text_composing(ctx));
+        ASSERT_EQ_INT(0, (long)vr_view.first_visible);
+        ASSERT_TRUE(memcmp(vr_doc, swap ? "line 0000" : "line ka0000", swap ? 9 : 11) == 0);
+        vr_idle(ctx);
+        ASSERT_EQ_INT(0, (long)vr_view.first_visible);
+    }
+}
+TEST(editor_request_as_a_composition_ends) { vr_both(request_as_a_composition_ends_case); }
 
 // ============================================================================
 // Once, and not before its call
@@ -867,6 +1284,93 @@ static void request_waits_for_its_editor_case(WLX_Context *ctx) {
 }
 TEST(editor_request_waits_for_its_editor) { vr_both(request_waits_for_its_editor_case); }
 
+// Without width the editor has no text area: the view reads as not laid out,
+// the selection applies, and the reveal stays in the request, moving with
+// what is typed, until there is room.
+static void request_waits_for_room_case(WLX_Context *ctx) {
+    vr_watch_hit(ctx);
+    size_t hit = vr_fill_hit(60, 400, 40, 300);
+    vr_idle(ctx);
+    vr_click(ctx, 0, 0);
+    vr_width = 5.0f;
+    vr_ask_select(7, 7);
+    vr_request.reveal = WLX_EDITOR_REVEAL_CENTER;
+    vr_request.offset = hit;
+    vr_request.offset_end = hit + VR_HIT_LEN;
+    for (int frame = 0; frame < 2; frame++) {
+        vr_idle(ctx);
+        ASSERT_EQ_INT(0, (long)vr_view.line_count);
+        ASSERT_EQ_INT(7, (long)ev_state(ctx)->caret.cursor_pos);
+        ASSERT_FALSE(vr_request.select);
+        ASSERT_EQ_INT(WLX_EDITOR_REVEAL_CENTER, vr_request.reveal);
+        ASSERT_EQ_INT((long)hit, (long)vr_request.offset);
+        ASSERT_EQ_INT((long)hit + VR_HIT_LEN, (long)vr_request.offset_end);
+    }
+    ASSERT_TRUE(vr_type(ctx, "xyz"));
+    ASSERT_EQ_INT((long)hit + 3, (long)vr_request.offset);
+    ASSERT_EQ_INT((long)hit + 3 + VR_HIT_LEN, (long)vr_request.offset_end);
+    vr_width = -1.0f;
+    vr_idle(ctx);
+    ASSERT_TRUE(vr_request_is_clear());
+    ASSERT_TRUE(vr_hit_is_whole());
+    ASSERT_EQ_INT(61, (long)vr_view.line_count);
+    vr_idle(ctx);
+    ASSERT_TRUE(vr_hit_is_whole());
+}
+TEST(editor_request_waits_for_room) { vr_both(request_waits_for_room_case); }
+
+// A slot without height gives the editor one row, and the horizontal bar that
+// its long line brings takes that: no room after all.
+TEST(editor_request_waits_for_room_beside_the_bar) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 100);
+    vr_reset(false);
+    vr_watch_hit(&ctx);
+    size_t hit = vr_fill_hit(60, 400, 40, 300);
+    vr_height = 0.0f;
+    vr_request.reveal = WLX_EDITOR_REVEAL_CENTER;
+    vr_request.offset = hit;
+    vr_request.offset_end = hit + VR_HIT_LEN;
+    for (int frame = 0; frame < 2; frame++) {
+        vr_idle(&ctx);
+        ASSERT_EQ_INT(0, (long)vr_view.line_count);
+        ASSERT_EQ_INT(WLX_EDITOR_REVEAL_CENTER, vr_request.reveal);
+    }
+    vr_height = 100.0f;
+    vr_idle(&ctx);
+    ASSERT_TRUE(vr_request_is_clear());
+    ASSERT_TRUE(vr_hit_is_whole());
+    wlx_context_destroy(&ctx);
+}
+
+// The line index could not grow: the view says the editor was not laid out
+// instead of counting the lines it had room for, and the reveal waits for
+// the frame that has the memory.
+static void request_waits_for_memory_case(WLX_Context *ctx) {
+    vr_fill(10);
+    vr_idle(ctx);
+    vr_fill(10000);
+    vr_revision++;
+    vr_ask_select(9000 * VR_LINE, 9000 * VR_LINE);
+    vr_request.reveal = WLX_EDITOR_REVEAL_CENTER;
+    vr_request.offset = 9000 * VR_LINE;
+    for (int frame = 0; frame < 2; frame++) {
+        test_realloc_limit = 20000;
+        vr_idle(ctx);
+        test_realloc_limit = SIZE_MAX;
+        ASSERT_EQ_INT(0, (long)vr_view.line_count);
+        ASSERT_EQ_INT(0, (long)vr_view.last_visible);
+        ASSERT_EQ_INT(WLX_EDITOR_REVEAL_CENTER, vr_request.reveal);
+        ASSERT_EQ_INT(9000 * VR_LINE, (long)vr_request.offset);
+    }
+    vr_idle(ctx);
+    ASSERT_TRUE(vr_request_is_clear());
+    ASSERT_EQ_INT(10001, (long)vr_view.line_count);
+    ASSERT_EQ_INT(9000, (long)vr_view.line);
+    VR_ASSERT_VISIBLE(8996, 9005);
+}
+TEST(editor_request_waits_for_memory) { vr_both(request_waits_for_memory_case); }
+
 SUITE(editor_surface) {
     RUN_TEST(editor_view_reports_caret_and_selection);
     RUN_TEST(editor_view_includes_this_frames_edit);
@@ -884,11 +1388,19 @@ SUITE(editor_surface) {
     RUN_TEST(editor_request_reveals_at_the_document_ends);
     RUN_TEST(editor_request_center_holds_for_a_visible_row);
     RUN_TEST(editor_request_centers_a_row_of_a_wrapped_line);
-    RUN_TEST(editor_request_centers_exactly_in_a_tall_document);
+    RUN_TEST(editor_request_is_exact_in_a_tall_document);
     RUN_TEST(editor_request_survives_an_editor_without_height);
     RUN_TEST(editor_request_reveals_deep_in_a_long_line);
     RUN_TEST(editor_caret_follow_goes_back_in_a_long_line);
     RUN_TEST(editor_request_past_the_wrapped_budget_shows_the_last_row);
+    RUN_TEST(editor_request_shows_the_hit_from_either_side);
+    RUN_TEST(editor_request_places_a_range_sideways);
+    RUN_TEST(editor_request_shows_the_lines_of_a_range);
+    RUN_TEST(editor_request_shows_both_rows_of_a_broken_hit);
+    RUN_TEST(editor_request_goes_back_in_a_long_line);
+    RUN_TEST(editor_request_shows_a_hit_across_the_budget);
+    RUN_TEST(editor_reveal_makes_room_for_a_new_horizontal_bar);
+    RUN_TEST(editor_request_range_covers_whole_clusters);
     RUN_TEST(editor_request_select_leaves_the_view_alone);
     RUN_TEST(editor_request_go_to_then_arrow);
     RUN_TEST(editor_request_select_then_type_in_one_frame);
@@ -896,10 +1408,16 @@ SUITE(editor_surface) {
     RUN_TEST(editor_request_select_is_clamped);
     RUN_TEST(editor_request_works_read_only_and_disabled);
     RUN_TEST(editor_request_offset_rides_the_frames_edit);
+    RUN_TEST(editor_request_range_rides_the_frames_edit);
     RUN_TEST(editor_request_beside_a_held_thumb);
     RUN_TEST(editor_request_beside_a_held_horizontal_thumb);
     RUN_TEST(editor_request_select_ends_a_drag);
     RUN_TEST(editor_request_beside_a_composition);
+    RUN_TEST(editor_request_beside_a_composition_in_a_new_document);
+    RUN_TEST(editor_request_as_a_composition_ends);
     RUN_TEST(editor_request_is_applied_once);
     RUN_TEST(editor_request_waits_for_its_editor);
+    RUN_TEST(editor_request_waits_for_room);
+    RUN_TEST(editor_request_waits_for_room_beside_the_bar);
+    RUN_TEST(editor_request_waits_for_memory);
 }

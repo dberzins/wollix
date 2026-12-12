@@ -1604,7 +1604,7 @@ In `WLX_Editor_Opt`:
 | `span_color` / `span_color_user` | `WLX_Text_Span_Color_Fn` / `void *` | `NULL` | Per-span colour callback (syntax highlighting), asked at draw time for the visible records only and never retained; a zero colour is `front_color`. See "Per-span colour" below. |
 | `out_focused` | `bool *` | `NULL` | Receives this frame's focus state. |
 | `out_view` | `WLX_Editor_View *` | `NULL` | Receives the caret, the selection, the caret's line, the line count and the visible lines. See "Reading the caret and the view" below. |
-| `request` | `WLX_Editor_Request *` | `NULL` | Asks the editor to set the selection or to bring an offset into view; applied and zeroed by the call. See "Going to a place" below. |
+| `request` | `WLX_Editor_Request *` | `NULL` | Asks the editor to set the selection or to bring a range into view; applied and zeroed by the call. See "Going to a place" below. |
 | `read_only` | `bool` | `false` | Rejects all edits while focus, caret, selection, and copy keep working. |
 | `wrap` | `bool` | `false` | Wrapped mode: hard lines break into rows at the band width, at word boundaries (after the last space or tab that fits; inside a word only when it is wider than the band; an overflowing space or tab never hangs - the row cuts at the previous whitespace or the whitespace opens the next row, so the caret always stays inside the band). Horizontal scrolling disappears (nothing overflows sideways); vertical motion, hit-tests, and caret-follow work in visual rows; the vertical thumb becomes an approximation (see below). Toggleable at runtime — caret and selection are byte offsets and survive the switch. |
 | `show_scrollbar` | `bool` | `true` | Draw draggable scrollbars while content overflows. The vertical thumb is **exact** (from the line count) when unwrapped and an approximation under `.wrap`; the horizontal one is proportional to the widest line seen so far (see below). |
@@ -1650,8 +1650,8 @@ for (size_t i = view.line_start; i < view.cursor; i++)
 
 ### Going to a place
 
-`.request` points at a `WLX_Editor_Request`: set the selection, bring an
-offset into view, or both. Keep one beside the document, zeroed, and fill it
+`.request` points at a `WLX_Editor_Request`: set the selection, bring a
+range into view, or both. Keep one beside the document, zeroed, and fill it
 when there is somewhere to go:
 
 ```c
@@ -1660,7 +1660,8 @@ static WLX_Editor_Request go;    // zeroed: nothing asked
 if (next_pressed && find_next(doc, doc_len, &hit, &hit_len)) {
     go = (WLX_Editor_Request){
         .select = true, .anchor = hit, .cursor = hit + hit_len,
-        .reveal = WLX_EDITOR_REVEAL_CENTER, .offset = hit,
+        .reveal = WLX_EDITOR_REVEAL_CENTER,
+        .offset = hit, .offset_end = hit + hit_len,
     };
 }
 wlx_editor(ctx, NULL, doc, doc_cap, &doc_len, .request = &go);
@@ -1668,15 +1669,26 @@ wlx_editor(ctx, NULL, doc, doc_cap, &doc_len, .request = &go);
 
 - **Once.** The call applies the request in that frame and zeroes it, so the
   view is the user's again on the next. Set it after the editor's call, or
-  while its tab is hidden, and it waits for the next call.
+  while its tab is hidden, and it waits for the next call. A reveal also
+  waits in an editor that has no room for text, such as a pane folded to
+  nothing; the editor moves it along with what is typed until then.
+- **One per editor.** A request shared by two editors goes to whichever is
+  called first.
+- **Give the range its end.** The editor shows all of `[offset, offset_end)`,
+  on both axes. Leave `offset_end` at 0 to ask for one place, the start of a
+  line for instance: in a long line the text after it may then be off the
+  right edge. A range larger than the text area shows from its start.
 - **Select and reveal are separate.** `select` never scrolls and `reveal`
   never moves the caret. Use both to go somewhere and go on from there: after
   a reveal alone, the next arrow key brings the view back to the caret, as it
   does after the wheel.
 - **`WLX_EDITOR_REVEAL_NEAREST`** scrolls as little as it can, which puts a
-  hit on the first or the last row. **`WLX_EDITOR_REVEAL_CENTER`** shows it
-  with its surroundings, and holds still when the row already shows whole, so
-  stepping through hits on one screen does not jump.
+  hit on an edge of the view. **`WLX_EDITOR_REVEAL_CENTER`** shows it with its
+  surroundings: in the middle, or sideways at the line's start when the hit
+  shows there. Both hold still when it already shows whole, so stepping
+  through hits on one screen does not jump.
+- **It scrolls the editor, not what the editor is in.** Inside a scroll
+  panel, the panel stays where it is.
 - **The focus is not involved.** A jump works while a search field keeps the
   focus. An unfocused editor does not draw its selection, though, so a
   selected hit shows once the editor has the focus.

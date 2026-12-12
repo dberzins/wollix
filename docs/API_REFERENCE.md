@@ -3356,7 +3356,7 @@ mode toggles.
 | `span_color` / `span_color_user` | `WLX_Text_Span_Color_Fn` / `void *` | `NULL` | Per-span colour callback (syntax highlighting): asked at draw time for the visible records only, never retained; zero colour = `front_color`; span colours take the disabled shift and opacity. See "Per-span colour" in the text section |
 | `out_focused` | `bool *` | `NULL` | Receives this frame's focus state |
 | `out_view` | `WLX_Editor_View *` | `NULL` | Receives the caret, the selection, the caret's line, the line count and the visible lines (below) |
-| `request` | `WLX_Editor_Request *` | `NULL` | Asks the editor to set the selection or to bring an offset into view; applied and zeroed by the call (below) |
+| `request` | `WLX_Editor_Request *` | `NULL` | Asks the editor to set the selection or to bring a range into view; applied and zeroed by the call (below) |
 | `read_only` | `bool` | `false` | Rejects mutations; focus, caret, selection, copy keep working |
 | `show_scrollbar` | `bool` | `true` | Draggable scrollbars while overflowing (vertical exact unwrapped / approximate wrapped, horizontal approximate) |
 | `line_numbers` | `bool` | `false` | Leading line-number gutter; gutter presses never touch caret, selection, or focus |
@@ -3386,8 +3386,8 @@ What `.out_view` receives. Every call writes the whole struct.
 - **Lines** are hard lines, wrapped or not, counted from 0 (the gutter
   counts from 1). A document that ends in a newline has an empty last line.
 - **`line_count`** is at least 1 once the editor laid out its text, so 0
-  means it did not this frame (a NULL buffer, or out of memory), and the
-  other fields are 0 too.
+  means it did not this frame (a NULL buffer, no room for text, or out of
+  memory), and the other fields are 0 too.
 
 There is no column: `cursor - line_start` is the byte column, and
 [WIDGETS.md](WIDGETS.md#reading-the-caret-and-the-view) shows how to count
@@ -3398,34 +3398,50 @@ characters.
 ```c
 typedef enum {
     WLX_EDITOR_REVEAL_NONE = 0,  // leave the view alone
-    WLX_EDITOR_REVEAL_NEAREST,   // scroll the least distance that shows the row whole
-    WLX_EDITOR_REVEAL_CENTER,    // centre the row, unless it already shows whole
+    WLX_EDITOR_REVEAL_NEAREST,   // scroll the least distance that shows it whole
+    WLX_EDITOR_REVEAL_CENTER,    // centre it; sideways, go back to the line's start
+                                 // where that shows it too
 } WLX_Editor_Reveal;
 
 typedef struct {
     bool select;               // set the selection: cursor is the caret
     size_t anchor, cursor;
-    WLX_Editor_Reveal reveal;  // bring offset into view
+    WLX_Editor_Reveal reveal;  // bring [offset, offset_end) into view
     size_t offset;
+    size_t offset_end;         // at or before offset (0, say): that one place
 } WLX_Editor_Request;
 ```
 
 What `.request` asks. The call applies it in that frame and zeroes it; a
-zeroed request asks for nothing.
+zeroed request asks for nothing. Each editor needs its own: one shared by two
+goes to whichever is called first.
 
 - **The two halves are independent.** `select` never scrolls. `reveal` never
   moves the caret or the selection. "Go to" uses both. Neither needs or
   changes the focus, and both work in a read-only editor.
 - **Offsets** refer to the buffer as it is passed to the call. One past the
-  end reads as the end, and one inside a grapheme cluster as its start.
+  end reads as the end, and one inside a grapheme cluster as its start
+  (`offset_end`: as its end).
+- **Each axis is placed by itself.** A range that shows whole on an axis does
+  not move the view there. One with more rows than the text area holds shows
+  from its first row, and one wider than the text area from its start.
+  Sideways, only the part on the first line of the range counts; wrapped
+  text does not scroll sideways.
+- **A jump takes one frame.** The range is in view in the frame that applies
+  the request, and still is in the next one.
+- **It scrolls the editor only,** not a scroll panel around it.
 - **Beside this frame's input:** the selection applies before the keys, so
-  typing in the same frame replaces it. The reveal offset moves with the
-  frame's edits, as its text does. The reveal wins the frame over the wheel
-  and a held scrollbar thumb, and the thumb takes the view back on the next.
+  typing in the same frame replaces it. The range moves with the frame's
+  edits, as its text does; text inserted right at its end does not join it.
+  The reveal wins the frame over the wheel and a held scrollbar thumb, and
+  the thumb takes the view back on the next.
 - **During a composition** the caret is the input method's, and `select` has
-  no effect. `reveal` still scrolls.
-- **It waits only for its editor.** While the editor is not called, or is
-  skipped, the request stays as it is.
+  no effect; on the frame that ends the composition it applies after the
+  text has landed. `reveal` scrolls either way.
+- **When it waits.** While the editor is not called, or is skipped, the
+  request stays as it is. When the call cannot lay out its text (`line_count`
+  is 0), `select` applies and `reveal` stays in the request, its offsets
+  moved along with the frame's edits.
 
 In a wrapped line longer than `WLX_TEXT_LINE_MAX_UNITS`, an offset past the
 budget has no row; the last row stands in for it. Usage is in

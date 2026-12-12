@@ -158,7 +158,8 @@ int main(int argc, char **argv) {
         if (IsKeyPressed(KEY_F3) && find_long_line(&long_start, &long_end)) {
             go = (WLX_Editor_Request){
                 .select = true, .anchor = long_end, .cursor = long_start,
-                .reveal = WLX_EDITOR_REVEAL_CENTER, .offset = long_start,
+                .reveal = WLX_EDITOR_REVEAL_CENTER,
+                .offset = long_start, .offset_end = long_end,
             };
         }
         if (IsKeyPressed(KEY_F2)) {

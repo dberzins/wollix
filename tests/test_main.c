@@ -6,6 +6,14 @@
 // can exercise the release clamp and pin that the check fired.
 static int test_span_assert_hits = 0;
 #define WLX_TEXT_SPAN_ASSERT(cond) do { if (!(cond)) test_span_assert_hits++; } while (0)
+// Memory a test can run out of: a reallocation past the limit is refused.
+#include <stdint.h>
+#include <stdlib.h>
+static size_t test_realloc_limit = SIZE_MAX;
+static void *test_realloc(void *ptr, size_t size) {
+    return size > test_realloc_limit ? NULL : realloc(ptr, size);
+}
+#define realloc test_realloc
 #define WOLLIX_IMPLEMENTATION
 #include "wollix.h"
 #include "wollix_editor.h"
@@ -322,7 +330,7 @@ static int test_span_assert_hits = 0;
 
 // wlx_editor's surface for the application: the view report (.out_view)
 // over the caret, the selection and the visible lines, and the request
-// (.request) that sets the selection and brings an offset into view, beside
+// (.request) that sets the selection and brings a range into view, beside
 // edits, gestures and compositions. Reuses ev_state, so it follows
 // test_editor_view.c.
 #include "test_editor_surface.c"

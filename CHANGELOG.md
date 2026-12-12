@@ -14,8 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   headers. No public function takes one, so only code that reached into an
   editor's kept state is affected.
   - **Migration:** read the caret, the selection and the visible lines
-    through the editor's `.out_view`, and set the selection or scroll to an
-    offset through its `.request` (both under Added).
+    through the editor's `.out_view`, and set the selection or scroll to a
+    place through its `.request` (both under Added).
 
 ### Added
 
@@ -27,15 +27,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   when the document shrank behind an unfocused editor. Reading them costs
   no pass over the document.
 - **An application can tell the editor where to go.** `.request` on
-  `wlx_editor` points at a `WLX_Editor_Request`: set the selection, bring an
-  offset into view, or both. The call applies it in that frame and zeroes
+  `wlx_editor` points at a `WLX_Editor_Request`: set the selection, bring a
+  range into view, or both. The call applies it in that frame and zeroes
   it.
   - It works in the editor's first frame, without the focus, and in a
     read-only editor. A jump costs what paging costs, at any document size.
   - `WLX_EDITOR_REVEAL_NEAREST` scrolls the least distance that shows the
-    row. `WLX_EDITOR_REVEAL_CENTER` centres it, unless it already shows.
+    whole range, `WLX_EDITOR_REVEAL_CENTER` centres it; both work sideways
+    too, and leave the view alone when the range already shows.
   - Setting the selection never scrolls, and a reveal never moves the
     caret.
+  - A reveal in an editor that has no room for text waits until it has.
 
 ### Fixed
 
@@ -43,10 +45,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   scrolled more than about a thousand characters to the right of the caret,
   in a line of several thousand, an arrow key took an unwrapped `wlx_editor`
   to column 1024 instead of to the caret.
+- **The horizontal scrollbar no longer covers the caret's line.** Ctrl+End,
+  or any key that brought the first line wider than the editor into view,
+  could leave the caret on the last row and the bar over it one frame later.
+  The bar now appears in the same frame, and the view makes room for it.
 - **A wrapped editor keeps its last row whole when its height changes.** At
   the document's end, a height changed by less than a row left the last row
   of a `.wrap` editor cut, or a gap below it, until the height changed by
   more.
+- **The caret's row shows whole in documents of millions of lines.** An
+  unwrapped `wlx_editor` of two million lines could cut it by several
+  pixels.
 
 ## [0.11.0] - 2026-12-12
 

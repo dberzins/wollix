@@ -288,16 +288,20 @@ hit-testing).
 15. Caret and selection input (`wlx_editor_caret_input` with the
     mouse callbacks); mouse auto-scroll decomposes at its site.
 16. Caret-follow: `wlx_editor_reveal_wrapped` or
-    `wlx_editor_reveal_linear` (which decomposes at its site) with the
-    caret as the offset to bring into view, gated off while either thumb
+    `wlx_editor_reveal_linear` (both place the anchor in rows) with the
+    caret as the target to bring into view, gated off while either thumb
     is held or a drag-select auto-scrolls (`wlx_text_edit_follow_due` and
     the horizontal thumb). A request's reveal runs the same function,
-    ungated, with its own offset, moved through step 6's edit span
+    ungated, with its own range, moved through step 6's edit span
     (`wlx_editor_request_target`).
 17. Document-rebuilt reach release (`max_line_w`, `h_reach_open`).
 18. Window build (wrapped or linear) — produces the frame's records;
     the wrapped build's bottom clamp may rewrite the anchor and the
-    final `scroll_y` (the one sanctioned mid-build write). The caller's
+    final `scroll_y` (the one sanctioned mid-build write). After an
+    unwrapped reveal, `wlx_editor_settle` checks the build against what
+    the reveal was placed on; when the horizontal bar turns out due, or a
+    requested range scrolled past the content, it places and builds again
+    (steps 13, 16 and 18 once more). The caller's
     view report (`.out_view`, `wlx_editor_report_view`) reads the result.
 19. Selection draw, composition decoration (`wlx_editor_draw_preedit`),
     text draw, gutter draw. The text draw hands each
@@ -323,16 +327,14 @@ flowchart TD
     derive --> wheel["wheel"]
     derive --> thumb["vertical thumb drag"]
     derive --> auto["mouse auto-scroll"]
-    derive --> follow["linear caret-follow"]
     wheel --> dec["wlx_editor_anchor_set_scroll_y - the one decompose"]
     thumb --> dec
     auto --> dec
-    follow --> dec
     dec --> anchor
     thumb -- "wrapped drag to the track end" --> bottom["anchor past the last row"]
     bottom --> clamp["wrapped build bottom clamp: structural backfill"]
     clamp --> anchor
-    rowspace["wrapped wheel, wrapped auto-scroll, wrapped caret-follow: move the anchor in row space directly"] --> anchor
+    rowspace["wrapped wheel, wrapped auto-scroll, both reveals: move the anchor in row space directly"] --> anchor
 ```
 
 ### Writer/reader summary for the shared frame values
@@ -341,8 +343,8 @@ Summary only — the site-local comments carry the full rationale.
 
 | Value | Written by (phase) | Read by |
 |---|---|---|
-| `scroll_y` (derived view of the anchor; pseudo-pixels under wrap) | Derived in scroll limits (13); wheel/thumb (14); mouse auto-scroll (15); linear reveal (16); wrapped window build's bottom clamp (18) — every writer decomposes into the anchor at its site | Caret input (15), caret-follow (16), window builds (18), carets and bars (20) |
-| Anchor `(first_line, first_row, y_frac)` (persistent, THE authoritative scroll state) | Wrap-toggle remap (3); anchor clamp (12); limits clamp normalization (13); gesture-site decomposes (14-16); wrapped reveal, and the linear one when it centres (16); wrapped build bottom clamp (18) | Scroll limits (13), wrap hit/auto-scroll (15), wrapped caret-follow (16), window builds (18), gutter (19), linear caret placement (20) |
+| `scroll_y` (derived view of the anchor; pseudo-pixels under wrap) | Derived in scroll limits (13); wheel/thumb (14); mouse auto-scroll (15); linear reveal (16, derived from the anchor it placed; again in 18 when the reveal settles); wrapped window build's bottom clamp (18) — every other writer decomposes into the anchor at its site | Caret input (15), caret-follow (16), window builds (18), carets and bars (20) |
+| Anchor `(first_line, first_row, y_frac)` (persistent, THE authoritative scroll state) | Wrap-toggle remap (3); anchor clamp (12); limits clamp normalization (13); gesture-site decomposes (14, 15); both reveals (16; the linear one again in 18 when it settles); wrapped build bottom clamp (18) | Scroll limits (13), wrap hit/auto-scroll (15), wrapped caret-follow (16), window builds (18), gutter (19), linear caret placement (20) |
 | `h_reach_open` (persistent, cross-frame) | Both window builds (18); rebuilt-document release (17) | Next frame: band resolve (10, bar visibility), scroll limits (13, open reach limit) |
 | `max_line_w` (persistent, monotone per document generation) | Grown by the linear window build (18); zeroed by the rebuilt-document release (17) | Band resolve (10), scroll limits (13), carets and bars (20, thumb range) |
 | Wrapped bottom anchor cache (persistent, end-relative) | Filled on a miss by scroll limits (13) or the wrapped build's bottom clamp (18); shifted or dropped by the index rebuild (9); dropped by the environment check (11) | Scroll limits (13, thumb range end), wrapped build bottom clamp (18) |
