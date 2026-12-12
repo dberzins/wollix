@@ -72,7 +72,8 @@ static void noop_draw_line(float x1, float y1, float x2, float y2, float thick, 
     (void)x1; (void)y1; (void)x2; (void)y2; (void)thick; (void)c;
 }
 
-static void noop_draw_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
+static void noop_draw_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style style, void *user) {
+    (void)text_len;
     (void)user;
     (void)text; (void)x; (void)y; (void)style;
 }
@@ -132,10 +133,11 @@ static inline const char *test_get_clipboard(void) {
 
 // Simple proportional model: each character is (font_size * 0.5) wide,
 // height equals font_size. Defaults to font_size=10 when style has 0.
-static void mock_measure_text(const char *text, WLX_Text_Style style, float *out_w, float *out_h, void *user) {
+static void mock_measure_text(const char *text, size_t text_len, WLX_Text_Style style, float *out_w, float *out_h, void *user) {
+    (void)text;
     (void)user;
     int fs = style.font_size > 0 ? style.font_size : 10;
-    size_t len = text ? strlen(text) : 0;
+    size_t len = text_len;
     if (out_w) *out_w = (float)len * (float)fs * 0.5f;
     if (out_h) *out_h = (float)fs;
 }
@@ -146,10 +148,11 @@ static void mock_measure_text(const char *text, WLX_Text_Style style, float *out
 // suites that pin which measurement path filled a record's height (the
 // per-unit path stores this measured height; the batched advances path
 // substitutes the build's uniform line_h).
-static void mock_measure_text_tall(const char *text, WLX_Text_Style style, float *out_w, float *out_h, void *user) {
+static void mock_measure_text_tall(const char *text, size_t text_len, WLX_Text_Style style, float *out_w, float *out_h, void *user) {
+    (void)text;
     (void)user;
     int fs = style.font_size > 0 ? style.font_size : 10;
-    size_t len = text ? strlen(text) : 0;
+    size_t len = text_len;
     if (out_w) *out_w = (float)len * (float)fs * 0.5f;
     if (out_h) *out_h = (float)fs + (float)len;
 }
@@ -317,10 +320,10 @@ static void _ts_rounded(WLX_Rect r, float ro, int seg, WLX_Color c, void *user) 
     (void)user; _test_stream_push(3, r, ro, (float)seg, c); }
 static void _ts_rounded_lines(WLX_Rect r, float ro, int seg, float t, WLX_Color c, void *user) {
     (void)user; (void)seg; _test_stream_push(4, r, ro, t, c); }
-static void _ts_text(const char *text, float x, float y, WLX_Text_Style st, void *user) {
+static void _ts_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style st, void *user) {
     (void)user;
     (void)text;
-    _test_stream_push(5, wlx_rect(x, y, (float)(text ? strlen(text) : 0), (float)st.font_size), 0, 0, st.color);
+    _test_stream_push(5, wlx_rect(x, y, (float)(text_len), (float)st.font_size), 0, 0, st.color);
 }
 
 static inline void test_stream_install(WLX_Context *ctx) {
@@ -395,14 +398,13 @@ static inline void test_frame_begin(WLX_Context *ctx, int mx, int my,
     _test_staged_input.mouse_y       = my;
     _test_staged_input.mouse_down    = mouse_down;
     _test_staged_input.mouse_clicked = mouse_clicked;
-    _test_staged_input.mouse_held    = mouse_down;
     wlx_begin(ctx, ctx->rect, _test_input_handler);
 }
 
 // Begin a frame with full mouse + keyboard state.
 static inline void test_frame_begin_ex(WLX_Context *ctx, int mx, int my,
                                         bool mouse_down, bool mouse_clicked,
-                                        bool mouse_held, float wheel_delta,
+                                        float wheel_delta,
                                         const bool keys_down[WLX_KEY_COUNT],
                                         const bool keys_pressed[WLX_KEY_COUNT],
                                         const char *text_input) {
@@ -411,7 +413,6 @@ static inline void test_frame_begin_ex(WLX_Context *ctx, int mx, int my,
     _test_staged_input.mouse_y       = my;
     _test_staged_input.mouse_down    = mouse_down;
     _test_staged_input.mouse_clicked = mouse_clicked;
-    _test_staged_input.mouse_held    = mouse_held;
     _test_staged_input.wheel_delta   = wheel_delta;
     if (keys_down) {
         memcpy(_test_staged_input.keys_down, keys_down, sizeof(_test_staged_input.keys_down));
@@ -434,7 +435,7 @@ static inline void test_frame_begin_ex(WLX_Context *ctx, int mx, int my,
 // helpers above (the staged input is zeroed each frame).
 static inline void test_frame_begin_full(WLX_Context *ctx, int mx, int my,
                                          bool mouse_down, bool mouse_clicked,
-                                         bool mouse_held, float wheel_delta,
+                                         float wheel_delta,
                                          const bool keys_down[WLX_KEY_COUNT],
                                          const bool keys_pressed[WLX_KEY_COUNT],
                                          const bool keys_repeated[WLX_KEY_COUNT],
@@ -445,7 +446,6 @@ static inline void test_frame_begin_full(WLX_Context *ctx, int mx, int my,
     _test_staged_input.mouse_y       = my;
     _test_staged_input.mouse_down    = mouse_down;
     _test_staged_input.mouse_clicked = mouse_clicked;
-    _test_staged_input.mouse_held    = mouse_held;
     _test_staged_input.wheel_delta   = wheel_delta;
     _test_staged_input.modifiers     = modifiers;
     if (keys_down) {

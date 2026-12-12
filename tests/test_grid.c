@@ -3,17 +3,6 @@
 // and per-row size overrides.
 // Included from test_main.c (single TU build).
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 #define GRID_EPS 0.01f
 
 #ifdef WLX_DEBUG
@@ -199,23 +188,23 @@ TEST(grid_auto_advance) {
     WLX_Layout *l = &wlx_pool_layouts(&ctx)[ctx.arena.layouts.count - 1];
 
     // Consume cells sequentially (auto-advance)
-    WLX_Rect r0 = wlx_get_slot_rect(&ctx, l, -1, 1); // (0,0)
+    WLX_Rect r0 = wlx_layout_slot_rect(&ctx, l, -1, 1); // (0,0)
     ASSERT_EQ_F(r0.x, 0.0f, GRID_EPS);
     ASSERT_EQ_F(r0.y, 0.0f, GRID_EPS);
     ASSERT_EQ_INT(l->grid.cursor_col, 1);
     ASSERT_EQ_INT(l->grid.cursor_row, 0);
 
-    WLX_Rect r1 = wlx_get_slot_rect(&ctx, l, -1, 1); // (0,1)
+    WLX_Rect r1 = wlx_layout_slot_rect(&ctx, l, -1, 1); // (0,1)
     ASSERT_EQ_F(r1.x, r0.w, GRID_EPS);
     ASSERT_EQ_F(r1.y, 0.0f, GRID_EPS);
     ASSERT_EQ_INT(l->grid.cursor_col, 2);
 
-    WLX_Rect r2 = wlx_get_slot_rect(&ctx, l, -1, 1); // (0,2)
+    WLX_Rect r2 = wlx_layout_slot_rect(&ctx, l, -1, 1); // (0,2)
     (void)r2;
     ASSERT_EQ_INT(l->grid.cursor_col, 0);  // wraps to next row
     ASSERT_EQ_INT(l->grid.cursor_row, 1);
 
-    WLX_Rect r3 = wlx_get_slot_rect(&ctx, l, -1, 1); // (1,0)
+    WLX_Rect r3 = wlx_layout_slot_rect(&ctx, l, -1, 1); // (1,0)
     ASSERT_EQ_F(r3.y, r0.h, GRID_EPS);  // second row
     ASSERT_EQ_F(r3.x, 0.0f, GRID_EPS);
 
@@ -238,12 +227,12 @@ TEST(grid_explicit_cell) {
 
     // Jump to (2,1) explicitly
     wlx_grid_cell(&ctx, 2, 1);
-    WLX_Rect r = wlx_get_slot_rect(&ctx, l, -1, 1);
+    WLX_Rect r = wlx_layout_slot_rect(&ctx, l, -1, 1);
     ASSERT_EQ_RECT(r, ((WLX_Rect){100, 200, 100, 100}), GRID_EPS);
 
     // Jump to (0,2) explicitly
     wlx_grid_cell(&ctx, 0, 2);
-    r = wlx_get_slot_rect(&ctx, l, -1, 1);
+    r = wlx_layout_slot_rect(&ctx, l, -1, 1);
     ASSERT_EQ_RECT(r, ((WLX_Rect){200, 0, 100, 100}), GRID_EPS);
 
     test_frame_end(&ctx);
@@ -261,7 +250,7 @@ TEST(grid_cell_with_span) {
 
     // Place a 2x2 cell at (1,1)
     wlx_grid_cell(&ctx, 1, 1, .row_span = 2, .col_span = 2);
-    WLX_Rect r = wlx_get_slot_rect(&ctx, l, -1, 1);
+    WLX_Rect r = wlx_layout_slot_rect(&ctx, l, -1, 1);
     ASSERT_EQ_RECT(r, ((WLX_Rect){100, 100, 200, 200}), GRID_EPS);
 
     test_frame_end(&ctx);
@@ -285,15 +274,15 @@ TEST(grid_auto_grow_rows) {
     ASSERT_TRUE(l->grid.dynamic);
 
     // First 3 slots -> creates row 0
-    WLX_Rect r0 = wlx_get_slot_rect(&ctx, l, -1, 1);
+    WLX_Rect r0 = wlx_layout_slot_rect(&ctx, l, -1, 1);
     ASSERT_EQ_INT(l->grid.rows, 1);
     ASSERT_EQ_F(r0.h, 50.0f, GRID_EPS);
 
-    wlx_get_slot_rect(&ctx, l, -1, 1); // col 1
-    wlx_get_slot_rect(&ctx, l, -1, 1); // col 2 -> wraps
+    wlx_layout_slot_rect(&ctx, l, -1, 1); // col 1
+    wlx_layout_slot_rect(&ctx, l, -1, 1); // col 2 -> wraps
 
     // Next slot -> creates row 1
-    WLX_Rect r3 = wlx_get_slot_rect(&ctx, l, -1, 1);
+    WLX_Rect r3 = wlx_layout_slot_rect(&ctx, l, -1, 1);
     ASSERT_EQ_INT(l->grid.rows, 2);
     ASSERT_EQ_F(r3.y, 50.0f, GRID_EPS);  // second row starts at 50px
     ASSERT_EQ_F(r3.h, 50.0f, GRID_EPS);
@@ -312,7 +301,7 @@ TEST(grid_auto_row_count_grows) {
 
     // Add 8 items -> 4 rows with 2 cols
     for (int i = 0; i < 8; i++) {
-        wlx_get_slot_rect(&ctx, l, -1, 1);
+        wlx_layout_slot_rect(&ctx, l, -1, 1);
     }
     ASSERT_EQ_INT(l->grid.rows, 4);
     ASSERT_EQ_F(wlx_grid_row_offsets(&ctx, l)[4], 160.0f, GRID_EPS); // 4 * 40
@@ -334,18 +323,18 @@ TEST(grid_auto_row_px_override) {
     WLX_Layout *l = &wlx_pool_layouts(&ctx)[ctx.arena.layouts.count - 1];
 
     // Row 0: default 40px
-    wlx_get_slot_rect(&ctx, l, -1, 1);
-    wlx_get_slot_rect(&ctx, l, -1, 1);
+    wlx_layout_slot_rect(&ctx, l, -1, 1);
+    wlx_layout_slot_rect(&ctx, l, -1, 1);
     ASSERT_EQ_F(wlx_grid_row_offsets(&ctx, l)[1], 40.0f, GRID_EPS);
 
     // Row 1: override to 80px
     wlx_grid_auto_row_px(&ctx, 80);
-    wlx_get_slot_rect(&ctx, l, -1, 1);
+    wlx_layout_slot_rect(&ctx, l, -1, 1);
     ASSERT_EQ_F(wlx_grid_row_offsets(&ctx, l)[2], 120.0f, GRID_EPS); // 40 + 80
 
     // Row 2: back to default 40px (override consumed)
-    wlx_get_slot_rect(&ctx, l, -1, 1); // fills row 1 col 1
-    wlx_get_slot_rect(&ctx, l, -1, 1); // triggers row 2
+    wlx_layout_slot_rect(&ctx, l, -1, 1); // fills row 1 col 1
+    wlx_layout_slot_rect(&ctx, l, -1, 1); // triggers row 2
     ASSERT_EQ_F(wlx_grid_row_offsets(&ctx, l)[3], 160.0f, GRID_EPS); // 120 + 40
 
     test_frame_end(&ctx);
@@ -366,12 +355,12 @@ TEST(grid_auto_with_col_sizes) {
     WLX_Layout *l = &wlx_pool_layouts(&ctx)[ctx.arena.layouts.count - 1];
 
     // First cell: col 0, 100px wide
-    WLX_Rect r0 = wlx_get_slot_rect(&ctx, l, -1, 1);
+    WLX_Rect r0 = wlx_layout_slot_rect(&ctx, l, -1, 1);
     ASSERT_EQ_F(r0.w, 100.0f, GRID_EPS);
     ASSERT_EQ_F(r0.x, 0.0f, GRID_EPS);
 
     // Second cell: col 1, flex fills remaining 300px
-    WLX_Rect r1 = wlx_get_slot_rect(&ctx, l, -1, 1);
+    WLX_Rect r1 = wlx_layout_slot_rect(&ctx, l, -1, 1);
     ASSERT_EQ_F(r1.w, 300.0f, GRID_EPS);
     ASSERT_EQ_F(r1.x, 100.0f, GRID_EPS);
 
@@ -1194,10 +1183,10 @@ TEST(grid_content_col_state_per_id_and_reclaimed) {
 // layout slot.
 static int _grid_measure_calls;
 
-static void _grid_counting_measure(const char *text, WLX_Text_Style style,
+static void _grid_counting_measure(const char *text, size_t text_len, WLX_Text_Style style,
                                    float *out_w, float *out_h, void *user) {
     _grid_measure_calls++;
-    mock_measure_text(text, style, out_w, out_h, user);
+    mock_measure_text(text, text_len, style, out_w, out_h, user);
 }
 
 TEST(grid_without_content_col_adds_no_measure) {
@@ -1587,7 +1576,7 @@ TEST(auto_grid_gap_any_placement_order) {
     for (int i = 0; i < 3; i++) {
         wlx_grid_cell(&ctx, cells[i][0], cells[i][1]);
         wlx_layout_begin(&ctx, 1, WLX_VERT);
-        r[i] = wlx_get_parent_rect(&ctx);
+        r[i] = wlx_parent_rect(&ctx);
         wlx_layout_end(&ctx);
     }
     wlx_grid_end(&ctx);
@@ -1649,9 +1638,9 @@ static void tg_growth_frame(WLX_Context *ctx, WLX_Rect out[2], int *moves) {
     *moves = tg_moves - before;
     WLX_Layout *g = &wlx_pool_layouts(ctx)[ctx->arena.layouts.count - 1];
     wlx_grid_cell(ctx, 1, 0);
-    out[0] = wlx_get_slot_rect(ctx, g, -1, 1);
+    out[0] = wlx_layout_slot_rect(ctx, g, -1, 1);
     wlx_grid_cell(ctx, 126, 0);
-    out[1] = wlx_get_slot_rect(ctx, g, -1, 1);
+    out[1] = wlx_layout_slot_rect(ctx, g, -1, 1);
     wlx_grid_end(ctx);
     test_frame_end(ctx);
 }
@@ -1661,8 +1650,8 @@ TEST(grid_begin_on_offsets_growth_frame) {
         .alloc = tg_moving_alloc, .realloc = tg_moving_realloc, .free = tg_moving_free,
     };
     WLX_Arena_Pool_Config cfg = { .contiguous = &moving };
-    WLX_Context ctx;
-    wlx_context_init_ex(&ctx, &cfg);
+    WLX_Context ctx = {0};
+    wlx_context_set_allocators(&ctx, &cfg);
     ctx.backend = mock_backend();
     ctx.rect = wlx_rect(0, 0, 1280, 1270);   // 10 x 10 cells
     tg_moves = 0;

@@ -6,11 +6,12 @@
 // simulating WASM backend shaping/kerning behavior.
 // ============================================================================
 
-static void mock_measure_text_kerning(const char *text, WLX_Text_Style style,
+static void mock_measure_text_kerning(const char *text, size_t text_len, WLX_Text_Style style,
                                        float *out_w, float *out_h, void *user) {
+    (void)text;
     (void)user;
     int fs = style.font_size > 0 ? style.font_size : 10;
-    size_t len = text ? strlen(text) : 0;
+    size_t len = text_len;
     float w = (float)len * (float)fs * 0.5f;
     if (len > 3) w -= 2.0f;
     if (out_w) *out_w = w;
@@ -27,12 +28,12 @@ static void mock_measure_text_kerning(const char *text, WLX_Text_Style style,
 static struct { char text[TL_CAPTURE_TEXT_MAX_]; float x; float y; } _tl_captures[TL_MAX_CAPTURES_];
 static int _tl_capture_count = 0;
 
-static void _tl_capture_draw_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
+static void _tl_capture_draw_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style style, void *user) {
     (void)user;
     (void)style;
     if (_tl_capture_count < TL_MAX_CAPTURES_) {
         const char *src = text ? text : "";
-        size_t len = strlen(src);
+        size_t len = text_len;
         if (len >= TL_CAPTURE_TEXT_MAX_) len = TL_CAPTURE_TEXT_MAX_ - 1;
         memcpy(_tl_captures[_tl_capture_count].text, src, len);
         _tl_captures[_tl_capture_count].text[len] = '\0';
@@ -61,9 +62,36 @@ static inline void test_ctx_init_kerning_capture(WLX_Context *ctx, float w, floa
     ctx->backend.draw_text = _tl_capture_draw_text;
 }
 
-static inline bool tl_calc_cursor_at(WLX_Context *ctx, WLX_Rect rect, const char *text, WLX_Text_Style style,
-    WLX_Align align, bool wrap, size_t cursor_pos, float *cursor_x, float *cursor_y) {
-    return wlx_calc_cursor_position_for_text(ctx, rect, text, style, align, wrap, cursor_pos, cursor_x, cursor_y);
+// The caret position at byte offset cursor_offset of text laid out in rect,
+// through the same fitted-line preparation as a label: the reference the
+// cursor tests compare against.
+static bool tl_calc_cursor_at(WLX_Context *ctx, WLX_Rect rect, const char *text, WLX_Text_Style style,
+    WLX_Align align, bool wrap, size_t cursor_offset, float *cursor_x, float *cursor_y) {
+    if (!text) text = "";
+    WLX_Text_Prepared p;
+    if (!wlx_text_prepare(ctx, rect, text, strlen(text), style,
+            (WLX_Text_Prepare_Opt){ .align = align, .wrap = wrap }, &p)) {
+        return false;
+    }
+
+    cursor_offset = wlx_text_normalize_cursor_offset(text, p.result.text_length, cursor_offset);
+
+    if (p.result.text_length == 0) {
+        WLX_Rect aligned = wlx_align_rect(rect, 0.0f, p.result.line_h, align);
+        if (cursor_x) *cursor_x = aligned.x;
+        if (cursor_y) *cursor_y = aligned.y;
+        return true;
+    }
+
+    return wlx_text_resolve_cursor_from_lines(ctx, rect, text, p.result.text_length, style,
+        p.lines, p.result.line_count, cursor_offset, cursor_x, cursor_y);
+}
+
+// The caret at the end of text.
+static bool tl_calc_cursor_end(WLX_Context *ctx, WLX_Rect rect, const char *text, WLX_Text_Style style,
+    WLX_Align align, bool wrap, float *cursor_x, float *cursor_y) {
+    return tl_calc_cursor_at(ctx, rect, text, style, align, wrap, text ? strlen(text) : 0,
+        cursor_x, cursor_y);
 }
 
 // ============================================================================
@@ -115,7 +143,7 @@ TEST(right_aligned_no_spurious_wrap) {
     float cx = 0, cy = 0;
 
     test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_calc_cursor_position(&ctx, rect, "ABCDE", style, WLX_RIGHT, true, &cx, &cy);
+    tl_calc_cursor_end(&ctx, rect, "ABCDE", style, WLX_RIGHT, true, &cx, &cy);
     test_frame_end(&ctx);
 
     // WLX_RIGHT centers vertically and places the cursor at the line end.
@@ -133,7 +161,7 @@ TEST(center_aligned_no_spurious_wrap) {
     float cx = 0, cy = 0;
 
     test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_calc_cursor_position(&ctx, rect, "ABCDE", style, WLX_CENTER, true, &cx, &cy);
+    tl_calc_cursor_end(&ctx, rect, "ABCDE", style, WLX_CENTER, true, &cx, &cy);
     test_frame_end(&ctx);
 
     // WLX_CENTER centers vertically and places the cursor at the line end.
@@ -261,7 +289,7 @@ TEST(no_wrap_overflow_stops_after_first_fitting_prefix) {
 
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_draw_text_fitted(&ctx, rect, "ABCDE", style, WLX_TOP_LEFT, false);
-    ASSERT_TRUE(wlx_calc_cursor_position(&ctx, rect, "ABCDE", style, WLX_TOP_LEFT, false, &cx, &cy));
+    ASSERT_TRUE(tl_calc_cursor_end(&ctx, rect, "ABCDE", style, WLX_TOP_LEFT, false, &cx, &cy));
     test_frame_end(&ctx);
 
     ASSERT_EQ_INT(1, _tl_capture_count);
@@ -282,7 +310,7 @@ TEST(cursor_consistent_with_render) {
     float cx = 0, cy = 0;
 
     test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_calc_cursor_position(&ctx, rect, "ABCDE", style, WLX_RIGHT, true, &cx, &cy);
+    tl_calc_cursor_end(&ctx, rect, "ABCDE", style, WLX_RIGHT, true, &cx, &cy);
     test_frame_end(&ctx);
 
     // Last run (E) on line 1: x = 25, advance = 5 -> end_x = 30.
@@ -319,7 +347,8 @@ TEST(cursor_positions_within_single_line) {
     wlx_context_destroy(&ctx);
 }
 
-TEST(cursor_wrap_boundary_stays_on_previous_line) {
+// A caret at a soft-wrap break belongs to the row the break starts.
+TEST(cursor_wrap_boundary_starts_the_next_line) {
     WLX_Context ctx;
     test_ctx_init_kerning(&ctx, 200, 200);
 
@@ -331,8 +360,8 @@ TEST(cursor_wrap_boundary_stays_on_previous_line) {
     ASSERT_TRUE(tl_calc_cursor_at(&ctx, rect, "ABCDE", style, WLX_TOP_LEFT, true, 4, &cx, &cy));
     test_frame_end(&ctx);
 
-    ASSERT_EQ_F(cx, 28.0f, 0.1f);
-    ASSERT_EQ_F(cy, 20.0f, 0.1f);
+    ASSERT_EQ_F(cx, 10.0f, 0.1f);
+    ASSERT_EQ_F(cy, 30.0f, 0.1f);
     wlx_context_destroy(&ctx);
 }
 
@@ -375,8 +404,9 @@ TEST(cursor_forced_codepoint_progress_position) {
     ASSERT_TRUE(tl_calc_cursor_at(&ctx, rect, "AB", style, WLX_TOP_LEFT, true, 1, &cx, &cy));
     test_frame_end(&ctx);
 
-    ASSERT_EQ_F(cx, 5.0f, 0.1f);
-    ASSERT_EQ_F(cy, 0.0f, 0.1f);
+    // One codepoint per row; offset 1 is a break, so it starts row 1.
+    ASSERT_EQ_F(cx, 0.0f, 0.1f);
+    ASSERT_EQ_F(cy, 10.0f, 0.1f);
     wlx_context_destroy(&ctx);
 }
 
@@ -449,7 +479,7 @@ TEST(trailing_newline_preserves_empty_visual_line) {
     float cx = -1.0f, cy = -1.0f;
 
     test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_calc_cursor_position(&ctx, rect, "A\n", style, WLX_TOP_LEFT, true, &cx, &cy);
+    tl_calc_cursor_end(&ctx, rect, "A\n", style, WLX_TOP_LEFT, true, &cx, &cy);
     test_frame_end(&ctx);
 
     ASSERT_EQ_F(cx, 0.0f, 0.1f);
@@ -504,7 +534,7 @@ TEST(empty_string_cursor_stays_at_aligned_origin) {
     float cx = -1.0f, cy = -1.0f;
 
     test_frame_begin(&ctx, 0, 0, false, false);
-    bool ok = wlx_calc_cursor_position(&ctx, rect, "", style, WLX_TOP_LEFT, true, &cx, &cy);
+    bool ok = tl_calc_cursor_end(&ctx, rect, "", style, WLX_TOP_LEFT, true, &cx, &cy);
     test_frame_end(&ctx);
 
     ASSERT_TRUE(ok);
@@ -569,7 +599,7 @@ TEST(cursor_falls_back_to_last_visible_line_when_line_cap_hits) {
     float cx = -1.0f, cy = -1.0f;
 
     test_frame_begin(&ctx, 0, 0, false, false);
-    ASSERT_TRUE(wlx_calc_cursor_position(&ctx, rect, text, style, WLX_TOP_LEFT, true, &cx, &cy));
+    ASSERT_TRUE(tl_calc_cursor_end(&ctx, rect, text, style, WLX_TOP_LEFT, true, &cx, &cy));
     test_frame_end(&ctx);
 
     ASSERT_EQ_F(cx, 5.0f, 0.1f);
@@ -591,7 +621,7 @@ TEST(cursor_stops_at_text_unit_cap_on_single_line) {
     float cx = -1.0f, cy = -1.0f;
 
     test_frame_begin(&ctx, 0, 0, false, false);
-    ASSERT_TRUE(wlx_calc_cursor_position(&ctx, rect, text, style, WLX_TOP_LEFT, true, &cx, &cy));
+    ASSERT_TRUE(tl_calc_cursor_end(&ctx, rect, text, style, WLX_TOP_LEFT, true, &cx, &cy));
     test_frame_end(&ctx);
 
     ASSERT_EQ_F(cx, (float)WLX_TEXT_RUN_MAX_UNITS * 5.0f - 2.0f, 0.1f);
@@ -649,7 +679,7 @@ TEST(invalid_utf8_fallback_bytes_make_progress) {
     float cx = -1.0f, cy = -1.0f;
 
     test_frame_begin(&ctx, 0, 0, false, false);
-    bool ok = wlx_calc_cursor_position(&ctx, rect, text, style, WLX_TOP_LEFT, true, &cx, &cy);
+    bool ok = tl_calc_cursor_end(&ctx, rect, text, style, WLX_TOP_LEFT, true, &cx, &cy);
     test_frame_end(&ctx);
 
     ASSERT_TRUE(ok);
@@ -797,13 +827,7 @@ static void _tl_capture_measure_slice(const char *text, size_t len, WLX_Text_Sty
     size_t copy_len = len < 63 ? len : 63;
     memcpy(_tl_slice_measure_text, text, copy_len);
     _tl_slice_measure_text[copy_len] = '\0';
-    // Produce a consistent measurement via a null-terminated copy
-    char buf[64];
-    if (len < sizeof(buf)) {
-        memcpy(buf, text, len);
-        buf[len] = '\0';
-        mock_measure_text(buf, style, out_w, out_h, NULL);
-    }
+    mock_measure_text(text, len, style, out_w, out_h, NULL);
 }
 
 // Capture for slice draw calls
@@ -831,13 +855,13 @@ static void _tl_reset_slice_captures(void) {
     _tl_slice_draw_y = -999.0f;
 }
 
-// span_measure_prefers_slice_callback: when measure_text_slice is set, it is
-// called instead of the fallback path.
-TEST(span_measure_prefers_slice_callback) {
+// span_measure_passes_the_exact_span: the measure_text callback receives
+// the range's exact byte span.
+TEST(span_measure_passes_the_exact_span) {
     WLX_Context ctx;
     test_ctx_init_kerning(&ctx, 200, 200);
     _tl_reset_slice_captures();
-    ctx.backend.measure_text_slice = _tl_capture_measure_slice;
+    ctx.backend.measure_text = _tl_capture_measure_slice;
 
     const char *text = "ABCDE";
     WLX_Text_Style style = { .font_size = 10 };
@@ -853,14 +877,14 @@ TEST(span_measure_prefers_slice_callback) {
     wlx_context_destroy(&ctx);
 }
 
-// span_draw_immediate_prefers_slice_callback: in immediate mode with
-// draw_text_slice set, the slice callback is called with the correct length.
-TEST(span_draw_immediate_prefers_slice_callback) {
+// span_draw_passes_the_exact_span: the replay hands the draw_text callback
+// the range's exact byte span.
+TEST(span_draw_passes_the_exact_span) {
     WLX_Context ctx;
     test_ctx_init_kerning_capture(&ctx, 200, 200);
     _tl_reset_slice_captures();
     _tl_reset_captures();
-    ctx.backend.draw_text_slice = _tl_capture_draw_slice;
+    ctx.backend.draw_text = _tl_capture_draw_slice;
 
     const char *text = "HELLO";
     WLX_Text_Style style = { .font_size = 10 };
@@ -914,93 +938,13 @@ TEST(span_measure_fallback_empty_span) {
     wlx_context_destroy(&ctx);
 }
 
-// span_range_routes_through_span_helpers: with slice callback set, range
-// draw and measure agree with each other (parity).
-TEST(span_range_routes_through_span_helpers) {
-    WLX_Context ctx;
-    test_ctx_init_kerning(&ctx, 200, 200);
-    _tl_reset_slice_captures();
-    ctx.backend.measure_text_slice = _tl_capture_measure_slice;
-
-    const char *text = "XYZ";
-    WLX_Text_Style style = { .font_size = 10 };
-    float w_slice = 0.0f, h_slice = 0.0f;
-    float w_plain = 0.0f, h_plain = 0.0f;
-
-    test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_measure_text_range(&ctx, text, strlen(text), 0, strlen(text), style, &w_slice, &h_slice);
-    test_frame_end(&ctx);
-
-    // Without slice callback for comparison
-    ctx.backend.measure_text_slice = NULL;
-    test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_measure_text_range(&ctx, text, strlen(text), 0, strlen(text), style, &w_plain, &h_plain);
-    test_frame_end(&ctx);
-
-    ASSERT_EQ_F(w_slice, w_plain, 0.1f);
-    ASSERT_EQ_F(h_slice, h_plain, 0.1f);
-    wlx_context_destroy(&ctx);
-}
-
-// span_measure_long_range_fallback: range > WLX_TEXT_RANGE_STACK_CAP still
-// measures correctly via heap allocation when no slice callback is set.
-TEST(span_measure_long_range_fallback) {
-    WLX_Context ctx;
-    test_ctx_init_kerning(&ctx, 200, 200);
-    // No slice callback; fallback path must heap-allocate for long ranges.
-    ctx.backend.measure_text_slice = NULL;
-
-    // Build a string longer than WLX_TEXT_RANGE_STACK_CAP (1024 bytes)
-    static char long_text[1100];
-    memset(long_text, 'A', sizeof(long_text) - 1);
-    long_text[sizeof(long_text) - 1] = '\0';
-    size_t text_len = sizeof(long_text) - 1;
-
-    WLX_Text_Style style = { .font_size = 10 };
-    float w = 0.0f, h = 0.0f;
-
-    test_frame_begin(&ctx, 0, 0, false, false);
-    bool ok = wlx_measure_text_range(&ctx, long_text, text_len, 0, text_len, style, &w, &h);
-    test_frame_end(&ctx);
-
-    ASSERT_TRUE(ok);
-    // kerning mock: text_len * 5.0 - 2.0 for len > 3
-    ASSERT_EQ_F(w, (float)text_len * 5.0f - 2.0f, 0.1f);
-    ASSERT_EQ_F(h, 10.0f, 0.1f);
-    wlx_context_destroy(&ctx);
-}
-
-// span_draw_range_long_range_fallback: drawing a range > stack cap in
-// immediate mode (no slice callback) still completes without error.
-TEST(span_draw_range_long_range_fallback) {
-    WLX_Context ctx;
-    test_ctx_init_kerning_capture(&ctx, 200, 200);
-    _tl_reset_captures();
-    ctx.backend.draw_text_slice = NULL;
-
-    static char long_text[1100];
-    memset(long_text, 'B', sizeof(long_text) - 1);
-    long_text[sizeof(long_text) - 1] = '\0';
-    size_t text_len = sizeof(long_text) - 1;
-
-    WLX_Text_Style style = { .font_size = 10 };
-
-    test_frame_begin(&ctx, 0, 0, false, false);
-    bool ok = wlx_draw_text_range(&ctx, long_text, text_len, 0, text_len, 0.0f, 0.0f, style);
-    test_frame_end(&ctx);
-
-    ASSERT_TRUE(ok);
-    ASSERT_EQ_INT(1, _tl_capture_count);
-    wlx_context_destroy(&ctx);
-}
-
 // span_utf8_boundary_still_rejected_at_range_level: even with slice callbacks
 // set, a split UTF-8 boundary is rejected before the callback is invoked.
 TEST(span_utf8_boundary_still_rejected_at_range_level) {
     WLX_Context ctx;
     test_ctx_init_kerning(&ctx, 200, 200);
     _tl_reset_slice_captures();
-    ctx.backend.measure_text_slice = _tl_capture_measure_slice;
+    ctx.backend.measure_text = _tl_capture_measure_slice;
     _tl_slice_measure_called_len = 99; // sentinel
 
     const char *text = "A" "\xC3\xB6" "B"; // U+00F6 is 2 bytes
@@ -1029,7 +973,7 @@ SUITE(text_layout) {
     RUN_TEST(no_wrap_overflow_stops_after_first_fitting_prefix);
     RUN_TEST(cursor_consistent_with_render);
     RUN_TEST(cursor_positions_within_single_line);
-    RUN_TEST(cursor_wrap_boundary_stays_on_previous_line);
+    RUN_TEST(cursor_wrap_boundary_starts_the_next_line);
     RUN_TEST(cursor_newline_separator_and_next_line_positions);
     RUN_TEST(cursor_forced_codepoint_progress_position);
     RUN_TEST(cursor_normalizes_utf8_split_boundary);
@@ -1052,12 +996,9 @@ SUITE(text_layout) {
     RUN_TEST(fitted_text_single_line_vertical_overflow_skips_scissor);
     RUN_TEST(fitted_text_single_line_both_overflow_widens_scissor);
     RUN_TEST(fitted_text_scissors_partially_visible_line);
-    RUN_TEST(span_measure_prefers_slice_callback);
-    RUN_TEST(span_draw_immediate_prefers_slice_callback);
+    RUN_TEST(span_measure_passes_the_exact_span);
+    RUN_TEST(span_draw_passes_the_exact_span);
     RUN_TEST(span_measure_fallback_null_text);
     RUN_TEST(span_measure_fallback_empty_span);
-    RUN_TEST(span_range_routes_through_span_helpers);
-    RUN_TEST(span_measure_long_range_fallback);
-    RUN_TEST(span_draw_range_long_range_fallback);
     RUN_TEST(span_utf8_boundary_still_rejected_at_range_level);
 }

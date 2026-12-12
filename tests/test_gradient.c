@@ -8,14 +8,6 @@
 // container decor gate, replay dispatch (native callback vs. software fallback),
 // and the PERF histogram bucket.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-
 // ============================================================================
 // Recording backend (prefixed gv_) - captures fallback bands and native calls.
 // ============================================================================

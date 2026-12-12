@@ -1,4 +1,4 @@
-// wollix_wasm.js — JS host for the wollix bare-wasm32 backend.
+// wollix_wasm.js - JS host for the wollix bare-wasm32 backend.
 // Loads a .wasm module, provides Canvas 2D rendering imports, handles input,
 // and drives the frame loop with requestAnimationFrame. An application that
 // schedules its frames (wlx_wasm_schedule_frame) gets one only when it asked
@@ -27,27 +27,27 @@ const TINT_FILTER_PROBE_RGB = 0x7F7F7F;
 // ============================================================================
 
 // Byte offsets into WLX_Input_State. These MUST track the C struct layout in
-// wollix.h: WLX_KEY_COUNT sizes the keys_* arrays, so adding keycodes shifts
-// every field after keys_down. New fields are appended at the end of the
-// struct. wollix_wasm.h static-asserts the same offsets, so a mismatch fails
-// the wasm build rather than the demo.
-const INPUT_OFFSETS = {
+// wollix.h, grouped mouse, wheel, keys, committed text, composition:
+// WLX_KEY_COUNT sizes the keys_* arrays, so adding keycodes shifts every
+// field after keys_down. wollix_wasm.h static-asserts the same offsets, so a
+// mismatch fails the wasm build rather than the demo; the struct, the
+// asserts and this table change in one commit.
+export const INPUT_OFFSETS = {
     mouse_x:              0,   // int32
     mouse_y:              4,   // int32
     mouse_down:           8,   // bool (uint8)
     mouse_clicked:        9,   // bool (uint8)
-    mouse_held:           10,  // bool (uint8)
-    wheel_delta:          12,  // float32 (vertical detents, positive = up)
-    keys_down:            16,  // bool[64]
-    keys_pressed:         80,  // bool[64]
-    text_input:           144, // char[128] (INPUT_TEXT_BYTES)
-    keys_repeated:        272, // bool[64]
-    modifiers:            336, // uint32 (4-byte aligned)
-    wheel_delta_x:        340, // float32 (horizontal detents)
-    mouse_right_down:     344, // bool (uint8)
-    mouse_right_clicked:  345, // bool (uint8)
-    mouse_middle_down:    346, // bool (uint8)
-    mouse_middle_clicked: 347, // bool (uint8)
+    mouse_right_down:     10,  // bool (uint8)
+    mouse_right_clicked:  11,  // bool (uint8)
+    mouse_middle_down:    12,  // bool (uint8)
+    mouse_middle_clicked: 13,  // bool (uint8)
+    wheel_delta:          16,  // float32 (vertical detents, positive = up)
+    wheel_delta_x:        20,  // float32 (horizontal detents)
+    keys_down:            24,  // bool[64]
+    keys_pressed:         88,  // bool[64]
+    keys_repeated:        152, // bool[64]
+    modifiers:            216, // uint32 (4-byte aligned)
+    text_input:           220, // char[128] (INPUT_TEXT_BYTES)
     preedit:              348, // char[128] (INPUT_PREEDIT_BYTES): the composition string, state not stream
     preedit_cursor:       476, // int32 (codepoints into preedit, -1 unknown)
     preedit_sel_len:      480, // int32 (codepoints, -1 unknown)
@@ -218,16 +218,303 @@ function probeCtxFilterSupported() {
 }
 
 // ============================================================================
+// Testable pieces: no page state, no DOM. tests/web_host.test.mjs runs them
+// under node --test.
+// ============================================================================
+
+// A width the classifier tolerates between a whole-run measure and the sum
+// of its units' widths before it falls back to prefix measures.
+const CLASSIFY_TOLERANCE = 0.01;   // px
+
+// Word split restarts a word that reaches this many units at the next
+// boundary between two ASCII units, so an ASCII run without spaces is
+// measured in linear time.
+const WORD_UNITS_MAX = 32;
+
+// The advances algorithm of the measure_text_advances import (its comment
+// there gives the rules): fills out[i] with the advance at ends[i] of the
+// run bytes[start .. start + len), and returns the count filled. m supplies
+// the face: additive (the per-unit table holds), asciiWidth(byte),
+// unitWidth(unit) and measure(string), the canvas measure.
+export function fillAdvances(bytes, start, len, ends, unitCount, out, m) {
+    let x = 0;
+    let prev = 0;
+    if (m.additive) {
+        // The decoded units by index, kept for the check below;
+        // null while the run is all ASCII.
+        let others = null;
+        for (let i = 0; i < unitCount; i++) {
+            const e = ends[i];
+            if (e > prev && e <= len) {
+                const b = bytes[start + prev];
+                if (e - prev === 1 && b < 0x80) {
+                    x += m.asciiWidth(b);
+                } else {
+                    const unit = decoder.decode(bytes.subarray(start + prev, start + e));
+                    if (others === null) others = [];
+                    others[i] = unit;
+                    x += m.unitWidth(unit);
+                }
+                prev = e;
+            }
+            out[i] = x;
+        }
+        if (others === null) return unitCount;
+        const parts = new Array(unitCount);
+        prev = 0;
+        for (let i = 0; i < unitCount; i++) {
+            const e = ends[i];
+            if (e > prev && e <= len) {
+                parts[i] = others[i] !== undefined
+                    ? others[i] : String.fromCharCode(bytes[start + prev]);
+                prev = e;
+            } else {
+                parts[i] = "";
+            }
+        }
+        if (Math.abs(m.measure(parts.join("")) - x) <= CLASSIFY_TOLERANCE) {
+            return unitCount;
+        }
+        let prefix = "";
+        let w = 0;
+        for (let i = 0; i < unitCount; i++) {
+            if (parts[i] !== "") {
+                prefix += parts[i];
+                w = m.measure(prefix);
+            }
+            out[i] = w;
+        }
+        return unitCount;
+    }
+    let base = 0;
+    let word = "";
+    let wordUnits = 0;
+    let prevAscii = false;      // the word's last unit is ASCII
+    for (let i = 0; i < unitCount; i++) {
+        const e = ends[i];
+        if (e > prev && e <= len) {
+            const b = bytes[start + prev];
+            const ascii = e - prev === 1 && b < 0x80;
+            if (ascii && b === 0x20) {
+                x += m.asciiWidth(0x20);
+                base = x;
+                word = "";
+                wordUnits = 0;
+                prevAscii = false;
+            } else {
+                if (wordUnits >= WORD_UNITS_MAX && ascii && prevAscii) {
+                    base = x;
+                    word = "";
+                    wordUnits = 0;
+                }
+                prevAscii = ascii;
+                word += ascii
+                    ? String.fromCharCode(b)
+                    : decoder.decode(bytes.subarray(start + prev, start + e));
+                wordUnits++;
+                x = base + m.measure(word);
+            }
+            prev = e;
+        }
+        out[i] = x;
+    }
+    return unitCount;
+}
+
+// Writes the host's input record into the module's WLX_Input_State at base
+// in buffer (the module's memory), then resets the per-frame fields: the
+// click edges are a button down this frame and up the last, the wheel and
+// the key press and repeat arrays clear, and the committed text empties.
+// The committed text and the composition are NUL-terminated UTF-8 cut at
+// the last sequence boundary that fits their field (the commit-stream rule:
+// the prefix of a burst lands, the rest drops); the rest of a field is
+// zeroed.
+export function writeInputState(buffer, base, input) {
+    const i32 = new Int32Array(buffer);
+    const u8  = new Uint8Array(buffer);
+    const f32 = new Float32Array(buffer);
+    const u32 = new Uint32Array(buffer);
+
+    i32[(base + INPUT_OFFSETS.mouse_x) >> 2] = input.mouseX;
+    i32[(base + INPUT_OFFSETS.mouse_y) >> 2] = input.mouseY;
+
+    u8[base + INPUT_OFFSETS.mouse_down]    = input.mouseDown ? 1 : 0;
+    u8[base + INPUT_OFFSETS.mouse_clicked] =
+        (input.mouseDown && !input.prevMouseDown) ? 1 : 0;
+    u8[base + INPUT_OFFSETS.mouse_right_down]     = input.rightDown ? 1 : 0;
+    u8[base + INPUT_OFFSETS.mouse_right_clicked]  =
+        (input.rightDown && !input.prevRightDown) ? 1 : 0;
+    u8[base + INPUT_OFFSETS.mouse_middle_down]    = input.middleDown ? 1 : 0;
+    u8[base + INPUT_OFFSETS.mouse_middle_clicked] =
+        (input.middleDown && !input.prevMiddleDown) ? 1 : 0;
+
+    f32[(base + INPUT_OFFSETS.wheel_delta) >> 2]   = input.wheelDelta;
+    f32[(base + INPUT_OFFSETS.wheel_delta_x) >> 2] = input.wheelDeltaX;
+
+    u8.set(input.keysDown, base + INPUT_OFFSETS.keys_down);
+    u8.set(input.keysPressed, base + INPUT_OFFSETS.keys_pressed);
+    u8.set(input.keysRepeated, base + INPUT_OFFSETS.keys_repeated);
+
+    u32[(base + INPUT_OFFSETS.modifiers) >> 2] = input.modifiers;
+
+    const writeTextField = (str, offset, cap) => {
+        const bytes = encoder.encode(str);
+        const len = bytes.length < cap ? bytes.length : utf8Floor(bytes, cap - 1);
+        u8.set(bytes.subarray(0, len), base + offset);
+        u8.fill(0, base + offset + len, base + offset + cap);
+    };
+    writeTextField(input.textInput, INPUT_OFFSETS.text_input, INPUT_TEXT_BYTES);
+    writeTextField(input.preedit, INPUT_OFFSETS.preedit, INPUT_PREEDIT_BYTES);
+    i32[(base + INPUT_OFFSETS.preedit_cursor) >> 2]  = input.preeditCursor;
+    i32[(base + INPUT_OFFSETS.preedit_sel_len) >> 2] = input.preeditSel;
+
+    input.prevMouseDown = input.mouseDown;
+    input.prevRightDown = input.rightDown;
+    input.prevMiddleDown = input.middleDown;
+    input.wheelDelta = 0;
+    input.wheelDeltaX = 0;
+    input.keysPressed.fill(0);
+    input.keysRepeated.fill(0);
+    input.textInput = "";
+}
+
+// The frame scheduler: when the next animation frame runs. During its frame
+// an application may say when it needs the next one (the schedule_frame
+// import): 0 now, a positive number of seconds later, negative only when
+// input arrives; one that never says is given a frame on every tick. The
+// page supplies env: now(), raf(cb), setTimeout(cb, ms), clearTimeout(id)
+// and onFrame(timestamp), the frame body. Every decision of the resting
+// loop is made here.
+export function createScheduler(env) {
+    const state = {
+        scheduled: null,         // what this frame asked for; null = nothing
+        lastScheduled: null,     // what the previous frame ended with
+        framePending: false,     // an animation frame is already requested
+        wakeTimer: 0,            // the timer of a positive request
+        wakeDeadline: 0,         // frame-clock time that request comes due
+        inputWake: false,        // the pending frame was asked for by an event
+        inFrame: false,          // the module's frame export is running
+        forceContinuous: false,  // ?wlx_continuous=1: ignore what is scheduled
+        holdFrames: false,       // the first frame waits for start-up fonts
+    };
+
+    // Ask for one animation frame, unless one is already on its way.
+    function requestFrame() {
+        if (state.wakeTimer !== 0) {
+            env.clearTimeout(state.wakeTimer);
+            state.wakeTimer = 0;
+        }
+        if (state.framePending || state.holdFrames) return;
+        state.framePending = true;
+        env.raf(env.onFrame);
+    }
+
+    // Wake a resting loop: something the application reads has changed.
+    function wake() {
+        state.inputWake = true;
+        requestFrame();
+    }
+
+    // Arm the one wake timer: a frame once `deadline` (frame-clock time) has
+    // passed, `delayMs` from now. A timer already armed is replaced, never
+    // left beside the new one: a second timer would fire after its frame
+    // and keep the loop ticking instead of resting.
+    function armWakeTimer(deadline, delayMs) {
+        if (state.wakeTimer !== 0) env.clearTimeout(state.wakeTimer);
+        state.wakeDeadline = deadline;
+        const id = env.setTimeout(() => {
+            if (state.wakeTimer !== id) return;
+            state.wakeTimer = 0;
+            requestFrame();
+        }, Math.min(Math.max(delayMs, 0), 0x7fffffff));
+        state.wakeTimer = id;
+    }
+
+    // After a frame (lastTime: its timestamp): act on what it scheduled.
+    // Nothing scheduled (the application does not schedule its frames) or 0
+    // runs the next tick; a positive delay runs one frame when it has
+    // passed; a negative one rests until something wakes the loop.
+    function scheduleNext(lastTime) {
+        const s = state.forceContinuous ? null : state.scheduled;
+        state.lastScheduled = s;
+        if (s === null || s === 0 || Number.isNaN(s)) {
+            requestFrame();
+        } else if (s > 0) {
+            armWakeTimer(lastTime + s * 1000, s * 1000);
+        }
+    }
+
+    // A schedule made outside the frame export. It can only bring a frame
+    // sooner: 0 wakes the loop now; a positive delay arms the timer when no
+    // frame is already on its way and none is due earlier; a negative one
+    // changes nothing.
+    function scheduleBetweenFrames(s) {
+        if (state.forceContinuous) return;
+        if (s === 0 || Number.isNaN(s)) {
+            wake();
+        } else if (s > 0 && !state.framePending) {
+            const now = env.now();
+            const deadline = now + s * 1000;
+            if (state.wakeTimer === 0 || deadline < state.wakeDeadline) armWakeTimer(deadline, s * 1000);
+        }
+    }
+
+    // The schedule_frame import: read once the frame returns when made
+    // inside it, acted on at once when made anywhere else.
+    function schedule(s) {
+        if (state.inFrame) state.scheduled = s;
+        else scheduleBetweenFrames(s);
+    }
+
+    // A frame's entry: false when the frame must not run. A frame its timer
+    // woke runs once the delay has passed on the frame clock, which is what
+    // the application's timers are counted in. Animation ticks are whole
+    // frames apart, so the first one after the timer can still be a
+    // fraction of a millisecond short; the application would then find
+    // nothing due and ask again.
+    function admit(timestamp) {
+        state.framePending = false;
+        if (!state.inputWake && state.wakeDeadline > 0 && timestamp < state.wakeDeadline) {
+            requestFrame();
+            return false;
+        }
+        state.inputWake = false;
+        state.wakeDeadline = 0;
+        return true;
+    }
+
+    // Whether the previous frame ended on a wait the application scheduled:
+    // the whole elapsed time is then real time, its timers set against it.
+    function waited() {
+        const l = state.lastScheduled;
+        return l !== null && l !== 0 && !Number.isNaN(l);
+    }
+
+    return { state, requestFrame, wake, schedule, scheduleNext, admit, waited };
+}
+
+// ============================================================================
 // Boot
 // ============================================================================
 
-(async function main() {
+async function main() {
     const canvas = document.getElementById(CANVAS_ID);
     if (!canvas) {
         console.error(`wollix_wasm.js: no <canvas id="${CANVAS_ID}"> found`);
         return;
     }
     const ctx = canvas.getContext("2d");
+
+    // A resting loop runs again when something the application reads has
+    // changed, so every listener that writes input state is registered
+    // through listen(), which adds the event's wake beside it: a listener
+    // cannot be added without one. The wake is one function, so a second
+    // listener of the same type and target adds no second wake.
+    function wakeOnEvent() { wake(); }
+    function listen(target, type, handler, options) {
+        if (handler !== null) target.addEventListener(type, handler, options);
+        target.addEventListener(type, wakeOnEvent, { passive: true });
+    }
 
     // The text proxy: a hidden, focusable textarea the host focuses while an
     // editable text widget holds focus (set_text_input_area below). A canvas
@@ -287,13 +574,13 @@ function probeCtxFilterSupported() {
         input.preeditCursor = -1;
         input.preeditSel = -1;
     }
-    proxy.addEventListener("compositionstart", (e) => {
+    listen(proxy, "compositionstart", (e) => {
         proxyComposing = true;
         proxyDiscardEnd = false;
         readProxyComposition(e);
     });
-    proxy.addEventListener("compositionupdate", readProxyComposition);
-    proxy.addEventListener("compositionend", (e) => {
+    listen(proxy, "compositionupdate", readProxyComposition);
+    listen(proxy, "compositionend", (e) => {
         proxyComposing = false;
         input.preedit = "";
         input.preeditCursor = -1;
@@ -304,16 +591,16 @@ function probeCtxFilterSupported() {
         if (e.data && !proxyDiscardEnd) input.textInput += e.data;
         proxyDiscardEnd = false;
     });
-    proxy.addEventListener("input", (e) => {
+    listen(proxy, "input", (e) => {
         if (e.isComposing || e.inputType !== "insertText") return;
         if (e.data) input.textInput += e.data;
     });
-    proxy.addEventListener("beforeinput", (e) => {
+    listen(proxy, "beforeinput", (e) => {
         // The widget pastes through clipboard_get from the cache the paste
         // listener refreshed; the proxy must not swallow the text.
         if (e.inputType === "insertFromPaste") e.preventDefault();
     });
-    proxy.addEventListener("blur", () => {
+    listen(proxy, "blur", () => {
         // A composition interrupted by a focus change ends through
         // compositionend first (with its text); anything left is over.
         proxyComposing = false;
@@ -321,6 +608,7 @@ function probeCtxFilterSupported() {
         input.preeditCursor = -1;
         input.preeditSel = -1;
     });
+    listen(proxy, "focus", null);
 
     // Best-effort clipboard cache. The async Clipboard API cannot be read
     // synchronously mid-frame, so in-app copies populate this cache directly and
@@ -334,19 +622,18 @@ function probeCtxFilterSupported() {
     let targetInterval = TARGET_FPS > 0 ? 1000 / TARGET_FPS : 0;
     let lastRenderedTime = 0;
 
-    // Frame scheduling. During its frame an application may say when it needs
-    // the next one (the schedule_frame import): 0 now, a positive number of
-    // seconds later, negative only when input arrives. One that never says
-    // is given a frame on every animation tick, as before.
-    let scheduled = null;         // what this frame asked for; null = nothing
-    let lastScheduled = null;     // what the previous frame ended with
-    let framePending = false;     // an animation frame is already requested
-    let wakeTimer = 0;            // the timer of a positive request
-    let wakeDeadline = 0;         // frame-clock time that request comes due
-    let inputWake = false;        // the pending frame was asked for by an event
-    let inFrame = false;          // the module's frame export is running
+    // Frame scheduling (createScheduler): the page's clock and timers, and
+    // onFrame as the frame body.
+    const sched = createScheduler({
+        now: () => performance.now(),
+        raf: (cb) => requestAnimationFrame(cb),
+        setTimeout: (cb, ms) => setTimeout(cb, ms),
+        clearTimeout: (id) => clearTimeout(id),
+        onFrame: (timestamp) => onFrame(timestamp),
+    });
+    const requestFrame = sched.requestFrame;
+    const wake = sched.wake;
     let frameCount = 0;           // frames run, for ?wlx_frame_stats=1
-    let forceContinuous = false;  // ?wlx_continuous=1: ignore what is scheduled
 
     // Texture registry: maps handle -> { canvas, w, h, variants, bypassed }.
     // Handle 0 is reserved as invalid so the C side can short-circuit on a
@@ -482,6 +769,7 @@ function probeCtxFilterSupported() {
             ctx.filter = `url("${url}")`;
             ctx.drawImage(entry.canvas, sx, sy, sw, sh, dx, dy, dw, dh);
             ctx.restore();
+            fontStateLost();
             return;
         }
         const tw = Math.max(1, Math.ceil(Math.abs(dw)));
@@ -508,11 +796,174 @@ function probeCtxFilterSupported() {
     // ========================================================================
     // Read a NUL-terminated C string from wasm memory
     // ========================================================================
+    // The read stops at the end of memory, so a string the module left
+    // unterminated cannot run the loop past it.
     function readCString(ptr) {
         const mem = new Uint8Array(memory.buffer);
         let end = ptr;
-        while (mem[end] !== 0) end++;
+        while (end < mem.length && mem[end] !== 0) end++;
         return decoder.decode(mem.subarray(ptr, end));
+    }
+
+    // ========================================================================
+    // Faces, the font state, and glyph widths
+    // ========================================================================
+    // Assigning ctx.font parses the string every time, even an unchanged
+    // one, so the text imports go through setFont, which skips a repeat. A
+    // restore and a canvas resize put back the canvas's own font, so both
+    // call fontStateLost.
+    let lastFont = null;
+    function setFont(font) {
+        if (font !== lastFont) {
+            ctx.font = font;
+            lastFont = font;
+        }
+    }
+    function fontStateLost() {
+        lastFont = null;
+    }
+
+    // Text spacing. Canvas letterSpacing adds a gap after every character,
+    // the last one included; the core's spacing is the gap between
+    // characters (Raylib's adapter: a measure adds n - 1 gaps for n
+    // characters), so a spaced measure is one gap shorter than the canvas
+    // says. Spaced text sets letterSpacing for its one call and puts 0 back,
+    // so every other measure here (the width tables, classifyFace, the
+    // batched advances, which the module asks for at spacing 0 only) runs
+    // without it. A browser without letterSpacing ignores spacing in draw
+    // and measure alike.
+    const letterSpacingSupported = typeof CanvasRenderingContext2D !== "undefined"
+        && "letterSpacing" in CanvasRenderingContext2D.prototype;
+    function withSpacing(spacing, fn) {
+        if (spacing === 0 || !letterSpacingSupported) return fn(0);
+        ctx.letterSpacing = `${spacing}px`;
+        try {
+            return fn(spacing);
+        } finally {
+            ctx.letterSpacing = "0px";
+        }
+    }
+
+    // A face: the CSS family list its text is drawn in, whether its glyph
+    // widths add up (classifyFace), and its width tables by font size.
+    // Handle 0 is the default face, the browser's sans-serif; a registered
+    // face (font_load) draws in it too until it has loaded, and for good if
+    // its load failed or it was removed.
+    const defaultFace = { family: "sans-serif", additive: false, tables: new Map() };
+    function faceFor(handle) {
+        if (handle === 0) return defaultFace;
+        const font = fonts.get(handle);
+        return font !== undefined && font.face !== null ? font.face : defaultFace;
+    }
+    function fontString(face, fontSize) {
+        return `${fontSize}px ${face.family}`;
+    }
+
+    // The sample classifyFace measures: common kerning pairs, digit pairs,
+    // punctuation pairs, ligature-prone sequences, and pairs that put a
+    // space beside a letter. All ASCII, one character per unit.
+    const CLASSIFY_SAMPLE = [
+        "AV", "AW", "AY", "AT", "Av", "Aw", "Ay", "FA", "LT", "LV", "LY", "PA",
+        "TA", "Ta", "Te", "To", "Tr", "Tu", "Ty", "VA", "Va", "Ve", "Vo", "WA",
+        "Wa", "We", "Wo", "YA", "Ya", "Ye", "Yo",
+        "11", "17", "71", "77",
+        "r.", "r,", "y.", "f.", "\"A", "'s",
+        "ff", "fi", "fl", "ffi", "ffl", "->", "=>", "!=", "===", "<=", ">=", "//",
+        "::", "www", "&&", "||",
+        "A ", " A", "T ", " T",
+    ];
+    const CLASSIFY_SIZE = 64;          // px: a 0.02 em kern is 1.3 px here
+
+    // A face is additive when, at CLASSIFY_SIZE, every sample measures the
+    // same whole as the sum of its characters: it neither kerns nor forms
+    // ligatures that change width, so a run's advances are the running sum
+    // of its units' widths. A face is classified once, by the browser that
+    // draws it, after it has loaded.
+    function classifyFace(face) {
+        setFont(fontString(face, CLASSIFY_SIZE));
+        for (const s of CLASSIFY_SAMPLE) {
+            let sum = 0;
+            for (const ch of s) sum += ctx.measureText(ch).width;
+            if (Math.abs(ctx.measureText(s).width - sum) > CLASSIFY_TOLERANCE) return false;
+        }
+        return true;
+    }
+    defaultFace.additive = classifyFace(defaultFace);
+
+    // Glyph widths per face and size, measured once each: ASCII bytes in an
+    // array, other units in a Map that is emptied when it fills. They serve
+    // the additive answer, and the space width of the word-split one.
+    const WIDTH_TABLES_PER_FACE = 64;
+    const WIDTH_TABLE_UNITS_MAX = 4096;
+    function widthTable(face, fontSize) {
+        let table = face.tables.get(fontSize);
+        if (table === undefined) {
+            if (face.tables.size >= WIDTH_TABLES_PER_FACE) face.tables.clear();
+            table = { ascii: new Float64Array(128).fill(NaN), other: new Map() };
+            face.tables.set(fontSize, table);
+        }
+        return table;
+    }
+    // Both measure in the current font: set the table's own first.
+    function asciiWidth(table, byte) {
+        let w = table.ascii[byte];
+        if (Number.isNaN(w)) {
+            w = ctx.measureText(String.fromCharCode(byte)).width;
+            table.ascii[byte] = w;
+        }
+        return w;
+    }
+    function unitWidth(table, unit) {
+        let w = table.other.get(unit);
+        if (w === undefined) {
+            if (table.other.size >= WIDTH_TABLE_UNITS_MAX) table.other.clear();
+            w = ctx.measureText(unit).width;
+            table.other.set(unit, w);
+        }
+        return w;
+    }
+
+
+    // ========================================================================
+    // Registered fonts (font_load, font_unload, font_generation)
+    // ========================================================================
+    // handle -> { path, face (null until loaded), fontFace }. Handles count
+    // up from 1 and are never reused. fontGeneration counts every change of
+    // a face's metrics, a load or a removal; the adapter polls it once a
+    // frame and has the core measure text again when it moved.
+    const fonts = new Map();
+    let nextFontHandle = 1;
+    let fontGeneration = 0;
+    // Loads requested while the module initialises: the first frame waits
+    // for them, at most FONT_STARTUP_WAIT_MS (see the end of start-up).
+    const FONT_STARTUP_WAIT_MS = 3000;
+    let collectingStartupFonts = false;
+    const startupFonts = [];
+    let loopStarted = false;      // the first frame has been asked for
+
+    // Fetch one face, build it from its bytes, classify it, and let the
+    // module know: a later load also wakes a resting loop. A failure is
+    // reported once and leaves the handle in the default face.
+    async function loadFont(handle, font) {
+        try {
+            const response = await fetch(font.path);
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const bytes = await response.arrayBuffer();
+            const fontFace = new FontFace(`wlx-font-${handle}`, bytes);
+            await fontFace.load();
+            if (fonts.get(handle) !== font) return;      // removed meanwhile
+            document.fonts.add(fontFace);
+            const face = { family: `"wlx-font-${handle}", sans-serif`, additive: false,
+                           tables: new Map() };
+            face.additive = classifyFace(face);
+            font.fontFace = fontFace;
+            font.face = face;
+            fontGeneration++;
+            if (loopStarted) wake();
+        } catch (err) {
+            if (fonts.get(handle) !== font) return;
+            console.error(`[wollix] font load failed: ${font.path}: ${err && err.message ? err.message : err}`);
+        }
     }
 
     // ========================================================================
@@ -523,8 +974,10 @@ function probeCtxFilterSupported() {
     let scissorActive = false;
 
     // ========================================================================
-    // "wlx" module imports — rendering callbacks, texture registry,
-    // scissor stack, and frame-time accessor.
+    // "wlx" module imports - the backend's callbacks: drawing, text
+    // measure and fonts, textures, the one active clip (begin_scissor /
+    // end_scissor), content scale, the frame clock and scheduling, the
+    // clipboard, the cursor, URLs and the text-input (IME) anchor.
     // ========================================================================
     const wlxImports = {
         draw_rect(x, y, w, h, rgba) {
@@ -532,7 +985,16 @@ function probeCtxFilterSupported() {
             ctx.fillRect(x, y, w, h);
         },
 
+        // Outlines lie inside the rect: each strokes the centre line of the
+        // rect inset by half the stroke, so the stroke's outer edge is the
+        // rect's, and a rounded one keeps the outer corner radius. A stroke
+        // too thick for its rect fills it.
         draw_rect_lines(x, y, w, h, thick, rgba) {
+            if (w - 2 * thick <= 0 || h - 2 * thick <= 0) {
+                ctx.fillStyle = cssColor(rgba);
+                ctx.fillRect(x, y, w, h);
+                return;
+            }
             ctx.strokeStyle = cssColor(rgba);
             ctx.lineWidth = thick;
             ctx.strokeRect(x + thick / 2, y + thick / 2, w - thick, h - thick);
@@ -547,11 +1009,18 @@ function probeCtxFilterSupported() {
         },
 
         draw_rect_rounded_lines(x, y, w, h, roundness, _segments, thick, rgba) {
-            const r = Math.min(roundness * Math.min(w, h) / 2, Math.min(w, h) / 2);
+            const r = Math.max(0, Math.min(roundness * Math.min(w, h) / 2, Math.min(w, h) / 2));
+            if (w - 2 * thick <= 0 || h - 2 * thick <= 0) {
+                ctx.fillStyle = cssColor(rgba);
+                ctx.beginPath();
+                ctx.roundRect(x, y, w, h, r);
+                ctx.fill();
+                return;
+            }
             ctx.strokeStyle = cssColor(rgba);
             ctx.lineWidth = thick;
             ctx.beginPath();
-            ctx.roundRect(x, y, w, h, r);
+            ctx.roundRect(x + thick / 2, y + thick / 2, w - thick, h - thick, Math.max(0, r - thick / 2));
             ctx.stroke();
         },
 
@@ -581,43 +1050,18 @@ function probeCtxFilterSupported() {
             ctx.stroke();
         },
 
-        draw_text(textPtr, x, y, _font, fontSize, rgba) {
-            if (textPtr === 0) return;
-            const text = readCString(textPtr);
-            if (text.length === 0) return;
-            ctx.fillStyle = cssColor(rgba);
-            ctx.font = `${fontSize}px sans-serif`;
-            ctx.textBaseline = "top";
-            ctx.fillText(text, x, y);
-        },
-
-        measure_text(textPtr, _font, fontSize, outWPtr, outHPtr) {
-            const f32 = new Float32Array(memory.buffer);
-            const wIdx = outWPtr >> 2; // byte offset to f32 index (divide by 4)
-            const hIdx = outHPtr >> 2;
-            if (textPtr === 0) {
-                f32[wIdx] = 0;
-                f32[hIdx] = fontSize > 0 ? fontSize : 16;
-                return;
-            }
-            const text = readCString(textPtr);
-            ctx.font = `${fontSize}px sans-serif`;
-            f32[wIdx] = ctx.measureText(text).width;
-            f32[hIdx] = fontSize > 0 ? fontSize : 16;
-        },
-
-        draw_text_slice(textPtr, len, x, y, _font, fontSize, rgba) {
+        draw_text_slice(textPtr, len, x, y, font, fontSize, spacing, rgba) {
             if (textPtr === 0 || len === 0) return;
             const mem = new Uint8Array(memory.buffer);
             const text = decoder.decode(mem.subarray(textPtr, textPtr + len));
             if (text.length === 0) return;
             ctx.fillStyle = cssColor(rgba);
-            ctx.font = `${fontSize}px sans-serif`;
+            setFont(fontString(faceFor(font), fontSize));
             ctx.textBaseline = "top";
-            ctx.fillText(text, x, y);
+            withSpacing(spacing, () => ctx.fillText(text, x, y));
         },
 
-        measure_text_slice(textPtr, len, _font, fontSize, outWPtr, outHPtr) {
+        measure_text_slice(textPtr, len, font, fontSize, spacing, outWPtr, outHPtr) {
             const f32 = new Float32Array(memory.buffer);
             const wIdx = outWPtr >> 2;
             const hIdx = outHPtr >> 2;
@@ -628,39 +1072,83 @@ function probeCtxFilterSupported() {
             }
             const mem = new Uint8Array(memory.buffer);
             const text = decoder.decode(mem.subarray(textPtr, textPtr + len));
-            ctx.font = `${fontSize}px sans-serif`;
-            f32[wIdx] = ctx.measureText(text).width;
+            setFont(fontString(faceFor(font), fontSize));
+            f32[wIdx] = withSpacing(spacing, (gap) => ctx.measureText(text).width - gap);
             f32[hIdx] = fontSize > 0 ? fontSize : 16;
         },
 
-        // Batched cumulative advances: one crossing fills the canvas width
-        // of every run prefix [0, unit_ends[i]). The prefix string grows by
-        // decoding each unit's bytes in place (unit ends are codepoint
-        // boundaries, so appends never split a valid scalar); measureText
-        // runs on the whole accumulated prefix, so kerning matches fillText
-        // of the run. Exact for valid UTF-8; malformed bytes decode one
-        // U+FFFD per unit here while a whole-prefix decode may merge a
-        // truncated sequence into one - a bounded, garbage-input-only
-        // divergence in the documented seam class. Returns the number of
-        // advances filled.
-        measure_text_advances(textPtr, len, _font, fontSize, unitEndsPtr,
+        // Batched cumulative advances: one crossing fills the width of every
+        // run prefix [0, unit_ends[i]), always all of them (a partial fill
+        // would send the core to one crossing per unit). The answer depends
+        // on the face's class (classifyFace):
+        // - additive: the running sum of the units' widths, each measured
+        //   once per face and size and kept (widthTable). classifyFace
+        //   proves the sum for the face's own ASCII, so an all-ASCII run is
+        //   answered by it. Any other unit can take its width from its
+        //   neighbours: a glyph from a fallback face (the browser picks one
+        //   per run, so CJK punctuation is wider beside CJK), a joining form,
+        //   a conjunct, jamo. Such a run is measured whole once; when that
+        //   agrees with the sum within CLASSIFY_TOLERANCE the sum stands,
+        //   and otherwise every advance is the prefix so far measured whole,
+        //   exact at a cost quadratic in the run. A run whose
+        //   context-dependent widths cancel in its total keeps summed
+        //   intermediate edges; none has been seen.
+        // - otherwise, word split: inside a word, the word so far measured
+        //   whole, so its kerning is the browser's own; at a space, the
+        //   space's width added and the word restarted after it. A word that
+        //   reaches WORD_UNITS_MAX units restarts as well, but only between
+        //   two ASCII units, so a stretch of other units is always measured
+        //   with its neighbours (the run's unit cap bounds the word). A kern
+        //   across a space or an ASCII restart is not seen: one kerning pair
+        //   at one edge, the size of error a whole-prefix measure also makes
+        //   at its own end, where it cannot see the kern to the next unit.
+        // An ASCII unit is never decoded; any other unit is decoded once.
+        // Malformed bytes decode to U+FFFD per unit, while a whole-prefix
+        // decode may merge a truncated sequence into one: a bounded,
+        // garbage-input-only divergence. Returns the number of advances
+        // filled.
+        measure_text_advances(textPtr, len, font, fontSize, unitEndsPtr,
                               unitCount, outPtr) {
             if (textPtr === 0 || len === 0 || unitCount === 0) return 0;
-            const mem = new Uint8Array(memory.buffer);
             const ends = new Uint32Array(memory.buffer, unitEndsPtr, unitCount);
             const out = new Float32Array(memory.buffer, outPtr, unitCount);
-            ctx.font = `${fontSize}px sans-serif`;
-            let prefix = "";
-            let prev = 0;
-            for (let i = 0; i < unitCount; i++) {
-                const e = ends[i];
-                if (e > prev && e <= len) {
-                    prefix += decoder.decode(mem.subarray(textPtr + prev, textPtr + e));
-                    prev = e;
-                }
-                out[i] = ctx.measureText(prefix).width;
-            }
-            return unitCount;
+            const face = faceFor(font);
+            setFont(fontString(face, fontSize));
+            const table = widthTable(face, fontSize);
+            return fillAdvances(new Uint8Array(memory.buffer), textPtr, len, ends, unitCount, out, {
+                additive: face.additive,
+                asciiWidth: (b) => asciiWidth(table, b),
+                unitWidth: (unit) => unitWidth(table, unit),
+                measure: (str) => ctx.measureText(str).width,
+            });
+        },
+
+        // Register the font file at the UTF-8 path (relative to the page)
+        // and return its handle at once; the face loads in the background
+        // (loadFont). 0 refuses an empty path.
+        font_load(pathPtr, len) {
+            if (pathPtr === 0 || len === 0) return 0;
+            const path = decoder.decode(new Uint8Array(memory.buffer, pathPtr, len));
+            const handle = nextFontHandle++;
+            const font = { path, face: null, fontFace: null };
+            fonts.set(handle, font);
+            const loading = loadFont(handle, font);
+            if (collectingStartupFonts) startupFonts.push(loading);
+            return handle;
+        },
+
+        // Remove a face; its handle draws in the default face from now on.
+        font_unload(handle) {
+            const font = fonts.get(handle);
+            if (font === undefined) return;
+            fonts.delete(handle);
+            if (font.fontFace !== null) document.fonts.delete(font.fontFace);
+            fontGeneration++;
+            if (loopStarted) wake();
+        },
+
+        font_generation() {
+            return fontGeneration;
         },
 
         create_texture(rgbaPtr, width, height) {
@@ -733,6 +1221,7 @@ function probeCtxFilterSupported() {
         begin_scissor(x, y, w, h) {
             if (scissorActive) {
                 ctx.restore();
+                fontStateLost();
                 scissorActive = false;
             }
             ctx.save();
@@ -745,6 +1234,7 @@ function probeCtxFilterSupported() {
         end_scissor() {
             if (scissorActive) {
                 ctx.restore();
+                fontStateLost();
                 scissorActive = false;
             }
         },
@@ -767,8 +1257,7 @@ function probeCtxFilterSupported() {
         // that. An application that never calls it keeps the continuous
         // loop.
         schedule_frame(seconds) {
-            if (inFrame) scheduled = seconds;
-            else scheduleBetweenFrames(seconds);
+            sched.schedule(seconds);
         },
 
         // A monotonic clock in nanoseconds, for a module built with WLX_PERF
@@ -849,7 +1338,7 @@ function probeCtxFilterSupported() {
     };
 
     // ========================================================================
-    // "env" module imports — bare-wasm specific
+    // "env" module imports - bare-wasm specific
     // ========================================================================
     const envImports = {
         abort() {
@@ -862,38 +1351,6 @@ function probeCtxFilterSupported() {
             return 0;
         },
 
-        roundf(x) {
-            const floorValue = Math.floor(x);
-            const diff = x - floorValue;
-            if (diff < 0.5) return floorValue;
-            if (diff > 0.5) return floorValue + 1;
-            return x < 0 ? floorValue : floorValue + 1;
-        },
-
-        floorf(x) {
-            return Math.floor(x);
-        },
-
-        ceilf(x) {
-            return Math.ceil(x);
-        },
-
-        fabsf(x) {
-            return Math.abs(x);
-        },
-
-        sqrtf(x) {
-            return Math.sqrt(x);
-        },
-
-        fmodf(x, y) {
-            if (y === 0) return 0;
-            return x - Math.trunc(x / y) * y;
-        },
-
-        truncf(x) {
-            return Math.trunc(x);
-        },
     };
 
     // ========================================================================
@@ -907,23 +1364,13 @@ function probeCtxFilterSupported() {
     memory = instance.exports.memory;
     const wasmInit  = instance.exports.wlx_wasm_init;
     const wasmFrame = instance.exports.wlx_wasm_frame;
-    const getInputPtr = instance.exports.wlx_wasm_get_input_ptr;
+    // The module exports its WLX_Input_State as a global holding the
+    // struct's address (the build's --export=wlx_wasm_input_state).
     const inputStateExport = instance.exports.wlx_wasm_input_state;
-
-    // Different toolchains can expose the shared input-state symbol in
-    // different shapes. Accept the legacy getter and the direct symbol export.
-    if (typeof getInputPtr === "function") {
-        // Older builds export a helper that returns the input struct address.
-        inputPtr = getInputPtr();
-    } else if (typeof inputStateExport === "number") {
-        // Some runtimes surface the symbol as a raw numeric address.
-        inputPtr = inputStateExport;
-    } else if (inputStateExport instanceof WebAssembly.Global) {
-        // Others expose the symbol as a WebAssembly.Global wrapper.
-        inputPtr = inputStateExport.value;
-    } else {
+    if (!(inputStateExport instanceof WebAssembly.Global)) {
         throw new Error("wollix_wasm.js: missing input state export");
     }
+    inputPtr = inputStateExport.value;
 
     ctxFilterSupported = probeCtxFilterSupported();
 
@@ -934,11 +1381,11 @@ function probeCtxFilterSupported() {
     // frozen picture caused by a missed wake from one caused by anything
     // else. `?wlx_frame_stats=1` exposes how many frames have run and what
     // the last one scheduled.
-    forceContinuous = queryParams.get("wlx_continuous") === "1";
+    sched.state.forceContinuous = queryParams.get("wlx_continuous") === "1";
     if (queryParams.get("wlx_frame_stats") === "1") {
         window.__wlx_frame_stats__ = {
             get frames() { return frameCount; },
-            get scheduled() { return lastScheduled; },
+            get scheduled() { return sched.state.lastScheduled; },
         };
     }
 
@@ -1067,7 +1514,13 @@ function probeCtxFilterSupported() {
             .catch(err => console.error("[wollix] tint tests load failed:", err));
     }
 
+    // Frames are held from before init: a frame init asks for
+    // (schedule_frame) waits like any other, and runs when the hold ends.
+    sched.state.holdFrames = true;
+    collectingStartupFonts = true;
     wasmInit();
+    collectingStartupFonts = false;
+    sched.state.holdFrames = startupFonts.length > 0;
 
     // ========================================================================
     // Input event listeners
@@ -1091,9 +1544,9 @@ function probeCtxFilterSupported() {
         else if (button === 2) input.rightDown  = down;
     }
 
-    canvas.addEventListener("pointermove", updatePointerPos);
+    listen(canvas, "pointermove", updatePointerPos);
 
-    canvas.addEventListener("pointerdown", (e) => {
+    listen(canvas, "pointerdown", (e) => {
         updatePointerPos(e);
         setPointerButton(e.button, true);
         try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* capture unsupported */ }
@@ -1103,20 +1556,20 @@ function probeCtxFilterSupported() {
         if (proxyActive) e.preventDefault();
     });
 
-    canvas.addEventListener("pointerup", (e) => {
+    listen(canvas, "pointerup", (e) => {
         updatePointerPos(e);
         setPointerButton(e.button, false);
     });
 
     // The browser took the pointer away (touch became a scroll, the window
     // lost the device): release every button so nothing stays latched.
-    canvas.addEventListener("pointercancel", () => {
+    listen(canvas, "pointercancel", () => {
         input.mouseDown = false;
         input.rightDown = false;
         input.middleDown = false;
     });
 
-    canvas.addEventListener("wheel", (e) => {
+    listen(canvas, "wheel", (e) => {
         e.preventDefault();
         let scale;
         if (e.deltaMode === 1)      scale = 1 / WHEEL_LINES_PER_DETENT;   // lines
@@ -1145,6 +1598,9 @@ function probeCtxFilterSupported() {
     // (and fires the async clipboard write) while the browser is still inside
     // the user gesture, before the native copy/cut event below reads the cache.
     function pumpClipboardFrame() {
+        // No frame runs before the start-up hold ends, this one included:
+        // it would draw and measure in a face still loading.
+        if (sched.state.holdFrames) return;
         const displayW = canvas.clientWidth;
         const displayH = canvas.clientHeight;
         const savedFrameTime = frameTime;
@@ -1153,16 +1609,16 @@ function probeCtxFilterSupported() {
         writeInputToWasm();
         // Its schedule is not acted on: the copy or cut event that follows
         // wakes the loop.
-        inFrame = true;
+        sched.state.inFrame = true;
         try {
             wasmFrame(displayW, displayH);
         } finally {
-            inFrame = false;
+            sched.state.inFrame = false;
             frameTime = savedFrameTime;
         }
     }
 
-    document.addEventListener("keydown", (e) => {
+    listen(document, "keydown", (e) => {
         input.modifiers = readModifiers(e);
         // A key the input method consumed (confirming, editing or cancelling
         // a composition) belongs to the composition, not to the widget: the
@@ -1203,7 +1659,7 @@ function probeCtxFilterSupported() {
         }
     });
 
-    document.addEventListener("keyup", (e) => {
+    listen(document, "keyup", (e) => {
         input.modifiers = readModifiers(e);
         const wlxKey = KEY_MAP[e.code];
         if (wlxKey !== undefined) {
@@ -1213,7 +1669,7 @@ function probeCtxFilterSupported() {
 
     // Best-effort cross-application paste: a real browser paste gesture refreshes
     // the cache from the system clipboard.
-    document.addEventListener("paste", (e) => {
+    listen(document, "paste", (e) => {
         if (e.clipboardData) clipboardCache = e.clipboardData.getData("text");
     });
 
@@ -1229,8 +1685,8 @@ function probeCtxFilterSupported() {
         e.clipboardData.setData("text/plain", clipboardCache);
         e.preventDefault();
     }
-    document.addEventListener("copy", serveClipboardCopy);
-    document.addEventListener("cut", serveClipboardCopy);
+    listen(document, "copy", serveClipboardCopy);
+    listen(document, "cut", serveClipboardCopy);
 
     // ========================================================================
     // Write JS input state into wasm memory
@@ -1244,144 +1700,14 @@ function probeCtxFilterSupported() {
         }
         if (!proxyComposing && proxy.value !== "") proxy.value = "";
 
-        const i32 = new Int32Array(memory.buffer);
-        const u8  = new Uint8Array(memory.buffer);
-        const f32 = new Float32Array(memory.buffer);
-
-        const base = inputPtr;
-
-        i32[(base + INPUT_OFFSETS.mouse_x) >> 2] = input.mouseX;
-        i32[(base + INPUT_OFFSETS.mouse_y) >> 2] = input.mouseY;
-
-        u8[base + INPUT_OFFSETS.mouse_down]    = input.mouseDown ? 1 : 0;
-        u8[base + INPUT_OFFSETS.mouse_clicked] =
-            (input.mouseDown && !input.prevMouseDown) ? 1 : 0;
-        u8[base + INPUT_OFFSETS.mouse_held]    = input.mouseDown ? 1 : 0;
-        u8[base + INPUT_OFFSETS.mouse_right_down]     = input.rightDown ? 1 : 0;
-        u8[base + INPUT_OFFSETS.mouse_right_clicked]  =
-            (input.rightDown && !input.prevRightDown) ? 1 : 0;
-        u8[base + INPUT_OFFSETS.mouse_middle_down]    = input.middleDown ? 1 : 0;
-        u8[base + INPUT_OFFSETS.mouse_middle_clicked] =
-            (input.middleDown && !input.prevMiddleDown) ? 1 : 0;
-
-        f32[(base + INPUT_OFFSETS.wheel_delta) >> 2]   = input.wheelDelta;
-        f32[(base + INPUT_OFFSETS.wheel_delta_x) >> 2] = input.wheelDeltaX;
-
-        // keys_down, keys_pressed, keys_repeated
-        u8.set(input.keysDown, base + INPUT_OFFSETS.keys_down);
-        u8.set(input.keysPressed, base + INPUT_OFFSETS.keys_pressed);
-        u8.set(input.keysRepeated, base + INPUT_OFFSETS.keys_repeated);
-
-        // modifiers (uint32)
-        const u32 = new Uint32Array(memory.buffer);
-        u32[(base + INPUT_OFFSETS.modifiers) >> 2] = input.modifiers;
-
-        // text_input and preedit: NUL-terminated UTF-8 in a fixed field.
-        // The frame's committed text is one string, so cutting it at the
-        // last sequence boundary that fits keeps the prefix and drops the
-        // rest of the burst (the commit-stream rule). The rest of the field
-        // is zeroed.
-        const writeTextField = (str, offset, cap) => {
-            const bytes = encoder.encode(str);
-            const len = bytes.length < cap ? bytes.length : utf8Floor(bytes, cap - 1);
-            u8.set(bytes.subarray(0, len), base + offset);
-            u8.fill(0, base + offset + len, base + offset + cap);
-        };
-        writeTextField(input.textInput, INPUT_OFFSETS.text_input, INPUT_TEXT_BYTES);
-        writeTextField(input.preedit, INPUT_OFFSETS.preedit, INPUT_PREEDIT_BYTES);
-        i32[(base + INPUT_OFFSETS.preedit_cursor) >> 2]  = input.preeditCursor;
-        i32[(base + INPUT_OFFSETS.preedit_sel_len) >> 2] = input.preeditSel;
-
-        // Reset per-frame state
-        input.prevMouseDown = input.mouseDown;
-        input.prevRightDown = input.rightDown;
-        input.prevMiddleDown = input.middleDown;
-        input.wheelDelta = 0;
-        input.wheelDeltaX = 0;
-        input.keysPressed.fill(0);
-        input.keysRepeated.fill(0);
-        input.textInput = "";
+        writeInputState(memory.buffer, inputPtr, input);
     }
 
     // ========================================================================
     // Frame loop
     // ========================================================================
-    // Ask for one animation frame, unless one is already on its way.
-    function requestFrame() {
-        if (wakeTimer !== 0) {
-            clearTimeout(wakeTimer);
-            wakeTimer = 0;
-        }
-        if (framePending) return;
-        framePending = true;
-        requestAnimationFrame(onFrame);
-    }
-
-    // Wake a resting loop: something the application reads has changed. Every
-    // listener that writes input state calls this (see "Wake paths" below).
-    function wake() {
-        inputWake = true;
-        requestFrame();
-    }
-
-    // Arm the one wake timer: a frame once `deadline` (frame-clock time) has
-    // passed, `delayMs` from now. A timer already armed is replaced, never
-    // left beside the new one: a second timer would fire after its frame
-    // and keep the loop ticking instead of resting.
-    function armWakeTimer(deadline, delayMs) {
-        if (wakeTimer !== 0) clearTimeout(wakeTimer);
-        wakeDeadline = deadline;
-        const id = setTimeout(() => {
-            if (wakeTimer !== id) return;
-            wakeTimer = 0;
-            requestFrame();
-        }, Math.min(Math.max(delayMs, 0), 0x7fffffff));
-        wakeTimer = id;
-    }
-
-    // After a frame: act on what it scheduled. Nothing scheduled (the
-    // application does not schedule its frames) or 0 runs the next tick; a
-    // positive delay runs one frame when it has passed; a negative one rests
-    // until something wakes the loop.
-    function scheduleNext() {
-        const s = forceContinuous ? null : scheduled;
-        lastScheduled = s;
-        if (s === null || s === 0 || Number.isNaN(s)) {
-            requestFrame();
-        } else if (s > 0) {
-            armWakeTimer(lastTime + s * 1000, s * 1000);
-        }
-    }
-
-    // A schedule made outside the frame export. It can only bring a frame
-    // sooner: 0 wakes the loop now; a positive delay arms the timer when no
-    // frame is already on its way and none is due earlier; a negative one
-    // changes nothing.
-    function scheduleBetweenFrames(s) {
-        if (forceContinuous) return;
-        if (s === 0 || Number.isNaN(s)) {
-            wake();
-        } else if (s > 0 && !framePending) {
-            const now = performance.now();
-            const deadline = now + s * 1000;
-            if (wakeTimer === 0 || deadline < wakeDeadline) armWakeTimer(deadline, s * 1000);
-        }
-    }
-
     function onFrame(timestamp) {
-        framePending = false;
-
-        // A frame its timer woke runs once the delay has passed on the frame
-        // clock, which is what the application's timers are counted in.
-        // Animation ticks are whole frames apart, so the first one after the
-        // timer can still be a fraction of a millisecond short; the
-        // application would then find nothing due and ask again.
-        if (!inputWake && wakeDeadline > 0 && timestamp < wakeDeadline) {
-            requestFrame();
-            return;
-        }
-        inputWake = false;
-        wakeDeadline = 0;
+        if (!sched.admit(timestamp)) return;
 
         // Skip frame if below target interval
         if (targetInterval > 0) {
@@ -1398,8 +1724,7 @@ function probeCtxFilterSupported() {
         // tab, a stalled page) is clamped so animation does not jump.
         if (lastTime === 0) lastTime = timestamp;
         const elapsed = (timestamp - lastTime) / 1000;
-        const waited = lastScheduled !== null && lastScheduled !== 0 && !Number.isNaN(lastScheduled);
-        frameTime = waited ? elapsed : Math.min(elapsed, 0.25);
+        frameTime = sched.waited() ? elapsed : Math.min(elapsed, 0.25);
         lastTime = timestamp;
 
         // Resize canvas to match display size
@@ -1413,8 +1738,12 @@ function probeCtxFilterSupported() {
         if (canvas.width !== targetW || canvas.height !== targetH) {
             canvas.width = targetW;
             canvas.height = targetH;
-            ctx.scale(dpr, dpr);
+            fontStateLost();
         }
+        // The transform follows the ratio on every frame, not only on a
+        // resize: a browser zoom can change the ratio and the CSS size
+        // together and leave the backing size as it was.
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
         // Clear
         ctx.clearRect(0, 0, displayW, displayH);
@@ -1426,35 +1755,22 @@ function probeCtxFilterSupported() {
         // throws still schedules the next, as the loop did when it asked
         // for the next tick first: the error reaches the console, and the
         // loop goes on.
-        scheduled = null;
-        inFrame = true;
+        sched.state.scheduled = null;
+        sched.state.inFrame = true;
         try {
             wasmFrame(displayW, displayH);
             frameCount++;
         } finally {
-            inFrame = false;
-            scheduleNext();
+            sched.state.inFrame = false;
+            sched.scheduleNext(lastTime);
         }
     }
 
     // ========================================================================
     // Wake paths
     // ========================================================================
-    // A resting loop runs again when something the application reads has
-    // changed. Every listener above that writes input state has its event
-    // here; a listener added later belongs in this table too, or a loop at
-    // rest will not see what it wrote until something else wakes it.
-    for (const type of ["compositionstart", "compositionupdate", "compositionend",
-                        "input", "beforeinput", "blur", "focus"]) {
-        proxy.addEventListener(type, wake);
-    }
-    for (const type of ["pointermove", "pointerdown", "pointerup", "pointercancel", "wheel"]) {
-        canvas.addEventListener(type, wake, { passive: true });
-    }
-    for (const type of ["keydown", "keyup", "paste", "copy", "cut"]) {
-        document.addEventListener(type, wake);
-    }
-    // The window: a focus change (the proxy is re-focused from the frame),
+    // The input listeners carry their wakes (listen()). The proxy's focus
+    // writes nothing but changes what a frame does with it. The window: a focus change (the proxy is re-focused from the frame),
     // a page shown again, a canvas that changed size, a display with another
     // pixel ratio. The running loop used to notice the last two by looking
     // every frame.
@@ -1496,5 +1812,20 @@ function probeCtxFilterSupported() {
         wake();
     }, 500);
 
+    // A face requested while the module initialised is drawn from the first
+    // frame: until those loads have settled, at most FONT_STARTUP_WAIT_MS,
+    // requestFrame asks for nothing (the listeners above still collect
+    // input). A face still loading then swaps in when it arrives.
+    if (sched.state.holdFrames) {
+        await Promise.race([
+            Promise.allSettled(startupFonts),
+            new Promise((resolve) => setTimeout(resolve, FONT_STARTUP_WAIT_MS)),
+        ]);
+        sched.state.holdFrames = false;
+    }
+    loopStarted = true;
     wake();
-})();
+}
+
+// A page runs the host; node imports the testable pieces above without it.
+if (typeof document !== "undefined") main();

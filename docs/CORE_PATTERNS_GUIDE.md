@@ -8,35 +8,35 @@ mode it is meant to prevent.
 
 ---
 
-## Frame Pattern
+## Call Pattern
 
-The frame pattern brackets every `_impl` with a prologue/epilogue pair that
+The call pattern brackets every `_impl` with an open/close pair that
 owns scope-id push/pop, geometry resolution, and any other shared lifecycle
 work.  Three families use it:
 
 | Family | Begin helper | End helper | Used by |
 |---|---|---|---|
-| Widget | `wlx_widget_frame_begin()` | `wlx_widget_frame_end()` | every widget `_impl` |
-| Layout/Grid | `wlx_layout_frame_begin()` | `wlx_layout_frame_end()` | `wlx_layout_end()` |
-| Scroll panel | `wlx_scroll_panel_frame_begin()` | `wlx_scroll_panel_frame_end()` | `wlx_scroll_panel_end()` |
+| Widget | `wlx_widget_open()` | `wlx_widget_close()` | every widget `_impl` |
+| Layout/Grid | `wlx_layout_open()` | `wlx_layout_pop()` | `wlx_layout_end()` |
+| Scroll panel | `wlx_scroll_panel_open()` | `wlx_scroll_panel_pop()` | `wlx_scroll_panel_end()` |
 
-### Widget frame
+### Widget call
 
-**Where it lives:** `WLX_Widget_Frame`, `wlx_widget_frame_begin()`,
-`wlx_widget_frame_end()` in `wollix.h`.
+**Where it lives:** `WLX_Widget_Call`, `wlx_widget_open()`,
+`wlx_widget_close()` in `wollix.h`.
 
 **What it does:**
 
 - Brackets every widget `_impl` with one prologue/epilogue pair.
-- Balances `.id` pushes and pops through the returned frame object.
+- Balances `.id` pushes and pops through the returned call record.
 - Gives the widget body one resolved rect to use for interaction and drawing.
 
 **Canonical example:** `wlx_widget_impl()`.
 
 ```c
-WLX_Widget_Frame frame = wlx_widget_frame_begin(
+WLX_Widget_Call call = wlx_widget_open(
     ctx, opt.id, WLX_WIDGET_LAYOUT(opt), file, line);
-WLX_Rect wr = frame.rect;
+WLX_Rect wr = call.rect;
 
 WLX_Interaction inter = wlx_get_interaction_for(
     ctx,
@@ -48,13 +48,13 @@ WLX_Interaction inter = wlx_get_interaction_for(
 
 // ... widget body ...
 
-wlx_widget_frame_end(ctx, frame);
+wlx_widget_close(ctx, call);
 ```
 
-### Layout/Grid frame
+### Layout/Grid call
 
-**Where it lives:** `WLX_Layout_Frame`, `wlx_layout_frame_begin()`,
-`wlx_layout_frame_end()` in `wollix.h`.
+**Where it lives:** `WLX_Layout_Call`, `wlx_layout_open()`,
+`wlx_layout_pop()` in `wollix.h`.
 
 **What it does:**
 
@@ -66,35 +66,35 @@ wlx_widget_frame_end(ctx, frame);
 - Selects the slot rect, opens the command range, draws the container
   background, resolves padding, captures viewport dimensions for
   `WLX_SIZE_FILL` resolution.
-- Returns `frame.pushed_scope`; each begin impl copies it into
-  `l.pushed_scope` so `wlx_layout_frame_end` can pop the id at end.
+- Returns `call.pushed_scope`; each begin impl copies it into
+  `l.pushed_scope` so `wlx_layout_pop` can pop the id at end.
 
 **Canonical example:** `wlx_layout_begin_impl()`.
 
 ```c
-WLX_Layout_Frame frame = wlx_layout_frame_begin(
+WLX_Layout_Call call = wlx_layout_open(
     ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
 
-WLX_Layout l = wlx_create_layout(ctx, frame.rect, count, orient, opt.gap);
-wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), frame);
-l.viewport = (orient == WLX_HORZ) ? frame.viewport_horz : frame.viewport_vert;
+WLX_Layout l = wlx_create_layout(ctx, call.rect, count, orient, opt.gap);
+wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), call);
+l.viewport = (orient == WLX_HORZ) ? call.viewport_horz : call.viewport_vert;
 // ... CONTENT pre-resolution, slot offsets ...
-l.pushed_scope = frame.pushed_scope;
+l.pushed_scope = call.pushed_scope;
 wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
 ```
 
 `wlx_layout_end` finishes all measurements and range work, then delegates
-cleanup to `wlx_layout_frame_end`:
+cleanup to `wlx_layout_pop`:
 
 ```c
 // last lines of wlx_layout_end:
-wlx_layout_frame_end(ctx, l);  // pops stack + pops id if pushed
+wlx_layout_pop(ctx, l);  // pops stack + pops id if pushed
 ```
 
-### Scroll panel frame
+### Scroll panel call
 
-**Where it lives:** `WLX_Scroll_Panel_Frame`, `wlx_scroll_panel_frame_begin()`,
-`wlx_scroll_panel_frame_end()` in `wollix.h`.
+**Where it lives:** `WLX_Scroll_Panel_Call`, `wlx_scroll_panel_open()`,
+`wlx_scroll_panel_pop()` in `wollix.h`.
 
 **What it does:**
 
@@ -102,21 +102,21 @@ wlx_layout_frame_end(ctx, l);  // pops stack + pops id if pushed
   opts and rects, fetches persistent state, contributes to the parent layout,
   manages the auto-scroll context, detects hover, and pushes onto the scroll
   panel stack.
-- `wlx_scroll_panel_frame_end` owns only the scope pop; `wlx_scroll_panel_end`
+- `wlx_scroll_panel_pop` owns only the scope pop; `wlx_scroll_panel_end`
   performs all measurement, wheel handling, clamp, and scissor restore before
   calling it.
 
 ```c
 // last line of wlx_scroll_panel_end:
-wlx_scroll_panel_frame_end(ctx, state_sp);  // pops id if pushed
+wlx_scroll_panel_pop(ctx, state_sp);  // pops id if pushed
 ```
 
 **Anti-pattern to avoid (all families):**
 
 - Calling `wlx_push_id()` / `wlx_pop_id()` manually inside a begin or end impl
-  instead of delegating to the frame helper.
+  instead of delegating to the open helper.
 - Returning early from a begin impl on a path that skips copying
-  `frame.pushed_scope` into the layout record, which would leave the id
+  `call.pushed_scope` into the layout record, which would leave the id
   stack unbalanced.
 
 ---
@@ -234,9 +234,9 @@ See also: [SENTINEL.md](SENTINEL.md)
 
 ## Text Slice Pattern
 
-**Where it lives:** `wlx_draw_text_slice()`, `wlx_measure_text_slice()`,
-`wlx_draw_text_span()`, and `wlx_span_measure_text()` in `wollix.h`;
-`WLX_Backend.draw_text_slice` / `WLX_Backend.measure_text_slice`.
+**Where it lives:** `wlx_draw_text_slice()` and `wlx_measure_text_slice()`
+in `wollix.h`; `WLX_Backend.draw_text` / `WLX_Backend.measure_text`, which
+take `(text, len)` spans.
 
 **What it does:**
 
@@ -245,11 +245,11 @@ See also: [SENTINEL.md](SENTINEL.md)
   allocating NUL-terminated copies.
 - Public C-string helpers (`wlx_draw_text`, `wlx_measure_text`) call `strlen`
   exactly once and forward to the slice path.
-- Internal code calls `wlx_measure_text_slice` / `wlx_draw_text_span` directly
-  and never re-computes length.
-- New backends implement `draw_text_slice` / `measure_text_slice` first.
-  The core falls back to `draw_text` / `measure_text` via a temporary
-  NUL-terminated copy only when the slice callbacks are absent.
+- Internal code calls `wlx_measure_text_slice` / `wlx_draw_text_slice`
+  directly and never re-computes length.
+- A backend's text pair takes spans too. One whose platform needs
+  NUL-terminated text copies the span itself (`WLX_CStr_Tmp`); it never
+  reads past `len`.
 
 **Canonical usage (internal call site):**
 
@@ -259,7 +259,7 @@ float w, h;
 wlx_measure_text_slice(ctx, text, len, style, &w, &h);
 
 // Draw a byte span (immediate or deferred).
-wlx_draw_text_span(ctx, text, len, x, y, style);
+wlx_draw_text_slice(ctx, text, len, x, y, style);
 ```
 
 **Canonical public C-string entry (one-strlen shim):**
@@ -277,8 +277,7 @@ static inline void wlx_measure_text(WLX_Context *ctx, const char *text,
 
 - Calling `strlen` more than once per public entry on the same string.
 - Using `wlx_draw_text` / `wlx_measure_text` inside internal helpers where a
-  slice length is already known; use `wlx_draw_text_span` /
+  slice length is already known; use `wlx_draw_text_slice` /
   `wlx_measure_text_slice` instead.
-- Implementing only `draw_text` / `measure_text` in a new backend without also
-  providing `draw_text_slice` / `measure_text_slice`; the slice callbacks are
-  the preferred path and should be set first.
+- Reading a backend text span as a C string (`strlen`, `%s`, a search for
+  the terminator): the span is not NUL-terminated at `len`.

@@ -2,9 +2,6 @@
 // Single-TU build: all test files are #included here.
 
 #define WLX_DEBUG
-// Disable the wlx_image empty-texture assert so test_image can exercise the
-// safe no-op fallback path without aborting the runner.
-#define WLX_IMAGE_ASSERT_TEXTURE_VALID(tex) ((void)(tex))
 // The span-colour contract check counts instead of aborting, so the suite
 // can exercise the release clamp and pin that the check fired.
 static int test_span_assert_hits = 0;
@@ -12,9 +9,15 @@ static int test_span_assert_hits = 0;
 #define WOLLIX_IMPLEMENTATION
 #include "wollix.h"
 #include "wollix_editor.h"
+// Included a second time on purpose: the implementation expands once per
+// translation unit, so this adds nothing (it would not compile otherwise).
+#include "wollix.h"
 
 #include "tests.h"
 #include "test_mock_backend.h"
+#include "fixtures/recorder.h"
+#include "fixtures/text.h"
+#include "fixtures/editor.h"
 
 // Test files (pure math - no backend needed)
 #include "test_layout_math.c"
@@ -41,6 +44,11 @@ static int test_span_assert_hits = 0;
 // field builds one row), the row scrolls horizontally with caret-follow,
 // drag auto-scroll and the horizontal wheel, and the view resets on blur.
 #include "test_input_hscroll.c"
+// Text-field scroll gestures: where a scrollbar thumb takes a press.
+#include "test_text_gestures.c"
+// Public reach: the entries a custom widget uses, called from a second
+// translation unit (test_second_tu.c, linked beside this one).
+#include "test_public_reach.c"
 #include "test_frame_time.c"
 // Frame demand: wlx_frame_delay and the frame requests - when the next frame
 // is needed (input, a request, or a change in what was drawn).
@@ -49,6 +57,8 @@ static int test_span_assert_hits = 0;
 #include "test_cursor_shape.c"
 #include "test_tab_traversal.c"
 #include "test_content_axis.c"
+#include "test_content_fit.c"
+#include "test_child_report.c"
 #include "test_overlay.c"
 #include "test_dropdown.c"
 #include "test_tooltip.c"
@@ -69,8 +79,8 @@ static int test_span_assert_hits = 0;
 // rounding, separator, layout background
 #include "test_rounding.c"
 
-// Phase 2 widgets: progress, toggle, radio
-#include "test_widgets.c"
+// The value widgets: slider, progress, toggle, radio
+#include "test_value_widgets.c"
 
 // Circle/ring dispatch routing
 #include "test_circle_dispatch.c"
@@ -78,13 +88,15 @@ static int test_span_assert_hits = 0;
 // Draw command replay tests
 #include "test_cmd_replay.c"
 
-// Opt-in layout clip (scissor recording, panel-clip parity, balanced nesting)
-// and segmented progress cell containment. Included after test_cmd_replay.c to
-// reuse the crec_* recording backend.
+// Opt-in layout clip (scissor recording, panel-clip parity, balanced
+// nesting)
 #include "test_layout_clip.c"
 
 // Slot and grid cell decoration / style overrides
 #include "test_slot_style.c"
+
+// wlx_slot_rect and wlx_rect_divide
+#include "test_slot_rect.c"
 
 // Per-side border colors and widths: resolver sentinels + all_equal, per-side
 // hover/disabled tint, and widget + container command-replay (incl. uniform
@@ -110,11 +122,20 @@ static int test_span_assert_hits = 0;
 // WASM frame scheduling: the adapter hands wlx_frame_delay to the host
 #include "test_wasm_schedule.c"
 
+// WASM measurement cache: whole-string measures answered without the host
+#include "fixtures/wasm_host.h"
+#include "test_wasm_text_cache.c"
+#include "test_cache_index.c"
+
+// WASM fonts: the load call, the host's font count, the per-frame poll
+#include "test_wasm_fonts.c"
+
 // dyn_offsets arena isolation
 #include "test_dyn_offsets.c"
 
 // Two-pass text layout regression (kerning mock)
 #include "test_text_layout.c"
+#include "test_text_probe.c"
 #include "test_word_wrap.c"
 
 // Text spacing opt-in API: default natural spacing and explicit propagation
@@ -129,7 +150,7 @@ static int test_span_assert_hits = 0;
 #include "test_state_evict.c"
 
 // WLX_PERF instrumentation: disabled-build coverage plus guarded histogram,
-// text counter, arena high-water, timer, and immediate-mode snapshot tests.
+// text counter, arena high-water and timer tests.
 #include "test_perf.c"
 
 // wlx_image scale modes, alignment anchors, src defaults, tint + opacity
@@ -175,7 +196,7 @@ static int test_span_assert_hits = 0;
 // wlx_progress: per-widget chrome shifts in unison with the resolved
 // content_rect; hit-rect on checkbox keeps using wr when full_slot_hit is
 // set; progress clamps track height to the inset rect.
-#include "test_missing_padding.c"
+#include "test_value_widget_padding.c"
 
 // Disabled-state model: interaction gating, hover-tint suppression,
 // brightness + opacity transforms, sentinel inheritance, theme defaults,
@@ -210,6 +231,25 @@ static int test_span_assert_hits = 0;
 // size-invariance, precedence over roundness, off-by-default byte identity,
 // clamp at min/2, and container decor resolution.
 #include "test_corner_radius.c"
+
+// A fill under an opaque border stops at the border's centre line: box,
+// gradient, circle, toggle and slider tracks; translucent and thin borders
+// keep the whole fill.
+#include "test_fill_under_border.c"
+
+// Checkbox, toggle and radio on one frame: the label wraps into the content
+// height, the glyph follows alignment and shrinks in a short slot, the
+// return says whether something changed.
+#include "test_glyph_widgets.c"
+
+// One owner for a widget's chrome box: the gradient and the corner radius
+// reach every widget that draws one; a disabled fill survives a
+// brightening theme.
+#include "test_widget_chrome.c"
+
+// One caret rule at a soft-wrap break for the wrapped textarea and editor:
+// HOME/END, column-0 DOWN and clicks stay on the row they target.
+#include "test_home_end_rows.c"
 
 // Slice-only backend contract: readiness with only the slice text callbacks,
 // deferred replay and immediate draws routed through draw_text_slice.
@@ -290,12 +330,18 @@ static int test_span_assert_hits = 0;
 // coverage self-check; one time-seeded round per mode adds coverage.
 #include "test_fuzz_text.c"
 #include "test_opt_defaults_marker.c"
+#include "test_option_copy.c"
 // Contract errors: the handler, the record, the layout begin site, and the
 // clamps each entry documents for release builds.
 #include "test_error_surface.c"
+
+// The WLX_DEBUG warning sink: the warn handler (before the first frame
+// included), warn-once quiet when full, the duplicate-id check's stop.
+#include "test_debug_sink.c"
 #include "test_content_scale.c"
 
-int main(void) {
+int main(int argc, char **argv) {
+    tests_select_suites(argc, argv);
     RUN_SUITE(layout_math);
     RUN_SUITE(slot_redistribute);
     RUN_SUITE(color);
@@ -314,6 +360,8 @@ int main(void) {
     RUN_SUITE(input_multiline);
     RUN_SUITE(input_scroll);
     RUN_SUITE(input_hscroll);
+    RUN_SUITE(text_gestures);
+    RUN_SUITE(public_reach);
     RUN_SUITE(auto_layout);
     RUN_SUITE(fuzz);
     RUN_SUITE(edge_cases);
@@ -321,12 +369,12 @@ int main(void) {
     RUN_SUITE(panel);
     RUN_SUITE(opacity_stack);
     RUN_SUITE(rounding);
-    RUN_SUITE(widgets);
+    RUN_SUITE(value_widgets);
     RUN_SUITE(circle_dispatch);
     RUN_SUITE(cmd_replay);
     RUN_SUITE(layout_clip);
-    RUN_SUITE(progress_bounds);
     RUN_SUITE(slot_style);
+    RUN_SUITE(slot_rect);
     RUN_SUITE(per_side_border);
     RUN_SUITE(sentinel);
     RUN_SUITE(backend_contract);
@@ -334,8 +382,12 @@ int main(void) {
     RUN_SUITE(wasm_clipboard);
     RUN_SUITE(wasm_pool);
     RUN_SUITE(wasm_schedule);
+    RUN_SUITE(wasm_text_cache);
+    RUN_SUITE(cache_index);
+    RUN_SUITE(wasm_fonts);
     RUN_SUITE(dyn_offsets);
     RUN_SUITE(text_layout);
+    RUN_SUITE(text_probe);
     RUN_SUITE(word_wrap);
     RUN_SUITE(text_spacing);
     RUN_SUITE(widget_wrapper);
@@ -352,7 +404,7 @@ int main(void) {
     RUN_SUITE(content_padding);
     RUN_SUITE(padding_alignment);
     RUN_SUITE(inputbox_padding);
-    RUN_SUITE(missing_padding);
+    RUN_SUITE(value_widget_padding);
     RUN_SUITE(disabled_state);
     RUN_SUITE(dashboard_tokens);
     RUN_SUITE(dashboard_theme);
@@ -361,6 +413,10 @@ int main(void) {
     RUN_SUITE(glow_shadow);
     RUN_SUITE(gradient);
     RUN_SUITE(corner_radius);
+    RUN_SUITE(fill_under_border);
+    RUN_SUITE(glyph_widgets);
+    RUN_SUITE(widget_chrome);
+    RUN_SUITE(home_end_rows);
     RUN_SUITE(slice_backend);
     RUN_SUITE(list_clipper);
     RUN_SUITE(offscreen_cull);
@@ -382,12 +438,16 @@ int main(void) {
     RUN_SUITE(cursor_shape);
     RUN_SUITE(tab_traversal);
     RUN_SUITE(content_axis);
+    RUN_SUITE(content_fit);
+    RUN_SUITE(child_report);
     RUN_SUITE(overlay);
     RUN_SUITE(dropdown);
     RUN_SUITE(tooltip);
     RUN_SUITE(menu);
     RUN_SUITE(opt_defaults_marker);
+    RUN_SUITE(option_copy);
     RUN_SUITE(error_surface);
+    RUN_SUITE(debug_sink);
     RUN_SUITE(content_scale);
     return test_summary();
 }

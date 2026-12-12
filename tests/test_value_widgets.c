@@ -1,86 +1,7 @@
-// test_widgets.c - tests for Phase 2 widgets: progress, toggle, radio.
+// test_value_widgets.c - the widgets that show or set a value: slider,
+// progress (its segmented cells included), toggle and radio. Also a few
+// checks every widget shares: the id stack, opacity, hover brightness.
 // Included from test_main.c (single TU build).
-
-// ============================================================================
-// Recording stubs for draw-call verification
-// ============================================================================
-
-static int _wgt_draw_rect_count;
-static WLX_Rect _wgt_draw_rect_last;
-static WLX_Color _wgt_draw_rect_last_color;
-
-// Per-call log so tests can inspect individual cell rects/colors (segmented mode).
-#define WGT_REC_MAX 64
-static WLX_Rect  _wgt_rect_log[WGT_REC_MAX];
-static WLX_Color _wgt_rect_color_log[WGT_REC_MAX];
-
-static void wgt_rec_draw_rect(WLX_Rect r, WLX_Color c, void *user) {
-    (void)user;
-    if (_wgt_draw_rect_count < WGT_REC_MAX) {
-        _wgt_rect_log[_wgt_draw_rect_count] = r;
-        _wgt_rect_color_log[_wgt_draw_rect_count] = c;
-    }
-    _wgt_draw_rect_count++;
-    _wgt_draw_rect_last = r;
-    _wgt_draw_rect_last_color = c;
-}
-
-static int _wgt_draw_rect_rounded_count;
-static float _wgt_draw_rect_rounded_last_rn;
-static WLX_Color _wgt_draw_rect_rounded_last_color;
-
-static void wgt_rec_draw_rect_rounded(WLX_Rect r, float roundness, int segments, WLX_Color c, void *user) {
-    (void)user;
-    (void)r; (void)segments;
-    _wgt_draw_rect_rounded_count++;
-    _wgt_draw_rect_rounded_last_rn = roundness;
-    _wgt_draw_rect_rounded_last_color = c;
-}
-
-static int _wgt_draw_rect_rounded_lines_count;
-
-static void wgt_rec_draw_rect_rounded_lines(WLX_Rect r, float roundness, int segments, float thick, WLX_Color c, void *user) {
-    (void)user;
-    (void)r; (void)roundness; (void)segments; (void)thick; (void)c;
-    _wgt_draw_rect_rounded_lines_count++;
-}
-
-static int _wgt_draw_circle_count;
-static float _wgt_draw_circle_last_radius;
-
-static void wgt_rec_draw_circle(float cx, float cy, float radius, int segments, WLX_Color c, void *user) {
-    (void)user;
-    (void)cx; (void)cy; (void)segments; (void)c;
-    _wgt_draw_circle_count++;
-    _wgt_draw_circle_last_radius = radius;
-}
-
-static int _wgt_draw_ring_count;
-
-static void wgt_rec_draw_ring(float cx, float cy, float inner_r, float outer_r, int segments, WLX_Color c, void *user) {
-    (void)user;
-    (void)cx; (void)cy; (void)inner_r; (void)outer_r; (void)segments; (void)c;
-    _wgt_draw_ring_count++;
-}
-
-static void wgt_rec_reset(void) {
-    _wgt_draw_rect_count = 0;
-    _wgt_draw_rect_rounded_count = 0;
-    _wgt_draw_rect_rounded_lines_count = 0;
-    _wgt_draw_circle_count = 0;
-    _wgt_draw_circle_last_radius = 0;
-    _wgt_draw_ring_count = 0;
-}
-
-static WLX_Backend wgt_rec_backend(void) {
-    WLX_Backend b = mock_backend();
-    b.draw_rect = wgt_rec_draw_rect;
-    b.draw_rect_rounded = wgt_rec_draw_rect_rounded;
-    b.draw_rect_rounded_lines = wgt_rec_draw_rect_rounded_lines;
-    b.draw_circle = wgt_rec_draw_circle;
-    b.draw_ring = wgt_rec_draw_ring;
-    return b;
-}
 
 // ============================================================================
 // Slider tests
@@ -89,9 +10,9 @@ static WLX_Backend wgt_rec_backend(void) {
 TEST(slider_default_thumb_is_compact) {
     // Dark theme has roundness = 0, so the thumb renders as a rounded rect
     // (roundness 0), not a circle.
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     ctx.theme = &wlx_theme_dark;
     ctx.rect = wlx_rect(0, 0, 400, 300);
     test_frame_begin(&ctx, 0, 0, false, false);
@@ -102,16 +23,16 @@ TEST(slider_default_thumb_is_compact) {
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
 
-    ASSERT_TRUE(_wgt_draw_rect_rounded_count >= 1);
-    ASSERT_EQ_INT(_wgt_draw_circle_count, 0);
-    ASSERT_EQ_F(_wgt_draw_rect_rounded_last_rn, 0.0f, 0.001f);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT_ROUNDED) >= 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_CIRCLE), 0);
+    ASSERT_EQ_F(rec_last(WLX_CMD_RECT_ROUNDED)->roundness, 0.0f, 0.001f);
     wlx_context_destroy(&ctx);
 }
 
 TEST(slider_explicit_zero_roundness_stays_sharp) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     ctx.theme = &wlx_theme_dark;
     ctx.rect = wlx_rect(0, 0, 400, 300);
     test_frame_begin(&ctx, 0, 0, false, false);
@@ -122,8 +43,8 @@ TEST(slider_explicit_zero_roundness_stays_sharp) {
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
 
-    ASSERT_EQ_INT(_wgt_draw_circle_count, 0);
-    ASSERT_EQ_F(_wgt_draw_rect_rounded_last_rn, 0.0f, 0.001f);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_CIRCLE), 0);
+    ASSERT_EQ_F(rec_last(WLX_CMD_RECT_ROUNDED)->roundness, 0.0f, 0.001f);
     wlx_context_destroy(&ctx);
 }
 
@@ -184,9 +105,9 @@ TEST(slider_custom_range_centre_press_and_initial_clamp) {
     ctx.theme = &wlx_theme_dark;
     float v = 50.0f;   // above max_value
 
-    // The first frame clamps an out-of-range value into [min, max]. The
-    // clamp is not reported as a change, so only the value is asserted.
-    (void)_wgt_slider_frame(&ctx, &v, 200, false, false, -10.0f, 10.0f);
+    // The first frame clamps an out-of-range value into [min, max] and
+    // writes it back: the value changed, so the call returns true.
+    ASSERT_TRUE(_wgt_slider_frame(&ctx, &v, 200, false, false, -10.0f, 10.0f));
     ASSERT_EQ_F(v, 10.0f, 1e-4f);
 
     // The track centre maps to the middle of the range.
@@ -195,14 +116,83 @@ TEST(slider_custom_range_centre_press_and_initial_clamp) {
     wlx_context_destroy(&ctx);
 }
 
+static int _wgt_slider_reports;
+static void _wgt_count_report(const WLX_Error *e, void *user) {
+    (void)e; (void)user;
+    _wgt_slider_reports++;
+}
+
+// An application that narrows a slider's range below its value passes an
+// out-of-range value on the next frame. That is state, not an error: the
+// slider clamps it, writes it back and returns true (the value changed),
+// and nothing is reported. A NaN value is clamped to min_value the same way.
+TEST(slider_narrowed_range_clamps_as_a_change) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    wlx_set_error_handler(&ctx, _wgt_count_report, NULL);
+    _wgt_slider_reports = 0;
+    float v = 0.8f;
+    ASSERT_FALSE(_wgt_slider_frame(&ctx, &v, -10, false, false, 0.0f, 1.0f));
+    ASSERT_TRUE(_wgt_slider_frame(&ctx, &v, -10, false, false, 0.0f, 0.5f));
+    ASSERT_EQ_F(0.5f, v, 0.0f);
+    ASSERT_FALSE(_wgt_slider_frame(&ctx, &v, -10, false, false, 0.0f, 0.5f));
+    v = NAN;
+    ASSERT_TRUE(_wgt_slider_frame(&ctx, &v, -10, false, false, 0.0f, 0.5f));
+    ASSERT_EQ_F(0.0f, v, 0.0f);
+    ASSERT_EQ_INT(0, _wgt_slider_reports);
+    wlx_context_destroy(&ctx);
+}
+
+// A reversed range (min_value above max_value) is a caller error: it is
+// reported, and the value takes max_value. A held reversed range reports
+// each frame but no longer changes the value.
+TEST(slider_reversed_range_is_reported) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    wlx_set_error_handler(&ctx, _wgt_count_report, NULL);
+    _wgt_slider_reports = 0;
+    float v = 0.5f;
+    ASSERT_TRUE(_wgt_slider_frame(&ctx, &v, -10, false, false, 1.0f, 0.0f));
+    ASSERT_EQ_F(0.0f, v, 0.0f);
+    ASSERT_EQ_INT(1, _wgt_slider_reports);
+    ASSERT_FALSE(_wgt_slider_frame(&ctx, &v, -10, false, false, 1.0f, 0.0f));
+    ASSERT_EQ_F(0.0f, v, 0.0f);
+    ASSERT_EQ_INT(2, _wgt_slider_reports);
+    wlx_context_destroy(&ctx);
+}
+
+// The slider's label takes content_align: in a slider taller than its
+// font, a top-aligned label draws above a bottom-aligned one.
+TEST(slider_label_takes_content_align) {
+    float y[2] = { 0.0f, 0.0f };
+    for (int bottom = 0; bottom < 2; bottom++) {
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 400, 300);
+        test_stream_install(&ctx);
+        float v = 0.5f;
+        test_frame_begin(&ctx, -10, -10, false, false);
+        test_stream_reset();
+        wlx_layout_begin(&ctx, 1, WLX_VERT);
+        wlx_slider(&ctx, "Lbl", &v, .height = 60, .font_size = 10, .show_value = false,
+                   .content_align = bottom ? WLX_BOTTOM_LEFT : WLX_TOP_LEFT);
+        wlx_layout_end(&ctx);
+        test_frame_end(&ctx);
+        for (int i = 0; i < _test_stream.count; i++) {
+            if (_test_stream.cmds[i].kind == 5) { y[bottom] = _test_stream.cmds[i].rect.y; break; }
+        }
+        wlx_context_destroy(&ctx);
+    }
+    ASSERT_TRUE(y[1] > y[0] + 30.0f);
+}
+
 // ============================================================================
 // Progress tests
 // ============================================================================
 
 TEST(progress_clamps_value) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     ctx.theme = &wlx_theme_dark;
     ctx.rect = wlx_rect(0, 0, 400, 300);
     test_frame_begin(&ctx, 0, 0, false, false);
@@ -216,14 +206,14 @@ TEST(progress_clamps_value) {
     test_frame_end(&ctx);
 
     // Both should have drawn without issues
-    ASSERT_TRUE(_wgt_draw_rect_count >= 2 || _wgt_draw_rect_rounded_count >= 2);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT) >= 2 || rec_count(WLX_CMD_RECT_ROUNDED) >= 2);
     wlx_context_destroy(&ctx);
 }
 
 TEST(progress_zero_draws_no_fill) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     WLX_Theme theme = wlx_theme_dark;
     theme.roundness = 0;
     theme.rounded_segments = 0;
@@ -237,14 +227,14 @@ TEST(progress_zero_draws_no_fill) {
     test_frame_end(&ctx);
 
     // With sharp corners and value=0: only 1 draw_rect for the track, no fill
-    ASSERT_EQ_INT(_wgt_draw_rect_count, 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_RECT), 1);
     wlx_context_destroy(&ctx);
 }
 
 TEST(progress_full_draws_fill) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     WLX_Theme theme = wlx_theme_dark;
     theme.roundness = 0;
     theme.rounded_segments = 0;
@@ -258,7 +248,7 @@ TEST(progress_full_draws_fill) {
     test_frame_end(&ctx);
 
     // Track + fill = 2 draw_rect calls
-    ASSERT_EQ_INT(_wgt_draw_rect_count, 2);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_RECT), 2);
     wlx_context_destroy(&ctx);
 }
 
@@ -297,6 +287,41 @@ TEST(progress_filled_count_rounds_and_clamps) {
     ASSERT_EQ_INT(wlx_progress_filled_count(2.0f, 16), 16);   // > 1 -> total
     ASSERT_EQ_INT(wlx_progress_filled_count(0.5f, 0), 0);     // segments <= 0 -> 0
     ASSERT_EQ_INT(wlx_progress_filled_count(0.5f, -4), 0);
+}
+
+// A NaN value fills nothing. NaN compares false against both clamps, so
+// before the guard it reached the int conversion (undefined behaviour) in
+// segmented mode and a NaN-width fill in continuous mode.
+TEST(progress_nan_value_fills_nothing) {
+    ASSERT_EQ_INT(wlx_progress_filled_count(NAN, 16), 0);
+
+    rec_reset();
+    WLX_Context ctx = {0};
+    ctx.backend = rec_backend();
+    WLX_Theme theme = wlx_theme_dark;
+    theme.roundness = 0;
+    theme.rounded_segments = 0;
+    ctx.theme = &theme;
+    ctx.rect = wlx_rect(0, 0, 400, 300);
+    test_frame_begin(&ctx, 0, 0, false, false);
+
+    WLX_Color track_c = (WLX_Color){ 10, 20, 30, 255 };
+    WLX_Color fill_c  = (WLX_Color){ 200, 100, 50, 255 };
+
+    wlx_layout_begin(&ctx, 2, WLX_VERT);
+    wlx_progress(&ctx, NAN, .segments = 4,
+                 .track_color = track_c, .fill_color = fill_c);
+    wlx_progress(&ctx, NAN, .track_color = track_c, .fill_color = fill_c);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+
+    // Segmented: four track cells. Continuous: the track alone.
+    ASSERT_EQ_INT(rec_count(WLX_CMD_RECT), 5);
+    for (size_t i = 0; i < rec_count(WLX_CMD_RECT); i++) {
+        ASSERT_EQ_COLOR(rec_nth(WLX_CMD_RECT, i)->color, track_c);
+        ASSERT_TRUE(isfinite(rec_nth(WLX_CMD_RECT, i)->rect.w));
+    }
+    wlx_context_destroy(&ctx);
 }
 
 // Cell geometry: equal floor-rounded widths, gap between cells, last cell
@@ -354,12 +379,74 @@ TEST(progress_cell_rect_narrow_clamps_to_1px) {
     ASSERT_TRUE(c0.w >= 1.0f);
 }
 
+// ============================================================================
+// Segmented progress containment (wlx_progress_cell_rect)
+// ============================================================================
+
+// At a track narrower than segments + (segments-1)*gap, every cell stays
+// within the track: x >= track.x and x + w <= track.x + track.w, w >= 0.
+TEST(progress_cells_within_track_narrow) {
+    WLX_Rect track = { 10.0f, 5.0f, 20.0f, 8.0f };
+    int segments = 8;
+    float gap = 4.0f; // 8 + 7*4 = 36 > 20 -> gap compression + clamp engage
+    float right = track.x + track.w;
+
+    for (int i = 0; i < segments; i++) {
+        WLX_Rect cell = wlx_progress_cell_rect(track, segments, gap, i);
+        ASSERT_TRUE(cell.x >= track.x - 0.01f);
+        ASSERT_TRUE(cell.x + cell.w <= right + 0.01f);
+        ASSERT_TRUE(cell.w >= 0.0f);
+    }
+}
+
+// An extreme degenerate width (gaps almost fill the track, cells floored to
+// 1px) still produces only in-bounds cells; trailing cells collapse to zero.
+TEST(progress_cells_clamp_degenerate) {
+    WLX_Rect track = { 0.0f, 0.0f, 9.0f, 6.0f };
+    int segments = 5;
+    float gap = 2.0f;
+    float right = track.x + track.w;
+
+    for (int i = 0; i < segments; i++) {
+        WLX_Rect cell = wlx_progress_cell_rect(track, segments, gap, i);
+        ASSERT_TRUE(cell.x >= track.x - 0.01f);
+        ASSERT_TRUE(cell.x + cell.w <= right + 0.01f);
+        ASSERT_TRUE(cell.w >= 0.0f);
+    }
+}
+
+// At a comfortable width, cells tile the track without exceeding it, each cell
+// keeps at least 1px, and the nominal gap is preserved between cells.
+TEST(progress_cells_within_track_normal) {
+    WLX_Rect track = { 0.0f, 0.0f, 200.0f, 10.0f };
+    int segments = 5;
+    float gap = 4.0f;
+    float right = track.x + track.w;
+
+    WLX_Rect prev = {0};
+    for (int i = 0; i < segments; i++) {
+        WLX_Rect cell = wlx_progress_cell_rect(track, segments, gap, i);
+        ASSERT_TRUE(cell.x >= track.x - 0.01f);
+        ASSERT_TRUE(cell.x + cell.w <= right + 0.01f);
+        ASSERT_TRUE(cell.w >= 1.0f);
+        if (i > 0) {
+            float actual_gap = cell.x - (prev.x + prev.w);
+            ASSERT_EQ_F(actual_gap, gap, 0.5f);
+        }
+        prev = cell;
+    }
+
+    // The last cell ends exactly at the track's right edge.
+    WLX_Rect last = wlx_progress_cell_rect(track, segments, gap, segments - 1);
+    ASSERT_EQ_F(last.x + last.w, right, 0.5f);
+}
+
 // Render path: 4 segments at value 0.5 draws exactly 4 cells (no track box),
 // the first 2 use fill_color and the last 2 use track_color.
 TEST(progress_segmented_half_colors_cells) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     WLX_Theme theme = wlx_theme_dark;
     theme.roundness = 0;
     theme.rounded_segments = 0;
@@ -377,19 +464,19 @@ TEST(progress_segmented_half_colors_cells) {
     test_frame_end(&ctx);
 
     // Exactly 4 cells, no continuous track box.
-    ASSERT_EQ_INT(_wgt_draw_rect_count, 4);
-    ASSERT_EQ_COLOR(_wgt_rect_color_log[0], fill_c);
-    ASSERT_EQ_COLOR(_wgt_rect_color_log[1], fill_c);
-    ASSERT_EQ_COLOR(_wgt_rect_color_log[2], track_c);
-    ASSERT_EQ_COLOR(_wgt_rect_color_log[3], track_c);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_RECT), 4);
+    ASSERT_EQ_COLOR(rec_nth(WLX_CMD_RECT, 0)->color, fill_c);
+    ASSERT_EQ_COLOR(rec_nth(WLX_CMD_RECT, 1)->color, fill_c);
+    ASSERT_EQ_COLOR(rec_nth(WLX_CMD_RECT, 2)->color, track_c);
+    ASSERT_EQ_COLOR(rec_nth(WLX_CMD_RECT, 3)->color, track_c);
     wlx_context_destroy(&ctx);
 }
 
 // Render path: value 0 -> all cells inactive (track_color), no fill.
 TEST(progress_segmented_zero_all_track_color) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     WLX_Theme theme = wlx_theme_dark;
     theme.roundness = 0;
     theme.rounded_segments = 0;
@@ -406,16 +493,16 @@ TEST(progress_segmented_zero_all_track_color) {
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
 
-    ASSERT_EQ_INT(_wgt_draw_rect_count, 4);
-    for (int i = 0; i < 4; i++) ASSERT_EQ_COLOR(_wgt_rect_color_log[i], track_c);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_RECT), 4);
+    for (int i = 0; i < 4; i++) ASSERT_EQ_COLOR(rec_nth(WLX_CMD_RECT, i)->color, track_c);
     wlx_context_destroy(&ctx);
 }
 
 // Render path: value 1 -> all cells active (fill_color).
 TEST(progress_segmented_full_all_fill_color) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     WLX_Theme theme = wlx_theme_dark;
     theme.roundness = 0;
     theme.rounded_segments = 0;
@@ -432,8 +519,8 @@ TEST(progress_segmented_full_all_fill_color) {
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
 
-    ASSERT_EQ_INT(_wgt_draw_rect_count, 4);
-    for (int i = 0; i < 4; i++) ASSERT_EQ_COLOR(_wgt_rect_color_log[i], fill_c);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_RECT), 4);
+    for (int i = 0; i < 4; i++) ASSERT_EQ_COLOR(rec_nth(WLX_CMD_RECT, i)->color, fill_c);
     wlx_context_destroy(&ctx);
 }
 
@@ -478,7 +565,7 @@ static bool _test_toggle_frame(WLX_Context *ctx, bool *val) {
 
 TEST(toggle_click_flips_value) {
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     ctx.theme = &wlx_theme_dark;
     ctx.rect = wlx_rect(0, 0, 400, 300);
     bool val = false;
@@ -524,9 +611,9 @@ TEST(toggle_click_flips_value) {
 }
 
 TEST(toggle_draws_active_track_when_on) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     ctx.theme = &wlx_theme_dark;
     ctx.rect = wlx_rect(0, 0, 400, 300);
     bool val = true;
@@ -538,8 +625,8 @@ TEST(toggle_draws_active_track_when_on) {
     test_frame_end(&ctx);
 
     // Track (pill shape) goes through draw_rect_rounded; thumb (square) through draw_circle
-    ASSERT_TRUE(_wgt_draw_rect_rounded_count >= 1);
-    ASSERT_TRUE(_wgt_draw_circle_count >= 1);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT_ROUNDED) >= 1);
+    ASSERT_TRUE(rec_count(WLX_CMD_CIRCLE) >= 1);
     wlx_context_destroy(&ctx);
 }
 
@@ -613,7 +700,7 @@ static bool _test_radio_frame(WLX_Context *ctx, int *active) {
 
 TEST(radio_click_sets_active_index) {
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     ctx.theme = &wlx_theme_dark;
     ctx.rect = wlx_rect(0, 0, 400, 300);
     int active = 0;
@@ -640,9 +727,9 @@ TEST(radio_click_sets_active_index) {
 }
 
 TEST(radio_selected_draws_fill) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     ctx.theme = &wlx_theme_dark;
     ctx.rect = wlx_rect(0, 0, 400, 300);
     int active = 0;
@@ -654,15 +741,15 @@ TEST(radio_selected_draws_fill) {
     test_frame_end(&ctx);
 
     // Ring (draw_ring) + fill circle (draw_circle) for selected state
-    ASSERT_TRUE(_wgt_draw_circle_count >= 1);
-    ASSERT_TRUE(_wgt_draw_ring_count >= 1);
+    ASSERT_TRUE(rec_count(WLX_CMD_CIRCLE) >= 1);
+    ASSERT_TRUE(rec_count(WLX_CMD_RING) >= 1);
     wlx_context_destroy(&ctx);
 }
 
 TEST(radio_unselected_no_fill) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     ctx.theme = &wlx_theme_dark;
     ctx.rect = wlx_rect(0, 0, 400, 300);
     int active = 1;  // something else selected
@@ -674,8 +761,8 @@ TEST(radio_unselected_no_fill) {
     test_frame_end(&ctx);
 
     // Ring drawn but no fill circle
-    ASSERT_TRUE(_wgt_draw_ring_count >= 1);
-    ASSERT_EQ_INT(_wgt_draw_circle_count, 0);
+    ASSERT_TRUE(rec_count(WLX_CMD_RING) >= 1);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_CIRCLE), 0);
     wlx_context_destroy(&ctx);
 }
 
@@ -733,7 +820,7 @@ TEST(radio_fallback_second_level) {
 // Toggle alignment tests
 // ============================================================================
 
-TEST(toggle_align_left_positions_at_slot_left) {
+TEST(toggle_resolve_keeps_content_align) {
     WLX_Context ctx = {0};
     ctx.backend = mock_backend();
     ctx.theme = &wlx_theme_dark;
@@ -744,135 +831,9 @@ TEST(toggle_align_left_positions_at_slot_left) {
     WLX_Toggle_Opt resolved = opt;
     wlx_resolve_opt_toggle(&tmp, &resolved);
 
-    // With WLX_LEFT, content starts at left of the slot.
-    // Verify resolve doesn't clobber the align field.
+    // Resolving the theme keeps an alignment the caller set; where the
+    // glyph lands for each alignment is glyph_widgets_place_the_glyph_by_alignment.
     ASSERT_EQ_INT(resolved.content_align, WLX_LEFT);
-}
-
-TEST(toggle_align_center_differs_from_left) {
-    // Drive a full frame and confirm acr differs from wr.x for WLX_CENTER.
-    WLX_Context ctx = {0};
-    ctx.backend = mock_backend();
-    ctx.theme = &wlx_theme_dark;
-    ctx.rect = wlx_rect(0, 0, 400, 300);
-
-    bool val = false;
-
-    // WLX_LEFT frame
-    test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_toggle(&ctx, "Hi", &val);
-    wlx_layout_end(&ctx);
-    test_frame_end(&ctx);
-
-    // WLX_CENTER frame - must not crash and must complete normally
-    test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_toggle(&ctx, "Hi", &val, .content_align = WLX_CENTER);
-    wlx_layout_end(&ctx);
-    test_frame_end(&ctx);
-
-    wlx_context_destroy(&ctx);
-}
-
-TEST(toggle_align_right_does_not_crash) {
-    WLX_Context ctx = {0};
-    ctx.backend = mock_backend();
-    ctx.theme = &wlx_theme_dark;
-    ctx.rect = wlx_rect(0, 0, 400, 300);
-    bool val = true;
-
-    test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_toggle(&ctx, "Right", &val, .content_align = WLX_RIGHT);
-    wlx_layout_end(&ctx);
-    test_frame_end(&ctx);
-
-    wlx_context_destroy(&ctx);
-}
-
-TEST(toggle_no_label_align_center_does_not_crash) {
-    WLX_Context ctx = {0};
-    ctx.backend = mock_backend();
-    ctx.theme = &wlx_theme_dark;
-    ctx.rect = wlx_rect(0, 0, 400, 300);
-    bool val = false;
-
-    test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_toggle(&ctx, NULL, &val, .content_align = WLX_CENTER);
-    wlx_layout_end(&ctx);
-    test_frame_end(&ctx);
-
-    wlx_context_destroy(&ctx);
-}
-
-// ============================================================================
-// Radio alignment tests
-// ============================================================================
-
-TEST(radio_align_left_does_not_crash) {
-    WLX_Context ctx = {0};
-    ctx.backend = mock_backend();
-    ctx.theme = &wlx_theme_dark;
-    ctx.rect = wlx_rect(0, 0, 400, 300);
-    int active = 0;
-
-    test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_radio(&ctx, "A", &active, 0, .content_align = WLX_LEFT);
-    wlx_layout_end(&ctx);
-    test_frame_end(&ctx);
-
-    wlx_context_destroy(&ctx);
-}
-
-TEST(radio_align_center_does_not_crash) {
-    WLX_Context ctx = {0};
-    ctx.backend = mock_backend();
-    ctx.theme = &wlx_theme_dark;
-    ctx.rect = wlx_rect(0, 0, 400, 300);
-    int active = 0;
-
-    test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_radio(&ctx, "B", &active, 0, .content_align = WLX_CENTER);
-    wlx_layout_end(&ctx);
-    test_frame_end(&ctx);
-
-    wlx_context_destroy(&ctx);
-}
-
-TEST(radio_align_right_does_not_crash) {
-    WLX_Context ctx = {0};
-    ctx.backend = mock_backend();
-    ctx.theme = &wlx_theme_dark;
-    ctx.rect = wlx_rect(0, 0, 400, 300);
-    int active = 0;
-
-    test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_radio(&ctx, "C", &active, 0, .content_align = WLX_RIGHT);
-    wlx_layout_end(&ctx);
-    test_frame_end(&ctx);
-
-    wlx_context_destroy(&ctx);
-}
-
-TEST(radio_no_label_align_center_does_not_crash) {
-    WLX_Context ctx = {0};
-    ctx.backend = mock_backend();
-    ctx.theme = &wlx_theme_dark;
-    ctx.rect = wlx_rect(0, 0, 400, 300);
-    int active = 0;
-
-    test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_radio(&ctx, NULL, &active, 0, .content_align = WLX_CENTER);
-    wlx_layout_end(&ctx);
-    test_frame_end(&ctx);
-
-    wlx_context_destroy(&ctx);
 }
 
 // ============================================================================
@@ -898,9 +859,9 @@ TEST(widget_id_stack_balanced) {
 }
 
 TEST(widget_opacity_applied_to_fill) {
-    wgt_rec_reset();
+    rec_reset();
     WLX_Context ctx = {0};
-    ctx.backend = wgt_rec_backend();
+    ctx.backend = rec_backend();
     WLX_Theme theme = wlx_theme_dark;
     theme.roundness = 0;
     theme.rounded_segments = 0;
@@ -914,7 +875,7 @@ TEST(widget_opacity_applied_to_fill) {
     test_frame_end(&ctx);
 
     // opacity=0.5 applied to alpha=255 -> 128; draw_rect must record it
-    ASSERT_EQ_INT(_wgt_draw_rect_last_color.a, 128);
+    ASSERT_EQ_INT(rec_last(WLX_CMD_RECT)->color.a, 128);
     wlx_context_destroy(&ctx);
 }
 
@@ -937,6 +898,25 @@ TEST(toggle_hover_brightness_resolves_from_theme) {
     wlx_resolve_opt_toggle(&ctx, &opt);
     ASSERT_TRUE(!wlx_is_float_unset(opt.hover_brightness));
     ASSERT_EQ_INT((int)(opt.hover_brightness * 100), 60);
+}
+
+// checkbox: hover_brightness is an option now; unset resolves to the
+// theme's value, a set value stays.
+TEST(checkbox_hover_brightness_resolves_from_theme) {
+    WLX_Theme theme = wlx_theme_dark;
+    theme.hover_brightness = 0.6f;
+    WLX_Context ctx = {0};
+    ctx.backend = mock_backend();
+    ctx.theme = &theme;
+
+    WLX_Checkbox_Opt opt = wlx_default_checkbox_opt();
+    ASSERT_TRUE(wlx_is_float_unset(opt.hover_brightness));
+    wlx_resolve_opt_checkbox(&ctx, &opt);
+    ASSERT_EQ_INT((int)(opt.hover_brightness * 100), 60);
+
+    WLX_Checkbox_Opt set = wlx_default_checkbox_opt(.hover_brightness = 0.25f);
+    wlx_resolve_opt_checkbox(&ctx, &set);
+    ASSERT_EQ_INT((int)(set.hover_brightness * 100), 25);
 }
 
 // radio: hover_brightness resolves from theme when opt value is the unset sentinel
@@ -1004,20 +984,27 @@ TEST(checkbox_border_color_widget_specific_first) {
 // Suite
 // ============================================================================
 
-SUITE(widgets) {
+SUITE(value_widgets) {
     RUN_TEST(slider_default_thumb_is_compact);
     RUN_TEST(slider_explicit_zero_roundness_stays_sharp);
     RUN_TEST(slider_enabled_press_drag_release_updates_value);
     RUN_TEST(slider_custom_range_centre_press_and_initial_clamp);
+    RUN_TEST(slider_narrowed_range_clamps_as_a_change);
+    RUN_TEST(slider_reversed_range_is_reported);
+    RUN_TEST(slider_label_takes_content_align);
     RUN_TEST(progress_clamps_value);
     RUN_TEST(progress_zero_draws_no_fill);
     RUN_TEST(progress_full_draws_fill);
     RUN_TEST(progress_resolves_theme_colors);
     RUN_TEST(progress_filled_count_rounds_and_clamps);
+    RUN_TEST(progress_nan_value_fills_nothing);
     RUN_TEST(progress_cell_rect_geometry);
     RUN_TEST(progress_cell_rect_last_absorbs_remainder);
     RUN_TEST(progress_cell_rect_single_segment);
     RUN_TEST(progress_cell_rect_narrow_clamps_to_1px);
+    RUN_TEST(progress_cells_within_track_narrow);
+    RUN_TEST(progress_cells_clamp_degenerate);
+    RUN_TEST(progress_cells_within_track_normal);
     RUN_TEST(progress_segmented_half_colors_cells);
     RUN_TEST(progress_segmented_zero_all_track_color);
     RUN_TEST(progress_segmented_full_all_fill_color);
@@ -1028,23 +1015,17 @@ SUITE(widgets) {
     RUN_TEST(toggle_resolves_theme_defaults);
     RUN_TEST(toggle_fallback_first_level);
     RUN_TEST(toggle_fallback_second_level);
-    RUN_TEST(toggle_align_left_positions_at_slot_left);
-    RUN_TEST(toggle_align_center_differs_from_left);
-    RUN_TEST(toggle_align_right_does_not_crash);
-    RUN_TEST(toggle_no_label_align_center_does_not_crash);
+    RUN_TEST(toggle_resolve_keeps_content_align);
     RUN_TEST(radio_click_sets_active_index);
     RUN_TEST(radio_selected_draws_fill);
     RUN_TEST(radio_unselected_no_fill);
     RUN_TEST(radio_resolves_theme_defaults);
     RUN_TEST(radio_fallback_first_level);
     RUN_TEST(radio_fallback_second_level);
-    RUN_TEST(radio_align_left_does_not_crash);
-    RUN_TEST(radio_align_center_does_not_crash);
-    RUN_TEST(radio_align_right_does_not_crash);
-    RUN_TEST(radio_no_label_align_center_does_not_crash);
     RUN_TEST(widget_id_stack_balanced);
     RUN_TEST(widget_opacity_applied_to_fill);
     RUN_TEST(toggle_hover_brightness_resolves_from_theme);
+    RUN_TEST(checkbox_hover_brightness_resolves_from_theme);
     RUN_TEST(radio_hover_brightness_resolves_from_theme);
     RUN_TEST(inputbox_border_width_two_level_fallback);
     RUN_TEST(inputbox_border_width_widget_specific_wins);

@@ -10,18 +10,14 @@
 // of every import wrapper and would pull all the undefined imports into the
 // link.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-
 // 4096 -> 8192 -> 12001 reaches the geometric grow and the cap short-circuit
 // with kilobyte texts (the default is 16 MiB).
 #define WLX_WASM_CLIPBOARD_MAX 12000u
 #include "wollix_wasm.h"
+// The adapter keeps its timing macros to itself.
+#if defined(WLX_WASM_SCOPE_BEGIN) || defined(WLX_WASM_SCOPE_END) || defined(WLX_WASM_PERF_INC)
+#error "the adapter header leaks its timing macros"
+#endif
 
 // ============================================================================
 // Host stand-in

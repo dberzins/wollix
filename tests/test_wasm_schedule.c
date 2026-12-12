@@ -10,16 +10,6 @@
 // of every import wrapper and would pull all the undefined imports into the
 // link.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
 #include "wollix_wasm.h"
 
 // ============================================================================

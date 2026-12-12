@@ -25,15 +25,25 @@ TEST(perf_disabled_ptr_null) {
     wlx_context_destroy(&ctx);
 }
 
-// Normal test frame produces no perf side effects visible from the mock
-// backend (no output written, no assertions fired).  This is a compile-time
-// and smoke check only - the test passes if it reaches the end.
+// The instrumentation leaves the frame's drawing alone: the one rect the
+// frame records reaches the backend once, at its rect and in its colour,
+// and a build without WLX_PERF keeps no perf record.
 TEST(perf_disabled_frame_clean) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
+    test_stream_install(&ctx);
+    test_stream_reset();
     test_frame_begin(&ctx, 0, 0, false, false);
-    wlx_draw_rect(&ctx, wlx_rect(0, 0, 100, 100), WLX_WHITE);
+    wlx_draw_rect(&ctx, wlx_rect(10, 20, 100, 50), WLX_WHITE);
     test_frame_end(&ctx);
+    Test_Stream s = test_stream_take();
+    ASSERT_EQ_INT(1, s.count);
+    ASSERT_EQ_INT(1, s.cmds[0].kind);
+    ASSERT_EQ_RECT(s.cmds[0].rect, wlx_rect(10, 20, 100, 50), 0.0f);
+    ASSERT_EQ_COLOR(s.cmds[0].color, WLX_WHITE);
+#ifndef WLX_PERF
+    ASSERT_TRUE(ctx.perf == NULL);
+#endif
     wlx_context_destroy(&ctx);
 }
 
@@ -165,7 +175,7 @@ TEST(perf_text_measure_counter) {
 
     test_frame_begin(&ctx, 0, 0, false, false);
     float w = 0, h = 0;
-    ctx.backend.measure_text("test", (WLX_Text_Style){.font_size = 10}, &w, &h, ctx.backend.user);
+    ctx.backend.measure_text("test", 4, (WLX_Text_Style){.font_size = 10}, &w, &h, ctx.backend.user);
     WLX_PERF_HOOK(text_measure, &ctx, 4); // "test" = 4 bytes
     test_frame_end(&ctx);
 
@@ -242,6 +252,25 @@ TEST(perf_arena_highwater_nondecreasing) {
     wlx_context_destroy(&ctx);
 }
 
+// grow_count counts the times an arena's buffer grew in the frame, one per
+// reallocation, where the arena grows. One 3000-byte request on the empty
+// scratch arena grows it once, though that one growth doubles its capacity
+// several times on the way; the same frame again grows nothing.
+TEST(perf_arena_grow_count_counts_each_growth_once) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    for (int frame = 0; frame < 2; frame++) {
+        test_frame_begin(&ctx, 0, 0, false, false);
+        (void)wlx_sub_arena_alloc(&ctx.arena.scratch, 3000);
+        test_frame_end(&ctx);
+        const WLX_Perf_Frame *f = wlx_perf_get_last_frame(&ctx);
+        ASSERT_TRUE(f != NULL);
+        ASSERT_TRUE(f->arena[WLX_ARENA_SCRATCH].capacity >= 3000);
+        ASSERT_EQ_INT(frame == 0 ? 1 : 0, (int)f->arena[WLX_ARENA_SCRATCH].grow_count);
+    }
+    wlx_context_destroy(&ctx);
+}
+
 // wlx_perf_reset() clears the last frame but preserves the context pointer.
 TEST(perf_reset_clears_snapshot) {
     WLX_Context ctx;
@@ -299,26 +328,25 @@ TEST(perf_timer_available_when_set) {
     wlx_context_destroy(&ctx);
 }
 
-// Immediate-mode frames (ctx->immediate_mode == true) still publish a valid
-// snapshot with commands.total_commands == 0 (commands go directly to backend,
-// not into the command buffer).
-TEST(perf_immediate_mode_zero_commands) {
+// Each timed phase of the core records into its own total: with a timer
+// that ticks on every read, the input, range, offset-lookup, dispatch and
+// backend-callback spans each take time, and the dispatch, which holds the
+// callbacks, takes at least as much as they do.
+TEST(perf_phase_spans_record_into_their_own_totals) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
-
-    // wlx_begin (called by test_frame_begin) resets immediate_mode to false.
-    // Set it to true after wlx_begin so that subsequent draw calls bypass the
-    // command buffer and go directly to the backend.
-    test_frame_begin(&ctx, 0, 0, false, false);
-    ctx.immediate_mode = true;
-    wlx_draw_rect(&ctx, wlx_rect(0, 0, 50, 50), WLX_WHITE);
-    test_frame_end(&ctx);
+    _perf_mock_timer_counter = 0;
+    wlx_perf_set_timer(&ctx, perf_mock_timer, NULL);
+    perf_run_rect_frame(&ctx, 4);
 
     const WLX_Perf_Frame *f = wlx_perf_get_last_frame(&ctx);
     ASSERT_TRUE(f != NULL);
-    ASSERT_TRUE(f->frame_index >= 1);
-    // In immediate mode, draws bypass the command buffer
-    ASSERT_EQ_INT((int)f->commands.total_commands, 0);
+    ASSERT_TRUE(f->timings.input_ns > 0);
+    ASSERT_TRUE(f->timings.range_accum_ns > 0);
+    ASSERT_TRUE(f->timings.offset_lookup_ns > 0);
+    ASSERT_TRUE(f->timings.dispatch_ns > 0);
+    ASSERT_TRUE(f->timings.backend_callback_ns > 0);
+    ASSERT_TRUE(f->timings.dispatch_ns >= f->timings.backend_callback_ns);
 
     wlx_context_destroy(&ctx);
 }
@@ -547,13 +575,6 @@ TEST(perf_clock_present_pair) {
 static unsigned long long pc_measure_calls, pc_measure_bytes;
 static unsigned long long pc_adv_calls, pc_adv_bytes;
 
-static void pc_measure_text(const char *text, WLX_Text_Style style, float *out_w,
-                            float *out_h, void *user) {
-    pc_measure_calls++;
-    pc_measure_bytes += strlen(text);
-    mock_measure_text(text, style, out_w, out_h, user);
-}
-
 static void pc_measure_slice(const char *text, size_t len, WLX_Text_Style style,
                              float *out_w, float *out_h, void *user) {
     (void)text;
@@ -579,7 +600,7 @@ static void pc_frame(WLX_Context *ctx, char *doc, size_t cap, size_t *len,
                      char *field, size_t field_cap, bool click, float wheel,
                      const char *typed) {
     pc_measure_calls = pc_measure_bytes = pc_adv_calls = pc_adv_bytes = 0;
-    test_frame_begin_full(ctx, 200, 60, click, click, click, wheel, NULL, NULL, NULL, 0, typed);
+    test_frame_begin_full(ctx, 200, 60, click, click, wheel, NULL, NULL, NULL, 0, typed);
     wlx_layout_begin(ctx, 2, WLX_VERT, .padding = 0, .gap = 0);
     (void)wlx_editor_impl(ctx, NULL, doc, cap, len,
         wlx_default_editor_opt(.content_padding = 4, .font_size = 10, .border_width = 0,
@@ -597,9 +618,8 @@ static void pc_frame(WLX_Context *ctx, char *doc, size_t cap, size_t *len,
 }
 
 // Every backend text call is counted where the core makes it: the widgets'
-// measures and the layout pipeline's prefix measures, on the legacy
-// measure_text callback and on measure_text_slice, and the batched
-// measure_text_advances fills.
+// measures and the layout pipeline's prefix measures on measure_text, and
+// the batched measure_text_advances fills (the second pass installs it).
 TEST(perf_text_counters_match_backend_calls) {
     static char doc[4096];
     size_t len = 0;
@@ -614,11 +634,8 @@ TEST(perf_text_counters_match_backend_calls) {
     for (int pass = 0; pass < 2; pass++) {
         WLX_Context ctx;
         test_ctx_init(&ctx, 400, 300);
-        ctx.backend.measure_text = pc_measure_text;
-        if (pass == 1) {
-            ctx.backend.measure_text_slice = pc_measure_slice;
-            ctx.backend.measure_text_advances = pc_measure_advances;
-        }
+        ctx.backend.measure_text = pc_measure_slice;
+        if (pass == 1) ctx.backend.measure_text_advances = pc_measure_advances;
         size_t n = len;
         pc_frame(&ctx, doc, sizeof(doc), &n, field, sizeof(field), false, 0.0f, NULL);
         ASSERT_TRUE(pc_measure_calls > 0);
@@ -654,10 +671,11 @@ SUITE(perf) {
     RUN_TEST(perf_text_counters_match_backend_calls);
     RUN_TEST(perf_arena_highwater_commands);
     RUN_TEST(perf_arena_highwater_nondecreasing);
+    RUN_TEST(perf_arena_grow_count_counts_each_growth_once);
     RUN_TEST(perf_reset_clears_snapshot);
     RUN_TEST(perf_no_timer_fields_zero);
     RUN_TEST(perf_timer_available_when_set);
-    RUN_TEST(perf_immediate_mode_zero_commands);
+    RUN_TEST(perf_phase_spans_record_into_their_own_totals);
     RUN_TEST(perf_steady_state_zero_allocations);
     RUN_TEST(perf_churn_zero_allocations);
     RUN_TEST(perf_grid_content_cols_zero_allocations);

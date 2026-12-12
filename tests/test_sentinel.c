@@ -48,14 +48,14 @@ TEST(sentinel_explicit_zero_is_zero) {
     wlx_layout_begin_s(&ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(50), WLX_SLOT_PX(50)),
                        .padding = 0, .gap = 0);
     WLX_Layout *la = &wlx_pool_layouts(&ctx)[ctx.arena.layouts.count - 1];
-    WLX_Rect a0 = wlx_get_slot_rect(&ctx, la, -1, 1);
-    WLX_Rect a1 = wlx_get_slot_rect(&ctx, la, -1, 1);
+    WLX_Rect a0 = wlx_layout_slot_rect(&ctx, la, -1, 1);
+    WLX_Rect a1 = wlx_layout_slot_rect(&ctx, la, -1, 1);
     wlx_layout_end(&ctx);
     wlx_layout_begin_s(&ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(50), WLX_SLOT_PX(50)),
                        .padding = 0, .gap = 5);
     WLX_Layout *lb = &wlx_pool_layouts(&ctx)[ctx.arena.layouts.count - 1];
-    WLX_Rect b0 = wlx_get_slot_rect(&ctx, lb, -1, 1);
-    WLX_Rect b1 = wlx_get_slot_rect(&ctx, lb, -1, 1);
+    WLX_Rect b0 = wlx_layout_slot_rect(&ctx, lb, -1, 1);
+    WLX_Rect b1 = wlx_layout_slot_rect(&ctx, lb, -1, 1);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
     wlx_context_destroy(&ctx);
@@ -189,14 +189,14 @@ TEST(panel_roundness_inherits_theme) {
     wlx_panel_begin(&ctx, .back_color = fill);
     wlx_panel_end(&ctx);
     test_frame_end(&ctx);
-    ASSERT_TRUE(_rec_draw_rect_rounded_count >= 1);
+    ASSERT_TRUE(rec_count(WLX_CMD_RECT_ROUNDED) >= 1);
 
     rec_reset();
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_panel_begin(&ctx, .back_color = fill, .roundness = 0);
     wlx_panel_end(&ctx);
     test_frame_end(&ctx);
-    ASSERT_EQ_INT(_rec_draw_rect_rounded_count, 0);
+    ASSERT_EQ_INT(rec_count(WLX_CMD_RECT_ROUNDED), 0);
     wlx_context_destroy(&ctx);
 }
 
@@ -249,7 +249,7 @@ static WLX_Rect sentinel_overlay_body(WLX_Overlay_Opt opt) {
     test_ctx_init(&ctx, 400, 300);
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_overlay_begin_impl(&ctx, 1, (WLX_Rect){ 10, 10, 200, 150 }, opt, __FILE__, __LINE__);
-    WLX_Rect r = wlx_get_slot_rect(&ctx, sentinel_top_layout(&ctx), -1, 1);
+    WLX_Rect r = wlx_layout_slot_rect(&ctx, sentinel_top_layout(&ctx), -1, 1);
     wlx_overlay_end(&ctx);
     test_frame_end(&ctx);
     wlx_context_destroy(&ctx);
@@ -313,7 +313,7 @@ static int sentinel_gap_rects(Sentinel_Gap_Kind kind, float gap, WLX_Rect out[3]
         wlx_layout_end(&ctx);
     } else {
         WLX_Layout *top = sentinel_top_layout(&ctx);
-        for (int i = 0; i < 3; i++) out[i] = wlx_get_slot_rect(&ctx, top, -1, 1);
+        for (int i = 0; i < 3; i++) out[i] = wlx_layout_slot_rect(&ctx, top, -1, 1);
         if (kind == SENTINEL_GAP_OVERLAY) wlx_overlay_end(&ctx);
         else if (kind == SENTINEL_GAP_LAYOUT || kind == SENTINEL_GAP_AUTO) wlx_layout_end(&ctx);
         else wlx_grid_end(&ctx);
@@ -387,20 +387,12 @@ TEST(menu_width_rule_u) {
     ASSERT_EQ_F(explicit_unset.width, 180.0f, 0.0001f);
 }
 
-// Text recorder: x of the last text drawn in a frame.
-static float _sentinel_last_text_x = 0.0f;
-static void sentinel_rec_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
-    (void)user;
-    (void)text; (void)y; (void)style;
-    _sentinel_last_text_x = x;
-}
-
 static float sentinel_panel_title_x(WLX_Context *ctx, WLX_Panel_Opt opt) {
     test_frame_begin(ctx, 0, 0, false, false);
     wlx_panel_begin_impl(ctx, opt, __FILE__, __LINE__);
     wlx_panel_end(ctx);
     test_frame_end(ctx);
-    return _sentinel_last_text_x;
+    return rec_last(WLX_CMD_TEXT)->rect.x;
 }
 
 // An explicit WLX_ALIGN_NONE on the panel title is honoured (raw placement,
@@ -408,7 +400,8 @@ static float sentinel_panel_title_x(WLX_Context *ctx, WLX_Panel_Opt opt) {
 TEST(panel_title_align_none_honoured) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
-    ctx.backend.draw_text = sentinel_rec_text;
+    ctx.backend.draw_text = rec_draw_text;
+    rec_reset();
 
     float centred = sentinel_panel_title_x(&ctx, wlx_default_panel_opt(.title = "T"));
     float left    = sentinel_panel_title_x(&ctx, wlx_default_panel_opt(.title = "T",
@@ -431,7 +424,7 @@ TEST(split_explicit_auto_honoured) {
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     wlx_split_begin(&ctx);
     WLX_Layout *h = sentinel_horz_layout(&ctx);
-    WLX_Rect d0 = wlx_get_slot_rect(&ctx, h, 0, 1);
+    WLX_Rect d0 = wlx_layout_slot_rect(&ctx, h, 0, 1);
     test_frame_end(&ctx);
     ASSERT_EQ_F(d0.w, 280.0f, 0.0001f);
 
@@ -439,8 +432,8 @@ TEST(split_explicit_auto_honoured) {
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     wlx_split_begin(&ctx, .first_size = WLX_SLOT_AUTO);
     h = sentinel_horz_layout(&ctx);
-    WLX_Rect a0 = wlx_get_slot_rect(&ctx, h, 0, 1);
-    WLX_Rect a1 = wlx_get_slot_rect(&ctx, h, 1, 1);
+    WLX_Rect a0 = wlx_layout_slot_rect(&ctx, h, 0, 1);
+    WLX_Rect a1 = wlx_layout_slot_rect(&ctx, h, 1, 1);
     test_frame_end(&ctx);
     ASSERT_EQ_F(a0.w, a1.w, 0.0001f);
     ASSERT_TRUE(a0.w > 280.0f);
@@ -478,9 +471,6 @@ TEST(content_padding_unset_equals_omission) {
 // the second hovered frame; the tip background is the last rect replayed.
 static float sentinel_tt_frame_time(void *user) {
     (void)user; return 1.0f; }
-static WLX_Rect _sentinel_last_rect;
-static void sentinel_rec_rect(WLX_Rect r, WLX_Color c, void *user) {
-    (void)user; (void)c; _sentinel_last_rect = r; }
 
 static float sentinel_tip_width(WLX_Context *ctx, WLX_Tooltip_Opt opt) {
     for (int i = 0; i < 2; i++) {
@@ -491,7 +481,7 @@ static float sentinel_tip_width(WLX_Context *ctx, WLX_Tooltip_Opt opt) {
         wlx_layout_end(ctx);
         test_frame_end(ctx);
     }
-    return _sentinel_last_rect.w;
+    return rec_last(WLX_CMD_RECT)->rect.w;
 }
 
 // The tooltip's inner inset is `content_padding`, the shared field group
@@ -501,9 +491,10 @@ TEST(tooltip_content_padding) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
     ctx.backend.get_frame_time = sentinel_tt_frame_time;
-    ctx.backend.draw_rect = sentinel_rec_rect;
+    ctx.backend.draw_rect = rec_draw_rect;
+    rec_reset();
     float text_w = 0.0f, text_h = 0.0f;
-    mock_measure_text("hint", (WLX_Text_Style){ .font_size = wlx_theme_dark.font_size },
+    mock_measure_text("hint", 4, (WLX_Text_Style){ .font_size = wlx_theme_dark.font_size },
                       &text_w, &text_h, NULL);
 
     // Pointer parked off the anchor first so the hover timer starts fresh.
@@ -531,23 +522,24 @@ TEST(tooltip_content_padding) {
 TEST(align_fields_place_content_and_rect) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
-    ctx.backend.draw_text = sentinel_rec_text;
-    ctx.backend.draw_rect = sentinel_rec_rect;
+    ctx.backend.draw_text = rec_draw_text;
+    ctx.backend.draw_rect = rec_draw_rect;
+    rec_reset();
 
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin_s(&ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(40)), .padding = 0);
     wlx_label(&ctx, "right", .content_align = WLX_RIGHT);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
-    ASSERT_TRUE(_sentinel_last_text_x > 200.0f);
+    ASSERT_TRUE(rec_last(WLX_CMD_TEXT)->rect.x > 200.0f);
 
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin_s(&ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(40)), .padding = 0);
     wlx_button(&ctx, "b", .slot_align = WLX_CENTER, .width = 50);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
-    ASSERT_EQ_F(_sentinel_last_rect.w, 50.0f, 0.0001f);
-    ASSERT_EQ_F(_sentinel_last_rect.x, 175.0f, 0.0001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_RECT)->rect.w, 50.0f, 0.0001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_RECT)->rect.x, 175.0f, 0.0001f);
     wlx_context_destroy(&ctx);
 }
 
@@ -592,9 +584,11 @@ TEST(widget_zero_size_is_zero) {
                    ((WLX_Rect){ 10, 20, 30, 0 }), 0.0001f);
 }
 
-// A CONTENT slot measures what its widget contributes: a zero width or
-// height contributes 0 (no intrinsic text measure), unset contributes the
-// widget's own size. Read through where the next (FLEX) slot starts.
+// A CONTENT slot measures what its widget contributes: a zero width
+// contributes 0 (no intrinsic text measure), a zero height the widget's
+// minimum, the height it draws at (a label's minimum is its line, 10 px at
+// font size 10), and unset contributes the widget's own size. Read through
+// where the next (FLEX) slot starts.
 static float sentinel_content_slot_extent(WLX_Orient orient, float size) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
@@ -618,9 +612,9 @@ static float sentinel_content_slot_extent(WLX_Orient orient, float size) {
     return extent;
 }
 
-TEST(widget_zero_size_contributes_zero) {
+TEST(widget_zero_size_contributes_its_minimum) {
     ASSERT_EQ_F(sentinel_content_slot_extent(WLX_HORZ, 0.0f), 0.0f, 0.0001f);
-    ASSERT_EQ_F(sentinel_content_slot_extent(WLX_VERT, 0.0f), 0.0f, 0.0001f);
+    ASSERT_EQ_F(sentinel_content_slot_extent(WLX_VERT, 0.0f), 10.0f, 0.0001f);
     ASSERT_TRUE(sentinel_content_slot_extent(WLX_HORZ, WLX_UNSET) > 0.0f);
     ASSERT_TRUE(sentinel_content_slot_extent(WLX_VERT, WLX_UNSET) > 0.0f);
 }
@@ -628,7 +622,7 @@ TEST(widget_zero_size_contributes_zero) {
 // A submenu takes its parent's width when unset and a literal 0 as 0, as
 // the menu does.
 TEST(submenu_width_rule_u) {
-    WLX_Menu_Frame parent;
+    WLX_Menu_Call parent;
     memset(&parent, 0, sizeof parent);
     parent.style = wlx_default_menu_opt(.width = 150.0f, .row_height = 20.0f,
                                         .item_padding = 4.0f);
@@ -732,7 +726,7 @@ static float sentinel_scroll_y_after_wheel(float speed) {
     test_ctx_init(&ctx, 400, 300);
     float y = 0.0f;
     for (int frame = 0; frame < 3; frame++) {
-        if (frame == 1) test_frame_begin_ex(&ctx, 200, 150, false, false, false, -1.0f, NULL, NULL, NULL);
+        if (frame == 1) test_frame_begin_ex(&ctx, 200, 150, false, false, -1.0f, NULL, NULL, NULL);
         else            test_frame_begin(&ctx, 200, 150, false, false);
         wlx_layout_begin(&ctx, 1, WLX_VERT);
         wlx_scroll_panel_begin(&ctx, 600, .wheel_scroll_speed = speed);
@@ -750,24 +744,31 @@ TEST(wheel_scroll_speed_zero_scrolls_default) {
     ASSERT_EQ_F(sentinel_scroll_y_after_wheel(20.0f), -20.0f, 0.0001f);
 }
 
-// The scroll panel draws a square fill whatever .roundness says: its
-// scissor is rectangular.
-TEST(scroll_panel_roundness_is_square) {
-    WLX_Context ctx;
-    test_ctx_init(&ctx, 400, 300);
-    test_stream_install(&ctx);
-    WLX_Color fill = { 16, 17, 18, 255 };
-    test_frame_begin(&ctx, -5, -5, false, false);
-    test_stream_reset();
-    wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_scroll_panel_begin(&ctx, 50, .roundness = 0.3f, .back_color = fill, .border_width = 0);
-    wlx_scroll_panel_end(&ctx);
-    wlx_layout_end(&ctx);
-    test_frame_end(&ctx);
-    int i = sentinel_fill_index(fill);
-    ASSERT_TRUE(i >= 0);
-    ASSERT_EQ_INT(_test_stream.cmds[i].kind, 1);
-    wlx_context_destroy(&ctx);
+// A scroll panel is square unless asked: an unset roundness is 0, not the
+// theme's (here a theme that rounds 0.4), and `.roundness = 0.3` rounds the
+// fill. The scissor stays rectangular either way.
+TEST(scroll_panel_roundness_rounds_on_request) {
+    for (int asked = 0; asked < 2; asked++) {
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 400, 300);
+        WLX_Theme rounded = wlx_theme_dark;
+        rounded.roundness = 0.4f;          // a theme that rounds its widgets
+        ctx.theme = &rounded;
+        test_stream_install(&ctx);
+        WLX_Color fill = { 16, 17, 18, 255 };
+        test_frame_begin(&ctx, -5, -5, false, false);
+        test_stream_reset();
+        wlx_layout_begin(&ctx, 1, WLX_VERT);
+        if (asked) wlx_scroll_panel_begin(&ctx, 50, .roundness = 0.3f, .back_color = fill, .border_width = 0);
+        else       wlx_scroll_panel_begin(&ctx, 50, .back_color = fill, .border_width = 0);
+        wlx_scroll_panel_end(&ctx);
+        wlx_layout_end(&ctx);
+        test_frame_end(&ctx);
+        int i = sentinel_fill_index(fill);
+        ASSERT_TRUE(i >= 0);
+        ASSERT_EQ_INT(asked ? 3 : 1, _test_stream.cmds[i].kind);   // rounded : square
+        wlx_context_destroy(&ctx);
+    }
 }
 
 // ============================================================================
@@ -877,10 +878,10 @@ static void sgd_fail(const char *name, const char *group) {
 #define SGD_UNSET(v) ((float)(v) == (float)WLX_UNSET)
 
 #define SGD_CHECK_LAYOUT_SLOT(d, n) SGD_EXPECT((d).pos == WLX_UNSET && (d).span == 1 \
-    && !(d).overflow && (d).padding == 0 && SGD_UNSET((d).padding_top) \
+    && (d).padding == 0 && SGD_UNSET((d).padding_top) \
     && SGD_UNSET((d).padding_right) && SGD_UNSET((d).padding_bottom) \
     && SGD_UNSET((d).padding_left), n, "LAYOUT_SLOT")
-#define SGD_CHECK_WIDGET_SIZING(d, n) SGD_EXPECT((d).slot_align == WLX_LEFT \
+#define SGD_CHECK_WIDGET_SIZING(d, n) SGD_EXPECT(!(d).overflow && (d).slot_align == WLX_LEFT \
     && SGD_UNSET((d).width) && SGD_UNSET((d).height) && (d).min_width == 0 \
     && (d).min_height == 0 && (d).max_width == 0 && (d).max_height == 0 \
     && SGD_UNSET((d).opacity), n, "WIDGET_SIZING")
@@ -905,6 +906,12 @@ static void sgd_fail(const char *name, const char *group) {
     && SGD_UNSET((d).border_width) && SGD_UNSET((d).roundness) && (d).corner_radius == 0 \
     && (d).rounded_segments == WLX_UNSET && (d).rounded_corners == 0 \
     && SGD_SIDES_UNSET(d) && SGD_EFFECTS_UNSET(d), n, "BORDER")
+#define SGD_CHECK_STROKE(d, n) SGD_EXPECT(SGD_ZERO((d).border_color) \
+    && SGD_UNSET((d).border_width) && SGD_UNSET((d).roundness) \
+    && (d).rounded_segments == WLX_UNSET && SGD_ZERO((d).shadow_color) \
+    && (d).shadow_offset_x == 0 && (d).shadow_offset_y == 0 && (d).shadow_blur == 0 \
+    && (d).shadow_layers == 0 && SGD_ZERO((d).glow_color) && (d).glow_spread == 0 \
+    && (d).glow_rings == 0, n, "STROKE")
 #define SGD_CHECK_CONTENT_PADDING(d, n) SGD_EXPECT(SGD_UNSET((d).content_padding) \
     && SGD_UNSET((d).content_padding_top) && SGD_UNSET((d).content_padding_right) \
     && SGD_UNSET((d).content_padding_bottom) && SGD_UNSET((d).content_padding_left), \
@@ -938,7 +945,7 @@ TEST(sentinel_group_defaults) {
     OPTION_STRUCTS(X)
 #undef X
 #undef G
-    ASSERT_EQ_INT(27, structs);
+    ASSERT_EQ_INT(28, structs);
     ASSERT_EQ_INT(0, sgd_failures);
 }
 
@@ -966,13 +973,13 @@ SUITE(sentinel) {
     RUN_TEST(tooltip_content_padding);
     RUN_TEST(align_fields_place_content_and_rect);
     RUN_TEST(widget_zero_size_is_zero);
-    RUN_TEST(widget_zero_size_contributes_zero);
+    RUN_TEST(widget_zero_size_contributes_its_minimum);
     RUN_TEST(submenu_width_rule_u);
     RUN_TEST(scroll_panel_zero_height_is_zero);
     RUN_TEST(text_field_zero_height_takes_min);
     RUN_TEST(rounded_segments_zero_takes_theme);
     RUN_TEST(wheel_scroll_speed_zero_scrolls_default);
-    RUN_TEST(scroll_panel_roundness_is_square);
+    RUN_TEST(scroll_panel_roundness_rounds_on_request);
     RUN_TEST(theme_from_scratch_has_working_defaults);
     RUN_TEST(radio_label_color_from_theme);
     RUN_TEST(sentinel_group_defaults);

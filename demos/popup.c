@@ -93,7 +93,7 @@ int main(void) {
 
         // Button-anchored menu: the face toggles like a dropdown (a second
         // click closes) and the list hangs below it.
-        if (wlx_menu_button_begin(ctx, "Open menu", &menu_open, .menu_width = 200)) {
+        if (wlx_menu_button_begin(ctx, "Open menu", &menu_open, .list_width = 200)) {
             if (wlx_menu_item(ctx, "Copy")) {
                 snprintf(status, sizeof(status), "Menu: Copy");
             }

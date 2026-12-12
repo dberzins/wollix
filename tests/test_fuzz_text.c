@@ -173,7 +173,6 @@ static void ft_run_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *len, c
     in.mouse_y = f->my;
     in.mouse_down = f->down;
     in.mouse_clicked = f->clicked;
-    in.mouse_held = f->down;
     in.wheel_delta = f->wheel;
     in.modifiers = f->mods;
     if (f->key1 != WLX_KEY_NONE) { in.keys_pressed[f->key1] = true; in.keys_down[f->key1] = true; }

@@ -12,8 +12,8 @@ when any check finds a problem.
               headers when the block names it) comes first, then the block,
               wrapped in a function when it is statements. A block that
               includes wollix.h itself keeps its lines up to that #include
-              ahead of the prelude (its #define WLX_SHORT_NAMES must come
-              first), and a doc listed in IMPLEMENTATION_DOCS compiles with
+              ahead of the prelude (a #define there must come first), and a
+              doc listed in IMPLEMENTATION_DOCS compiles with
               WOLLIX_IMPLEMENTATION, since its examples call internals. The reader's own variables
               stay undeclared, so only two kinds of diagnostic fail: the
               API-shape classes (an unknown field or member, an undeclared
@@ -25,15 +25,19 @@ when any check finds a problem.
               CHANGELOG.md and docs/*.md names a heading or an anchor.
   names       Every wlx_ or WLX_ name in README.md and docs/*.md, outside a
               link target, exists in the headers, the web host or the build
-              files, or is on ALLOWED_NAMES below with its reason.
+              files, or is on ALLOWED_NAMES below with its reason. Every
+              wlx_ name in an entry heading of docs/API_REFERENCE.md (###
+              and deeper; a ## section names a family) is declared where
+              another source file can call it: wollix.h before its
+              `#endif // WOLLIX_H_`, or a companion header before its
+              implementation section (all of an adapter header, which has
+              none), as a prototype, a definition or a macro.
   records     No tracked file except .gitignore names a decision record
               number, a path under the development records directory, or a
               plan decision id: those records are not published, so a public
               file states its rule or links a public doc instead.
   registries  The default-option macros, the defaults functions and the
-              rows of tests/option_structs.h are one set; so are the
-              WLX_SHORT_NAMES aliases and the calls between the
-              short-names markers of tests/test_config_override.c.
+              rows of tests/option_structs.h are one set.
   options     Every option table (a table of README.md or docs/*.md whose
               first column is Field or Option and which has a Default
               column) resolves to its structs by its intro (the paragraph
@@ -45,11 +49,20 @@ when any check finds a problem.
               wlx_<x>_opt_defaults(): the column shows the value the struct
               holds, and a value resolved at use follows in parentheses,
               "`WLX_UNSET` (10)". Any other cell is prose: skipped, counted.
+  rules       Every field of every option struct in tests/option_structs.h,
+              declared in the struct or in a WLX_*_FIELDS group it embeds,
+              opens its comment with its unset rule: [Z], [U], [U signed],
+              [gap], [0 unset] or [literal], or a group field's
+              "[rule; rule2 in WLX_X_Opt]" for a struct that differs. The
+              struct's wlx_<x>_opt_defaults() must hold WLX_UNSET in a
+              [U] or [U signed] field and zero in a [Z] or [gap] field.
   identity    The tagline and the sentence that say what Wollix is
               (IDENTITY_TAGLINE and IDENTITY_SENTENCE below) appear, word
-              for word, at each site that states them: README.md, the
-              wollix.h header comment, docs/API_REFERENCE.md and the vcpkg
-              port's description. No tracked file except CHANGELOG.md
+              for word, at each site that states them (IDENTITY_SITES):
+              README.md, the wollix.h header comment,
+              docs/API_REFERENCE.md, the vcpkg port's description and the
+              two published pages, web/wollix_dashboard.html and
+              web/wollix_wasm.html. No tracked file except CHANGELOG.md
               carries a description the project has retired.
 
 Environment:
@@ -88,7 +101,7 @@ HEADERS = ["wollix.h", "wollix_editor.h", "wollix_raylib.h", "wollix_sdl3.h", "w
 # Names the docs may use although no header defines them, each with why.
 ALLOWED_NAMES = {
     "wlx_scroll_panel": "the family name of the wlx_scroll_panel_begin / _end pair",
-    "wlx_list_clipper": "the family name of the wlx_list_clipper_begin / _step / _end calls",
+    "wlx_list_clipper": "the family name of the wlx_list_clipper_begin / _height / _end calls",
     "wlx_menu": "the family name of the wlx_menu_begin / _item / _end calls",
     "wlx_image_label": "named to say that no such function exists",
     "wlx_label_image": "named to say that no such function exists",
@@ -348,6 +361,46 @@ def check_anchors():
 NAME = re.compile(r"\b(?:wlx|WLX)_[A-Za-z0-9_]+")
 
 
+COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+# A declaration or definition starts in column 0: its return type and
+# qualifiers, then the name. A call inside a body or a macro is indented.
+DECLARED = re.compile(r"^(?!#)[A-Za-z_][^\n;{}()]*?\b(wlx_\w+)\s*\(", re.M)
+DEFINED_MACRO = re.compile(r"^#\s*define\s+(wlx_\w+)", re.M)
+
+
+def public_part(path):
+    """The part of a header another source file sees: wollix.h up to its
+    include guard's end, a companion header up to its implementation
+    section, or all of a header without one (the adapters)."""
+    text = read(path)
+    end = text.find("#endif // WOLLIX_H_") if path == "wollix.h" else text.find("#ifdef WOLLIX_IMPLEMENTATION")
+    return text if end < 0 else text[:end]
+
+
+def public_names():
+    names = set()
+    for f in HEADERS:
+        code = COMMENT.sub("", public_part(f))
+        names.update(DECLARED.findall(code))
+        names.update(DEFINED_MACRO.findall(code))
+    return names
+
+
+def check_public_headings(known):
+    public = public_names()
+    headings = 0
+    for i, line in enumerate(read("docs/API_REFERENCE.md").split("\n"), 1):
+        if not re.match(r"^#{3,6}\s", line):
+            continue                                      # a ## section names a family
+        for name in re.findall(r"`(wlx_\w+)`", line):
+            headings += 1
+            if name in public:
+                continue
+            where = "only in an implementation section" if name in known else "in no header"
+            report("names", "docs/API_REFERENCE.md:%d: %s is documented but declared %s" % (i, name, where))
+    return headings
+
+
 def check_names():
     known = set()
     for f in HEADERS + glob.glob("web/*.js") + glob.glob("web/*.h") + ["Makefile", "CMakeLists.txt"]:
@@ -373,8 +426,9 @@ def check_names():
         report("names", "ALLOWED_NAMES lists %s, which no doc uses any more" % name)
     for name in sorted(set(ALLOWED_NAMES) & known):
         report("names", "ALLOWED_NAMES lists %s, which a header now defines" % name)
-    print("names: %d uses, %d allowed names, %d problems" % (used, len(ALLOWED_NAMES),
-                                                            len(failures.get("names", []))))
+    headings = check_public_headings(known)
+    print("names: %d uses, %d allowed names, %d API heading names checked, %d problems"
+          % (used, len(ALLOWED_NAMES), headings, len(failures.get("names", []))))
 
 
 # ============================================================================
@@ -432,16 +486,8 @@ def check_registries():
                       ("option_structs.h rows", rows)):
         for stem in sorted((macros | funcs | rows) - got):
             report("registries", "%s: no entry for %s" % (name, stem))
-    h = read("wollix.h")
-    block = h[h.index("#ifdef WLX_SHORT_NAMES"):h.index("#endif // WLX_SHORT_NAMES")]
-    aliases = set(re.findall(r"#define (\w+)\(", block))
-    t = read("tests/test_config_override.c")
-    body = t[t.index("// short-names:begin"):t.index("// short-names:end")]
-    called = set(re.findall(r"\b(\w+)\s*\(", body))
-    for a in sorted(aliases - called):
-        report("registries", "WLX_SHORT_NAMES alias %s is not expanded in tests/test_config_override.c" % a)
-    print("registries: %d option structs (macros %d, functions %d, rows %d), %d aliases, %d problems"
-          % (len(macros | funcs | rows), len(macros), len(funcs), len(rows), len(aliases),
+    print("registries: %d option structs (macros %d, functions %d, rows %d), %d problems"
+          % (len(macros | funcs | rows), len(macros), len(funcs), len(rows),
              len(failures.get("registries", []))))
 
 
@@ -630,6 +676,149 @@ def check_options():
 
 
 # ============================================================================
+# rules
+# ============================================================================
+
+RULE_TAGS = ("Z", "U", "U signed", "gap", "0 unset", "literal")
+RULE_TAG = re.compile(r"(?://|/\*)\s*\[([^\]]+)\]")
+
+
+def rule_of(tag):
+    """(base rule, {struct: rule}) for a tag's text, or None when malformed."""
+    parts = [p.strip() for p in tag.split(";")]
+    if parts[0] not in RULE_TAGS:
+        return None
+    over = {}
+    for p in parts[1:]:
+        m = re.fullmatch(r"(.+) in (WLX_\w+_Opt)", p)
+        if not m or m.group(1) not in RULE_TAGS:
+            return None
+        over[m.group(2)] = m.group(1)
+    return parts[0], over
+
+
+def decl_names(code):
+    """The field names one line of a struct body or a FIELDS macro declares."""
+    names = []
+    for d in code.split(";"):
+        if not d.strip() or re.fullmatch(r"\s*WLX_\w+_FIELDS\s*", d):
+            continue
+        ids = re.findall(r"[A-Za-z_]\w*", d)
+        if ids:
+            names.append(ids[-1])
+    return names
+
+
+def tagged_fields(lines, first, last, macro):
+    """{name: (tag text or None, line number)} over lines[first:last]."""
+    out = {}
+    for k in range(first, last):
+        line = lines[k]
+        code = re.sub(r"/\*.*?\*/", "", line).split("//")[0]
+        if macro:
+            code = code.rstrip().rstrip("\\")
+        elif code.strip().startswith("#"):
+            continue
+        m = RULE_TAG.search(line)
+        for name in decl_names(code):
+            out[name] = (m.group(1) if m else None, k + 1)
+    return out
+
+
+def check_rules():
+    structs, nested = option_registry()
+    decl = {}       # struct or group -> {field: (tag, line)}
+    where = {}      # struct or group -> header path
+    for h in ("wollix.h", "wollix_editor.h"):
+        lines = read(h).split("\n")
+        i = 0
+        while i < len(lines):
+            m = re.match(r"#define (WLX_\w+_FIELDS)\s*\\$", lines[i])
+            if m:
+                j = i + 1
+                while lines[j].rstrip().endswith("\\"):
+                    j += 1
+                decl[m.group(1)] = tagged_fields(lines, i + 1, j + 1, True)
+                where[m.group(1)] = h
+                i = j
+            elif re.match(r"typedef struct(?: \w+)? \{$", lines[i]):
+                j = i + 1
+                while not re.match(r"\} \w+;", lines[j]):
+                    j += 1
+                name = re.match(r"\} (\w+);", lines[j]).group(1)
+                if name in structs:
+                    decl[name] = tagged_fields(lines, i + 1, j, False)
+                    where[name] = h
+                i = j
+            i += 1
+    checks = []     # (struct, stem, field, rule, path, line)
+    for typ, (stem, groups) in sorted(structs.items()):
+        if typ not in decl:
+            report("rules", "%s: no struct body found" % typ)
+            continue
+        fields = dict((f, (typ,) + v) for f, v in decl[typ].items())
+        for g in sorted(groups):
+            todo, seen = [g], set()
+            while todo:
+                grp = todo.pop()
+                if grp in seen:
+                    continue
+                seen.add(grp)
+                todo.extend(nested.get(grp, ()))
+                for f, v in decl.get(grp, {}).items():
+                    fields.setdefault(f, (grp,) + v)
+        for f, (owner, tag, line) in sorted(fields.items()):
+            if f == "from_defaults":
+                continue
+            loc = "%s:%d" % (where[owner], line)
+            if tag is None:
+                report("rules", "%s: %s.%s has no rule tag ([Z], [U], [U signed], [gap], "
+                       "[0 unset] or [literal])" % (loc, typ, f))
+                continue
+            parsed = rule_of(tag)
+            if parsed is None:
+                report("rules", "%s: %s.%s: [%s] is not a rule tag" % (loc, typ, f, tag))
+                continue
+            rule = parsed[1].get(typ, parsed[0])
+            if rule in ("U", "U signed", "Z", "gap"):
+                checks.append((typ, stem, f, rule, loc))
+    src = ["#include <stdio.h>", "#include <string.h>", "#define WOLLIX_IMPLEMENTATION",
+           '#include "wollix.h"', '#include "wollix_editor.h"', "int main(void) {",
+           "    static const unsigned char zero[256];", "    int bad = 0;"]
+    for typ, stem, f, rule, loc in checks:
+        if rule.startswith("U"):
+            test = "__typeof__(d.%s) w = (__typeof__(d.%s))WLX_UNSET; " \
+                   "int ok = memcmp(&d.%s, &w, sizeof w) == 0;" % (f, f, f)
+            want = "WLX_UNSET"
+        else:
+            test = "int ok = memcmp(&d.%s, zero, sizeof d.%s) == 0;" % (f, f)
+            want = "zero"
+        src.append("    { %s d = wlx_%s_opt_defaults(); %s if (!ok) { printf(\"%s: %s.%s is [%s] "
+                   "but its default is not %s\\n\"); bad++; } }"
+                   % (typ, stem, test, loc, typ, f, rule, want))
+    src.append("    return bad != 0;\n}")
+    d = tempfile.mkdtemp(prefix="wlx_docs_rules_")
+    c, exe = os.path.join(d, "rules.c"), os.path.join(d, "rules")
+    open(c, "w").write("\n".join(src) + "\n")
+    r = subprocess.run([CC, "-std=gnu11", "-w", "-I" + ROOT, "-o", exe, c, "-lm"],
+                       capture_output=True, text=True, env=COMPILER_ENV)
+    if r.returncode != 0:
+        for diag in r.stderr.split("\n"):
+            if " error: " in diag:
+                report("rules", diag)
+    else:
+        run = subprocess.run([exe], capture_output=True, text=True)
+        for out in run.stdout.split("\n"):
+            if out:
+                report("rules", out)
+    for name in os.listdir(d):
+        os.unlink(os.path.join(d, name))
+    os.rmdir(d)
+    print("rules: %d option structs, %d defaults held to their tag, %d problems"
+          % (len(structs), len(checks), len(failures.get("rules", []))))
+
+
+# ============================================================================
 # identity
 # ============================================================================
 
@@ -705,7 +894,7 @@ def check_identity():
 def main():
     checks = [("blocks", check_blocks), ("pair", check_pair), ("anchors", check_anchors),
               ("names", check_names), ("records", check_records), ("registries", check_registries),
-              ("options", check_options), ("identity", check_identity)]
+              ("options", check_options), ("rules", check_rules), ("identity", check_identity)]
     only = sys.argv[1:]
     for name, fn in checks:
         if only and name not in only:

@@ -189,7 +189,7 @@ TEST(dyn_offsets_low_level_after_closed_dynamic_child) {
     test_frame_begin(&ctx, 0, 0, false, false);
 
     WLX_Layout outer = wlx_create_layout_auto(&ctx, (WLX_Rect){0, 0, 200, 600}, WLX_VERT, 20);
-    WLX_Rect r0 = wlx_get_slot_rect(&ctx, &outer, -1, 1);
+    WLX_Rect r0 = wlx_layout_slot_rect(&ctx, &outer, -1, 1);
 
     // Begun and ended after the low-level layout was created: its offsets
     // sit past the low-level layout's tail and are dead once it closes.
@@ -197,7 +197,7 @@ TEST(dyn_offsets_low_level_after_closed_dynamic_child) {
         wlx_label(&ctx, "x", .height = 10);
     wlx_layout_end(&ctx);
 
-    WLX_Rect r1 = wlx_get_slot_rect(&ctx, &outer, -1, 1);
+    WLX_Rect r1 = wlx_layout_slot_rect(&ctx, &outer, -1, 1);
     ASSERT_EQ_F(r0.y,  0.0f, 0.5f);
     ASSERT_EQ_F(r1.y, 20.0f, 0.5f);
     ASSERT_EQ_F(r1.h, 20.0f, 0.5f);

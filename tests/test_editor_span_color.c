@@ -14,19 +14,8 @@
 // ev_* (view), ew_* (wrap) and wo_* (windowed origin) fixtures, so it
 // follows test_editor_windowed_origin.c.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
-// Fixture: piece capture through draw_text_slice (exact bytes and colour)
+// Fixture: piece capture through draw_text (exact bytes and colour)
 // ============================================================================
 
 enum { SC_BAND_X_ = 9, SC_BAND_Y_ = 4, SC_LINE_H_ = 10 };
@@ -85,7 +74,7 @@ static size_t sc_fill(char *buf, size_t cap, const char *text) {
 TEST(span_color_null_identity_tabs) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
 
     char buf[64];
     size_t len = sc_fill(buf, sizeof(buf), "ab\tcd\n\tx\na\t\tb\nplain\n");
@@ -109,7 +98,7 @@ TEST(span_color_null_identity_tabs) {
 TEST(span_color_null_identity_wrapped) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
 
     char buf[128];
     size_t off = 0;
@@ -141,7 +130,7 @@ TEST(span_color_null_identity_wrapped) {
 TEST(span_color_null_identity_windowed_origin) {
     WLX_Context ctx;
     wo_ctx_init(&ctx, false);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
 
     static char buf[8200];
     size_t len = 0;
@@ -279,7 +268,7 @@ static void sc_frame_full(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
 {
     sc_q_reset();
     wo_calls = 0;
-    test_frame_begin_full(ctx, mx, my, down, clicked, down, wheel, NULL, keys_pressed, NULL, 0, text);
+    test_frame_begin_full(ctx, mx, my, down, clicked, wheel, NULL, keys_pressed, NULL, 0, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     WLX_Editor_Opt opt = wlx_default_editor_opt(.content_padding = 4, .font_size = 10,
         .border_width = 0, .wrap = o->wrap, .disabled = o->disabled,
@@ -316,7 +305,7 @@ static float sc_x(size_t b) { return (float)SC_BAND_X_ + SC_UNIT_W_ * (float)b; 
 TEST(span_color_every_word_pieces_at_stored_advances) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
     char buf[64];
     size_t len = sc_fill(buf, sizeof(buf), "hello world foo\nbar baz\n");
 
@@ -363,7 +352,7 @@ TEST(span_color_every_word_pieces_at_stored_advances) {
 TEST(span_color_edge_inside_cluster_snaps_forward) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
     char buf[64];
     size_t len = sc_fill(buf, sizeof(buf),
         "e\xCC\x81" "x" "\xF0\x9F\x87\xA9\xF0\x9F\x87\xAA" "x"
@@ -408,7 +397,7 @@ TEST(span_color_edge_inside_cluster_snaps_forward) {
 TEST(span_color_end_at_or_before_offset_progresses_one_unit) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
     char buf[32];
     size_t len = sc_fill(buf, sizeof(buf), "ab\xCC\x81" "c\n");
 
@@ -436,7 +425,7 @@ TEST(span_color_end_at_or_before_offset_progresses_one_unit) {
 TEST(span_color_end_clipped_to_record_and_document) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
     char buf[32];
     size_t len = sc_fill(buf, sizeof(buf), "abc\ndef\n");
 
@@ -478,7 +467,7 @@ TEST(span_color_edge_on_tab_and_tab_inside_span) {
     {
         WLX_Context ctx;
         test_ctx_init(&ctx, 400, 100);
-        ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+        ctx.backend.draw_text = sc_capture_draw_text_slice;
         SC_Cb cb = { .mode = SC_MODE_EDGES, .edges = edges, .edge_count = 2, .a = SC_RED_ };
         SC_Opts on = sc_opts(sc_cb, &cb);
         sc_frame(&ctx, buf, sizeof(buf), &len, &on);
@@ -498,7 +487,7 @@ TEST(span_color_edge_on_tab_and_tab_inside_span) {
     {
         WLX_Context ctx;
         test_ctx_init(&ctx, 400, 100);
-        ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+        ctx.backend.draw_text = sc_capture_draw_text_slice;
         SC_Cb cb = { .mode = SC_MODE_EDGES, .edges = edges, .edge_count = 2, .a = SC_RED_ };
         sc_reset_pieces();
         sc_q_reset();
@@ -528,6 +517,65 @@ TEST(span_color_edge_on_tab_and_tab_inside_span) {
     }
 }
 
+// A kerning stand-in: 5px a byte, less 1px for every "AV" pair, as a font
+// that kerns the pair measures it.
+static void sc_kerning_measure_slice(const char *text, size_t len, WLX_Text_Style style,
+    float *out_w, float *out_h, void *user)
+{
+    (void)user;
+    float w = 5.0f * (float)len;
+    for (size_t i = 0; i + 1 < len; i++) {
+        if (text[i] == 'A' && text[i + 1] == 'V') w -= 1.0f;
+    }
+    if (out_w) *out_w = w;
+    if (out_h) *out_h = (float)(style.font_size > 0 ? style.font_size : 10);
+}
+
+// With no covering entry the drawer measures, and it places each span
+// where the caret and the selection put that offset: the prefix measure
+// from the record's start (wlx_text_record_x_at). On a kerning backend the
+// sum of the pieces' own widths is not that prefix: "AV" measures 9 where
+// "A" and "V" measure 5 each, so an "X" after them belongs at 9, not 10.
+TEST(span_color_measured_spans_sit_where_the_caret_does) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 100);
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
+    ctx.backend.measure_text = sc_kerning_measure_slice;
+    static const size_t edges[] = { 1, 2 };
+    SC_Cb cb = { .mode = SC_MODE_EDGES, .edges = edges, .edge_count = 2, .a = SC_RED_ };
+    char buf[] = "AVX";
+    sc_reset_pieces();
+    sc_q_reset();
+    test_frame_begin(&ctx, 0, 0, false, false);
+    WLX_Text_Line_Record rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.visible_start = 0;
+    rec.visible_end = 3;
+    rec.origin_x = 9.0f;
+    rec.origin_y = 4.0f;
+    rec.line_h = 10.0f;
+    WLX_Text_Span_Draw_Args args = {
+        .ctx = &ctx, .text = buf, .len = 3, .line = &rec,
+        .ts = { .font_size = 10, .color = { 255, 255, 255, 255 } },
+        .tab_advance = 20.0f, .entry = NULL,
+        .line_index = 0, .line_start = 0, .line_next = 3,
+        .span_color = sc_cb, .span_user = &cb,
+        .theme = ctx.theme, .disabled = false, .opacity = 1.0f,
+    };
+    wlx_text_draw_record_spans(&args);
+    test_frame_end(&ctx);
+
+    WLX_Text_Measure_Args m = { &ctx, buf, 3, args.ts, args.tab_advance, 10.0f };
+    float caret_after_v = 0.0f;
+    ASSERT_TRUE(wlx_text_record_x_at(&m, NULL, 0, 2, &caret_after_v));
+    ASSERT_EQ_F(9.0f, caret_after_v, 0.01f);
+    ASSERT_EQ_INT(3, sc_piece_count);
+    SC_EXPECT_PIECE(0, "A", 9.0f, 4.0f);
+    SC_EXPECT_PIECE(1, "V", 9.0f + 5.0f, 4.0f);
+    SC_EXPECT_PIECE(2, "X", 9.0f + caret_after_v, 4.0f);
+    wlx_context_destroy(&ctx);
+}
+
 // ============================================================================
 // Rows and windows query from their own start
 // ============================================================================
@@ -538,7 +586,7 @@ TEST(span_color_edge_on_tab_and_tab_inside_span) {
 TEST(span_color_span_crosses_wrapped_row) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
     char buf[128];
     memset(buf, 'a', 80);
     buf[80] = '\n';
@@ -576,7 +624,7 @@ TEST(span_color_span_crosses_wrapped_row) {
 TEST(span_color_span_crosses_windowed_origin) {
     WLX_Context ctx;
     wo_ctx_init(&ctx, false);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
     static char buf[8200];
     size_t len = wo_fill_giant(buf, sizeof(buf));
 
@@ -614,7 +662,7 @@ TEST(span_color_span_crosses_windowed_origin) {
 TEST(span_color_zero_is_front_color) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
-    ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+    ctx.backend.draw_text = sc_capture_draw_text_slice;
     char buf[16];
     size_t len = sc_fill(buf, sizeof(buf), "abc\n");
 
@@ -653,7 +701,7 @@ TEST(span_color_disabled_and_opacity_applied) {
 
         WLX_Context ctx_front;
         test_ctx_init(&ctx_front, 400, 100);
-        ctx_front.backend.draw_text_slice = sc_capture_draw_text_slice;
+        ctx_front.backend.draw_text = sc_capture_draw_text_slice;
         SC_Opts as_front = sc_opts(NULL, NULL);
         as_front.disabled = disabled;
         as_front.opacity = opacity;
@@ -668,7 +716,7 @@ TEST(span_color_disabled_and_opacity_applied) {
 
         WLX_Context ctx;
         test_ctx_init(&ctx, 400, 100);
-        ctx.backend.draw_text_slice = sc_capture_draw_text_slice;
+        ctx.backend.draw_text = sc_capture_draw_text_slice;
         SC_Cb cb = { .mode = SC_MODE_CONST, .a = SC_BLUE_ };
         SC_Opts on = sc_opts(sc_cb, &cb);
         on.disabled = disabled;
@@ -804,7 +852,7 @@ TEST(span_color_no_extra_measures_on_steady_frame) {
         for (int hook = 0; hook < 2; hook++) {
             WLX_Context ctx;
             test_ctx_init(&ctx, 400, 100);
-            ctx.backend.measure_text_slice = wo_counting_measure;
+            ctx.backend.measure_text = wo_counting_measure;
             char buf[512];
             memcpy(buf, doc, sizeof(buf));
             size_t len = len0;
@@ -841,6 +889,7 @@ SUITE(editor_span_color) {
     RUN_TEST(span_color_end_at_or_before_offset_progresses_one_unit);
     RUN_TEST(span_color_end_clipped_to_record_and_document);
     RUN_TEST(span_color_edge_on_tab_and_tab_inside_span);
+    RUN_TEST(span_color_measured_spans_sit_where_the_caret_does);
     RUN_TEST(span_color_span_crosses_wrapped_row);
     RUN_TEST(span_color_span_crosses_windowed_origin);
     RUN_TEST(span_color_zero_is_front_color);

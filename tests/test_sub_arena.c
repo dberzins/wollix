@@ -1,13 +1,5 @@
 // test_sub_arena.c - unit tests for allocator callbacks and sub-arena helpers
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-
 typedef struct {
     size_t alloc_calls;
     size_t realloc_calls;

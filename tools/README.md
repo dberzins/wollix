@@ -1,9 +1,10 @@
 # tools/
 
-The documentation gate, and manual regeneration tooling for gallery and
-dashboard assets. Nothing here runs on the default build, test, or demo
-paths: `make docs-check` runs the first, and contributors invoke the
-asset scripts only when the underlying asset source changes.
+The documentation gate, a browser check of the web host, and manual
+regeneration tooling for gallery and dashboard assets. Nothing here runs
+on the default build, test, or demo paths: `make docs-check` runs the
+first, `make web-check` the second, and contributors invoke the asset
+scripts only when the underlying asset source changes.
 
 ## docs_check.py - the documentation gate
 
@@ -21,13 +22,15 @@ and fails when any check finds a problem:
   a heading or an anchor.
 - **names**: every `wlx_` / `WLX_` name in the docs exists in a header,
   the web host or a build file, or is listed in the script's
-  `ALLOWED_NAMES` with its reason.
+  `ALLOWED_NAMES` with its reason. Every `wlx_` name in an entry heading
+  of `docs/API_REFERENCE.md` (`###` and deeper) is declared where another
+  source file can call it: in `wollix.h` before its include guard ends,
+  or in a companion header outside its implementation section.
 - **records**: no tracked file cites a decision record number, a path
   under the unpublished development records, or a plan decision id; a
   public file states its rule or links a public doc.
 - **registries**: the default-option macros, the defaults functions and
-  `tests/option_structs.h` list the same option structs, and every
-  `WLX_SHORT_NAMES` alias is expanded in `tests/test_config_override.c`.
+  `tests/option_structs.h` list the same option structs.
 - **options**: every option table names its struct in the paragraph above
   it (or its field group in its heading), and every Default cell that is a
   code span equals what the struct's `wlx_<x>_opt_defaults()` holds, a
@@ -43,6 +46,67 @@ and fails when any check finds a problem:
 `DOCS_INCLUDES` sets the backend include directories (default: Raylib,
 SDL3 and SDL3_ttf under `~/opt`); `python3 tools/docs_check.py names`
 runs one check.
+
+## web_check.py - the web host's text measuring, in a browser
+
+`make web-check` builds `web/checks/text_check.c` with the published
+modules' flags, once as published and once with the adapter's
+measurement cache compiled out, checks their imports against the host,
+and runs this script
+from the repository root (Python 3, standard library only). It serves a
+temporary site on 127.0.0.1 and runs the module in headless Chrome over
+the DevTools protocol; Firefox, when installed, runs the accuracy
+scenario as well, its page posting the results back to the script.
+
+- **host-tables**: no browser, and run first. The values the host keeps
+  by hand in `web/wollix_wasm.js`, against the C side. `INPUT_OFFSETS`
+  and the two text capacities are compared with the asserts in
+  `wollix_wasm.h`, which the compiler holds to `WLX_Input_State`; every
+  field of the struct must be asserted. `WLX_KEY`, `WLX_KEY_COUNT` and
+  `WLX_MOD` are compared with the enums in `wollix.h`, entry by entry. A
+  struct re-pack or a key renumbering that leaves the host behind fails
+  here, whichever field it touches.
+- **accuracy**: at every unit end of 400 generated log lines, short UI
+  strings and a mixed set (accents, combining marks, CJK, emoji
+  sequences, Greek, Cyrillic, tabs), the host's `measure_text_advances`
+  against its own whole-prefix `measure_text`, at 14 and 16 px.
+- **page-move**: Page Down through a 10 MiB log in a read-only
+  `wlx_editor`, and the time inside the host's measuring imports in the
+  frames that bring a page of lines into view.
+- **unchanged**: resting frames with the editor focused, and how many
+  whole-string measures still cross into the host.
+- **scale**: every line of the three sets measured whole at pixel ratios
+  1 and 2. The widths must not differ, because the adapter's measurement
+  cache is cleared one frame after a content-scale change.
+- **nocache**: the accuracy scenario again, on the module built with
+  `-DWLX_WASM_TEXT_CACHE_CAP=0`.
+- **startup**: a face loaded in the module's init, its file served half a
+  second late, is measured from the first frame.
+- **late-load**: a face loaded on frame 10, its file served two seconds
+  late, swaps in while the loop rests. Expected: one change of the text
+  environment, frames again, then rest.
+- **failed-load**: a missing font file. Expected: one console report,
+  the default face's widths, and no frames afterwards.
+- **imports**: the published dashboard and gallery modules
+  (`--published`) take none of the host's font imports.
+- **first-frame**: the editor's first frame and its measuring, reported
+  only.
+
+The accuracy, page-move, unchanged and scale scenarios run in the
+default face and in JetBrains Mono, which the module loads with
+`wlx_wasm_font_load`. The script serves the font and its licence from
+`demos/assets/`, and holds any request with a `delay` query that many
+seconds.
+
+Each bound in the script's `BOUNDS` is either enforced or reported; a
+reported bound prints whether it is met and never fails the run.
+`--report` enforces none, `--no-firefox` skips Firefox, `--serve` runs
+no scenario but serves the check pages and prints their addresses, so
+they can be looked at in a browser, and
+`WEB_CHECK_CHROME` / `WEB_CHECK_FIREFOX` name the browsers. It needs a
+local browser, so it is not part of `make test` or CI. Exit status: 0
+when every enforced bound holds, 1 when one fails, 2 when the check could
+not run.
 
 ## gen_icon_atlas.sh - icon atlas regenerator
 

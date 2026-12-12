@@ -1,5 +1,6 @@
 // test_adapter_raylib.c - the Raylib adapter's input path,
-// wlx_raylib_wait_frame and its text draw against a Raylib stand-in.
+// wlx_raylib_wait_frame, its text draw, its rounded outline and its
+// clipboard cap against a Raylib stand-in.
 //
 // Raylib's PollInputEvents erases what the poll before it brought: press
 // edges, repeat flags, the wheel, the character queue, a close request, a
@@ -17,9 +18,15 @@
 // Raylib into the link.
 
 #include <raylib.h>
+// A small clipboard cap, so the cap test needs no 16 MiB string.
+#define WLX_RAYLIB_CLIPBOARD_MAX 16u
 #define WOLLIX_IMPLEMENTATION
 #include "wollix.h"
 #include "wollix_raylib.h"
+// The adapter keeps its timing macros to itself.
+#if defined(WLX_RAYLIB_SCOPE_BEGIN) || defined(WLX_RAYLIB_SCOPE_END) || defined(WLX_RAYLIB_PERF_INC)
+#error "the adapter header leaks its timing macros"
+#endif
 #include "tests.h"
 #include "test_mock_backend.h"
 
@@ -189,6 +196,7 @@ static struct {
     int     lookups;            // GetGlyphIndex calls
     int     draw_text_ex;       // DrawTextEx calls
     char    draw_text_ex_text[64];
+    int     measure_text_ex;    // MeasureTextEx calls: measurement-cache misses
 } rt;
 
 Font GetFontDefault(void) { return rt.default_font; }
@@ -226,6 +234,16 @@ int GetCodepointNext(const char *text, int *codepointSize) {
         return ((p[0] & 0x1f) << 6) | (p[1] & 0x3f);
     }
     return (p[0] & 0x80) == 0 ? p[0] : 0x3f;
+}
+
+// A width that tells strings apart by length and last byte; the cache tests
+// count the calls.
+Vector2 MeasureTextEx(Font font, const char *text, float fontSize, float spacing) {
+    (void)font; (void)spacing;
+    rt.measure_text_ex++;
+    size_t n = text != NULL ? strlen(text) : 0;
+    float last = n > 0 ? (float)(unsigned char)text[n - 1] / 256.0f : 0.0f;
+    return (Vector2){ (float)n * fontSize * 0.5f + last, fontSize };
 }
 
 void DrawTextEx(Font font, const char *text, Vector2 position, float fontSize, float spacing, Color tint) {
@@ -316,7 +334,7 @@ static void ra_loop_once(WLX_Context *ctx, RA_App *app) {
     wlx_begin(ctx, (WLX_Rect){ 0, 0, 400, 300 }, wlx_process_raylib_input);
     if (app->frames < RA_FRAMES) {
         app->frame_clock[app->frames] = rl.clock;
-        app->frame_dt[app->frames] = wlx_get_frame_time(ctx);
+        app->frame_dt[app->frames] = wlx_frame_time(ctx);
     }
     app->frames++;
 
@@ -405,7 +423,7 @@ TEST(raylib_wait_keeps_typed_text) {
     rl_reset();
     ra_ctx_init(&ctx);
     rl_push(1.000, EV_CHAR, 'a', 0, 0);
-    rl_push(1.004, EV_CHAR, 'b', 0, 0);
+    rl_push(1.000, EV_CHAR, 'b', 0, 0);   // the same poll as 'a', whatever the slice
     rl_push(1.030, EV_CHAR, 'c', 0, 0);
     rl_push(2.000, EV_CHAR, 0x4E2D, 0, 0);
     for (int i = 0; i < 16; i++) rl_push(3.0, EV_CHAR, 'A' + i, 0, 0);
@@ -416,7 +434,7 @@ TEST(raylib_wait_keeps_typed_text) {
     app.text[app.text_len] = '\0';
     ASSERT_EQ_STR("abc\xE4\xB8\xAD" "ABCDEFGHIJKLMNOP", app.text);
     // The first character reached a frame within one slice of being typed.
-    ASSERT_TRUE(app.text_clock >= 1.0 && app.text_clock <= 1.0 + RL_FRAME + 1e-9);
+    ASSERT_TRUE(app.text_clock >= 1.0 && app.text_clock <= 1.0 + WLX_RAYLIB_WAIT_SLICE + 1e-9);
     ASSERT_EQ_INT(0, rl.blocking_polls);
     wlx_context_destroy(&ctx);
 }
@@ -509,7 +527,7 @@ TEST(raylib_wait_ends_on_focus_and_scale) {
 
 // With a frame scheduled and nothing arriving, the helper returns once the
 // delay has passed: not before it, and no later than one slice after. It
-// sleeps in slices of at most a sixtieth of a second and never blocks.
+// sleeps in slices of at most WLX_RAYLIB_WAIT_SLICE and never blocks.
 TEST(raylib_wait_returns_when_the_delay_passes) {
     WLX_Context ctx;
     RA_App app = { .call_helper = true, .request = 0.25f };
@@ -523,9 +541,9 @@ TEST(raylib_wait_returns_when_the_delay_passes) {
     for (int i = 3; i < app.frames - 1; i++) {
         double gap = app.frame_clock[i] - app.frame_clock[i - 1];
         ASSERT_TRUE(gap >= 0.25 + RL_FRAME - 1e-9);
-        ASSERT_TRUE(gap <= 0.25 + 2.0 * RL_FRAME + 1e-9);
+        ASSERT_TRUE(gap <= 0.25 + RL_FRAME + WLX_RAYLIB_WAIT_SLICE + 1e-9);
     }
-    ASSERT_TRUE(rl.longest_sleep <= RL_FRAME + 1e-9);
+    ASSERT_TRUE(rl.longest_sleep <= WLX_RAYLIB_WAIT_SLICE + 1e-9);
     ASSERT_EQ_INT(0, rl.blocking_polls);
     wlx_context_destroy(&ctx);
 }
@@ -625,6 +643,33 @@ TEST(raylib_wait_ends_on_every_edge) {
     ASSERT_EQ_INT(1, app.presses[WLX_KEY_F1]);
     ASSERT_TRUE(app.closed);
     ASSERT_TRUE(app.frames < 80);            // it rested between them
+    wlx_context_destroy(&ctx);
+}
+
+// The watch covers the far ends of what it watches as well: a wheel step
+// that is horizontal only, the last mouse button (BACK) and the last key
+// (KB_MENU), and a function key past F1. Each ends a ten-second wait at
+// once; a watch narrowed to the vertical wheel, the first buttons or the
+// keys up to F1 would sleep through them.
+TEST(raylib_wait_ends_on_the_watch_edges) {
+    WLX_Context ctx;
+    RA_App app = { .call_helper = true, .request = 10.0f };
+    rl_reset();
+    ra_ctx_init(&ctx);
+    static const double at[] = { 1.0, 1.5, 2.0, 2.5, 3.0, 3.5 };
+    rl_push(at[0], EV_WHEEL, 0, 1.0f, 0.0f);
+    rl_push(at[1], EV_BUTTON_DOWN, MOUSE_BUTTON_BACK, 0, 0);
+    rl_push(at[2], EV_BUTTON_UP,   MOUSE_BUTTON_BACK, 0, 0);
+    rl_push(at[3], EV_KEY_DOWN, KEY_KB_MENU, 0, 0);
+    rl_push(at[4], EV_KEY_UP,   KEY_KB_MENU, 0, 0);
+    rl_push(at[5], EV_KEY_DOWN, KEY_F12, 0, 0);
+    rl_push(5.0, EV_CLOSE, 0, 0, 0);
+
+    ra_run(&ctx, &app, 20.0, RA_FRAMES);
+
+    for (size_t i = 0; i < sizeof at / sizeof at[0]; i++) ASSERT_TRUE(ra_frame_soon_after(&app, at[i]));
+    ASSERT_TRUE(app.closed);
+    ASSERT_TRUE(app.frames < 40);            // it rested between them
     wlx_context_destroy(&ctx);
 }
 
@@ -748,8 +793,12 @@ TEST(raylib_text_table_follows_a_font_changed_in_place) {
     rt_draw(&f, "A");
     ASSERT_EQ_INT(1, rt_quad_glyph(2));
 
-    // Fewer glyphs than the remembered index: it is not read.
-    rt_font_set(&f, (int[]){ 'B' }, 1);
+    // The font shrunk in place to one glyph, 'B' now first, with the old
+    // glyphs still in the array past the new count: 'B' is still at the
+    // remembered index 2 there, but past glyphCount it is not read.
+    f.glyphs[0].value = 'B';
+    f.font.glyphCount = 1;
+    ASSERT_EQ_INT('B', f.glyphs[2].value);
     rt_draw(&f, "B");
     ASSERT_EQ_INT(0, rt_quad_glyph(3));
 }
@@ -876,7 +925,301 @@ TEST(raylib_text_advances_share_the_table) {
     ASSERT_EQ_INT(2, rt.lookups);
 }
 
+// The frame-time callback is the adapter's frame hook: the core calls it
+// exactly once per frame, whatever input handler runs, and each call counts
+// one frame for the measurement cache's eviction order (the core suite
+// covers the order itself). Three frames through wlx_begin, three counted.
+TEST(raylib_frame_hook_counts_each_frame_for_the_cache) {
+    WLX_Context ctx;
+    ra_ctx_init(&ctx);
+    uint32_t before = g_wlx_raylib_text_cache.frame;
+    for (int i = 0; i < 3; i++) {
+        wlx_begin(&ctx, (WLX_Rect){ 0, 0, 400, 300 }, wlx_process_raylib_input);
+        wlx_end(&ctx);
+    }
+    ASSERT_EQ_INT(3, (int)(g_wlx_raylib_text_cache.frame - before));
+    wlx_context_destroy(&ctx);
+}
+
+// The measurement half of wlx_raylib_text_cache_clear: a measure kept in
+// the table is taken from MeasureTextEx again after a clear.
+TEST(raylib_text_cache_clear_drops_the_measurements) {
+    RT_Font f;
+    float w, h;
+    rt_reset();
+    rt_font_set(&f, (int[]){ 'A' }, 1);
+    WLX_Text_Style s = rt_style(&f);
+    wlx_raylib_measure_text_slice("abc", 3, s, &w, &h, NULL);
+    wlx_raylib_measure_text_slice("abc", 3, s, &w, &h, NULL);
+    ASSERT_EQ_INT(1, rt.measure_text_ex);
+    wlx_raylib_text_cache_clear();
+    wlx_raylib_measure_text_slice("abc", 3, s, &w, &h, NULL);
+    ASSERT_EQ_INT(2, rt.measure_text_ex);
+}
+
+// The font, the size and the spacing are each in the measurement key: the
+// same text in another of any of them is measured on its own, and each is
+// then kept.
+TEST(raylib_text_cache_key_tells_font_size_and_spacing_apart) {
+    RT_Font f, g;
+    float w, h;
+    rt_reset();
+    rt_font_set(&f, (int[]){ 'A' }, 1);
+    rt_font_set(&g, (int[]){ 'A' }, 1);
+    WLX_Text_Style styles[4];
+    styles[0] = rt_style(&f);
+    styles[1] = rt_style(&g);                      // font
+    styles[2] = rt_style(&f);
+    styles[2].font_size = 30;                      // size
+    styles[3] = rt_style(&f);
+    styles[3].spacing = 0;                         // spacing
+    for (int i = 0; i < 4; i++) {
+        wlx_raylib_measure_text_slice("abc", 3, styles[i], &w, &h, NULL);
+        ASSERT_EQ_INT(i + 1, rt.measure_text_ex);
+    }
+    for (int i = 0; i < 4; i++) wlx_raylib_measure_text_slice("abc", 3, styles[i], &w, &h, NULL);
+    ASSERT_EQ_INT(4, rt.measure_text_ex);
+}
+
+// A space measured at ten sizes every frame, as the core's line-height probe
+// does in a page of ten text styles, reaches MeasureTextEx once per size:
+// its entries do not share one probe window. When they did, three of them
+// were measured again every frame.
+TEST(raylib_text_cache_keeps_a_space_in_many_sizes) {
+    float w, h;
+    rt_reset();
+    for (int frame = 0; frame < 5; frame++) {
+        (void)wlx_raylib_get_frame_time(NULL);
+        rt.measure_text_ex = 0;
+        for (int size = 10; size < 20; size++) {
+            WLX_Text_Style s = { .font = WLX_FONT_DEFAULT, .font_size = size };
+            wlx_raylib_measure_text_slice(" ", 1, s, &w, &h, NULL);
+        }
+        ASSERT_EQ_INT(frame == 0 ? 10 : 0, rt.measure_text_ex);
+    }
+}
+
+// A change of the context's text environment (a style transform, a content
+// scale) drops the measurements at the next input step, as on the web; a
+// steady one keeps them.
+TEST(raylib_text_cache_clears_when_the_text_environment_changes) {
+    WLX_Context ctx;
+    RT_Font f;
+    float w, h;
+    test_ctx_init(&ctx, 400, 300);
+    rt_reset();
+    rt_font_set(&f, (int[]){ 'A' }, 1);
+    WLX_Text_Style s = rt_style(&f);
+    wlx_process_raylib_input(&ctx);              // adopt this context's environment
+    wlx_raylib_measure_text_slice("abc", 3, s, &w, &h, NULL);
+    wlx_process_raylib_input(&ctx);
+    wlx_raylib_measure_text_slice("abc", 3, s, &w, &h, NULL);
+    ASSERT_EQ_INT(1, rt.measure_text_ex);
+
+    ctx.text_env_generation++;
+    wlx_process_raylib_input(&ctx);
+    wlx_raylib_measure_text_slice("abc", 3, s, &w, &h, NULL);
+    ASSERT_EQ_INT(2, rt.measure_text_ex);
+    wlx_raylib_measure_text_slice("abc", 3, s, &w, &h, NULL);
+    ASSERT_EQ_INT(2, rt.measure_text_ex);
+    wlx_context_destroy(&ctx);
+}
+
+// ============================================================================
+// Outlines
+// ============================================================================
+
+// The rounded fill and outline calls the adapter hands Raylib, recorded.
+// A rounded outline is rings and rects whose geometry the adapter states
+// itself; DrawRectangleRoundedLinesEx, whose placement differs between
+// Raylib versions, must not be called.
+typedef struct {
+    Vector2 center;
+    float   inner, outer, start, end;
+    int     segments;
+} RO_Ring;
+
+static struct {
+    int       rounded_lines, fills, square_lines, ring_count, rect_count;
+    Rectangle fill_rec;          // the last DrawRectangleRounded
+    float     fill_roundness;
+    int       fill_segments;
+    Rectangle square_rec;        // the last DrawRectangleLinesEx
+    float     square_thick;
+    RO_Ring   rings[8];
+    Rectangle rects[8];
+} ro;
+
+void DrawRectangleRoundedLinesEx(Rectangle rec, float roundness, int segments, float lineThick, Color color) {
+    (void)rec; (void)roundness; (void)segments; (void)lineThick; (void)color;
+    ro.rounded_lines++;
+}
+
+void DrawRectangleRounded(Rectangle rec, float roundness, int segments, Color color) {
+    (void)color;
+    ro.fills++;
+    ro.fill_rec = rec;
+    ro.fill_roundness = roundness;
+    ro.fill_segments = segments;
+}
+
+void DrawRectangleLinesEx(Rectangle rec, float lineThick, Color color) {
+    (void)color;
+    ro.square_lines++;
+    ro.square_rec = rec;
+    ro.square_thick = lineThick;
+}
+
+void DrawRing(Vector2 center, float innerRadius, float outerRadius, float startAngle, float endAngle, int segments, Color color) {
+    (void)color;
+    if (ro.ring_count < 8) {
+        ro.rings[ro.ring_count] = (RO_Ring){ center, innerRadius, outerRadius, startAngle, endAngle, segments };
+    }
+    ro.ring_count++;
+}
+
+void DrawRectangleRec(Rectangle rec, Color color) {
+    (void)color;
+    if (ro.rect_count < 8) ro.rects[ro.rect_count] = rec;
+    ro.rect_count++;
+}
+
+static void ro_outline(WLX_Rect r, float roundness, int segments, float thick) {
+    memset(&ro, 0, sizeof ro);
+    wlx_raylib_draw_rect_rounded_lines(r, roundness, segments, thick, (WLX_Color){ 1, 2, 3, 255 }, NULL);
+}
+
+// The corner geometry DrawRectangleRounded draws for a rect: its radius is
+// roundness (at most 1) times the shorter side / 2, and its corner centres
+// sit that radius in from each side.
+static float ro_fill_radius(Rectangle rec, float roundness) {
+    if (roundness > 1.0f) roundness = 1.0f;
+    return rec.width > rec.height ? (rec.height * roundness) / 2 : (rec.width * roundness) / 2;
+}
+
+// Each ring is a quarter on one of the fill's corner centres, from the
+// fill's radius in by the stroke; the sides lie inside the rect, between
+// the corners, `thick` wide.
+static void ro_check_outline(WLX_Rect r, float roundness, float thick) {
+    Rectangle rec = { r.x, r.y, r.w, r.h };
+    float radius = ro_fill_radius(rec, roundness);
+    float left = rec.x + radius, right = (rec.x + rec.width) - radius;
+    float top = rec.y + radius, bottom = (rec.y + rec.height) - radius;
+    const RO_Ring want[4] = {
+        { { left,  top },    radius - thick, radius, 180.0f, 270.0f, 0 },
+        { { right, top },    radius - thick, radius, 270.0f, 360.0f, 0 },
+        { { right, bottom }, radius - thick, radius,   0.0f,  90.0f, 0 },
+        { { left,  bottom }, radius - thick, radius,  90.0f, 180.0f, 0 },
+    };
+    ASSERT_EQ_INT(0, ro.rounded_lines);
+    ASSERT_EQ_INT(4, ro.ring_count);
+    for (int k = 0; k < 4; k++) {
+        ASSERT_EQ_F(want[k].center.x, ro.rings[k].center.x, 0.0f);
+        ASSERT_EQ_F(want[k].center.y, ro.rings[k].center.y, 0.0f);
+        ASSERT_EQ_F(want[k].inner, ro.rings[k].inner, 0.0f);
+        ASSERT_EQ_F(want[k].outer, ro.rings[k].outer, 0.0f);
+        ASSERT_EQ_F(want[k].start, ro.rings[k].start, 0.0f);
+        ASSERT_EQ_F(want[k].end, ro.rings[k].end, 0.0f);
+    }
+    for (int k = 0; k < ro.rect_count && k < 8; k++) {
+        Rectangle q = ro.rects[k];
+        ASSERT_TRUE(q.x >= rec.x && q.y >= rec.y);
+        ASSERT_TRUE(q.x + q.width <= rec.x + rec.width && q.y + q.height <= rec.y + rec.height);
+        bool horizontal = q.height == thick && q.x == left && q.width == right - left;
+        bool vertical = q.width == thick && q.y == top && q.height == bottom - top;
+        ASSERT_TRUE(horizontal || vertical);
+    }
+}
+
+// Outlines lie inside the rect, on the fill's own corners.
+TEST(raylib_rounded_outline_lies_inside_the_rect) {
+    // 100x40 at roundness 0.5: corner radius 10. A 4 px stroke: rings from
+    // 6 to 10 on centres 10 in from each side, sides 4 wide between them.
+    ro_outline((WLX_Rect){ 10, 20, 100, 40 }, 0.5f, 8, 4.0f);
+    ro_check_outline((WLX_Rect){ 10, 20, 100, 40 }, 0.5f, 4.0f);
+    ASSERT_EQ_INT(4, ro.rect_count);
+    ASSERT_EQ_F(20.0f, ro.rects[0].x, 0.0f);
+    ASSERT_EQ_F(20.0f, ro.rects[0].y, 0.0f);
+    ASSERT_EQ_F(80.0f, ro.rects[0].width, 0.0f);
+    ASSERT_EQ_F(4.0f, ro.rects[0].height, 0.0f);
+
+    // A 1 px stroke is drawn the same way, never as a line on the edge.
+    ro_outline((WLX_Rect){ 10, 20, 100, 40 }, 0.5f, 8, 1.0f);
+    ro_check_outline((WLX_Rect){ 10, 20, 100, 40 }, 0.5f, 1.0f);
+
+    // A pill at a half-pixel position: no straight left and right sides.
+    ro_outline((WLX_Rect){ 10.5f, 20.5f, 32, 18 }, 1.0f, 16, 1.0f);
+    ro_check_outline((WLX_Rect){ 10.5f, 20.5f, 32, 18 }, 1.0f, 1.0f);
+    ASSERT_EQ_INT(2, ro.rect_count);
+
+    // A corner radius no larger than the stroke leaves no inner radius:
+    // the stroke stays inside, square.
+    ro_outline((WLX_Rect){ 0, 0, 100, 40 }, 0.1f, 8, 4.0f);
+    ASSERT_EQ_INT(0, ro.rounded_lines);
+    ASSERT_EQ_INT(0, ro.ring_count);
+    ASSERT_EQ_INT(1, ro.square_lines);
+    ASSERT_EQ_F(0.0f, ro.square_rec.x, 0.0f);
+    ASSERT_EQ_F(100.0f, ro.square_rec.width, 0.0f);
+    ASSERT_EQ_F(4.0f, ro.square_thick, 0.0f);
+}
+
+// A fill and its outline draw one corner polygon: the same segment count,
+// resolved by the adapter where Raylib would pick one itself (below 4).
+TEST(raylib_rounded_fill_and_outline_share_the_segment_count) {
+    WLX_Rect r = { 10, 20, 100, 40 };   // corner radius 10
+    int counts[] = { 0, 8 };
+    for (size_t k = 0; k < sizeof counts / sizeof counts[0]; k++) {
+        memset(&ro, 0, sizeof ro);
+        wlx_raylib_draw_rect_rounded(r, 0.5f, counts[k], (WLX_Color){ 1, 2, 3, 255 }, NULL);
+        int fill_segments = ro.fill_segments;
+        ro_outline(r, 0.5f, counts[k], 2.0f);
+        ASSERT_EQ_INT(4, ro.ring_count);
+        for (int i = 0; i < 4; i++) ASSERT_EQ_INT(fill_segments, ro.rings[i].segments);
+        ASSERT_TRUE(fill_segments >= 1);
+    }
+    // Raylib's own count for a 10 px radius at its 0.5 px error rate.
+    memset(&ro, 0, sizeof ro);
+    wlx_raylib_draw_rect_rounded(r, 0.5f, 0, (WLX_Color){ 1, 2, 3, 255 }, NULL);
+    ASSERT_EQ_INT(2, ro.fill_segments);
+}
+
+// A stroke too thick for its rect fills the rect, with its own roundness.
+TEST(raylib_rounded_outline_too_thick_fills) {
+    ro_outline((WLX_Rect){ 5, 6, 40, 8 }, 0.5f, 8, 4.0f);
+    ASSERT_EQ_INT(0, ro.rounded_lines);
+    ASSERT_EQ_INT(0, ro.ring_count);
+    ASSERT_EQ_INT(1, ro.fills);
+    ASSERT_EQ_F(5.0f, ro.fill_rec.x, 0.0f);
+    ASSERT_EQ_F(6.0f, ro.fill_rec.y, 0.0f);
+    ASSERT_EQ_F(40.0f, ro.fill_rec.width, 0.0f);
+    ASSERT_EQ_F(8.0f, ro.fill_rec.height, 0.0f);
+    ASSERT_EQ_F(0.5f, ro.fill_roundness, 0.0f);
+}
+
+// ============================================================================
+// Clipboard
+// ============================================================================
+
+static const char *rc_clipboard;
+
+const char *GetClipboardText(void) { return rc_clipboard; }
+
+// A paste reaches the core capped, as on SDL3 and the web: under the TU's
+// 16-byte cap, 15 bytes and a NUL, cut where a UTF-8 sequence would split.
+TEST(raylib_clipboard_get_is_capped) {
+    rc_clipboard = "abcdefghijklmn\xc3\xa9xyz";   // a 2-byte e-acute from byte 14
+    ASSERT_EQ_STR(wlx_raylib_clipboard_get(NULL), "abcdefghijklmn");
+    rc_clipboard = "short";
+    ASSERT_EQ_STR(wlx_raylib_clipboard_get(NULL), "short");
+    rc_clipboard = NULL;
+    ASSERT_EQ_STR(wlx_raylib_clipboard_get(NULL), "");
+}
+
 SUITE(adapter_raylib) {
+    RUN_TEST(raylib_clipboard_get_is_capped);
+    RUN_TEST(raylib_rounded_outline_lies_inside_the_rect);
+    RUN_TEST(raylib_rounded_outline_too_thick_fills);
+    RUN_TEST(raylib_rounded_fill_and_outline_share_the_segment_count);
     RUN_TEST(raylib_text_places_glyphs_like_draw_text_ex);
     RUN_TEST(raylib_text_looks_a_codepoint_up_once);
     RUN_TEST(raylib_text_table_follows_a_font_changed_in_place);
@@ -887,10 +1230,16 @@ SUITE(adapter_raylib) {
     RUN_TEST(raylib_text_more_fonts_than_tables);
     RUN_TEST(raylib_text_cache_clear_releases_the_tables);
     RUN_TEST(raylib_text_advances_share_the_table);
+    RUN_TEST(raylib_frame_hook_counts_each_frame_for_the_cache);
+    RUN_TEST(raylib_text_cache_clear_drops_the_measurements);
+    RUN_TEST(raylib_text_cache_key_tells_font_size_and_spacing_apart);
+    RUN_TEST(raylib_text_cache_clears_when_the_text_environment_changes);
+    RUN_TEST(raylib_text_cache_keeps_a_space_in_many_sizes);
     RUN_TEST(raylib_wait_blocks_until_an_event);
     RUN_TEST(raylib_wait_keeps_typed_text);
     RUN_TEST(raylib_wait_keeps_edges);
     RUN_TEST(raylib_wait_ends_on_every_edge);
+    RUN_TEST(raylib_wait_ends_on_the_watch_edges);
     RUN_TEST(raylib_wait_keeps_resize_and_close);
     RUN_TEST(raylib_wait_ends_on_focus_and_scale);
     RUN_TEST(raylib_wait_returns_when_the_delay_passes);

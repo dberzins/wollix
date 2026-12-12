@@ -22,17 +22,6 @@
 // a press at the context's bottom lands outside it and blurs. Reuses
 // nothing from the editor fixtures so it can follow any suite.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
 // Fixture: draw capture (text pieces and lines) and the three widgets
 // ============================================================================
@@ -63,9 +52,6 @@ static void ime_capture_text_slice(const char *text, size_t len, float x, float 
     d->y = y;
 }
 
-static void ime_capture_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
-    ime_capture_text_slice(text, text ? strlen(text) : 0, x, y, style, user);
-}
 
 static void ime_capture_line(float x1, float y1, float x2, float y2, float thick,
     WLX_Color color, void *user)
@@ -121,8 +107,8 @@ static void ime_reset_options(void);
 
 static void ime_ctx_init(WLX_Context *ctx) {
     test_ctx_init(ctx, 400, 100);
-    ctx->backend.draw_text_slice = ime_capture_text_slice;
-    ctx->backend.draw_text = ime_capture_text;
+    ctx->backend.draw_text = ime_capture_text_slice;
+    ctx->backend.draw_text = ime_capture_text_slice;
     ctx->backend.draw_line = ime_capture_line;
     test_reset_mock_tia();
     ime_reset_options();
@@ -264,7 +250,6 @@ static void ime_compose_key(WLX_Context *ctx, char *buf, size_t cap, size_t *len
     in.mouse_y = my;
     in.mouse_down = clicked;
     in.mouse_clicked = clicked;
-    in.mouse_held = clicked;
     if (key != WLX_KEY_NONE) { in.keys_pressed[key] = true; in.keys_down[key] = true; }
     in.modifiers = mods;
     size_t n = strlen(preedit);
@@ -316,7 +301,7 @@ static void ime_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
 {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key != WLX_KEY_NONE) keys_pressed[key] = true;
-    test_frame_begin_full(ctx, mx, my, clicked, clicked, clicked, 0.0f, NULL,
+    test_frame_begin_full(ctx, mx, my, clicked, clicked, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, mods, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     ime_place_widget(ctx, buf, cap, len);
@@ -345,7 +330,7 @@ static void ime_blur(WLX_Context *ctx, char *buf, size_t cap, size_t *len) {
 // view down); Shift turns it horizontal in the editor.
 static void ime_wheel(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
                       float delta, uint32_t mods) {
-    test_frame_begin_full(ctx, 200, 50, false, false, false, delta, NULL,
+    test_frame_begin_full(ctx, 200, 50, false, false, delta, NULL,
         NULL, NULL, mods, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     ime_place_widget(ctx, buf, cap, len);
@@ -1342,7 +1327,6 @@ static void ime_two_fields_key(WLX_Context *ctx, char *first, char *second, size
     in.mouse_y = my;
     in.mouse_down = clicked;
     in.mouse_clicked = clicked;
-    in.mouse_held = clicked;
     if (key != WLX_KEY_NONE) { in.keys_pressed[key] = true; in.keys_down[key] = true; }
     if (text_input != NULL) {
         size_t n = strlen(text_input);
@@ -1956,7 +1940,6 @@ static void ime_pair_frame(WLX_Context *ctx, Ime_Pair_Field f[2], int my, bool c
     in.mouse_y = my;
     in.mouse_down = clicked;
     in.mouse_clicked = clicked;
-    in.mouse_held = clicked;
     if (key != WLX_KEY_NONE) { in.keys_pressed[key] = true; in.keys_down[key] = true; }
     if (text != NULL) memcpy(in.text_input, text, strlen(text));
     if (preedit != NULL) memcpy(in.preedit, preedit, strlen(preedit));

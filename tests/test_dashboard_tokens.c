@@ -10,14 +10,6 @@
 //   - per-effect intent matches the approximated-first / blur-deferred policy,
 //   - the runtime font resolver maps (family, weight) to the right handle.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-
 #include "demos/dashboard/dashboard_theme.h"
 
 static const Dashboard_Tokens *dashboard_test_modes[2] = {

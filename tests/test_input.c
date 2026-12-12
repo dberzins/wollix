@@ -1,16 +1,5 @@
 // test_input.c - inputbox text editing tests (focus, typing, backspace, cursor, buffer limits)
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // Helper: call `wlx_inputbox_impl()` from a stable source location.
 // Returns true if focused, reported through the v0.6 `.out_focused`
 // out-param (the impl's return value is now "text changed this frame").
@@ -60,14 +49,14 @@ static inline void input_reset_cursor_capture(void) {
     _input_cursor_y2 = 0.0f;
 }
 
-static void input_capture_draw_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
+static void input_capture_draw_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style style, void *user) {
     (void)user;
     (void)x;
     (void)y;
     (void)style;
     _input_text_draw_count++;
     const char *source = text ? text : "";
-    size_t len = strlen(source);
+    size_t len = text_len;
     if (len >= sizeof(_input_text_draw_text)) len = sizeof(_input_text_draw_text) - 1;
     memcpy(_input_text_draw_text, source, len);
     _input_text_draw_text[len] = '\0';
@@ -78,10 +67,11 @@ static inline void input_reset_text_capture(void) {
     _input_text_draw_text[0] = '\0';
 }
 
-static void input_measure_tall_text(const char *text, WLX_Text_Style style, float *out_w, float *out_h, void *user) {
+static void input_measure_tall_text(const char *text, size_t text_len, WLX_Text_Style style, float *out_w, float *out_h, void *user) {
+    (void)text;
     (void)user;
     int font_size = style.font_size > 0 ? style.font_size : 10;
-    size_t len = text ? strlen(text) : 0;
+    size_t len = text_len;
     if (out_w) *out_w = (float)len * (float)font_size * 0.5f;
     if (out_h) *out_h = (float)font_size + 4.0f;
 }
@@ -182,7 +172,7 @@ TEST(input_unfocus_enter) {
     // Frame 2: press Enter -> should lose focus
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[WLX_KEY_ENTER] = true;
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, keys_pressed, NULL);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     bool focused = do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -264,7 +254,7 @@ TEST(input_tab_transfers_focus) {
 
     bool tab[WLX_KEY_COUNT] = {0};
     tab[WLX_KEY_TAB] = true;
-    test_frame_begin_ex(&ctx, 200, 75, false, false, false, 0.0f, NULL, tab, NULL);
+    test_frame_begin_ex(&ctx, 200, 75, false, false, 0.0f, NULL, tab, NULL);
     wlx_layout_begin(&ctx, 2, WLX_VERT);
     bool fA2 = do_inputbox_A(&ctx, buf, sizeof(buf));
     bool fB2 = do_inputbox_B(&ctx, buf2, sizeof(buf2));
@@ -276,7 +266,7 @@ TEST(input_tab_transfers_focus) {
     ASSERT_EQ_INT(0, (int)strlen(buf2));
 
     // Typing now lands in B.
-    test_frame_begin_ex(&ctx, 200, 75, false, false, false, 0.0f, NULL, NULL, "x");
+    test_frame_begin_ex(&ctx, 200, 75, false, false, 0.0f, NULL, NULL, "x");
     wlx_layout_begin(&ctx, 2, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
     do_inputbox_B(&ctx, buf2, sizeof(buf2));
@@ -319,7 +309,7 @@ TEST(input_return_reports_text_changed_not_focus) {
     ASSERT_TRUE(focused);
 
     // Frame 2: type 'A' -> changed true, still focused.
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, NULL, "A");
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     changed = do_inputbox_changed(&ctx, buf, sizeof(buf), &focused);
@@ -341,7 +331,7 @@ TEST(input_return_reports_text_changed_not_focus) {
     // Frame 4: backspace -> changed true.
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[WLX_KEY_BACKSPACE] = true;
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, keys_pressed, NULL);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     changed = do_inputbox_changed(&ctx, buf, sizeof(buf), &focused);
@@ -366,7 +356,7 @@ TEST(input_type_char) {
     test_frame_end(&ctx);
 
     // Frame 2: type 'A'
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, NULL, "A");
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -390,7 +380,7 @@ TEST(input_type_multiple_chars) {
     test_frame_end(&ctx);
 
     // Frame 2: type "Hi"
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, NULL, "Hi");
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -414,7 +404,7 @@ TEST(input_type_across_frames) {
     test_frame_end(&ctx);
 
     // Frame 2: type 'A'
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, NULL, "A");
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -422,7 +412,7 @@ TEST(input_type_across_frames) {
     test_frame_end(&ctx);
 
     // Frame 3: type 'B'
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, NULL, "B");
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -452,7 +442,7 @@ TEST(input_backspace) {
     // Frame 2: press backspace
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[WLX_KEY_BACKSPACE] = true;
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, keys_pressed, NULL);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -478,7 +468,7 @@ TEST(input_backspace_empty) {
     // Frame 2: backspace on empty - should be no-op
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[WLX_KEY_BACKSPACE] = true;
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, keys_pressed, NULL);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -498,7 +488,7 @@ TEST(input_backspace_empty) {
 static void frame_key_repeated(WLX_Context *ctx, char *buf, size_t buf_size, WLX_Key_Code key) {
     bool keys_repeated[WLX_KEY_COUNT] = {0};
     keys_repeated[key] = true;
-    test_frame_begin_full(ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_full(ctx, 200, 150, false, false, 0.0f,
                           NULL, NULL, keys_repeated, 0, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT);
     do_inputbox_A(ctx, buf, buf_size);
@@ -510,7 +500,7 @@ static void frame_key_repeated(WLX_Context *ctx, char *buf, size_t buf_size, WLX
 static void frame_key_pressed(WLX_Context *ctx, char *buf, size_t buf_size, WLX_Key_Code key) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[key] = true;
-    test_frame_begin_ex(ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(ctx, 200, 150, false, false, 0.0f,
                         NULL, keys_pressed, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT);
     do_inputbox_A(ctx, buf, buf_size);
@@ -559,7 +549,7 @@ TEST(input_delete_forward) {
     ASSERT_EQ_STR(buf, "BC");
 
     // Cursor stays at 0: typing lands before 'B'.
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                         NULL, NULL, "X");
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -635,7 +625,7 @@ TEST(input_cursor_move_left_right) {
     // Frame 2: press LEFT (cursor moves to pos=1)
     bool keys_left[WLX_KEY_COUNT] = {0};
     keys_left[WLX_KEY_LEFT] = true;
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, keys_left, NULL);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -643,7 +633,7 @@ TEST(input_cursor_move_left_right) {
     test_frame_end(&ctx);
 
     // Frame 3: type 'X' at cursor pos=1 -> "AXB"
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, NULL, "X");
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -669,7 +659,7 @@ TEST(input_cursor_move_left_insert) {
     // Frame 2: press LEFT twice -> cursor at pos=0
     bool keys_left[WLX_KEY_COUNT] = {0};
     keys_left[WLX_KEY_LEFT] = true;
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, keys_left, NULL);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -677,7 +667,7 @@ TEST(input_cursor_move_left_insert) {
     test_frame_end(&ctx);
 
     // second LEFT press
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, keys_left, NULL);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -685,7 +675,7 @@ TEST(input_cursor_move_left_insert) {
     test_frame_end(&ctx);
 
     // Frame 4: type 'Z' at pos=0 -> "ZCD"
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, NULL, "Z");
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -705,7 +695,7 @@ static void frame_key_with_mods(WLX_Context *ctx, char *buf, size_t buf_size,
                                 WLX_Key_Code key, uint32_t mods) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[key] = true;
-    test_frame_begin_full(ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_full(ctx, 200, 150, false, false, 0.0f,
                           NULL, keys_pressed, NULL, mods, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT);
     do_inputbox_A(ctx, buf, buf_size);
@@ -715,7 +705,7 @@ static void frame_key_with_mods(WLX_Context *ctx, char *buf, size_t buf_size,
 
 // Helper: run one frame typing the given text.
 static void frame_type_text(WLX_Context *ctx, char *buf, size_t buf_size, const char *text) {
-    test_frame_begin_ex(ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(ctx, 200, 150, false, false, 0.0f,
                         NULL, NULL, text);
     wlx_layout_begin(ctx, 1, WLX_VERT);
     do_inputbox_A(ctx, buf, buf_size);
@@ -851,11 +841,13 @@ TEST(input_visual_line_bounds_wrapped) {
     ASSERT_EQ_INT(5, (int)start);
     ASSERT_EQ_INT(9, (int)end);
 
-    // Offset inside the first wrapped line.
+    // Offset inside the first wrapped line. Its end is the last caret
+    // position on the row, 4, before the kept space: the break offset 5
+    // belongs to the row it starts.
     ASSERT_TRUE(wlx_inputbox_visual_line_bounds(&ctx, rect, text, strlen(text), ts,
         WLX_LEFT, true, 2, &start, &end));
     ASSERT_EQ_INT(0, (int)start);
-    ASSERT_EQ_INT(5, (int)end);
+    ASSERT_EQ_INT(4, (int)end);
 
     test_frame_end(&ctx);
     wlx_context_destroy(&ctx);
@@ -879,7 +871,7 @@ TEST(input_buffer_overflow) {
     test_frame_end(&ctx);
 
     // Frame 2: type "ABCDE" - should only fit 4 chars
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, NULL, "ABCDE");
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -897,7 +889,7 @@ TEST(input_no_type_when_unfocused) {
     char buf[64] = "";
 
     // Frame 1: no click -> not focused, send text input
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, NULL, "X");
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     bool focused = do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -918,14 +910,13 @@ TEST(input_cursor_position_uses_full_buffer_layout) {
     WLX_Context ctx;
     test_ctx_init_cursor_capture(&ctx, 74, 500);
     char buf[700];
-    char legacy_prefix[TEST_INPUT_CURSOR_TEMP_SIZE];
     WLX_Text_Style ts = { .font_size = 10 };
     WLX_Rect wr = {0, 0, 74, 500};
     WLX_Rect input_rect = { wr.x + 4, wr.y + 4, wr.w - 8, wr.h - 8 };
     WLX_Rect text_rect = {
         .x = input_rect.x + WLX_TEXT_FIELD_INSET,
         .y = input_rect.y,
-        .w = input_rect.w - WLX_TEXT_FIELD_INSET - WLX_TEXT_CARET_WIDTH - WLX_TEXT_CARET_PADDING,
+        .w = input_rect.w - WLX_TEXT_FIELD_INSET - WLX_TEXT_CARET_ROOM,
         .h = input_rect.h,
     };
     float expected_x = text_rect.x;
@@ -955,7 +946,7 @@ TEST(input_cursor_position_uses_full_buffer_layout) {
 #else
     uint32_t cmd_mod = WLX_MOD_CTRL;
 #endif
-    test_frame_begin_full(&ctx, 20, 250, false, false, false, 0.0f,
+    test_frame_begin_full(&ctx, 20, 250, false, false, 0.0f,
                           NULL, keys_end, NULL, cmd_mod, NULL);
     wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     focused = do_inputbox_long_cursor(&ctx, buf, sizeof(buf));
@@ -965,7 +956,7 @@ TEST(input_cursor_position_uses_full_buffer_layout) {
     // reference cursor layout must use the same alignment to match the draw.
     // The field is multiline (wrap is a multiline option), so the reference
     // is prepared at the multiline unit budget: the 520-byte buffer crosses
-    // the global per-run cap that wlx_calc_cursor_position_for_text applies.
+    // the global per-run cap a label's preparation applies.
     {
         static WLX_Text_Line_Record ref_lines[WLX_INPUTBOX_MULTILINE_MAX_LINES];
         WLX_Text_Line_Array_Result ref = {0};
@@ -977,10 +968,18 @@ TEST(input_cursor_position_uses_full_buffer_layout) {
             ref_lines, ref.line_count, 520, &expected_x, &expected_y));
     }
 
-    memcpy(legacy_prefix, buf, TEST_INPUT_CURSOR_TEMP_SIZE - 1);
-    legacy_prefix[TEST_INPUT_CURSOR_TEMP_SIZE - 1] = '\0';
-    ASSERT_TRUE(wlx_calc_cursor_position(&ctx, text_rect, legacy_prefix, ts, WLX_LEFT, true,
-        &legacy_x, &legacy_y));
+    // The caret at the end of a temp-sized prefix, laid out as a label
+    // would: where a truncating copy would have put it.
+    {
+        static WLX_Text_Line_Record legacy_lines[WLX_TEXT_RUN_MAX_LINES];
+        WLX_Text_Line_Array_Result legacy = {0};
+        size_t prefix_len = TEST_INPUT_CURSOR_TEMP_SIZE - 1;
+        ASSERT_TRUE(wlx_text_prepare_lines_slice(&ctx, text_rect, buf, prefix_len, ts,
+            (WLX_Text_Prepare_Opt){ .align = WLX_LEFT, .wrap = true },
+            legacy_lines, WLX_TEXT_RUN_MAX_LINES, &legacy));
+        ASSERT_TRUE(wlx_text_resolve_cursor_from_lines(&ctx, text_rect, buf, legacy.text_length, ts,
+            legacy_lines, legacy.line_count, legacy.text_length, &legacy_x, &legacy_y));
+    }
 
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
@@ -1075,7 +1074,7 @@ TEST(input_type_utf8_2byte) {
     test_frame_end(&ctx);
 
     // Frame 2: type "ö" (0xC3 0xB6 = 2 bytes)
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, NULL, "\xC3\xB6");
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -1100,7 +1099,7 @@ TEST(input_type_utf8_mixed) {
     test_frame_end(&ctx);
 
     // Frame 2: type "A"
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, NULL, "A");
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -1108,7 +1107,7 @@ TEST(input_type_utf8_mixed) {
     test_frame_end(&ctx);
 
     // Frame 3: type "ö"
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, NULL, "\xC3\xB6");
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -1139,7 +1138,7 @@ TEST(input_cursor_utf8_left) {
     // Frame 2: press LEFT -> cursor should jump to byte 1 (before ö, skipping 2 bytes)
     bool keys_left[WLX_KEY_COUNT] = {0};
     keys_left[WLX_KEY_LEFT] = true;
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, keys_left, NULL);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -1147,7 +1146,7 @@ TEST(input_cursor_utf8_left) {
     test_frame_end(&ctx);
 
     // Frame 3: press LEFT again -> cursor at byte 0
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, keys_left, NULL);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -1155,7 +1154,7 @@ TEST(input_cursor_utf8_left) {
     test_frame_end(&ctx);
 
     // Frame 4: type "X" at position 0 -> "XAö"
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, NULL, "X");
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -1182,14 +1181,14 @@ TEST(input_cursor_utf8_right) {
     // Frame 2: press LEFT twice -> cursor at byte 0
     bool keys_left[WLX_KEY_COUNT] = {0};
     keys_left[WLX_KEY_LEFT] = true;
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, keys_left, NULL);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
 
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, keys_left, NULL);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -1199,7 +1198,7 @@ TEST(input_cursor_utf8_right) {
     // Frame 4: press RIGHT -> cursor should jump to byte 2 (after ö)
     bool keys_right[WLX_KEY_COUNT] = {0};
     keys_right[WLX_KEY_RIGHT] = true;
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, keys_right, NULL);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -1207,7 +1206,7 @@ TEST(input_cursor_utf8_right) {
     test_frame_end(&ctx);
 
     // Frame 5: type "X" at byte 2 -> "öXB"
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, NULL, "X");
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -1238,7 +1237,7 @@ TEST(input_backspace_utf8) {
     // Frame 2: press LEFT -> cursor at byte 3 (after ö, before B)
     bool keys_left[WLX_KEY_COUNT] = {0};
     keys_left[WLX_KEY_LEFT] = true;
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, keys_left, NULL);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -1248,7 +1247,7 @@ TEST(input_backspace_utf8) {
     // Frame 3: press Backspace -> should delete ö (2 bytes), leaving "AB"
     bool keys_bs[WLX_KEY_COUNT] = {0};
     keys_bs[WLX_KEY_BACKSPACE] = true;
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, keys_bs, NULL);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -1275,14 +1274,14 @@ TEST(input_backspace_utf8_at_start) {
     // Frame 2-3: press LEFT twice -> cursor at byte 0
     bool keys_left[WLX_KEY_COUNT] = {0};
     keys_left[WLX_KEY_LEFT] = true;
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, keys_left, NULL);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
 
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, keys_left, NULL);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -1292,7 +1291,7 @@ TEST(input_backspace_utf8_at_start) {
     // Frame 4: press Backspace at position 0 -> no-op
     bool keys_bs[WLX_KEY_COUNT] = {0};
     keys_bs[WLX_KEY_BACKSPACE] = true;
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, keys_bs, NULL);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -1321,7 +1320,7 @@ TEST(input_utf8_buffer_full) {
     test_frame_end(&ctx);
 
     // Frame 2: type "ö" (2 bytes) - should fit (2 + NUL = 3 <= 4)
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, NULL, "\xC3\xB6");
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -1331,7 +1330,7 @@ TEST(input_utf8_buffer_full) {
     ASSERT_EQ_STR(buf, "\xC3\xB6");
 
     // Frame 3: type "€" (3 bytes) - doesn't fit (2 + 3 = 5 > 3 usable), buffer unchanged
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, NULL, "\xE2\x82\xAC");
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -1398,7 +1397,7 @@ TEST(inputbox_typing_resets_cursor_blink) {
     test_frame_end(&ctx);
 
     for (int frame_index = 0; frame_index < 40; frame_index++) {
-        test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+        test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                              NULL, NULL, NULL);
         wlx_layout_begin(&ctx, 1, WLX_VERT);
         do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -1407,7 +1406,7 @@ TEST(inputbox_typing_resets_cursor_blink) {
     }
 
     input_reset_cursor_capture();
-    test_frame_begin_ex(&ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 200, 150, false, false, 0.0f,
                          NULL, NULL, "X");
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     do_inputbox_A(&ctx, buf, sizeof(buf));
@@ -1422,6 +1421,143 @@ TEST(inputbox_typing_resets_cursor_blink) {
 // ============================================================================
 // Suite
 // ============================================================================
+
+// ============================================================================
+// Text field label: settled before it draws
+// ============================================================================
+
+// The field frame (inputbox and editor) settles the label's width before it
+// draws the label: in a field too narrow for the label and the minimum input
+// width, the label is drawn into the width left to it, so it stops at the
+// field box instead of running under it. Geometry (mock font: 5 px a byte,
+// font 10, content padding 10): the label "Label text: " is 60 px; a 90 px
+// widget leaves it x 10..50 and puts the box at x 50; a 400 px one fits it.
+
+#define TFL_CAP 16
+static struct { bool text; float x, end, y; size_t len; } tfl_ev[TFL_CAP];
+static int tfl_n;
+static void tfl_text(const char *t, size_t t_len, float x, float y, WLX_Text_Style st, void *u) {
+    (void)t;
+    (void)u;
+    if (tfl_n >= TFL_CAP) return;
+    size_t n = t_len;
+    tfl_ev[tfl_n].text = true; tfl_ev[tfl_n].x = x; tfl_ev[tfl_n].y = y; tfl_ev[tfl_n].len = n;
+    tfl_ev[tfl_n].end = x + (float)n * (float)st.font_size * 0.5f;
+    tfl_n++;
+}
+static void tfl_rect(WLX_Rect r, WLX_Color c, void *u) {
+    (void)c; (void)u;
+    if (tfl_n >= TFL_CAP) return;
+    tfl_ev[tfl_n].text = false; tfl_ev[tfl_n].x = r.x; tfl_ev[tfl_n].end = r.x + r.w;
+    tfl_ev[tfl_n].y = r.y; tfl_ev[tfl_n].len = 0;
+    tfl_n++;
+}
+
+// One frame of a labelled field `w` px wide: an inputbox (multiline when
+// asked, with `label_wrap` and the body's `wrap` as given) or an editor.
+// Leaves the draws in tfl_ev. The top and bottom content padding are
+// tfl_pad_top / tfl_pad_bottom (unset: 10).
+static float tfl_pad_top = WLX_UNSET, tfl_pad_bottom = WLX_UNSET;
+static bool tfl_body_wrap = false;
+static void tfl_frame(int w, bool editor, bool multiline, bool label_wrap) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, w, 120);
+    ctx.backend.draw_text = tfl_text;
+    ctx.backend.draw_rect = tfl_rect;
+    static char buf[32];
+    strcpy(buf, "body");
+    tfl_n = 0;
+    test_frame_begin(&ctx, -5, -5, false, false);
+    wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+    if (editor) {
+        size_t len = strlen(buf);
+        wlx_editor(&ctx, "Label text: ", buf, sizeof buf, &len, .height = 60, .font_size = 10, .border_width = 0);
+    } else {
+        wlx_inputbox(&ctx, "Label text: ", buf, sizeof buf, .height = 60, .font_size = 10, .border_width = 0,
+                     .multiline = multiline, .wrap = tfl_body_wrap, .label_wrap = label_wrap,
+                     .content_padding_top = tfl_pad_top, .content_padding_bottom = tfl_pad_bottom);
+    }
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
+}
+
+// The label's draws come before the first rect, the field box.
+static int tfl_box(void) {
+    for (int i = 0; i < tfl_n; i++) if (!tfl_ev[i].text) return i;
+    return -1;
+}
+
+TEST(text_field_label_stops_at_the_box) {
+    for (int editor = 0; editor < 2; editor++) {
+        tfl_frame(90, editor, false, false);
+        int box = tfl_box();
+        ASSERT_EQ_INT(1, box);                          // one label draw, then the box
+        ASSERT_EQ_F(50.0f, tfl_ev[box].x, 0.01f);
+        ASSERT_EQ_F(10.0f, tfl_ev[0].x, 0.01f);
+        ASSERT_TRUE(tfl_ev[0].end <= tfl_ev[box].x + 0.01f);
+
+        tfl_frame(400, editor, false, false);           // a field that fits: the whole label
+        box = tfl_box();
+        ASSERT_EQ_INT(1, box);
+        ASSERT_EQ_INT(12, (int)tfl_ev[0].len);
+        ASSERT_EQ_F(70.0f, tfl_ev[0].end, 0.01f);
+    }
+}
+
+// A narrowed label wraps into rows under .label_wrap, each row inside the
+// settled width, in a single-line field as in a multiline one; with it off
+// the label draws one clipped row, whatever the body's .wrap says. A label
+// that fits draws one row either way.
+TEST(text_field_narrowed_label_wraps_under_wrap) {
+    for (int multiline = 0; multiline < 2; multiline++) {
+        tfl_frame(90, false, multiline, true);
+        int box = tfl_box();
+        ASSERT_EQ_INT(2, box);                          // "Label " / "text: "
+        ASSERT_TRUE(tfl_ev[1].y > tfl_ev[0].y);
+        for (int i = 0; i < box; i++) ASSERT_TRUE(tfl_ev[i].end <= tfl_ev[box].x + 0.01f);
+    }
+
+    tfl_body_wrap = true;                               // the body's wrap is not the label's
+    tfl_frame(90, false, true, false);
+    tfl_body_wrap = false;
+    ASSERT_EQ_INT(1, tfl_box());
+
+    tfl_frame(400, false, true, true);
+    ASSERT_EQ_INT(1, tfl_box());
+    ASSERT_EQ_INT(12, (int)tfl_ev[0].len);
+
+    // A label that fits keeps its one-line rect with the wrap on: under
+    // unequal top and bottom padding it sits where the wrap-off label does,
+    // not centred in the content band.
+    tfl_pad_top = 2.0f; tfl_pad_bottom = 18.0f;
+    tfl_frame(400, false, true, false);
+    float y_off = tfl_ev[0].y;
+    tfl_frame(400, false, true, true);
+    tfl_pad_top = WLX_UNSET; tfl_pad_bottom = WLX_UNSET;
+    ASSERT_EQ_F(y_off, tfl_ev[0].y, 0.0f);
+}
+
+// wlx_textarea presets the body and the label wrap: a narrowed label wraps,
+// and a long line wraps into rows (both presets overridable per call).
+TEST(textarea_presets_wrap_and_label_wrap) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 90, 120);
+    ctx.backend.draw_text = tfl_text;
+    ctx.backend.draw_rect = tfl_rect;
+    static char buf[64];
+    strcpy(buf, "aaa bbb ccc");
+    tfl_n = 0;
+    test_frame_begin(&ctx, -5, -5, false, false);
+    wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+    wlx_textarea(&ctx, "Label text: ", buf, sizeof buf, .height = 60, .font_size = 10, .border_width = 0);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
+    int box = tfl_box();
+    ASSERT_EQ_INT(2, box);                              // the label in two rows
+    ASSERT_TRUE(tfl_n - box - 1 >= 2);                  // the body in two or more rows
+}
 
 SUITE(input) {
     RUN_TEST(input_return_reports_text_changed_not_focus);
@@ -1485,4 +1621,9 @@ SUITE(input) {
 
     // UTF-8 buffer overflow
     RUN_TEST(input_utf8_buffer_full);
+
+    // Text field label: settled before it draws
+    RUN_TEST(text_field_label_stops_at_the_box);
+    RUN_TEST(text_field_narrowed_label_wraps_under_wrap);
+    RUN_TEST(textarea_presets_wrap_and_label_wrap);
 }

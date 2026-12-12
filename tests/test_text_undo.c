@@ -11,17 +11,6 @@
 // edit clears redo, a replay ends coalescing, held chords repeat, and
 // read-only, password and stale buffers reject the chords.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
 // Fixture: one inputbox at a stable call site. Password mode and the
 // caller revision are fixture globals so one widget id can switch modes
@@ -48,7 +37,7 @@ static void tu_frame_ex(WLX_Context *ctx, char *buf, size_t buf_size,
                         WLX_Key_Code key, uint32_t mods, const char *text) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key != WLX_KEY_NONE) keys_pressed[key] = true;
-    test_frame_begin_full(ctx, mx, my, down, clicked, down, 0.0f, NULL,
+    test_frame_begin_full(ctx, mx, my, down, clicked, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, mods, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     tu_inputbox(ctx, buf, buf_size);
@@ -83,7 +72,7 @@ static void tu_keys2_text(WLX_Context *ctx, char *buf, size_t buf_size,
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key1 != WLX_KEY_NONE) keys_pressed[key1] = true;
     if (key2 != WLX_KEY_NONE) keys_pressed[key2] = true;
-    test_frame_begin_full(ctx, 200, 150, false, false, false, 0.0f, NULL,
+    test_frame_begin_full(ctx, 200, 150, false, false, 0.0f, NULL,
         keys_pressed, NULL, mods, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     tu_inputbox(ctx, buf, buf_size);
@@ -126,7 +115,7 @@ static void tu_key_repeat(WLX_Context *ctx, char *buf, size_t buf_size,
                           WLX_Key_Code key, uint32_t mods) {
     bool keys_repeated[WLX_KEY_COUNT] = {0};
     keys_repeated[key] = true;
-    test_frame_begin_full(ctx, 200, 150, false, false, false, 0.0f, NULL,
+    test_frame_begin_full(ctx, 200, 150, false, false, 0.0f, NULL,
         NULL, keys_repeated, mods, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     tu_inputbox(ctx, buf, buf_size);
@@ -831,6 +820,42 @@ TEST(undo_chord_plus_key_keeps_before_caret_in_document) {
     wlx_context_destroy(&ctx);
 }
 
+// An edit in the same frame as an undo is a new step: the replay hands the
+// transaction back with its first record unspent, so the edit drops the
+// redo history and undoes on its own, not under the replayed step's id.
+// A guard of the transaction's scratch (no test held it before).
+TEST(undo_chord_plus_key_opens_a_step_of_its_own) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    tu_reset_fixture();
+    char buf[64] = "";
+
+    tu_focus(&ctx, buf, sizeof(buf));
+    tu_type(&ctx, buf, sizeof(buf), "hello");
+    test_set_clipboard(" world");
+    tu_key(&ctx, buf, sizeof(buf), WLX_KEY_V, test_command_mod());
+    ASSERT_EQ_STR(buf, "hello world");
+    WLX_Text_Undo_Journal *j = tu_journal(&ctx);
+    ASSERT_TRUE(j != NULL);
+
+    // Undo the paste and Backspace in one frame; the chord's modifier is
+    // held for both keys. Ctrl makes the Backspace a word delete; Command
+    // (macOS) is no word modifier, so there it deletes one character.
+#if defined(__APPLE__)
+    const char *after_delete = "hell";
+#else
+    const char *after_delete = "";
+#endif
+    tu_keys2(&ctx, buf, sizeof(buf), WLX_KEY_Z, WLX_KEY_BACKSPACE, tu_undo_mod());
+    ASSERT_EQ_STR(buf, after_delete);
+    ASSERT_EQ_INT(0, (long)j->redo.count);      // the new edit dropped the redo history
+    tu_key(&ctx, buf, sizeof(buf), WLX_KEY_Z, tu_undo_mod());
+    ASSERT_EQ_STR(buf, "hello");                // the delete undoes alone
+    tu_key(&ctx, buf, sizeof(buf), WLX_KEY_Z, tu_undo_mod());
+    ASSERT_EQ_STR(buf, "");                     // then the typed run
+    wlx_context_destroy(&ctx);
+}
+
 TEST(undo_held_chord_repeats_and_empty_stack_is_noop) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
@@ -975,7 +1000,7 @@ static void tue_frame_ex(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
                          WLX_Key_Code key, uint32_t mods, const char *text) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key != WLX_KEY_NONE) keys_pressed[key] = true;
-    test_frame_begin_full(ctx, mx, my, down, clicked, down, 0.0f, NULL,
+    test_frame_begin_full(ctx, mx, my, down, clicked, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, mods, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     tue_editor(ctx, buf, cap, len);
@@ -1007,7 +1032,7 @@ static void tue_keys2_text(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key1 != WLX_KEY_NONE) keys_pressed[key1] = true;
     if (key2 != WLX_KEY_NONE) keys_pressed[key2] = true;
-    test_frame_begin_full(ctx, 200, 50, false, false, false, 0.0f, NULL,
+    test_frame_begin_full(ctx, 200, 50, false, false, 0.0f, NULL,
         keys_pressed, NULL, mods, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     tue_editor(ctx, buf, cap, len);
@@ -1031,29 +1056,6 @@ static WLX_Text_Undo_Journal *tue_journal(WLX_Context *ctx) {
     return ctx->text_undo.count > 0 ? &ctx->text_undo.items[0] : NULL;
 }
 
-// Index parity: the editor's hard-line index equals a fresh scan of the
-// document, and every retained geometry entry is keyed by a live line.
-static bool tue_index_consistent(WLX_Context *ctx, const char *doc, size_t len) {
-    WLX_Editor_Line_Index *idx = ev_index(ctx);
-    if (idx == NULL || idx->count == 0 || idx->offsets[0] != 0) return false;
-    size_t line = 0;
-    for (size_t i = 0; i < len; i++) {
-        if (doc[i] != '\n') continue;
-        line++;
-        if (line >= idx->count || idx->offsets[line] != i + 1) return false;
-    }
-    if (line + 1 != idx->count) return false;
-    const WLX_Text_Geom_Store *g = &idx->geom;
-    for (size_t i = 0; i < g->count; i++) {
-        const WLX_Text_Geom_Entry *e = &g->entries[i];
-        if (!e->used) continue;
-        size_t ln = wlx_editor_index_line_of(idx, e->line_start);
-        if (ln >= idx->count || idx->offsets[ln] != e->line_start) return false;
-        size_t next = ln + 1 < idx->count ? idx->offsets[ln + 1] : len;
-        if (e->line_next != next) return false;
-    }
-    return true;
-}
 
 // Build parity: one idle frame of the editor draws exactly the text runs
 // (bytes and positions) a fresh context builds from the same bytes at the
@@ -1301,7 +1303,7 @@ static void tue_text_then_delete_case(const char *doc, int rights, const char *t
     tue_key(&ctx, buf, sizeof(buf), &len, WLX_KEY_HOME, test_command_mod());
     for (int i = 0; i < rights; i++) tue_key(&ctx, buf, sizeof(buf), &len, WLX_KEY_RIGHT, 0);
 
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     WLX_Text_Undo_Journal *j = tue_journal(&ctx);
     ASSERT_TRUE(idx != NULL && j != NULL);
     ASSERT_EQ_INT(1, (long)j->undo.count);
@@ -1722,6 +1724,7 @@ SUITE(text_undo) {
     RUN_TEST(undo_typing_over_selection_restores_selection);
     RUN_TEST(undo_new_edit_clears_redo_and_replay_ends_coalescing);
     RUN_TEST(undo_chord_plus_key_keeps_before_caret_in_document);
+    RUN_TEST(undo_chord_plus_key_opens_a_step_of_its_own);
     RUN_TEST(undo_altgr_chord_types_and_is_not_a_command);
     RUN_TEST(undo_held_chord_repeats_and_empty_stack_is_noop);
     RUN_TEST(undo_multibyte_runs_restore_on_boundaries);

@@ -78,66 +78,6 @@ text editor, with backends for Raylib, SDL3 and the web.
 
 ## Feature Flags
 
-### `WLX_SHORT_NAMES`
-
-```c
-// #define WLX_SHORT_NAMES   // define before including wollix.h
-```
-
-Exposes un-prefixed convenience aliases for the `wlx_*` API. Optional and
-off by default. All public `wlx_*` functions remain available regardless.
-
-| Short alias | Full name |
-|---|---|
-| `layout_begin(...)` | `wlx_layout_begin(...)` |
-| `layout_begin_s(...)` | `wlx_layout_begin_s(...)` |
-| `layout_begin_auto(...)` | `wlx_layout_begin_auto(...)` |
-| `layout_auto_slot(...)` | `wlx_layout_auto_slot(...)` |
-| `layout_auto_slot_px(...)` | `wlx_layout_auto_slot_px(...)` |
-| `layout_end(ctx)` | `wlx_layout_end(ctx)` |
-| `grid_cell(...)` | `wlx_grid_cell(...)` |
-| `grid_begin(...)` | `wlx_grid_begin(...)` |
-| `grid_begin_auto(...)` | `wlx_grid_begin_auto(...)` |
-| `grid_begin_auto_tile(...)` | `wlx_grid_begin_auto_tile(...)` |
-| `grid_end(ctx)` | `wlx_grid_end(ctx)` |
-| `label(...)` | `wlx_label(...)` |
-| `button(...)` | `wlx_button(...)` |
-| `checkbox(...)` | `wlx_checkbox(...)` |
-| `inputbox(...)` | `wlx_inputbox(...)` |
-| `textarea(...)` | `wlx_textarea(...)` |
-| `slider(...)` | `wlx_slider(...)` |
-| `separator(...)` | `wlx_separator(...)` |
-| `progress(ctx, value, ...)` | `wlx_progress(ctx, value, ...)` |
-| `toggle(ctx, label, value, ...)` | `wlx_toggle(ctx, label, value, ...)` |
-| `radio(ctx, label, active, index, ...)` | `wlx_radio(ctx, label, active, index, ...)` |
-| `scroll_panel_begin(...)` | `wlx_scroll_panel_begin(...)` |
-| `scroll_panel_end(ctx)` | `wlx_scroll_panel_end(ctx)` |
-| `overlay_begin(...)` | `wlx_overlay_begin(...)` |
-| `overlay_end(ctx)` | `wlx_overlay_end(ctx)` |
-| `dropdown(...)` | `wlx_dropdown(...)` |
-| `tooltip_for(...)` | `wlx_tooltip_for(...)` |
-| `menu_begin(...)` | `wlx_menu_begin(...)` |
-| `menu_button_begin(...)` | `wlx_menu_button_begin(...)` |
-| `submenu_begin(...)` | `wlx_submenu_begin(...)` |
-| `menu_item(...)` | `wlx_menu_item(...)` |
-| `menu_end(ctx)` | `wlx_menu_end(ctx)` |
-| `split_begin(...)` | `wlx_split_begin(...)` |
-| `split_next(...)` | `wlx_split_next(...)` |
-| `split_end(ctx)` | `wlx_split_end(ctx)` |
-| `panel_begin(...)` | `wlx_panel_begin(...)` |
-| `panel_end(ctx)` | `wlx_panel_end(ctx)` |
-| `widget(...)` | `wlx_widget(...)` |
-| `image(...)` | `wlx_image(...)` |
-| `slot_style(...)` | `wlx_slot_style(...)` |
-| `grid_cell_style(...)` | `wlx_grid_cell_style(...)` |
-| `last_rect(ctx)` | `wlx_last_rect(ctx)` |
-| `push_id(ctx, id)` | `wlx_push_id(ctx, id)` |
-| `pop_id(ctx)` | `wlx_pop_id(ctx)` |
-| `push_opacity(ctx, opacity)` | `wlx_push_opacity(ctx, opacity)` |
-| `pop_opacity(ctx)` | `wlx_pop_opacity(ctx)` |
-
----
-
 ### `WLX_SLOT_SINGLE_PASS_CLAMP`
 
 ```c
@@ -156,9 +96,6 @@ exact clamped sizes and snaps the boundaries once, so a clamped slot lands
 within one pixel of its bound. Note this cannot remove a physical overflow
 when fixed + min sizes already exceed the container; contain that with an
 opt-in layout `.clip`.
-
-> `WLX_SLOT_MINMAX_REDISTRIBUTE` (the former opt-in symbol) is ignored:
-> defining it has no effect, and it stays accepted.
 
 ---
 
@@ -209,8 +146,14 @@ was due.
   `wlx_request_frame` or `wlx_request_frame_after` on every frame it is
   pending.
 - **Not judged:** a frame whose root rect or content scale changed (the
-  window event that brought it wakes a waiting loop), the first frame,
-  and frames under `wlx_begin_immediate`.
+  window event that brought it wakes a waiting loop), and the first
+  frame.
+- **Can be reported though nothing is stale:** a frame that a window event
+  other than a resize or a scale change brought, and in which the
+  application changed its picture for that event. An application that
+  dims its UI when the window loses focus is the usual case: the loop
+  that waits wakes for the focus event and draws the dimmed frame, but
+  the core sees no input and no request behind it.
 - **Not caught:** a picture that changes on every frame, such as a
   frame-rate label. Each such frame asks for the next, so the application
   never rests, and there is no stale picture to report.
@@ -406,7 +349,7 @@ Text spacing support matrix for this slice:
 | Raylib | Supported | The draw (`DrawTextEx`'s placement) and `MeasureTextEx` both honor `style.spacing` |
 | SDL3 custom fonts | Supported on variant path | Backend-owned font variants apply `TTF_SetFontCharSpacing` once per `(font, size, spacing, content scale)` variant. If variant creation fails and the backend falls back to the shared base font, spacing is ignored. |
 | SDL3 debug font | Unsupported | Ignores spacing in both draw and measure |
-| WASM | Unsupported | Ignores spacing in both draw and measure |
+| WASM | Supported | The host applies it as canvas `letterSpacing` in both draw and measure, as one gap between characters (a measure is one gap shorter than the canvas reports, matching Raylib's `n - 1` gaps). The batched `measure_text_advances` fills nothing for spaced text, so the core measures each prefix through `measure_text`. A browser without `letterSpacing` ignores spacing in both |
 
 ### `WLX_Vertical_Metric`
 
@@ -427,26 +370,28 @@ font size (e.g. SDL3_ttf vs. Raylib's bitmap font).
 ### `WLX_Backend`
 
 ```c
-#define WLX_BACKEND_CONTRACT_VERSION 2u
+#define WLX_BACKEND_CONTRACT_VERSION 3u
 
 typedef struct {
     uint32_t contract_version;  // WLX_BACKEND_CONTRACT_VERSION
     void    *user;              // last argument of every callback; the core never reads it
+
+    // ---- Required
     void (*draw_rect)(WLX_Rect rect, WLX_Color color, void *user);
     void (*draw_rect_lines)(WLX_Rect rect, float thick, WLX_Color color, void *user);
     void (*draw_rect_rounded)(WLX_Rect rect, float roundness, int segments, WLX_Color color, void *user);
     void (*draw_rect_rounded_lines)(WLX_Rect rect, float roundness, int segments, float thick, WLX_Color color, void *user);
-    void (*draw_circle)(float cx, float cy, float radius, int segments, WLX_Color color, void *user);
-    void (*draw_ring)(float cx, float cy, float inner_r, float outer_r, int segments, WLX_Color color, void *user);
     void (*draw_line)(float x1, float y1, float x2, float y2, float thick, WLX_Color color, void *user);
-    void (*draw_text)(const char *text, float x, float y, WLX_Text_Style style, void *user);
-    void (*measure_text)(const char *text, WLX_Text_Style style, float *out_w, float *out_h, void *user);
+    void (*draw_text)(const char *text, size_t len, float x, float y, WLX_Text_Style style, void *user);
+    void (*measure_text)(const char *text, size_t len, WLX_Text_Style style, float *out_w, float *out_h, void *user);
     void (*draw_texture)(WLX_Texture texture, WLX_Rect src, WLX_Rect dst, WLX_Color tint, void *user);
     void (*begin_scissor)(WLX_Rect rect, void *user);
     void (*end_scissor)(void *user);
     float (*get_frame_time)(void *user);
-    void (*draw_text_slice)(const char *text, size_t len, float x, float y, WLX_Text_Style style, void *user);
-    void (*measure_text_slice)(const char *text, size_t len, WLX_Text_Style style, float *out_w, float *out_h, void *user);
+
+    // ---- Optional
+    void (*draw_circle)(float cx, float cy, float radius, int segments, WLX_Color color, void *user);
+    void (*draw_ring)(float cx, float cy, float inner_r, float outer_r, int segments, WLX_Color color, void *user);
     size_t (*measure_text_advances)(const char *text, size_t len, WLX_Text_Style style,
                                     const size_t *unit_ends, size_t unit_count,
                                     float *out_advances, void *user);      // optional
@@ -465,20 +410,27 @@ typedef struct {
 ```
 
 Function-pointer table that the library calls to perform all rendering and
-time queries. All required pointers must be non-NULL; use
+time queries. The table lists the required callbacks first, then the
+optional ones. All required pointers must be non-NULL; use
 `wlx_backend_is_ready()` to verify the required set. Optional pointers may be
 left as `NULL`.
 
-**Contract v2 (v0.9).** Every callback takes a trailing `void *user`: the
+**Contract v3.** Every callback takes a trailing `void *user`: the
 table's own `user` member, passed by the core on every call and never
 read by it, so an adapter can reach per-instance state instead of
-file-scope globals. `contract_version` must be
+file-scope globals (since v2, v0.9). The text pair takes byte spans:
+`draw_text` and `measure_text` receive `(text, len)`, never NUL-terminated
+at `len` and never `NULL` (an empty span is `("", 0)`), and
+`measure_text` always receives non-NULL `out_w` and `out_h`.
+`contract_version` must be
 `WLX_BACKEND_CONTRACT_VERSION`; `wlx_begin` checks it with a
 release-live `WLX_HARD_ASSERT`, because a table of another shape compiles
 on compilers that only warn about the callback signatures and calling it
 through these signatures is memory-unsafe. The in-tree adapters set the
-version and pass `NULL`. A v0.8 table migrates by appending `void *user`
-to every callback and setting `.contract_version`. An application that overrides individual
+version and pass `NULL`. A version 2 table migrates by renaming
+`draw_text_slice` / `measure_text_slice` to `draw_text` / `measure_text`
+(a table with only the NUL-terminated pair wraps it, copying each span
+into a NUL-terminated buffer first) and setting `.contract_version`. An application that overrides individual
 callbacks of an adapter-installed table must forward `user` unchanged and
 must not repoint `backend.user`, which every other callback of the table
 reads.
@@ -521,25 +473,23 @@ pushes belongs to the window it is bound to: binding a context to a new
 window resets it and clears the core's last pushed anchor, so a field that
 keeps its focus is anchored again on the next frame. Hosts without the
 callback read the last pushed value with `wlx_text_input_area`. The table's
-shape, this member included, is the frozen v2 contract.
+shape, this member included, is the v3 contract.
 
 | Callback | Purpose |
 |----------|---------|
 | `draw_rect` | Fill a rectangle with a solid color |
-| `draw_rect_lines` | Draw a rectangle outline with given thickness. Sub-pixel values (`thick < 1`) are rendered as 1px with alpha scaled proportionally (e.g. 0.3 → 1px at 30% opacity) |
+| `draw_rect_lines` | Draw a rectangle outline with given thickness, inside the rect: the stroke's outer edge is the rect's edge, and a stroke too thick for the rect (`w` or `h` at most `2 * thick`) fills it. Sub-pixel values (`thick < 1`) are rendered as 1px with alpha scaled proportionally (e.g. 0.3 → 1px at 30% opacity) |
 | `draw_rect_rounded` | Fill a rounded rectangle |
-| `draw_rect_rounded_lines` | Draw a rounded rectangle outline |
+| `draw_rect_rounded_lines` | Draw a rounded rectangle outline, inside the rect like `draw_rect_lines`. The corner keeps its outer radius (`roundness` times half the shorter side); the inner radius is that less `thick`, never below 0. The core never hands a fill and an outline the same edge: a fill under an opaque border stops at the border's centre line |
 | `draw_circle` | Optional native circle fill; `NULL` falls back through rounded-rect drawing |
 | `draw_ring` | Optional native ring draw; `NULL` falls back through rounded-outline drawing |
 | `draw_line` | Draw a line segment |
-| `draw_text` | Compatibility path: render a complete null-terminated text string at a position with the given style; spacing behavior follows the support matrix above |
-| `measure_text` | Compatibility path: measure a complete null-terminated text string (writes to `out_w`, `out_h`); spacing behavior follows the support matrix above |
+| `draw_text` | Render a byte span `(text, len)` at a position with the given style; read exactly `len` bytes. Spacing behavior follows the support matrix above |
+| `measure_text` | Measure a byte span `(text, len)`: write its width and line height to `out_w` and `out_h`, which are never `NULL`. Spacing behavior follows the support matrix above |
 | `draw_texture` | Draw a texture from `src` rect to `dst` rect with a tint |
 | `begin_scissor` | Begin a rectangular clip region |
 | `end_scissor` | End the current clip region |
-| `get_frame_time` | Return frame delta in seconds. Called by the core exactly once per frame (in `wlx_begin`), which caches the value for every `wlx_get_frame_time` read — an adapter may measure elapsed time since its own previous call. The value is the real time since the previous frame: where the loop waits between frames the wait is part of it, because timers and frame requests are measured against it |
-| `draw_text_slice` | Preferred text-rendering callback: render an explicit byte span; `NULL` falls back to `draw_text` with a temporary null-terminated copy |
-| `measure_text_slice` | Preferred text-measure callback: measure an explicit byte span; `NULL` falls back to `measure_text` with a temporary null-terminated copy |
+| `get_frame_time` | Return frame delta in seconds. Called by the core exactly once per frame (in `wlx_begin`), which caches the value for every `wlx_frame_time` read — an adapter may measure elapsed time since its own previous call. The value is the real time since the previous frame: where the loop waits between frames the wait is part of it, because timers and frame requests are measured against it |
 | `measure_text_advances` | Optional batched measure: fill the cumulative advance width of one run's prefixes at each core-supplied unit-end offset; `NULL` keeps the per-unit prefix-measure fallback (see below) |
 | `draw_shadow` | Optional native drop shadow; `NULL` falls back to layered offset rounded rects. `color` already has effective opacity applied; `rect` is the un-grown element rect |
 | `draw_glow` | Optional native outer glow; `NULL` falls back to concentric expanding rounded outlines. `color` already has effective opacity applied; `rect` is the un-grown element rect |
@@ -550,21 +500,14 @@ shape, this member included, is the frozen v2 contract.
 | `get_content_scale` | Optional device pixels per unit (see **Content scale** above); `NULL` means 1.0 |
 | `set_text_input_area` | Optional composition anchor: the focused editable text widget's caret line and caret offset, or inactive (see **Composition anchor** above). Pushed from `wlx_end` **only when it changes**: start or stop the platform's text input on the `active` edges and re-anchor its candidate window on every call; `NULL` never tells the platform |
 
-The C-string callbacks remain the compatibility floor;
-`wlx_backend_is_ready()` accepts either form per direction (`draw_text_slice`
-*or* `draw_text`, `measure_text_slice` *or* `measure_text`). Slice callbacks
-are the preferred contract for new backends, are appended to the struct for
-designated-initializer compatibility, and are used whenever both the core path
-and the backend provide them. All three in-tree adapters wire both slice
-callbacks; Raylib's `draw_text_slice` makes the NUL-terminated copy itself
-(Raylib's codepoint decoder needs a C string), and Raylib also wires
-`measure_text_advances`. Recorded text commands store only `(bytes, len)`;
-Wollix materializes a temporary null-terminated copy only when dispatching
-through the legacy `draw_text` / `measure_text` fallback. For text without
-embedded NUL bytes, slice and C-string callbacks should produce equivalent
-draw/measure results for the same backend. Embedded NUL bytes are unsupported
-in the public text model; spans are truncated at the first NUL before backend
-dispatch.
+Recorded text commands store `(bytes, len)`, and every text callback
+receives a span: there is one text pair. A platform that draws or measures
+NUL-terminated text copies the span first; Raylib's adapter does (its
+codepoint decoder needs a C string), through `WLX_CStr_Tmp`, a stack buffer
+with a heap fallback for long spans. Embedded NUL bytes are unsupported in
+the public text model: the C-string entries (`wlx_draw_text`,
+`wlx_measure_text`) end at the first NUL, and a span passed to the `_slice`
+entries reaches the backend as given.
 
 **`measure_text_advances` contract.** The callback fills
 `out_advances[i]` with the cumulative advance width in units of the run
@@ -597,7 +540,7 @@ chunk's final advance, so shaping context does not carry across a chunk
 boundary — the same documented approximation class as a tab stop inside
 a line. A backend's advances must be consistent with its own draw of
 the same run, since advances are retained as caret, hit-test and fit
-geometry against text drawn through `draw_text_slice`; an application
+geometry against text drawn through `draw_text`; an application
 that reshapes text styles (a font-size scale, say) does so through
 `wlx_set_style_transform`, which the core applies before every text
 callback, so the three paths cannot disagree. All three in-tree
@@ -623,6 +566,12 @@ can render. Every call counts as a measurement-environment change:
 retained text geometry measured under the previous transform is rebuilt
 on the next frame. Change the transform's behaviour only through this
 call; mutating `user` behind it leaves retained geometry stale.
+
+Call it when the transform changes, not on every frame. Each call is an
+environment change even when it installs the same function, and the frame
+after it differs from the one before by definition, so a call before every
+frame keeps a waiting loop from ever resting (see
+[Frames on demand](LAYOUT_MODEL.md#frames-on-demand)).
 
 ```c
 static WLX_Text_Style scale_for_raylib(WLX_Text_Style s, void *user) {
@@ -671,13 +620,12 @@ glyphs (zero on monospace fonts). See `docs/EDITOR_MODEL.md` §11 and
 ### In-tree adapter capabilities
 
 Which optional callbacks each shipped adapter wires (required callbacks
-are implemented by all three; a blank cell falls back to the core's
-software or copy path):
+are implemented by all three; a `-` cell takes the core's software
+fallback):
 
 | Optional callback | Raylib | SDL3 | WASM |
 |---|---|---|---|
 | `draw_circle` / `draw_ring` | yes | yes | yes |
-| `draw_text_slice` / `measure_text_slice` | yes | yes | yes |
 | `measure_text_advances` | yes | debug font, or SDL3_ttf built with font variants | yes |
 | `draw_gradient_v` | yes | - (banded fallback) | - (banded fallback) |
 | `draw_shadow` / `draw_glow` | - (layered fallback) | - (layered fallback) | - (layered fallback) |
@@ -695,11 +643,8 @@ static inline bool wlx_backend_is_ready(const WLX_Context *ctx);
 Returns `true` if `ctx` is non-NULL and all required backend function pointers
 are set. It does not check `contract_version`; `wlx_begin` does, with a
 release-live `WLX_HARD_ASSERT`, after these pointer checks and before any
-callback runs. Text
-callbacks are accepted in either form per direction: a backend
-is ready with `draw_text_slice` *or* `draw_text`, and `measure_text_slice`
-*or* `measure_text` (the slice entries are the preferred contract; the
-NUL-terminated pair is the compatibility form). Optional callbacks such as
+callback runs. Both text callbacks, `draw_text` and `measure_text`, are
+required. Optional callbacks such as
 `draw_circle`, `draw_ring`, `draw_shadow`, `draw_glow`, `draw_gradient_v`,
 and `measure_text_advances` are not required for readiness.
 
@@ -871,21 +816,25 @@ image+text `wlx_button` and image+text `wlx_label`.
 #define WLX_INPUT_PREEDIT_BYTES 128   // preedit capacity, NUL included (fixed)
 
 typedef struct {
+    // Mouse
     int   mouse_x, mouse_y;
     bool  mouse_down;        // Left button is down this frame
     bool  mouse_clicked;     // True for one frame on left press
-    bool  mouse_held;        // Legacy: equal to mouse_down (the core reads mouse_down)
-    float wheel_delta;       // Vertical wheel detents (positive = up)
-    bool  keys_down[WLX_KEY_COUNT];     // Current held-down states
-    bool  keys_pressed[WLX_KEY_COUNT];  // True for one frame on press
-    char  text_input[WLX_INPUT_TEXT_BYTES]; // Committed text this frame (a stream)
-    bool  keys_repeated[WLX_KEY_COUNT]; // True on each OS auto-repeat tick
-    uint32_t modifiers;                // Active WLX_Key_Mod bits this frame
-    float wheel_delta_x;     // Horizontal wheel detents (same polarity family)
     bool  mouse_right_down;
     bool  mouse_right_clicked;   // True for one frame on right press
     bool  mouse_middle_down;
     bool  mouse_middle_clicked;  // True for one frame on middle press
+    // Wheel
+    float wheel_delta;       // Vertical wheel detents (positive = up)
+    float wheel_delta_x;     // Horizontal wheel detents (same polarity family)
+    // Keys
+    bool  keys_down[WLX_KEY_COUNT];     // Current held-down states
+    bool  keys_pressed[WLX_KEY_COUNT];  // True for one frame on press
+    bool  keys_repeated[WLX_KEY_COUNT]; // True on each OS auto-repeat tick
+    uint32_t modifiers;                // Active WLX_Key_Mod bits this frame
+    // Committed text
+    char  text_input[WLX_INPUT_TEXT_BYTES]; // Committed text this frame (a stream)
+    // Composition
     char    preedit[WLX_INPUT_PREEDIT_BYTES]; // The composition string (state, not a stream)
     int32_t preedit_cursor;      // Caret inside it, in codepoints; -1 unknown
     int32_t preedit_sel_len;     // Selected clause after the caret, in codepoints; -1 unknown
@@ -893,6 +842,9 @@ typedef struct {
 ```
 
 Populated by the backend's input handler each frame. Access via `ctx->input`.
+The fields are grouped mouse, wheel, keys, committed text, composition. The
+web host writes them at fixed byte offsets, which `wollix_wasm.h` asserts,
+so the struct, the asserts and the host's table change together.
 `keys_repeated` fires on the platform's auto-repeat ticks (in addition to the
 one-shot `keys_pressed` on the initial press); widgets that should react to a
 held key use `wlx_is_key_actuated()` (= pressed or repeated).
@@ -916,9 +868,10 @@ axis. Scroll panels consume the vertical axis; the editor consumes both.
 
 **Buttons.** The unprefixed `mouse_*` fields are the left button. Right and
 middle carry a down state and a one-frame press edge; they have no drag
-semantics and never affect focus or the left-press ownership. Query with
-`wlx_is_mouse_right_down()` and friends, or read `right_clicked` on a
-`WLX_Interaction` for the topmost-wins widget resolution.
+semantics and never affect focus or the left-press ownership. Query any
+button with `wlx_is_mouse_down()` / `wlx_is_mouse_pressed()`, or read
+`right_clicked` on a `WLX_Interaction` for the topmost-wins widget
+resolution.
 
 **Text channels.** `text_input` is a *stream*: the backend accumulates the
 frame's committed text into it (NUL terminated, whole UTF-8 sequences
@@ -947,11 +900,12 @@ overridable: the WASM host asserts the layout at build time). See
 [Composition input](WIDGETS.md#composition-input) for what the widgets
 do with the string.
 
-**Layout is append-only.** New fields are added at the end so earlier byte
-offsets stay put for hosts that write the struct directly (the WASM host);
-`wollix_wasm.h` static-asserts the layout. v0.9 grew `text_input` from 32
-bytes and appended the composition fields; this is the shape that
-freezes after 0.9.
+**Layout.** The fields are grouped mouse, wheel, keys, committed text,
+composition (input state v3). A host that writes the struct directly (the
+WASM host) writes at fixed byte offsets, and `wollix_wasm.h` static-asserts
+them, so a field added to a group moves the offsets after it: the struct,
+the asserts and the host's table change in one commit. v3 removed
+`mouse_held`, the legacy twin of `mouse_down`.
 
 ### `WLX_Input_Handler`
 
@@ -973,7 +927,7 @@ typedef enum {
     WLX_INTERACT_CLICK    = 1 << 1,  // Button-like: press + release while hovering = clicked
     WLX_INTERACT_FOCUS    = 1 << 2,  // Input-like: stays focused until click elsewhere, Escape, or Enter (unless FOCUS_HOLD_ENTER)
     WLX_INTERACT_DRAG     = 1 << 3,  // Slider-like: active while mouse held after click
-    WLX_INTERACT_KEYBOARD = 1 << 4,  // Space/Enter while hot or keyboard-focused triggers clicked
+    WLX_INTERACT_KEYBOARD = 1 << 4,  // Space/Enter while hot or keyboard-focused triggers clicked; with CLICK or DRAG, a Tab stop
     WLX_INTERACT_FOCUS_HOLD_ENTER = 1 << 5,  // Modifies FOCUS: Enter does not blur (multiline input); inert without FOCUS
     WLX_INTERACT_TEXT_CURSOR = 1 << 6,  // Show the I-beam while this rect owns the pointer
     WLX_INTERACT_FOCUS_HOLD_TAB = 1 << 7,  // Modifies FOCUS: while focused, Tab stays with the widget (editor indent)
@@ -989,7 +943,8 @@ the I-beam shape for the backend's `set_cursor` (the inputbox and editor set
 it; a custom text-like widget can too).
 
 **Keyboard focus (Tab) stops.** A query is a Tab stop when it is
-`FOCUS`-class, or `CLICK | KEYBOARD`, and not `TAB_SKIP`. `KEYBOARD`
+`FOCUS`-class, `CLICK | KEYBOARD` or `DRAG | KEYBOARD` (the slider), and
+not `TAB_SKIP`. `KEYBOARD`
 activation fires on Space/Enter when the widget is **hovered or holds the
 keyboard focus** — a Tab-focused button clicks without the pointer near it.
 `FOCUS_HOLD_TAB` makes a focused widget keep Tab for itself (the editor
@@ -1049,17 +1004,17 @@ typedef struct {
     bool active;          // Being pressed, dragged, or focused
     bool just_focused;    // Became focused this frame
     bool just_unfocused;  // Lost focus this frame
-    bool disabled;        // Mirrors the disabled gate passed to wlx_get_interaction_for
+    bool disabled;        // The widget was queried as disabled
 } WLX_Interaction;
 ```
 
-Returned by `wlx_get_interaction()` and `wlx_get_interaction_for()`. When
-queried through `wlx_get_interaction_for(..., true, ...)`, the widget is
-gated as disabled: `hover` may still be set (so disabled controls can
-anchor tooltips) but `pressed`, `clicked`, `right_clicked`, `focused`,
-`active`, `just_focused`, and `just_unfocused` are forced to `false`.
-`disabled` mirrors the resolved gate so widget bodies can branch on it
-without re-reading the option surface. See [WIDGETS.md § Disabled
+Returned by `wlx_get_interaction()`. A built-in widget with `.disabled`
+set is queried through an internal disabled-aware variant: `hover` may
+still be set (so disabled controls can anchor tooltips) but `pressed`,
+`clicked`, `right_clicked`, `focused`, `active`, `just_focused`, and
+`just_unfocused` are forced to `false`. `disabled` mirrors the resolved
+gate so widget bodies can branch on it without re-reading the option
+surface. See [WIDGETS.md § Disabled
 state](WIDGETS.md#disabled-state) for the coverage matrix and effect.
 
 `right_clicked` is resolved for every enabled query regardless of the flag
@@ -1080,7 +1035,6 @@ typedef struct {
     WLX_Rect rect;
     size_t count;
     size_t index;
-    bool overflow;
     float accumulated_content_height;
 
     union {
@@ -1159,40 +1113,20 @@ Ages count frames, not seconds. Both macros, and `WLX_STATE_RECYCLE` (`1`;
 rather than served from a recycled block), are `#ifndef`-overridable before
 the include.
 
-### `WLX_Inputbox_State`
+### `WLX_Thumb_Drag`
 
 ```c
 typedef struct {
-    WLX_Text_Edit_State caret; // caret, selection, click and drag gestures,
-                               // composition span (internal; shared with
-                               // the editor's state)
-    float scroll_y;            // multiline: content px hidden above the band
-    float scroll_x;            // single-line: content px hidden left of the band
-    bool  sb_was_visible;      // last frame's scrollbar visibility
-} WLX_Inputbox_State;
+    bool  active;        // a press on the thumb is held
+    float offset;        // pointer offset from the thumb start at the press
+    float frozen_range;  // content length frozen at the press; 0 = the live range
+} WLX_Thumb_Drag;
 ```
 
-Persistent state for `inputbox` widgets (managed internally).
-
-### `WLX_Scroll_Panel_State`
-
-```c
-typedef struct {
-    float   scroll_offset;
-    float   content_height;
-    bool    auto_height;
-    WLX_Rect panel_rect;
-    bool    dragging_scrollbar;
-    float   drag_offset;
-    bool    hovered;
-    float   wheel_scroll_speed;
-    bool    pushed_scope;   // a scope id was pushed at begin
-    WLX_Id  saved_auto_scroll_panel_id;
-    float   saved_auto_scroll_total_height;
-} WLX_Scroll_Panel_State;
-```
-
-Persistent state for `scroll_panel` widgets (managed internally).
+One scrollbar thumb's drag gesture (managed internally). The scroll panel
+state, the text widgets' shared caret state (`vbar`) and the editor state
+(`hbar`) embed it. The zero value is idle, and a release returns it to
+zero.
 
 ### `WLX_State_Map`
 
@@ -1230,15 +1164,18 @@ typedef struct {
     size_t capacity;
     size_t item_size;
     size_t high_water;
+    size_t grows;           // times the buffer grew since init (one per reallocation)
     WLX_Allocator *allocator;
 } WLX_Sub_Arena;
 ```
 
-Reusable growable buffer abstraction for the in-progress memory-management
-migration. Adds the type and helper operations without yet replacing
-the existing `WLX_Context` frame buffers.
+The growable buffer behind each of the context's frame arenas (see
+`WLX_Arena_Pool` below). It is internal and may change in any release:
+the type sits in the header's internal section because `WLX_Context`
+embeds it, and its helpers are defined in the implementation, where only
+the library and its companion headers call them.
 
-Helper operations:
+Internal helper operations:
 - `wlx_sub_arena_init`
 - `wlx_sub_arena_reserve`
 - `wlx_sub_arena_alloc`
@@ -1266,20 +1203,23 @@ compile-time `wlx_realloc` / `wlx_free` macros, preserving zero behavior
 change on desktop.
 
 Pool operations are internal; callers configure the pool via
-`wlx_context_init_ex`.
+`wlx_context_set_allocators`.
 
-### `wlx_context_init` and `wlx_context_init_ex`
+### `wlx_context_set_allocators`
 
 ```c
-void wlx_context_init(WLX_Context *ctx);
-void wlx_context_init_ex(WLX_Context *ctx, const WLX_Arena_Pool_Config *cfg);
+void wlx_context_set_allocators(WLX_Context *ctx, const WLX_Arena_Pool_Config *cfg);
 ```
 
-`wlx_context_init` is unchanged and equivalent to
-`wlx_context_init_ex(ctx, NULL)`. Pass a non-`NULL` config to attach a
-runtime allocator to either arena group. A zero-initialized `WLX_Context`
-that skips both still works: `wlx_begin` lazily initializes the pool with
-NULL allocators on first use.
+A context starts zeroed (`WLX_Context ctx = {0};`, or `memset`); the
+adapter's init then attaches the backend, and `wlx_begin` initialises the
+arena pool with the default allocators on the first frame. To attach a
+runtime allocator to either arena group, call this before the first frame.
+It does not zero the context, so it works before or after the adapter's
+init. A `NULL` config, or a `NULL` member, takes the `wlx_realloc` /
+`wlx_free` macros. Called after the first frame, once the arenas hold
+memory, it is reported (`WLX_ERR_BAD_ARGUMENT`) and ignored: a change would
+strand that memory.
 
 ### WASM page-pool: `WLX_Wasm_Pool` and `wlx_wasm_allocator`
 
@@ -1313,7 +1253,7 @@ static WLX_Allocator g_alloc;
 
 g_alloc = wlx_wasm_allocator(&g_pool);
 WLX_Arena_Pool_Config cfg = { .contiguous = NULL, .general = &g_alloc };
-wlx_context_init_ex(ctx, &cfg);
+wlx_context_set_allocators(ctx, &cfg);
 wlx_context_init_wasm(ctx);
 ```
 
@@ -1399,6 +1339,7 @@ typedef struct {
         WLX_Color track;         // {0} → slider.track (and its fallback)
         WLX_Color fill;          // {0} → accent
         float     track_height;  // <= 0 → slider.track_height (and its fallback)
+        float     segment_gap;   // gap between segmented cells; <= 0 → 2 px
     } progress;
 
     struct {
@@ -1468,14 +1409,9 @@ typedef struct {
 
     WLX_State_Map   states;    // Persistent per-widget state map
 
-    struct {
-        WLX_Id panel_id;
-        float  total_height;
-    } auto_scroll;
-
     WLX_Error_Fn error_handler;  // contract-error handler; set through wlx_set_error_handler
     void        *error_user;
-    int          error_count;    // read through wlx_error_count
+    size_t       error_count;    // read through wlx_error_count
 
     const WLX_Theme *theme;    // NULL → &wlx_theme_dark
 } WLX_Context;
@@ -1524,7 +1460,8 @@ typedef enum {
     WLX_ERR_GRID_BOUNDS,      // cell or span outside rows x cols
     WLX_ERR_UNBALANCED_END,   // end or pop without a matching begin or push, an end of
                               // the wrong kind, or an id still pushed at wlx_end
-    WLX_ERR_NO_LAYOUT,        // widget placed with no layout open
+    WLX_ERR_NO_LAYOUT,        // widget placed with no layout open, or a menu
+                              // item or submenu outside a menu body
     WLX_ERR_BAD_ARGUMENT,     // count 0 or negative, px <= 0, required NULL
     WLX_ERR_LIMIT,            // a documented limit exceeded (WLX_CONTENT_SLOTS_MAX ...)
     WLX_ERR_BACKEND,          // backend table not ready at wlx_begin
@@ -1569,11 +1506,39 @@ because the layout stack and the command ranges would be left open.
 ### `wlx_error_count`
 
 ```c
-int wlx_error_count(const WLX_Context *ctx);
+size_t wlx_error_count(const WLX_Context *ctx);
 ```
 
-Reports since `wlx_context_init`, in every build, with or without a
+Reports since the context was zeroed, in every build, with or without a
 handler, never throttled. Cheap to show in a status bar.
+
+### `wlx_set_debug_warn_handler`
+
+```c
+typedef void (*WLX_Debug_Warn_Fn)(const char *file, int line, const char *msg, void *user);
+void wlx_set_debug_warn_handler(WLX_Context *ctx, WLX_Debug_Warn_Fn fn, void *user);
+```
+
+Install the receiver of a `WLX_DEBUG` build's warnings; `NULL` restores the
+default. The warnings are heuristics, not contract errors: a widget hit
+twice without an id push, a widget clipped by its slot, an option struct
+not built from its defaults. `file`/`line` name the site, or are
+`NULL`/`0` for a message with no site; `msg` is valid only during the
+call.
+
+- **When to call.** Any time after the context is zeroed or initialised,
+  before the first frame included.
+- **Without a handler.** Each warning prints as one line through
+  [`WLX_ERROR_PRINT`](#wlx_error_print), the sink contract errors use, so
+  it also reaches the console on bare WASM.
+- **Once per site.** Most warnings go out once per site. After
+  `WLX_DBG_WARN_SITES_MAX` (64) distinct sites, one line says further
+  sites are suppressed, and they stay silent.
+- **Duplicate ids.** The check tracks up to three quarters of
+  `WLX_DBG_SITE_HITS_MAX` (512) widget sites a frame. Past that it stops
+  checking for the rest of the frame and says so, once per context.
+- **Without `WLX_DEBUG`.** There are no warnings, and the call does
+  nothing.
 
 ### The default handler
 
@@ -1600,21 +1565,28 @@ sites the default prints one suppression line and stays silent.
 | `wlx_layout_end` / `wlx_grid_end` / `wlx_panel_end` on a scroll panel or overlay | `WLX_ERR_UNBALANCED_END` | Reported once, naming that container's begin; it is closed with its own end, so one container closes |
 | `wlx_scroll_panel_end` / `wlx_overlay_end` with a container opened inside it still open | `WLX_ERR_UNBALANCED_END` | Reported once, naming the open container's begin; the containers inside are closed with their own ends, then the panel or overlay |
 | `wlx_overlay_end` with no overlay open | `WLX_ERR_UNBALANCED_END` | Returns; nothing is closed (with no layout open at all it stays a hard assert) |
+| `wlx_menu_end` with no menu open | `WLX_ERR_UNBALANCED_END` | Returns; nothing is closed |
 | A layout still open at `wlx_end` | `WLX_ERR_UNBALANCED_END` | Reported once, naming the innermost open begin; a clip it (or a scroll panel) holds is released, the frame finishes, and the next `wlx_begin` resets the pool |
 | An id still pushed at `wlx_end` (once every layout is closed) | `WLX_ERR_UNBALANCED_END` | Reported once; the next `wlx_begin` resets the id stack |
 | A widget with no layout open | `WLX_ERR_NO_LAYOUT` | The widget takes the root rect (`ctx->rect`), as a root container does |
-| `wlx_layout_auto_slot`, `wlx_grid_auto_row_px`, `wlx_grid_cell`, `wlx_slot_style`, `wlx_grid_cell_style` with no layout open, or inside a layout of the wrong kind | `WLX_ERR_NO_LAYOUT` / `WLX_ERR_BAD_ARGUMENT` | Returns |
+| `wlx_menu_item` or `wlx_submenu_begin` outside a menu body | `WLX_ERR_NO_LAYOUT` | Returns `false`: the item is not drawn and takes no slot; the submenu is closed |
+| `wlx_layout_auto_slot`, `wlx_grid_auto_row_px`, `wlx_grid_cell` with no layout open, or inside a layout of the wrong kind; `wlx_slot_style` with no layout open | `WLX_ERR_NO_LAYOUT` / `WLX_ERR_BAD_ARGUMENT` | Returns |
 | `wlx_list_clipper_begin` outside a scroll panel | `WLX_ERR_BAD_ARGUMENT` | The parent rect stands in for the viewport at offset 0: the rows that fit it are built |
 | A slot, row or column count of `0` or above `WLX_MAX_SLOT_COUNT` (a negative `int`, converted) | `WLX_ERR_BAD_ARGUMENT` | Clamped to 1 |
 | A `.span`, or a `wlx_grid_cell` `row_span` / `col_span`, above `WLX_MAX_SLOT_COUNT` (a negative `int` or `WLX_UNSET`, converted) | `WLX_ERR_BAD_ARGUMENT` | Takes one slot (one cell); a span of `0` takes one slot without a report |
 | A non-positive auto slot, row or tile size; a variable-size auto layout child with no `wlx_layout_auto_slot_px` before it | `WLX_ERR_BAD_ARGUMENT` | 1 px |
 | Positional `.pos` on a dynamic layout | `WLX_ERR_BAD_ARGUMENT` | Taken in sequence |
-| A required pointer that is NULL (`buffer`, `value`, `active`, `selected`, `open`, `length`) | `WLX_ERR_BAD_ARGUMENT` | The widget returns `false` and draws nothing; a dropdown with `options == NULL` and a nonzero count shows no options |
+| A required pointer that is NULL in a widget that takes a slot (`wlx_inputbox` / `wlx_textarea` `buffer`, `wlx_slider` / `wlx_toggle` `value`, `wlx_checkbox` `checked`, `wlx_radio` `active`, `wlx_dropdown` `selected`, `wlx_menu_button_begin` `open`) | `WLX_ERR_BAD_ARGUMENT` | The widget is drawn disabled on a stand-in value (empty, off, unselected, closed), keeps its slot so the widgets after it keep theirs, and returns `false` |
+| A NULL `open` to `wlx_menu_begin` or `wlx_submenu_begin`, or a NULL `buffer` or `length` to `wlx_editor` | `WLX_ERR_BAD_ARGUMENT` | Returns `false` and draws nothing (the menus take no slot; the editor has no document to stand in for) |
+| A dropdown with `options == NULL` and a nonzero count | `WLX_ERR_BAD_ARGUMENT` | Shows no options; the widget still runs |
+| A `wlx_inputbox` / `wlx_textarea` buffer with no NUL inside `buffer_size` | `WLX_ERR_BAD_ARGUMENT` | The buffer is terminated at its last byte and the widget runs; nothing reads or writes past `buffer_size` |
+| A `wlx_image` texture with `width` or `height` at most 0 (unloaded) | `WLX_ERR_BAD_ARGUMENT` | Nothing is drawn; the widget still takes its slot |
 | More slots than `WLX_CONTENT_SLOTS_MAX` with CONTENT sizes | `WLX_ERR_LIMIT` | CONTENT tracking is off for that layout; its CONTENT slots take their minimum size |
 | A grid with a CONTENT column and more columns than `WLX_CONTENT_SLOTS_MAX` | `WLX_ERR_LIMIT` | CONTENT tracking is off for that grid's columns, which take their minimum size; its rows are unaffected |
+| A menu nested deeper than `WLX_MENU_STACK_MAX` | `WLX_ERR_LIMIT` | The begin returns `false` (closed) for that menu; the menus outside it stay open |
 | No usable backend table at `wlx_begin` | `WLX_ERR_BACKEND` | Reported, then fatal (`WLX_HARD_ASSERT`): there is no frame without a table |
 | `get_content_scale` returns a value outside `[WLX_CONTENT_SCALE_MIN, WLX_CONTENT_SCALE_MAX]`, or NaN | `WLX_ERR_BACKEND_ANSWER` | Reported at `wlx_begin`; the frame runs at 1.0 |
-| `wlx_split_next` / `wlx_split_end` with no split open, or `wlx_split_end` without `wlx_split_next` (`WLX_DEBUG` builds only) | `WLX_ERR_UNBALANCED_END` | Reported; the call goes on (the structural damage of a missing or stray split call is reported in every build by the scroll-panel and layout ends) |
+| `wlx_split_next` / `wlx_split_end` with no split open, or `wlx_split_end` without `wlx_split_next` | `WLX_ERR_UNBALANCED_END` | Reported; the call goes on (the structural damage of a missing or stray split call is reported in every build by the scroll-panel and layout ends) |
 | A `measure_text_advances` chunk whose advances decrease (`WLX_DEBUG` builds only; negative `spacing` exempt) | `WLX_ERR_BACKEND_ANSWER` | Reported once per site; the chunk is clamped to non-decreasing (every unit edge inside it collapses onto the first value below it), and release builds clamp silently |
 | A NULL input handler at `wlx_begin` | `WLX_ERR_BAD_ARGUMENT` | The frame runs with no input |
 | A NULL call site (`file`) passed to a struct-form entry that derives an id (a widget, a container with `.interact`, `wlx_get_state_impl`) | `WLX_ERR_BAD_ARGUMENT` | The id hashes an empty path and the call goes on |
@@ -1658,19 +1630,6 @@ defaults to `&wlx_theme_dark`.
 | `r` | Root rect (typically the full window: `{0, 0, width, height}`) |
 | `input_handler` | Callback that fills `ctx->input` (e.g. `wlx_process_raylib_input`) |
 
-### `wlx_begin_immediate`
-
-```c
-void wlx_begin_immediate(WLX_Context *ctx, WLX_Rect r, WLX_Input_Handler input_handler);
-```
-
-Same as `wlx_begin`, but sets immediate-draw mode: draw commands execute
-directly through the backend during the frame rather than being buffered for
-deferred replay. `wlx_end()` skips the replay step when immediate mode is
-active. Use this when integrating Wollix into a renderer that already manages
-its own draw ordering and does not need the opacity / scroll-panel offset pass
-provided by deferred replay.
-
 ### `wlx_end`
 
 ```c
@@ -1713,27 +1672,35 @@ When the next frame is needed, read after `wlx_end`:
 | greater than `0` | No frame is needed for that many seconds unless input arrives |
 | negative (`WLX_UNSET`) | Nothing is scheduled: only input needs a frame |
 
-It reads `0` before the context's first `wlx_end`. The value is advice for
+It reads `0` before the context's first `wlx_begin`. `wlx_begin` drops the
+previous frame's requests, so from there to `wlx_end` it holds only what
+the frame has asked for so far: negative in a frame that has asked for
+nothing yet, the first frame included. The value is advice for
 the application's loop. Producing a frame sooner is always correct, and the
 library itself never waits or skips anything.
 
 The delay is `0` when any of these holds for the frame that just ended:
 
 - **Input.** The input the handler delivered differs from the previous
-  frame's, or carries an event: a press on any button, wheel motion, a key
-  press or repeat, committed text.
+  frame's in its held state (the pointer position, the buttons and keys
+  held, the modifiers, the composition string), or carries an event: a
+  press on any button, wheel motion, a key press or repeat, committed text.
+  An event counts on its own frame only; the frame after it is not due
+  because the event is gone.
 - **A request for now** (below).
 - **A change in what was drawn.** The frame's backend draw calls, with
   their resolved positions, differ from the previous frame's. The first
   frame differs by definition.
-- **`wlx_begin_immediate`.** Draw calls go straight to the backend there,
-  so nothing is compared and every frame asks for the next.
 
 Otherwise it is the earliest timed request, or negative when there is
 none. The core requests its own frames: a focused text widget asks for the
 caret's next blink edge, a tooltip for the rest of its delay, and a drag
 held past a text widget's edge for the next frame while the view can
-still scroll toward it.
+still scroll toward it. An auto-height scroll panel that measured a new
+content height, and a grid whose CONTENT column or row measured a new
+size, ask for the next frame too: they lay out with the new size a frame
+late, and the frame that measured it can draw just what the last one
+drew.
 
 The comparison sees what Wollix sends to the backend. It cannot see pixels
 that change behind an unchanged texture handle, anything the application
@@ -1774,10 +1741,10 @@ reaches the host only through
 [`wlx_wasm_schedule_frame`](#wlx_wasm_schedule_frame), called right after
 it. They are not thread-safe, as the context is not.
 
-### `wlx_get_frame_time`
+### `wlx_frame_time`
 
 ```c
-static inline float wlx_get_frame_time(WLX_Context *ctx);
+float wlx_frame_time(const WLX_Context *ctx);
 ```
 
 The time since the previous frame, in seconds: the one sample `wlx_begin`
@@ -1858,7 +1825,6 @@ parent layout.
 |-------|------|---------|-------------|
 | `pos` | `int` | `WLX_UNSET` | Target slot in parent (unset = next) |
 | `span` | `size_t` | `1` | Slots to occupy in parent |
-| `overflow` | `bool` | `false` | Allow exceeding slot bounds |
 | `padding` | `float` | `0` | Uniform inset on the slot |
 | `sizes` | `const WLX_Slot_Size *` | `NULL` | Array of `count` slot sizes. `NULL` = equal division |
 | `gap` | `float` | `0` | Spacing between adjacent slots; a negative value (`WLX_UNSET` included) reads as `0` |
@@ -1891,7 +1857,7 @@ wlx_layout_end(ctx);
 Contract and boundary rules:
 
 - **Boundary.** The clip rect is the layout's post-padding content rect — the
-  value returned by `wlx_get_parent_rect()` immediately after the begin.
+  value returned by `wlx_parent_rect()` immediately after the begin.
 - **Effect cropping.** The container's own chrome (background, border, glow,
   shadow) is recorded *before* the scissor begins, so a clipped container is
   never cropped by its own clip. A *child's* glow/shadow *is* inside the clip
@@ -2016,7 +1982,7 @@ void wlx_layout_auto_slot(WLX_Context *ctx, WLX_Slot_Size size);
 Resolve a `WLX_Slot_Size` to pixels and set it as the **next** slot size in the
 enclosing dynamic layout. Call immediately before the widget that should receive
 this size. The resolved pixel value is consumed automatically when the next
-child calls `wlx_get_slot_rect()`.
+child takes its slot.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -2104,7 +2070,6 @@ Push a fixed-size grid layout.
 |-------|------|---------|-------------|
 | `pos` | `int` | `WLX_UNSET` | Target slot in parent |
 | `span` | `size_t` | `1` | Slots to occupy in parent |
-| `overflow` | `bool` | `false` | Allow exceeding slot bounds |
 | `padding` | `float` | `0` | Uniform inset on the slot |
 | `back_color` | `WLX_Color` | `{0}` | Background fill drawn behind the whole grid |
 | `border_color` | `WLX_Color` | `{0}` | Border color for the whole grid container |
@@ -2143,7 +2108,6 @@ Push a dynamic grid whose row count grows as children are added.
 |-------|------|---------|-------------|
 | `pos` | `int` | `WLX_UNSET` | Target slot in parent |
 | `span` | `size_t` | `1` | Slots to occupy in parent |
-| `overflow` | `bool` | `false` | Allow exceeding slot bounds |
 | `padding` | `float` | `0` | Uniform inset |
 | `back_color` | `WLX_Color` | `{0}` | Background fill drawn behind the whole grid |
 | `border_color` | `WLX_Color` | `{0}` | Border color for the whole grid container |
@@ -2206,36 +2170,28 @@ row not grown yet grows the grid to it; only the columns and
 | `border_color` | `WLX_Color` | `{0}` | One-shot border color for this cell only |
 | `border_width` | `float` | `0` | One-shot border thickness for this cell only |
 
-### `wlx_grid_cell_style`
-
-```c
-#define wlx_grid_cell_style(ctx, ...options)
-```
-
-Set a one-shot style override for the **next** grid cell. Call immediately before
-the widget that should receive the override. The override is consumed and reset
-after that cell's slot rect is computed; subsequent cells revert to the uniform
-decoration (or no decoration if none is set).
-
-**Options** (`WLX_Slot_Style_Opt`): decoration fields only (`row_span`/`col_span` are ignored).
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `back_color` | `WLX_Color` | `{0}` | Background fill for this cell |
-| `border_color` | `WLX_Color` | `{0}` | Border color for this cell |
-| `border_width` | `float` | `0` | Border thickness in units |
-
 ### `wlx_slot_style`
 
 ```c
 #define wlx_slot_style(ctx, ...options)
 ```
 
-Set a one-shot style override for the **next** slot in the enclosing linear
-layout. Call immediately before the widget that should receive the override.
-The override is consumed and reset after that slot's rect is computed.
+Set a one-shot style override for the **next** slot of the enclosing layout:
+the next slot of a linear layout, or the next cell of a grid. Call
+immediately before the widget that should receive the override. The override
+is consumed and reset after that slot's rect is computed; later slots revert
+to the uniform decoration (or none if none is set). A new style replaces any
+pending one, all three fields, zero included; `wlx_grid_cell` sets the next
+cell's style the same way, so a cell placed without a style clears an
+earlier `wlx_slot_style`.
 
-**Options** (`WLX_Slot_Style_Opt`): same fields as `wlx_grid_cell_style` (`row_span`/`col_span` are ignored).
+**Options** (`WLX_Slot_Style_Opt`): decoration fields only (`row_span`/`col_span` are ignored).
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `back_color` | `WLX_Color` | `{0}` | Background fill for this slot |
+| `border_color` | `WLX_Color` | `{0}` | Border color for this slot |
+| `border_width` | `float` | `0` | Border thickness in units |
 
 ### `wlx_grid_auto_row_px`
 
@@ -2285,6 +2241,12 @@ and clang accept the literal there as an extension, MSVC does not.
 | `WLX_SLOT_FILL_MIN(lo)` | Fill viewport with minimum |
 | `WLX_SLOT_FILL_MAX(hi)` | Fill viewport with maximum |
 | `WLX_SLOT_FILL_MINMAX(lo, hi)` | Fill viewport with both min and max |
+
+In a grid's `row_sizes` and `col_sizes` the viewport is the grid itself:
+`WLX_SLOT_FILL` is the grid's whole height (or width), gaps included, and
+`WLX_SLOT_FILL_PCT(pct)` that share of it. A `FILL` row beside any other row
+therefore overflows the grid or leaves the others nothing; `WLX_DEBUG`
+reports it.
 
 ### Content variants
 
@@ -2411,7 +2373,8 @@ wlx_panel_end(&ctx);
 ### `wlx_get_interaction`
 
 ```c
-WLX_Interaction wlx_get_interaction(
+#define wlx_get_interaction(ctx, rect, flags)
+WLX_Interaction wlx_get_interaction_impl(
     WLX_Context *ctx, WLX_Rect rect, uint32_t flags,
     const char *file, int line
 );
@@ -2420,8 +2383,10 @@ WLX_Interaction wlx_get_interaction(
 Unified interaction handler. Returns a `WLX_Interaction` struct describing the
 current hover/press/click/focus/drag state for the given rect.
 
-Interaction IDs are derived from the call-site `file`/`line` and the ID
-stack, the same derivation as state IDs. A source line reached more than once
+Interaction IDs are derived from the call site and the ID stack, the same
+derivation as state IDs. The macro supplies its own `__FILE__` / `__LINE__`;
+`wlx_get_interaction_impl` takes a site explicitly, as a custom widget
+passes its caller's. A source line reached more than once
 in a frame yields one id, so wrap each repetition in `wlx_push_id` /
 `wlx_pop_id`; `WLX_DEBUG` builds warn once per such site.
 
@@ -2433,28 +2398,6 @@ in a frame yields one id, so wrap each repetition in `wlx_push_id` /
 | `file`, `line` | Call-site (passed automatically by widget macros) |
 
 Typically not called directly — widgets call it internally.
-
-### `wlx_get_interaction_for`
-
-```c
-WLX_Interaction wlx_get_interaction_for(
-    WLX_Context *ctx, WLX_Rect rect, uint32_t flags, bool disabled,
-    const char *file, int line
-);
-```
-
-Disabled-aware variant of `wlx_get_interaction`. When `disabled` is `true`,
-the function returns early with `hover` reflecting the mouse position but
-with `pressed`, `clicked`, `focused`, `active`, `just_focused`, and
-`just_unfocused` all forced to `false`; the returned `WLX_Interaction.disabled`
-mirrors the gate so widget bodies can branch on it. When `disabled` is `false`
-the behavior is identical to `wlx_get_interaction`.
-
-Used by every interactive widget that carries `.disabled` (button, checkbox,
-inputbox, slider, toggle, radio) and by the non-disabled decoration widgets
-(widget, label) with `disabled = false` so adding `.disabled` later is a
-one-line change. See [WIDGETS.md § Disabled state](WIDGETS.md#disabled-state)
-for the coverage matrix.
 
 ### `wlx_get_state`
 
@@ -2533,17 +2476,17 @@ for (int i = 0; i < count; i++) {
 }
 ```
 
-### `wlx_push_opacity` / `wlx_pop_opacity` / `wlx_get_opacity`
+### `wlx_push_opacity` / `wlx_pop_opacity` / `wlx_opacity`
 
 ```c
 void  wlx_push_opacity(WLX_Context *ctx, float opacity);
 void  wlx_pop_opacity(WLX_Context *ctx);
-float wlx_get_opacity(const WLX_Context *ctx);
+float wlx_opacity(const WLX_Context *ctx);
 ```
 
 Region-level opacity stack. `wlx_push_opacity` multiplies `opacity` with the
 current stack top and pushes the product. `wlx_pop_opacity` restores the
-previous level. `wlx_get_opacity` returns the current effective opacity from
+previous level. `wlx_opacity` returns the current effective opacity from
 the stack (independent of `theme->opacity`).
 
 The effective opacity applied to a draw command is the product of
@@ -2627,17 +2570,20 @@ around the focused widget's rect (`WLX_FOCUS_RING_THICKNESS` /
 Independent of `WLX_Interaction.focused`, which keeps its typing-focus
 meaning.
 
-### `wlx_is_mouse_right_down` / `wlx_is_mouse_right_clicked` / `wlx_is_mouse_middle_down` / `wlx_is_mouse_middle_clicked`
+### `wlx_is_mouse_down` / `wlx_is_mouse_pressed`
 
 ```c
-bool wlx_is_mouse_right_down(WLX_Context *ctx);
-bool wlx_is_mouse_right_clicked(WLX_Context *ctx);
-bool wlx_is_mouse_middle_down(WLX_Context *ctx);
-bool wlx_is_mouse_middle_clicked(WLX_Context *ctx);
+typedef enum { WLX_MOUSE_LEFT, WLX_MOUSE_RIGHT, WLX_MOUSE_MIDDLE } WLX_Mouse_Button;
+
+bool wlx_is_mouse_down(WLX_Context *ctx, WLX_Mouse_Button button);
+bool wlx_is_mouse_pressed(WLX_Context *ctx, WLX_Mouse_Button button);
 ```
 
-Raw right/middle button state from `ctx->input`. The `_clicked` variants are
-one-frame press edges. For "did the right press land on *this* widget" use
+Raw button state from `ctx->input`, mirroring `wlx_is_key_down` /
+`wlx_is_key_pressed`: `_down` is the button's state this frame, `_pressed`
+its one-frame press edge. A value outside `WLX_Mouse_Button` reads false.
+`WLX_Interaction.clicked` is another event, a completed click on a widget.
+For "did the right press land on *this* widget" use
 `WLX_Interaction.right_clicked`, which goes through the topmost-wins
 arbitration; these helpers are for context-free checks.
 
@@ -2670,15 +2616,6 @@ bool wlx_rect_contains(WLX_Rect r, float px, float py);
 Returns `true` if point `(px, py)` is inside rect `r`. Float-precision; the
 canonical point-in-rect query (internal hit tests route through it).
 
-### `wlx_point_in_rect`
-
-```c
-bool wlx_point_in_rect(int px, int py, int x, int y, int w, int h);
-```
-
-Returns `true` if point `(px, py)` is inside the rectangle `(x, y, w, h)`.
-Legacy int-based shim over `wlx_rect_contains`.
-
 ---
 
 ## Utility Functions
@@ -2691,6 +2628,24 @@ WLX_Rect wlx_rect(float x, float y, float w, float h);
 
 Construct a `WLX_Rect`.
 
+### `wlx_rect_divide`
+
+```c
+void wlx_rect_divide(WLX_Rect r, WLX_Orient orient, size_t count,
+                     const WLX_Slot_Size *sizes, float gap, WLX_Rect *out);
+```
+
+Divides `r` into `count` rects along `orient`, as a layout of the same
+slots divides its own rect, into the caller's `out` (`count` entries).
+`PX`, `PERCENT`, `FLEX` and min / max resolve as in a layout, with `gap`
+between slots (negative reads as 0). `CONTENT` and `FILL` resolve as
+`FLEX(1)`, since there is no content to measure and no viewport.
+`sizes == NULL` divides equally. Boundaries land on whole units, as a
+layout's do at content scale 1. It takes no context and no frame buffer,
+so it can be called at any time. Above `WLX_OFFSET_STACK_LIMIT` (64)
+sized slots it takes one heap buffer, freed before it returns; equal
+division never allocates.
+
 ### `wlx_rect_intersect`
 
 ```c
@@ -2700,10 +2655,10 @@ WLX_Rect wlx_rect_intersect(WLX_Rect a, WLX_Rect b);
 Return the intersection of two rects. Result may have zero or negative
 dimensions if they don't overlap.
 
-### `wlx_get_align_rect`
+### `wlx_align_rect`
 
 ```c
-WLX_Rect wlx_get_align_rect(WLX_Rect parent_rect, float width, float height, WLX_Align align);
+WLX_Rect wlx_align_rect(WLX_Rect parent_rect, float width, float height, WLX_Align align);
 ```
 
 Compute a sub-rect of `parent_rect` positioned according to `align`. Used
@@ -2718,44 +2673,10 @@ static inline bool wlx_color_is_zero(WLX_Color c);
 Returns `true` if all four color components are zero (the sentinel meaning
 "use theme default").
 
-### Low-Level Layout Constructors
-
-These create `WLX_Layout` values without pushing them onto the stack. Rarely
-needed — prefer the `wlx_layout_begin` / `wlx_grid_begin` macros. A negative
-`gap` reads as `0`, as it does on every begin.
+### `wlx_parent_rect`
 
 ```c
-WLX_Layout wlx_create_layout(WLX_Context *ctx, WLX_Rect r, size_t count, WLX_Orient orient, float gap);
-WLX_Layout wlx_create_layout_auto(WLX_Context *ctx, WLX_Rect r, WLX_Orient orient, float slot_px);
-WLX_Layout wlx_create_grid(WLX_Context *ctx, WLX_Rect r, size_t rows, size_t cols,
-                           const WLX_Slot_Size *row_sizes, const WLX_Slot_Size *col_sizes, float gap);
-WLX_Layout wlx_create_grid_auto(WLX_Context *ctx, WLX_Rect r,
-                                size_t cols, float row_px, const WLX_Slot_Size *col_sizes, float gap);
-```
-
-`wlx_create_layout_auto` and `wlx_create_grid_auto` grow at the tail of a
-per-frame offset buffer shared with every auto layout, auto grid and list
-clipper: do not take a slot from one while a dynamic layout created or
-begun after it is still in use, or the later layout's slots shift. The
-begin / end forms keep this order by construction.
-
-### `wlx_get_slot_rect`
-
-```c
-WLX_Rect wlx_get_slot_rect(WLX_Context *ctx, WLX_Layout *l, int pos, size_t span);
-```
-
-Compute the rect for slot `pos` (spanning `span` slots) in layout `l`. A slot
-past the layout's count is a contract error: reported (see
-[Error Reporting](#error-reporting)), and the rect returned is zero-size
-at the layout's far edge with the layout's cursor unchanged. A `span` of 0
-takes one slot; a `span` above `WLX_MAX_SLOT_COUNT` is reported and takes
-one slot.
-
-### `wlx_get_parent_rect`
-
-```c
-WLX_Rect wlx_get_parent_rect(WLX_Context *ctx);
+WLX_Rect wlx_parent_rect(WLX_Context *ctx);
 ```
 
 Return the full rect of the innermost layout on the stack. If no layout is
@@ -2766,15 +2687,15 @@ Use this to size a child relative to its container without hardcoding pixel
 values:
 
 ```c
-float h = wlx_get_parent_rect(ctx).h;
+float h = wlx_parent_rect(ctx).h;
 wlx_layout_begin(ctx, 1, WLX_VERT,
     .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(h) });
 ```
 
-### `wlx_get_scroll_panel_viewport`
+### `wlx_scroll_panel_viewport`
 
 ```c
-WLX_Rect wlx_get_scroll_panel_viewport(WLX_Context *ctx);
+WLX_Rect wlx_scroll_panel_viewport(WLX_Context *ctx);
 ```
 
 Return the viewport rect of the innermost scroll panel of the current layer.
@@ -2783,15 +2704,15 @@ of the base layer the overlay floats over does not count. Useful for sizing
 children to the visible area rather than the (potentially larger) scrollable
 content area.
 
-### `wlx_get_scroll_panel_offset`
+### `wlx_scroll_panel_offset`
 
 ```c
-float wlx_get_scroll_panel_offset(WLX_Context *ctx);
+float wlx_scroll_panel_offset(WLX_Context *ctx);
 ```
 
 Return the current vertical scroll offset (units) of the innermost scroll
 panel of the current layer, or `0` when none is active there. Pairs with
-`wlx_get_scroll_panel_viewport`
+`wlx_scroll_panel_viewport`
 to compute which rows of a long list are on screen; the list clipper uses both
 internally.
 
@@ -2829,51 +2750,38 @@ commands (`RECT`, `RECT_LINES`, `RECT_ROUNDED`, `RECT_ROUNDED_LINES`,
 command-buffer size and backend replay for over-drawn lists and panels. Output
 is unchanged because only provably-invisible commands are dropped. Text, shadow,
 glow, line, circle, and ring are never culled (they extend outside, or are not
-bounded by, a single rect). Immediate mode is unaffected (it relies on the
-backend scissor).
-
-### `wlx_get_available_width` / `wlx_get_available_height`
-
-```c
-static inline float wlx_get_available_width(WLX_Context *ctx);
-static inline float wlx_get_available_height(WLX_Context *ctx);
-```
-
-Convenience wrappers around `wlx_get_parent_rect()`. Return the width or
-height of the innermost layout rect.
+bounded by, a single rect).
 
 ### `wlx_measure_text_slice`
 
 ```c
-static inline void wlx_measure_text_slice(WLX_Context *ctx,
+void wlx_measure_text_slice(WLX_Context *ctx,
     const char *text, size_t len,
     WLX_Text_Style style, float *out_w, float *out_h);
 ```
 
 Measure an explicit byte span. This is the canonical public text-measure entry
 for callers that already know the byte length. `NULL` text is normalized to an
-empty span. Wollix routes through `WLX_Backend.measure_text_slice` when the
-backend provides it; otherwise it synthesizes a temporary null-terminated copy
-and falls back to `measure_text`.
+empty span. Wollix measures through `WLX_Backend.measure_text`, after the
+style transform; either output pointer may be `NULL` (the backend still
+receives both, as locals).
 
 ### `wlx_draw_text_slice`
 
 ```c
-static inline void wlx_draw_text_slice(WLX_Context *ctx,
+void wlx_draw_text_slice(WLX_Context *ctx,
     const char *text, size_t len,
     float x, float y, WLX_Text_Style style);
 ```
 
-Draw an explicit byte span. In immediate mode Wollix routes through
-`WLX_Backend.draw_text_slice` when available and falls back to a temporary
-null-terminated copy for legacy `draw_text` callbacks when needed. In deferred
-mode the command buffer records only the span bytes plus `text_len`; scratch
-storage is not NUL-terminated.
+Draw an explicit byte span. The command buffer records only the span bytes
+plus `text_len`; scratch storage is not NUL-terminated, and the replay in
+`wlx_end` passes the span to `WLX_Backend.draw_text`.
 
 ### `wlx_measure_text`
 
 ```c
-static inline void wlx_measure_text(WLX_Context *ctx,
+void wlx_measure_text(WLX_Context *ctx,
     const char *text, WLX_Text_Style style,
     float *out_w, float *out_h);
 ```
@@ -2885,36 +2793,13 @@ The helper computes `strlen(text)` once and forwards to
 ### `wlx_draw_text`
 
 ```c
-static inline void wlx_draw_text(WLX_Context *ctx,
+void wlx_draw_text(WLX_Context *ctx,
     const char *text, float x, float y, WLX_Text_Style style);
 ```
 
 Convenience shim for NUL-terminated C strings. `NULL` is normalized to `""`.
 The helper computes `strlen(text)` once and forwards to
 `wlx_draw_text_slice()`.
-
-### `wlx_calc_cursor_position`
-
-```c
-bool wlx_calc_cursor_position(WLX_Context *ctx, WLX_Rect rect, const char *text,
-    WLX_Text_Style style, WLX_Align align, bool wrap,
-    float *cursor_x, float *cursor_y);
-```
-
-Compute the screen position of the text cursor placed at the end of `text`
-within `rect`, using the same fitted-line layout as `wlx_label` and
-`wlx_inputbox`. Writes the cursor coordinates to `*cursor_x` and `*cursor_y`.
-Returns `true` on success.
-
-| Parameter | Description |
-|-----------|-------------|
-| `ctx` | The UI context |
-| `rect` | The widget rect in which text is laid out |
-| `text` | The full text buffer (cursor is placed after the last byte) |
-| `style` | Text style used for measurement |
-| `align` | Alignment used during line layout |
-| `wrap` | Whether lines wrap within `rect.w` |
-| `cursor_x`, `cursor_y` | Output screen coordinates of the cursor |
 
 ---
 
@@ -2942,7 +2827,7 @@ replay each calls its optional backend callback (`draw_shadow` / `draw_glow` /
 ### `wlx_cmd_record_shadow`
 
 ```c
-static inline void wlx_cmd_record_shadow(WLX_Context *ctx, WLX_Rect rect,
+void wlx_cmd_record_shadow(WLX_Context *ctx, WLX_Rect rect,
     WLX_Color color, float offset_x, float offset_y, float blur,
     int layers, float roundness, int rounded_segs);
 ```
@@ -2954,7 +2839,7 @@ the software fallback (layered offset rounded rects).
 ### `wlx_cmd_record_glow`
 
 ```c
-static inline void wlx_cmd_record_glow(WLX_Context *ctx, WLX_Rect rect,
+void wlx_cmd_record_glow(WLX_Context *ctx, WLX_Rect rect,
     WLX_Color color, float spread, int rings,
     float roundness, int rounded_segs);
 ```
@@ -2966,7 +2851,7 @@ fallback (concentric expanding rounded outline rings).
 ### `wlx_cmd_record_gradient_v`
 
 ```c
-static inline void wlx_cmd_record_gradient_v(WLX_Context *ctx, WLX_Rect rect,
+void wlx_cmd_record_gradient_v(WLX_Context *ctx, WLX_Rect rect,
     WLX_Color top, WLX_Color bottom, float roundness, int rounded_segs);
 ```
 
@@ -2985,11 +2870,11 @@ into `max(1, rect.h / 4)` solid bands interpolating the two stops (each band
 | Widget | Returns | Meaning |
 |---|---|---|
 | `wlx_button` | `bool` | **clicked** — press completed (or keyboard-activated) this frame |
-| `wlx_checkbox` | `bool` | **clicked** — the toggle already happened through `*checked` |
-| `wlx_toggle` | `bool` | **clicked** — the toggle already happened through `*value` |
-| `wlx_radio` | `bool` | **clicked** — the selection already landed in `*active` |
+| `wlx_checkbox` | `bool` | **changed** — a click flipped `*checked` this frame |
+| `wlx_toggle` | `bool` | **changed** — a click flipped `*value` this frame |
+| `wlx_radio` | `bool` | **changed** — a click selected this option this frame; a click on the option already selected returns `false` |
 | `wlx_slider` | `bool` | **changed** — the value moved this frame (drag or keyboard) |
-| `wlx_inputbox` | `bool` | **changed** — the buffer text was mutated this frame (typed or deleted). Since v0.6; focus is reported through the `.out_focused` out-param |
+| `wlx_inputbox` | `bool` | **changed** — the buffer text was mutated this frame (typed or deleted). Focus is reported through the `.out_focused` out-param |
 | `wlx_editor` | `bool` | **changed** — the document was mutated this frame (`*length` already updated); focus is reported through the `.out_focused` out-param |
 | `wlx_label`, `wlx_image`, `wlx_separator`, `wlx_progress`, `wlx_widget` | `void` | No interaction result; decoration / display only |
 
@@ -3018,8 +2903,31 @@ wlx_widget(ctx,
 );
 ```
 
-The fill field is `back_color` since v0.6 (consistent with every other
-widget); the deprecated `color` alias was removed in v0.7.
+The fill field is `back_color`, as on every other widget.
+
+## `wlx_slot_rect`
+
+```c
+#define wlx_slot_rect(ctx, ...options)
+// WLX_Rect wlx_slot_rect_impl(WLX_Context *ctx, WLX_Slot_Rect_Opt opt, const char *file, int line);
+```
+
+Takes the next slot as a widget takes it and returns its rect, drawing
+nothing: for drawing or hit-testing an application does itself in a slot.
+The slot placement fields apply (`pos`, `span`, `padding` and the per-side
+paddings), and a size is reported to the parent layout. A set `width` or
+`height` places a sized rect inside the slot, as a widget's is placed. In a
+`WLX_SLOT_CONTENT` slot the call reports only the size it is given: a set
+height sizes the slot, and an unset one reports nothing, so the slot falls
+to the floor of a CONTENT slot with nothing measured (1 px, or its min).
+`wlx_widget` with no height would offer last frame's cell instead.
+
+**Option struct:** `WLX_Slot_Rect_Opt`, the placement fields plus:
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `width` | `float` | `WLX_UNSET` | Width of the rect inside the slot. Unset = the slot's width; in a HORZ CONTENT slot, unset reports no width |
+| `height` | `float` | `WLX_UNSET` | Height of the rect inside the slot. Unset = the slot's height; in a VERT CONTENT slot, unset reports no height |
 
 ---
 
@@ -3066,7 +2974,7 @@ prefer [`wlx_image`](#widget--wlx_image). Mode is selected by the inputs:
 | `content_padding_right` | `float` | `WLX_UNSET` | Right-side content inset. `< 0` falls back to `content_padding`. |
 | `content_padding_bottom` | `float` | `WLX_UNSET` | Bottom-side content inset. `< 0` falls back to `content_padding`. |
 | `content_padding_left` | `float` | `WLX_UNSET` | Left-side content inset. `< 0` falls back to `content_padding`. |
-| `style` | `WLX_Text_Style` | `{0}` | Optional aggregate typography (`font`, `font_size`, `color`, `spacing`). When `style.font_size > 0` the aggregate overrides individual `font`, `font_size`, `spacing`, and `front_color`. A fully-zero `style.color` falls back to the resolved `front_color`. Setting both `style.font_size > 0` and the field `font_size > 0` is misuse: `style` wins, and `WLX_DEBUG` builds emit a once-per-site warning. |
+| `style` | `WLX_Text_Style` | `{0}` | Optional aggregate typography (`font`, `font_size`, `color`, `spacing`). When `style.font_size > 0` the aggregate replaces the individual `font`, `font_size`, `spacing`, and `front_color` before anything else resolves, so it sizes the label as those fields do (minimum height, CONTENT rows, the image gap), and its colour takes the label's opacity. A fully-zero `style.color` leaves `front_color` as it is. Setting both `style.font_size > 0` and the field `font_size > 0` is misuse: `style` wins, and `WLX_DEBUG` builds emit a once-per-site warning. |
 | `vertical_metric` | `WLX_Vertical_Metric` | `WLX_VMETRIC_LINE_HEIGHT` | Vertical centering basis. `WLX_VMETRIC_LINE_HEIGHT` centers using the backend's reported line height. `WLX_VMETRIC_FONT_SIZE` centers using the font size (em box), giving consistent cap-height placement across backends whose line heights differ from the font size. |
 | `id` | `const char *` | `NULL` | Explicit widget ID. `NULL` = auto from call-site |
 
@@ -3097,10 +3005,9 @@ button surface, [`WLX_Image_Scale`](#wlx_image_scale),
 
 Draws an application-supplied `WLX_Texture` inside the widget rect.
 Non-interactive: it takes no input and returns nothing. The texture must
-have `width > 0` and `height > 0`. An unloaded texture fails
-`WLX_IMAGE_ASSERT_TEXTURE_VALID` (an `assert` by default, overridable
-before the include); with the check compiled out, it draws nothing and
-the widget still takes its slot. Under a `WLX_SIZE_CONTENT` width the
+have `width > 0` and `height > 0`. An unloaded texture is reported
+through the error surface (`WLX_ERR_BAD_ARGUMENT`); it draws nothing,
+and the widget still takes its slot. Under a `WLX_SIZE_CONTENT` width the
 widget's intrinsic width is `src.w`, or the texture's width when
 `src.w <= 0`.
 
@@ -3211,6 +3118,10 @@ brightness does not modulate texture tint. `check_color` only affects native
 rendering. Use `wlx_checkbox(..., .tex_checked = ..., .tex_unchecked = ...)`
 instead of the removed `wlx_checkbox_tex` compatibility macro.
 
+The glyph is font-sized; in a content rect shorter than the font it shrinks
+to 0.8 of the content height. With `.wrap`, the label wraps into the full
+content height below the glyph row's top edge.
+
 **Option struct:** `WLX_Checkbox_Opt`
 
 | Field | Type | Default | Description |
@@ -3222,6 +3133,7 @@ instead of the removed `wlx_checkbox_tex` compatibility macro.
 | `roundness` | `float` | `WLX_UNSET` | Indicator corner roundness. unset = theme default |
 | `rounded_segments` | `int` | `WLX_UNSET` | Rounded-corner segment count. unset = theme default |
 | `check_color` | `WLX_Color` | `{0}` | Checkmark color (native mode only). `{0}` = theme `checkbox.check` |
+| `hover_brightness` | `float` | `WLX_UNSET` | Hover brightness shift of the indicator. Uses `theme->hover_brightness` when unset |
 | `tex_checked` | `WLX_Texture` | zero handle | Checked-state texture; both `tex_checked` and `tex_unchecked` must be drawable to activate texture mode |
 | `tex_unchecked` | `WLX_Texture` | zero handle | Unchecked-state texture; required alongside `tex_checked` for texture mode |
 | `tex_checked_src` | `WLX_Rect` | `{0}` | Source rect within `tex_checked`. `{0}` (or `w <= 0 \|\| h <= 0`) = full texture |
@@ -3241,12 +3153,13 @@ instead of the removed `wlx_checkbox_tex` compatibility macro.
 
 ```c
 #define wlx_inputbox(ctx, label, buffer, buffer_size, ...options)
-// Returns: bool — true when the buffer text changed this frame (v0.6;
-// previously returned focus — use .out_focused for that)
+// Returns: bool — true when the buffer text changed this frame (focus is
+// reported through .out_focused)
 
 #define wlx_textarea(ctx, label, buffer, buffer_size, ...options)
-// Sugar: wlx_inputbox with .multiline = true, .content_align = WLX_TOP_LEFT preset
-// before the caller's options (both presets overridable per call)
+// Sugar: wlx_inputbox with .multiline = true, .wrap = true, .label_wrap = true,
+// .content_align = WLX_TOP_LEFT preset before the caller's options (each
+// preset overridable per call)
 ```
 
 UTF-8 text input. Click to focus, type to edit, Enter/Escape/click-away to
@@ -3310,7 +3223,7 @@ no caret, selection edge, delete or truncation ever lands inside one):
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `label` | `const char *` | Label drawn to the left |
+| `label` | `const char *` | Label drawn to the left. When the field is too narrow for it and three times `font_size` of input, it is clipped at the field box, or wraps into rows under `label_wrap` |
 | `buffer` | `char *` | Writable text buffer |
 | `buffer_size` | `size_t` | Total buffer size (must be ≥ 2) |
 
@@ -3318,7 +3231,8 @@ no caret, selection edge, delete or truncation ever lands inside one):
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| *shared fields* | | | placement, sizing, typography (default `wrap = true`), colors |
+| *shared fields* | | | placement, sizing, typography, colors. `wrap` (default `false`) wraps the body of a multiline field into field-wide rows; a single-line or password field ignores it |
+| `label_wrap` | `bool` | `false` | A label too wide for the field wraps into rows over the field's height instead of being clipped at the field box. Applies in any mode; a label that fits is unaffected |
 | `content_padding` | `float` | `WLX_UNSET` (10) | Outer gutter inset applied to all sides. See `WLX_CONTENT_PADDING_FIELDS`. |
 | `content_padding_top` | `float` | `WLX_UNSET` | Top-side override. `< 0` falls back to `content_padding`. |
 | `content_padding_right` | `float` | `WLX_UNSET` | Right-side override. `< 0` falls back to `content_padding`. |
@@ -3342,7 +3256,7 @@ no caret, selection edge, delete or truncation ever lands inside one):
 | `image_placement` | `WLX_Image_Placement` | `WLX_IMAGE_PLACEMENT_LEFT` | Interior edge for the icon. Only `LEFT`/`RIGHT` meaningful; `TOP`/`BOTTOM` treated as `LEFT` |
 | `image_size` | `float` | `0` | Reserved square icon size. `<= 0` = auto from `font_size`, clamped to the field interior |
 | `image_text_gap` | `float` | `WLX_UNSET` | Gap between the icon band and text. `< 0` = `font_size * 0.5` |
-| `out_focused` | `bool *` | `NULL` | Optional out-param: receives this frame's focus state (the pre-v0.6 return value). `NULL` = not reported |
+| `out_focused` | `bool *` | `NULL` | Optional out-param: receives this frame's focus state. `NULL` = not reported |
 | `id` | `const char *` | `NULL` | Explicit widget ID. `NULL` = auto from call-site |
 
 `content_padding*` controls the outer gutter (label area, input rect
@@ -3351,9 +3265,10 @@ additionally inset by the fixed internal constant `WLX_TEXT_FIELD_INSET`
 (5 units) on the x-axis only; with the default `content_padding = 10` this equals the
 pre-migration value of `content_padding / 2`.
 
-Default `wrap = true`. Long buffers and existing newline bytes can therefore
-produce multiple visual lines, and cursor placement resolves from the same
-fitted line records used for rendering.
+`wrap` is off by default; `wlx_textarea` turns it on. In a multiline field
+with `wrap`, long lines break into field-wide rows, and cursor placement
+resolves from the same fitted line records used for rendering. Without it,
+existing newline bytes still produce one visual line each.
 
 A non-zero `texture` draws an icon inside the field on the leading (`LEFT`,
 default) or trailing (`RIGHT`) interior edge, centered vertically independent of
@@ -3377,7 +3292,7 @@ The editor lives in the companion header `wollix_editor.h`, included
 after `wollix.h` (and any backend adapter) in every translation unit
 that uses it; exactly one TU defines `WOLLIX_IMPLEMENTATION` and
 includes both, as with the core alone. The compile-time knobs
-(`WLX_EDITOR_MAX_LINE_UNITS`, `WLX_EDITOR_ORIGIN_BACKSCAN`) remain
+(`WLX_TEXT_LINE_MAX_UNITS`, `WLX_EDITOR_ORIGIN_BACKSCAN`) remain
 defined by the core, as do the undo journal caps (`WLX_TEXT_UNDO_ENTRIES`,
 `WLX_TEXT_UNDO_BYTES`). The editor's windowed-text model — line index,
 retained geometry, windowed origin, wrapped rows — is documented in
@@ -3421,12 +3336,13 @@ auto-scrolls on both axes; caret-follow keeps the caret visible after every
 caret change or edit). The vertical scrollbar thumb is exact from the line
 count (never drawn shorter than 20px); the horizontal range approximates from the widest line seen so far
 and stays open while a visible line remains width-truncated. Per-line
-geometry is budgeted by `WLX_EDITOR_MAX_LINE_UNITS` (default 1024,
+geometry is budgeted by `WLX_TEXT_LINE_MAX_UNITS` (default 1024,
 `#ifndef`-overridable): longer lines freeze their measured geometry at the
 cap.
 
 Under `.wrap`, vertical motion, hit-tests, and caret-follow work in visual
-rows (row-relative sticky column; HOME/END keep hard-line semantics);
+rows (row-relative sticky column; HOME/END go to the caret's visual row, as
+in the textarea);
 horizontal scrolling disappears and Shift+wheel is not consumed; the
 vertical thumb becomes a documented approximation that maps hard lines,
 with the track end always meaning the document end; the per-line budget is
@@ -3436,7 +3352,7 @@ mode toggles.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `label` | `const char *` | Optional label drawn to the left (`NULL` = none) |
+| `label` | `const char *` | Optional label drawn to the left (`NULL` = none); clipped at the editor box when the field is too narrow for it and three times `font_size` |
 | `buffer` | `char *` | Writable document bytes (caller-owned) |
 | `buffer_cap` | `size_t` | Buffer capacity; bounds every insert (UTF-8 boundary truncation) |
 | `length` | `size_t *` | In/out authoritative document length |
@@ -3470,24 +3386,27 @@ mode toggles.
 // Returns: bool — true when value changes
 ```
 
-Horizontal slider. Click/drag the thumb or click the track to jump.
+Horizontal slider. Click/drag the thumb or click the track to jump. A Tab
+stop: while it holds the focus ring, Left/Down and Right/Up move it by
+`.step`, PageDown/PageUp by ten steps, Home/End to the ends (held keys
+repeat; never on hover).
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `label` | `const char *` | Label to the left (can be `NULL`) |
-| `value` | `float *` | Pointer to value — clamped to `[min_value, max_value]` |
+| `value` | `float *` | Pointer to value. Outside `[min_value, max_value]` (NaN included) it is clamped and written back, and the call returns `true`; a reversed range is reported and the value takes `max_value` |
 
 **Option struct:** `WLX_Slider_Opt`
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| *placement* | | | `pos`, `span`, `overflow`, `padding` |
-| *sizing* | | | `slot_align`, `width`, `height`, min/max, `opacity` |
+| *placement* | | | `pos`, `span`, `padding` |
+| *sizing* | | | `overflow`, `slot_align`, `width`, `height`, min/max, `opacity` |
 | `font` | `WLX_Font` | `WLX_FONT_DEFAULT` | Font for label/value text |
 | `font_size` | `int` | `0` | Font size |
 | `content_align` | `WLX_Align` | `WLX_LEFT` | Label text alignment |
 | `spacing` | `int` | `0` | Opt-in extra tracking for label/value text. `0` = natural backend spacing |
-| `show_value` | `bool` | `true` | Show the numeric value readout beside the track (renamed from `show_label` in v0.6; the alias was removed in v0.7) |
+| `show_value` | `bool` | `true` | Show the numeric value readout beside the track (the label text always shows) |
 | `track_color` | `WLX_Color` | `{0}` | Track background. `{0}` = theme `slider.track` |
 | `thumb_color` | `WLX_Color` | `{0}` | Thumb handle. `{0}` = theme `slider.thumb` |
 | `label_color` | `WLX_Color` | `{0}` | Label text. `{0}` = theme `slider.label` |
@@ -3498,10 +3417,11 @@ Horizontal slider. Click/drag the thumb or click the track to jump.
 | `roundness` | `float` | `WLX_UNSET` | Corner rounding. unset = theme default, or pill ends when the theme is sharp |
 | `rounded_segments` | `int` | `WLX_UNSET` | Segments for rounded drawing. unset = theme default |
 | `hover_brightness` | `float` | `WLX_UNSET` | Track hover brightness shift. Uses `theme->hover_brightness` when unset |
-| `thumb_hover_brightness` | `float` | `WLX_UNSET` | Thumb hover brightness shift. Uses `theme->hover_brightness` when unset |
+| `thumb_hover_brightness` | `float` | `WLX_UNSET` | Thumb hover brightness shift. Unset = half of `hover_brightness` |
 | `fill_inactive_brightness` | `float` | `-0.3` | Filled-portion brightness offset |
 | `min_value` | `float` | `0.0` | Minimum slider value |
 | `max_value` | `float` | `1.0` | Maximum slider value |
+| `step` | `float` | `0` | Key step while focused (arrows one, PageUp/PageDown ten). `<= 0` = `(max_value - min_value) / 100`; dragging stays continuous |
 | `content_padding` | `float` | `WLX_UNSET` | Uniform inner inset around the label / track / value region. Drag hit-rect tracks the inset track. unset resolves to `0`; pass `WLX_PADDING_USE_THEME` for the theme default. |
 | `content_padding_top` | `float` | `WLX_UNSET` | Top-side override. `< 0` falls back to `content_padding`. |
 | `content_padding_right` | `float` | `WLX_UNSET` | Right-side override. `< 0` falls back to `content_padding`. |
@@ -3527,7 +3447,7 @@ is wider than tall, and a vertical line when it is taller than wide.
 |-------|------|---------|-------------|
 | *placement* | | | See [Shared Option Field Macros](#shared-option-field-macros) |
 | *sizing* | | | See [Shared Option Field Macros](#shared-option-field-macros) |
-| `back_color` | `WLX_Color` | `{0}` | Divider color. `{0}` = theme `border` (renamed from `color` in v0.6; the alias was removed in v0.7) |
+| `back_color` | `WLX_Color` | `{0}` | Divider color. `{0}` = theme `border` |
 | `thickness` | `float` | `1.0` | Divider thickness in units |
 | `id` | `const char *` | `NULL` | Explicit widget ID. `NULL` = auto from call-site |
 
@@ -3574,7 +3494,9 @@ before drawing.
 ```
 
 Switch-style boolean control. Click or keyboard-activate it to flip `*value`.
-The `label` may be `NULL`.
+The `label` may be `NULL`. The track is font-sized; in a content rect shorter than the font it shrinks
+to 0.8 of the content height. With `.wrap`, the label wraps into the full
+content height below the glyph row's top edge.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -3588,8 +3510,8 @@ The `label` may be `NULL`.
 | *placement* | | | See [Shared Option Field Macros](#shared-option-field-macros) |
 | *sizing* | | | See [Shared Option Field Macros](#shared-option-field-macros) |
 | *typography* | | | `font`, `font_size`, `content_align`, `wrap` (default `false`) |
-| *colors* | | | `front_color`, `back_color` (`back_color` is currently unused by this widget) |
-| *border* | | | `border_color`, `border_width`, `roundness`, `rounded_segments` |
+| `front_color` | `WLX_Color` | `{0}` | Label text. `{0}` = theme `foreground` |
+| *stroke* | | | `border_color`, `border_width`, `roundness`, `rounded_segments`, shadow, glow. An unset `roundness` is `1.0` (a pill), not the theme's; the thumb takes the same roundness; `0` draws a square switch |
 | `track_color` | `WLX_Color` | `{0}` | Inactive track color. `{0}` = theme `toggle.track`, falling back to `slider.track` |
 | `track_active_color` | `WLX_Color` | `{0}` | Active track color. `{0}` = theme `toggle.track_active`, falling back to `accent` |
 | `thumb_color` | `WLX_Color` | `{0}` | Thumb color. `{0}` = theme `toggle.thumb`, falling back to `foreground` |
@@ -3607,11 +3529,15 @@ The `label` may be `NULL`.
 
 ```c
 #define wlx_radio(ctx, label, active, index, ...options)
-// Returns: bool — true when selected on this frame
+// Returns: bool — true when this frame's click changed the selection
 ```
 
-Select-one radio control. Activating the widget sets `*active = index`. The
-`label` may be `NULL`.
+Select-one radio control. Activating the widget sets `*active = index`; it
+returns `true` only when that changed `*active` (a click on the option
+already selected returns `false`). The `label` may be `NULL`.
+The ring is font-sized; in a content rect shorter than the font it shrinks
+to 0.8 of the content height. With `.wrap`, the label wraps into the full
+content height below the glyph row's top edge.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -3626,7 +3552,7 @@ Select-one radio control. Activating the widget sets `*active = index`. The
 | *placement* | | | See [Shared Option Field Macros](#shared-option-field-macros) |
 | *sizing* | | | See [Shared Option Field Macros](#shared-option-field-macros) |
 | *typography* | | | `font`, `font_size`, `content_align`, `wrap` (default `false`) |
-| *colors* | | | `front_color`, `back_color` (`back_color` is currently unused by this widget) |
+| `front_color` | `WLX_Color` | `{0}` | Label text. `{0}` = theme `radio.label` |
 | `ring_color` | `WLX_Color` | `{0}` | Ring color. `{0}` = theme `radio.ring`, falling back to `border` |
 | `fill_color` | `WLX_Color` | `{0}` | Selected fill color. `{0}` = theme `radio.fill`, falling back to `accent` |
 | `ring_border_width` | `float` | `WLX_UNSET` | Ring outline thickness. Uses theme radio/border defaults when unset |
@@ -3660,12 +3586,12 @@ unrelated layout.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| *placement* | | | `pos`, `span`, `overflow`, `padding` |
-| *sizing* | | | `slot_align`, `width`, `height`, min/max, `opacity` |
+| *placement* | | | `pos`, `span`, `padding` |
+| *sizing* | | | `overflow`, `slot_align`, `width`, `height`, min/max, `opacity` |
 | `back_color` | `WLX_Color` | `{0}` | Panel background |
 | `transparent_background` | `bool` | `false` | `true` draws no fill so the container shows through (distinct from `back_color = {0}` -> theme background) |
 | `scrollbar_color` | `WLX_Color` | `{0}` | Scrollbar thumb color |
-| *border* | | | `border_color`, `border_width`, `roundness`, `rounded_segments` (the last two ignored: the fill is square) |
+| *border* | | | `border_color`, `border_width`, `roundness`, `rounded_segments`. An unset `roundness` is `0`, a square panel, not the theme's; the scissor stays rectangular, so scrolled content can draw past a rounded corner |
 | `scrollbar_hover_brightness` | `float` | `WLX_UNSET` | Scrollbar hover brightness shift. Uses `theme->hover_brightness` when unset |
 | `scrollbar_width` | `float` | `WLX_UNSET` | Scrollbar width. unset = theme `scrollbar.width` |
 | `wheel_scroll_speed` | `float` | `20.0` | Pixels per wheel tick (`0` reads as 20) |
@@ -3677,10 +3603,10 @@ unrelated layout.
 ## List Clipper — `wlx_list_clipper`
 
 ```c
-float wlx_list_clipper_height(int item_count, float row_height, const float *item_offsets);
+float wlx_list_clipper_height(size_t item_count, float row_height, const float *item_offsets);
 #define wlx_list_clipper_begin(ctx, item_count, row_height, ...options)
 void  wlx_list_clipper_end(WLX_Context *ctx, WLX_List_Clipper *clip);
-float wlx_list_clipper_item_height(const WLX_List_Clipper *clip, int i);
+float wlx_list_clipper_item_height(const WLX_List_Clipper *clip, size_t i);
 ```
 
 Virtualizes a long list inside a scroll panel: only the rows within the
@@ -3694,7 +3620,7 @@ panel it is a contract error (see [Error Reporting](#error-reporting)).
 float h = wlx_list_clipper_height(count, ROW_H, NULL);   // fixed pitch
 wlx_scroll_panel_begin(ctx, h, .id = "log");
     WLX_List_Clipper c = wlx_list_clipper_begin(ctx, count, ROW_H, .id = "rows");
-    for (int i = c.first; i < c.last; i++) {
+    for (size_t i = c.first; i < c.last; i++) {
         // build row i
     }
     wlx_list_clipper_end(ctx, &c);
@@ -3709,15 +3635,17 @@ wlx_scroll_panel_end(ctx);
 | `item_offsets` | `const float *` | `NULL` | Variable-height mode: prefix sums, length `item_count + 1`, monotonic with `[0] == 0`. `NULL` selects fixed pitch (`row_height`). |
 | `overscan` | `float` | `0` | Extra units of rows built above/below the viewport |
 
-**Result struct:** `WLX_List_Clipper` exposes `int first` and `int last` — the
-visible item range `[first, last)`. Remaining fields are internal.
+**Result struct:** `WLX_List_Clipper` exposes `size_t first` and `size_t last` — the
+visible item range `[first, last)`. Remaining fields are internal. A count
+past `PTRDIFF_MAX` (a negative `int` converted) is reported as
+`WLX_ERR_BAD_ARGUMENT` and builds no rows.
 
 For variable-height rows, set each visible row's slot before building it:
 
 ```c
 WLX_List_Clipper c = wlx_list_clipper_begin(ctx, count, fallback_h,
     .id = "rows", .item_offsets = offsets);
-for (int i = c.first; i < c.last; i++) {
+for (size_t i = c.first; i < c.last; i++) {
     wlx_layout_auto_slot_px(ctx, wlx_list_clipper_item_height(&c, i));
     // build row i
 }
@@ -3761,7 +3689,6 @@ the user creates their own inner layout inside each pane.
 | `content_padding_left` | `float` | `WLX_UNSET` | Left padding override. Negative = inherit `content_padding` |
 | `gap` | `float` | `0` | Space between the two pane slots; a negative value reads as `0` |
 | `first_back_color` | `WLX_Color` | `{0}` | First pane scroll panel background. `{0}` = theme default |
-| `second_back_color` | `WLX_Color` | `{0}` | Second pane scroll panel background. `{0}` = theme default |
 | `id` | `const char *` | `NULL` | Scope ID: scopes all descendant widget and state IDs for the full split body (both panes). `NULL` = no scoping |
 
 **Option struct:** `WLX_Split_Next_Opt` (for `wlx_split_next`)
@@ -3780,8 +3707,12 @@ the user creates their own inner layout inside each pane.
 6. *(user code for second pane)*
 7. `wlx_split_end` closes second scroll panel + both layouts
 
-**Debug assertions:** `split_depth` counter in `WLX_Context` (under `WLX_DEBUG`)
-catches mismatched begin/next/end calls.
+**Pairing check (every build):** a `split_depth` counter in `WLX_Context`
+reports, through the error surface, a `wlx_split_next` or `wlx_split_end`
+with no split open and a `wlx_split_end` whose second pane was never
+opened (`WLX_ERR_UNBALANCED_END`). The second-pane check follows
+`WLX_SPLIT_TRACK_DEPTH_MAX` (8) levels of nesting; deeper splits are
+counted and pass unchecked.
 
 ---
 
@@ -3808,8 +3739,8 @@ impact. Adding or removing child widgets requires no slot-count updates.
 | `title_align` | `WLX_Align` | `WLX_CENTER` | Heading text alignment |
 | `title_back_color` | `WLX_Color` | `{0}` | Heading background color. `{0}` = theme surface |
 | `back_color` | `WLX_Color` | `{0}` | Panel background color drawn behind the full panel area. `{0}` = transparent (surrounding container surface shows through) |
-| `border_color` | `WLX_Color` | `{0}` | Panel border color. `{0}` = theme `border` (v0.6) |
-| `border_width` | `float` | `WLX_UNSET` | Panel border thickness in units. unset inherits theme `border_width` (v0.6); an explicit `0` keeps the panel borderless |
+| `border_color` | `WLX_Color` | `{0}` | Panel border color. `{0}` = theme `border` |
+| `border_width` | `float` | `WLX_UNSET` | Panel border thickness in units. unset inherits theme `border_width`; an explicit `0` keeps the panel borderless |
 | `roundness` | `float` | `WLX_UNSET` | Corner roundness for the panel background and border (fraction of shorter side). unset inherits theme `roundness` (the bundled themes ship `0`); `0` = sharp corners |
 | `corner_radius` | `float` | `0` | Absolute corner radius in units; `> 0` overrides `roundness`, `0` = unset. See [`WLX_BORDER_FIELDS`](#wlx_border_fields--wlx_border_defaults) |
 | `border_color_top` / `_right` / `_bottom` / `_left` | `WLX_Color` | `{0}` | Per-side border color. `{0}` inherits `border_color`. See [Per-side container decor](#per-side-container-decor) |
@@ -3861,9 +3792,6 @@ whatever they cover (previous-frame topmost arbitration; see
 LAYOUT_MODEL.md section 9). Overlays nest one layer per level up to
 `WLX_OVERLAY_MAX_LAYERS` (8, overridable pre-include).
 
-Deferred mode only; in immediate mode the body draws in place at the call
-position (`WLX_DEBUG` warns once per site).
-
 **Option struct:** `WLX_Overlay_Opt`
 
 | Field | Type | Default | Description |
@@ -3892,7 +3820,8 @@ Closed-face dropdown. The face styles like a button and shows
 `options[*selected]` (`label` while out of range); clicking toggles an
 overlay list anchored below at face width. Choosing writes `*selected`,
 closes, and returns `true`. Escape or an outside press closes. Lists
-taller than `max_list_height` scroll. Persistent state:
+taller than `max_list_height` scroll. A dropdown with no options never
+opens. Persistent state:
 `WLX_Dropdown_State` (open flag), keyed like the face.
 
 **Option struct:** `WLX_Dropdown_Opt` — shared placement, sizing, state,
@@ -3932,7 +3861,7 @@ press. Returns whether the tip is showing. Persistent state:
 | `delay` | `float` | `WLX_UNSET` | Hover seconds before showing. `< 0` = 0.5 |
 | `offset_x` / `offset_y` | `float` | `12` / `18` | Tip origin relative to the pointer |
 | `content_padding` (+ per-side) | `float` | `WLX_UNSET` | Inner text inset; unset = 6 |
-| *typography* | | | `font`, `font_size`, `content_align`, `spacing` |
+| `font` / `font_size` / `spacing` | | `0` | The tip text's font, size and extra tracking. `0` = theme / natural |
 | `front_color` / `back_color` | `WLX_Color` | `{0}` | `{0}` = theme foreground / background |
 | `border_color` / `border_width` | | `{0}` / `WLX_UNSET` | Unset = theme |
 | `roundness` / `rounded_segments` | | `WLX_UNSET` | Unset = theme |
@@ -3955,7 +3884,10 @@ Escape, or an outside press clears `*open`; a click on a nested
 (sub)menu's item dismisses the whole chain. `wlx_submenu_begin` (or a
 nested `wlx_menu_begin` for manual placement)
 opens a submenu on the next layer. Nesting is capped at
-`WLX_MENU_STACK_MAX` (4, overridable). Persistent state: `WLX_Menu_State`
+`WLX_MENU_STACK_MAX` (4, overridable); a menu past the cap is reported
+(`WLX_ERR_LIMIT`) and stays closed. An item or submenu outside a menu
+body, and a `wlx_menu_end` with no menu open, are reported and do
+nothing. Persistent state: `WLX_Menu_State`
 (previous frame's item count sizes the chrome; one-frame adaptation).
 
 **Option structs:** `WLX_Menu_Opt` (begin), `WLX_Menu_Item_Opt` (item)
@@ -4004,7 +3936,7 @@ label in CONTENT columns), plus the list fields:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `menu_width` | `float` | `0` | List width. `<= 0` = the face's resolved width |
+| `list_width` | `float` | `WLX_UNSET` | List width. Unset = the face's resolved width; `0` is a zero-width list |
 | `row_height` | `float` | `0` | `<= 0` = `font_size + 12` |
 | `item_padding` | `float` | `WLX_UNSET` | Item text left/right inset. `< 0` = 8 |
 | `list_back_color` | `WLX_Color` | `{0}` | List panel + item fill. `{0}` = theme background |
@@ -4038,11 +3970,12 @@ directly — they define the fields available in widget `...options`.
 
 ### `WLX_LAYOUT_SLOT_FIELDS` / `WLX_LAYOUT_SLOT_DEFAULTS`
 
-Injected fields: `pos`, `span`, `overflow`, `padding`.
+Injected fields: `pos`, `span`, `padding`. Widgets, layouts and grids all
+take them.
 
 ### `WLX_WIDGET_SIZING_FIELDS` / `WLX_WIDGET_SIZING_DEFAULTS`
 
-Injected fields: `slot_align`, `width`,
+Injected fields: `overflow`, `slot_align`, `width`,
 `height`, `min_width`, `min_height`,
 `max_width`, `max_height`, `opacity`.
 
@@ -4060,6 +3993,16 @@ Injected fields: `front_color`, `back_color`.
 
 Injected fields: `border_color`, `border_width`, `roundness`, `corner_radius`,
 `rounded_segments`, plus the eight per-side fields below.
+
+A border is drawn inside the element's rect. Under an opaque border
+(alpha 255, at least 1 unit wide) the fill reaches the border's centre
+line, not the rect's edge: it is inset by half `border_width`, with its
+corner radius reduced by as much. That way the fill's edge lies under the
+border, and an anti-aliased backend never blends the fill through the
+border's outer edge. Under a translucent or sub-pixel border, or one too
+thick for the rect, the fill takes the whole rect. A gradient fill keeps
+the colour of every row inside the border. The toggle and slider tracks
+follow the same rule.
 
 #### Absolute corner radius (`corner_radius`)
 
@@ -4080,10 +4023,11 @@ part of `WLX_BORDER_FIELDS`.
 Sentinel: `0` is "pixel mode off," not "0 px" — a literal sharp corner is still
 `roundness = 0`. Values `>= min(w,h)/2` clamp to a full pill (fraction `1.0`).
 Honored on the decor path (containers, grids, panels, scroll
-panels, and the rectangular chrome of `widget` / `label` / `button` /
-`inputbox`); accepted but ignored on widget primitives that draw their own
-rounded shapes (`checkbox`, `slider`, `progress`, `scrollbar`, `radio`). Only the
-fill follows the radius; per-side borders stay sharp spans.
+panels) and on every widget's chrome box (`widget`, `label`, `button`, the
+dropdown and menu-button faces, `inputbox`, `textarea`, `editor`, the
+`checkbox` box and the `progress` track); accepted but ignored on the shapes
+`slider`, `toggle`, `radio` and the scrollbar draw themselves. Only the fill
+follows the radius; per-side borders stay sharp spans.
 
 #### Per-side border colors and widths
 
@@ -4126,6 +4070,15 @@ to a widget's rectangular bounding chrome; pill/ring/circular indicators
 (toggle thumb track, radio ring, circular checkbox mark) keep their existing
 non-rectangular draw path and ignore these fields.
 
+### `WLX_STROKE_FIELDS` / `WLX_STROKE_DEFAULTS`
+
+Injected fields: `border_color`, `border_width`, `roundness`,
+`rounded_segments`, and the shadow and glow fields. The toggle and the
+slider take this group instead of `WLX_BORDER_FIELDS`: their shapes are
+fixed (a track and a thumb), so they take no per-side border, corner
+radius, corner mask or gradient. The fields mean what they mean in the
+border group; the toggle resolves an unset `roundness` to `1.0`.
+
 ### `WLX_SHADOW_FIELDS` / `WLX_GLOW_FIELDS`
 
 Embedded in `WLX_BORDER_FIELDS` (widgets) and `WLX_CONTAINER_DECOR_FIELDS`
@@ -4161,14 +4114,15 @@ Injected fields: `content_padding`, `content_padding_top`, `_right`,
 
 | Constant | Value | Widgets |
 |----------|-------|---------|
-| `WLX_INPUTBOX_CONTENT_PADDING` | `10.0f` | `wlx_inputbox`, `wlx_editor` |
+| `WLX_TEXT_FIELD_CONTENT_PADDING` | `10.0f` | `wlx_inputbox`, `wlx_editor` |
 | `WLX_SPLIT_CONTENT_PADDING` | `4.0f` | `wlx_split_begin` |
 | `WLX_PANEL_CONTENT_PADDING` | `2.0f` | `wlx_panel_begin` |
 | `WLX_TOOLTIP_CONTENT_PADDING` | `6.0f` | `wlx_tooltip_for` |
 
 Resolvers: `WLX_RESOLVE_CONTENT_PADDING(ctx, opt)` (leaf, default `0`) and
 `WLX_RESOLVE_CONTENT_PADDING_EX(ctx, opt, widget_default)`, both returning a
-`WLX_Resolved_Padding`.
+`WLX_Resolved_Padding`. They are internal: the macros and the type exist only
+in the file that defines `WOLLIX_IMPLEMENTATION`.
 
 ### `WLX_CONTAINER_DECOR_DEFAULTS` / `WLX_CONTAINER_DECOR_DEFAULTS_CHROME`
 
@@ -4219,8 +4173,8 @@ Wollix is compiled as C and called from C++. The public halves of
 as C++11 with one extension every compiler accepts (anonymous structs
 inside a union; `-pedantic-errors` rejects it); the implementation is
 compiled as C11 in one C translation unit that the C++ code links against.
-The three adapter headers carry the same guards but are not includable
-from C++ (next paragraph). Defining `WOLLIX_IMPLEMENTATION` in a C++
+The three adapter headers are not includable from C++: each stops the
+build with an `#error` there (next paragraph). Defining `WOLLIX_IMPLEMENTATION` in a C++
 translation unit is not supported.
 
 **The C translation unit owns the backend adapter.** `wollix_raylib.h`,
@@ -4267,7 +4221,6 @@ line`:
 | `wlx_grid_begin_auto_impl(ctx, cols, row_px, opt, file, line)` | `WLX_Grid_Auto_Opt` |
 | `wlx_grid_begin_auto_tile_impl(ctx, tile_w, tile_h, opt, file, line)` | `WLX_Grid_Auto_Opt` |
 | `wlx_grid_cell_impl(ctx, row, col, opt, file, line)` | `WLX_Slot_Style_Opt` |
-| `wlx_grid_cell_style_impl(ctx, opt, file, line)` | `WLX_Slot_Style_Opt` |
 | `wlx_slot_style_impl(ctx, opt, file, line)` | `WLX_Slot_Style_Opt` |
 | `wlx_widget_impl(ctx, opt, file, line)` | `WLX_Widget_Opt` |
 | `wlx_label_impl(ctx, text, opt, file, line)` | `WLX_Label_Opt` |
@@ -4293,8 +4246,7 @@ line`:
 | `wlx_menu_button_begin_impl(ctx, label, open, opt, file, line)` | `WLX_Menu_Button_Opt` |
 | `wlx_menu_item_impl(ctx, text, opt, file, line)` | `WLX_Menu_Item_Opt` |
 
-`wlx_get_state_impl(ctx, size, file, line)` and `wlx_split_end_impl(ctx)`
-take no options. The `_end` calls, the interaction and input queries, the
+`wlx_get_state_impl(ctx, size, file, line)` takes no options. The `_end` calls, the interaction and input queries, the
 theme and utility functions are plain functions and need no substitute.
 
 **Literal helpers.** `WLX_RGBA`, every `WLX_SLOT_*` macro and
@@ -4316,9 +4268,9 @@ wlx_layout_begin_impl(ctx, 2, WLX_VERT, lo, __FILE__, __LINE__);
 on MSVC, `/std:c11 /Zc:preprocessor` (Visual Studio 2019 16.8 or later).
 The C++ translation units need nothing beyond the include path (and no
 `-pedantic-errors`, for the anonymous structs above). `make test` builds
-and runs `tests/test_cpp_path.cpp`, a C++11 caller over the implementation
-compiled as C11, on both g++ and clang++; the Windows CI leg runs it
-under `cl`.
+and runs `tests/standalone/test_cpp_path.cpp`, a C++11 caller over the
+implementation compiled as C11, on both g++ and clang++; the Windows CI
+leg runs it under `cl`.
 
 ---
 
@@ -4426,7 +4378,7 @@ frame, as before. It acts on [`wlx_frame_delay`](#wlx_frame_delay):
 |-------|------------|
 | `0` | Returns at once. So does input that `EndDrawing`'s own poll already brought |
 | Negative | Blocks in one `PollInputEvents` under Raylib's event waiting and returns when a window event ends that |
-| Greater than `0` | Sleeps in slices of at most 1/60 s, `WaitTime` then `PollInputEvents`, until input arrives or the delay has passed |
+| Greater than `0` | Sleeps in slices of at most [`WLX_RAYLIB_WAIT_SLICE`](#wlx_raylib_wait_slice) (1/240 s), `WaitTime` then `PollInputEvents`, until input arrives or the delay has passed |
 
 **No input is lost.** A Raylib poll erases what the poll before it
 brought: press edges, repeat flags, the wheel, the character queue, a
@@ -4445,13 +4397,21 @@ real time. That holds in an iteration that skips the helper too (a loop
 that waits only while idle, `if (!animating) wlx_raylib_wait_frame(ctx);`):
 Raylib's own frame time takes a wait in one frame late, and would count it
 twice. `GetFrameTime` and `GetFPS` are Raylib's own and say little in a
-loop that waits; read [`wlx_get_frame_time`](#wlx_get_frame_time). A loop
+loop that waits; read [`wlx_frame_time`](#wlx_frame_time). A loop
 that never calls the helper gets `GetFrameTime` exactly, as before.
 
 **Cost.** With nothing scheduled the wait blocks and uses no processor
 time. While a delay is pending (a blinking caret, a tooltip's delay)
 Raylib's `WaitTime` spins for part of every interval: about 5 % of one
 core where it was measured, however few frames are drawn.
+
+**Input latency.** With nothing scheduled, input ends the wait at once.
+While a delay is pending, no Raylib call can end a sleep early, so input
+that arrives during a slice is seen when the slice ends: about 2 ms later
+on average at the default slice, 4.2 ms at most. A focused text field
+always has a delay pending (its caret's next blink), so this is the case
+while typing. [`WLX_RAYLIB_WAIT_SLICE`](#wlx_raylib_wait_slice) sets the
+slice.
 
 **Limits.**
 
@@ -4477,6 +4437,34 @@ core where it was measured, however few frames are drawn.
   once.
 
 It uses only functions that `raylib.h` declares.
+
+### `WLX_RAYLIB_WAIT_SLICE`
+
+```c
+// #define WLX_RAYLIB_WAIT_SLICE (1.0 / 240.0)
+```
+
+The longest sleep of [`wlx_raylib_wait_frame`](#wlx_raylib_wait_frame)
+while a delay is pending, in seconds. Define it before including
+`wollix_raylib.h`. The default is `1.0 / 240.0`.
+
+Input that arrives during a slice waits for the slice to end: half a slice
+on average, a whole one at most. Raylib's `WaitTime` spins for the last
+5 % of every sleep whatever its length, so a shorter slice adds only the
+wakes and polls. Measured on one machine with a caret blinking (a Linux
+laptop, Raylib's desktop GLFW platform, a Raylib built without
+optimisation, where each poll costs more than in a release build):
+
+| Slice | Mean wait for a key | Processor time |
+|-------|---------------------|----------------|
+| `1.0 / 60.0` (before) | 8.2 ms | 5.4 % of one core |
+| `1.0 / 120.0` | 3.9 ms | 5.1 % |
+| `1.0 / 240.0` (default) | 1.9 ms | 4.6 % |
+| `1.0 / 480.0` | 1.0 ms | 6.2 % |
+
+A shorter slice than the default trades processor time for latency; a
+longer one saves no processor time. The SDL3 helper and the web host wake on input
+at once and have no such setting.
 
 ### High-DPI with Raylib
 
@@ -4527,7 +4515,8 @@ disable contract.
 The table is sized to the smallest power of two strictly greater than
 `CAP × 5/3` (load factor below 0.6 at full cap; default `2048` → `4096`
 slots). Probe walks visit at most `WLX_RAYLIB_TEXT_CACHE_PROBE_LIMIT` slots
-before declaring a miss.
+before declaring a miss. The Raylib and web adapters run their tables on
+one index in the core, so they look up, evict and clear alike.
 
 ### `WLX_RAYLIB_TEXT_CACHE_PROBE_LIMIT`
 
@@ -4536,8 +4525,16 @@ before declaring a miss.
 ```
 
 Linear-probe window length for the open-addressed Raylib measurement cache.
-Default `8`. Lookups walk up to this many slots starting at
-`text_hash & (slots - 1)` before declaring a miss.
+Default `8`. Lookups walk up to this many slots before declaring a miss,
+starting at the key's home: the text hash, offset by a mix of the font,
+size and spacing. So one string in many styles (the core measures a space
+in every style it lays out) does not crowd one window.
+
+A miss whose window holds no free slot evicts the entry used longest ago.
+Entries carry the frame of their last use, counted by the adapter's
+frame-time callback, which the core calls once per frame. So the strings
+a frame repeats survive a table filled by everything measured before
+them: other pages of an application, or a long document paged through.
 
 ### `WLX_RAYLIB_GLYPH_TABLE_CODEPOINTS`, `WLX_RAYLIB_GLYPH_TABLE_FONTS`
 
@@ -4586,7 +4583,9 @@ become stale on the next lookup. The static table is never scanned at flush
 time; the next store into a stale slot displaces it transparently. The
 `text_cache_*` perf counters are also reset.
 
-Auto-called from `wlx_context_init_raylib`. Callers **must** invoke this
+Auto-called from `wlx_context_init_raylib`, and by the adapter when the
+core's text environment changes (a style transform, or a content-scale
+change), at the next `wlx_process_raylib_input`, as on the web. Callers **must** invoke this
 before `UnloadFont()` on any Raylib `Font` previously passed to the backend:
 cached measurements are keyed by the `Font *` address and a freshly-loaded
 font reusing that address would produce wrong cached widths. The auto-call
@@ -4597,15 +4596,12 @@ Cache key shape: `(font_handle, font_size_bits, spacing_bits, text_len,
 text_hash)` where the float fields are bit-cast 32-bit reinterpretations and
 `text_hash` is a 64-bit FNV-1a over the byte range. Color is **not** part of
 the key; color is applied per draw via `style.color` in
-`wlx_raylib_draw_text`, which is not cached. Cache hits never call
+`wlx_raylib_draw_text_slice`, which is not cached. Cache hits never call
 `MeasureTextEx`; misses call it once and store the result.
 
 The flush also releases the glyph tables (see
 `WLX_RAYLIB_GLYPH_TABLE_CODEPOINTS`). They do not depend on it: each
 entry is checked against its font when it is read.
-
-Whole-string `wlx_raylib_measure_text` and slice-aware
-`wlx_raylib_measure_text_slice` share the same cache and key semantics.
 
 ### `wlx_raylib_measure_text_slice`
 
@@ -4614,10 +4610,8 @@ static inline void wlx_raylib_measure_text_slice(const char *text, size_t slice_
         WLX_Text_Style style, float *out_w, float *out_h, void *user);
 ```
 
-Slice-aware measure: accepts an explicit byte length so `wlx_span_measure_text`
-takes the slice fast path without allocating a temporary null-terminated copy
-on every internal measurement. Exposed via the
-`WLX_Backend.measure_text_slice` callback. Cache lookup happens before any
+The adapter's `measure_text` callback: it measures an explicit byte span.
+Cache lookup happens before any
 copy work; on a miss the slice is always copied through `WLX_CStr_Tmp` (a
 `WLX_TEXT_RANGE_STACK_CAP`-byte stack buffer, 1024 by default; `wlx_alloc`
 beyond it) before `MeasureTextEx`.
@@ -4691,8 +4685,9 @@ it when focus leaves.
 
 Call it again to re-bind a context to a replacement window, or after an
 `SDL_Quit` / `SDL_Init` cycle: the adapter's window state (see
-`wlx_backend_sdl3`) starts clean, the event watch is installed again (once:
-a second call does not add a second watch), and the context's last pushed
+`wlx_backend_sdl3`) starts clean, the retained text of the renderer before
+is dropped, the event watch is installed again (once: a second call does
+not add a second watch), and the context's last pushed
 composition anchor is cleared, so a field that keeps its focus starts text
 input on the new window on the next frame. The adapter serves one window at
 a time.
@@ -4731,9 +4726,9 @@ static inline WLX_Backend wlx_backend_sdl3(SDL_Renderer *renderer);
 
 Returns a `WLX_Backend` struct with all SDL3 function pointers, and binds
 the adapter to `renderer`: its window state (the wheel, committed-text and
-composition buffers, the text input flags and anchor, the key repeats and
-the frame clock) is reset to its defaults, so call it once per window, not
-per frame.
+composition buffers, the text input flags and anchor, the key repeats, the
+mouse buttons' previous state, the system cursors and the frame clock) is
+reset to its defaults, so call it once per window, not per frame.
 
 ### `wlx_sdl3_root_rect`
 
@@ -4786,12 +4781,22 @@ sees wheel, text and key events as they arrive, whoever pumps.
 **Frame time** needs nothing: the adapter's frame time is already the
 real time between frames, the wait included.
 
+**A quit ends the wait.** A quit (`SDL_EVENT_QUIT`) or a window's close
+request queued since the helper's previous call makes it return at once.
+A loop told to stop draws an unchanged frame on its way out, which
+schedules nothing, so an idle application would otherwise sit in the wait
+until some other event came. The call that returns for the quit uses it
+up: an application that cancels the quit ("save changes?") waits normally
+from the next call on. A loop that skips the helper once it is ending,
+`if (running) wlx_sdl3_wait_frame(ctx);`, needs none of this.
+
 **Waking from elsewhere.** Any SDL event ends the wait, a window event or
 one the application pushes (`SDL_PushEvent`, from any thread) included.
 An application whose picture changes for a reason Wollix cannot see asks
 with `wlx_request_frame` or `wlx_request_frame_after` on the loop's
 thread, or pushes an event. In a
-[`WLX_FRAME_CHECK`](#wlx_frame_check) build the helper never waits.
+[`WLX_FRAME_CHECK`](#wlx_frame_check) build the helper never waits, and
+under Emscripten, where the browser owns the loop, it returns at once.
 
 ### `wlx_texture_from_sdl3`
 
@@ -4858,13 +4863,34 @@ gallery-sized `1024` to cover an editor viewport's working set; with the
 editor's retained line geometry the steady-state working set has since
 collapsed to viewport-line scale, so lowering it back is a candidate).
 Each live entry owns a
-`TTF_CreateText`-derived `TTF_Text *` keyed by `(variant, slice_len,
-fnv1a64(text bytes))` with stored `text_len` plus the bytes themselves for
-collision-rejecting hit verification. Setting the cap to `0` disables retention
+`TTF_CreateText`-derived `TTF_Text *` keyed by `(variant, length,
+fnv1a64(text bytes))`, with the bytes themselves stored for
+collision-rejecting hit verification. The table runs on the same core index
+as the Raylib and web caches, sized the same way: the smallest power of two
+above `CAP × 5/3` slots (`8192` at the default). A lookup reads at most
+`WLX_SDL3_TEXT_CACHE_PROBE_LIMIT` slots whatever the fill (the
+`text_cache_probe_steps` perf counter) and never scans the table. A miss
+whose window is full destroys the entry used longest ago in it, counted in
+frames by the adapter's frame-time callback, so the strings a frame repeats
+survive a table every earlier page filled. The table is about 1.1 MiB of
+static storage at the default (`104`-byte entries beside `40`-byte index
+slots).
+Setting the cap to `0` disables retention
 at compile time; every measurement and draw then falls back to the Stage 1
 per-call `TTF_CreateText` path against the resolved variant. The retained cache
 also depends on backend-owned font variants — if `WLX_SDL3_FONT_VARIANT_CAP` is
 `0`, retention is automatically disabled regardless of `WLX_SDL3_TEXT_CACHE_CAP`.
+
+### `WLX_SDL3_TEXT_CACHE_PROBE_LIMIT`
+
+```c
+// #define WLX_SDL3_TEXT_CACHE_PROBE_LIMIT 8
+```
+
+Slots a retained-text lookup reads, from the key's home (the text hash,
+offset by a mix of the variant), before it misses. Default `8`, as on Raylib
+and the web. A miss whose window holds no free slot destroys the entry used
+longest ago in it.
 
 ### `WLX_SDL3_TEXT_INLINE_CAP`
 
@@ -4917,16 +4943,17 @@ top of the variant cache:
   is **not** part of the key — `TTF_SetTextColor` is applied per draw with a
   `last_color_rgba32` redundancy skip when the requested color matches the
   last applied color.
-- Measurement (`wlx_sdl3_measure_text(_slice)`) returns the cached
+- Measurement (`wlx_sdl3_measure_text_slice`) returns the cached
   `TTF_GetTextSize` dimensions, warming the draw cache from build phase so
   steady-state draw is a hash lookup plus `TTF_DrawRendererText` against an
   already-rasterized atlas.
-- Draw (`wlx_sdl3_draw_text(_slice)`) reuses the retained `TTF_Text *` across
+- Draw (`wlx_sdl3_draw_text_slice`) reuses the retained `TTF_Text *` across
   frames; per-frame `TTF_CreateText` / `TTF_DestroyText` cost approaches the
   count of newly observed strings rather than the count of draw commands.
-- Retention is bounded by `WLX_SDL3_TEXT_CACHE_CAP`. When the table fills, the
-  least-recently-used entry is destroyed synchronously with `TTF_DestroyText`.
-- Hash collisions are detected by storing `text_len` and the original bytes;
+- Retention is bounded by `WLX_SDL3_TEXT_CACHE_CAP`. When a lookup's probe
+  window is full, the window's least recently used entry is destroyed
+  synchronously with `TTF_DestroyText`.
+- Hash collisions are detected by storing the original bytes;
   on collision the entry is evicted and treated as a miss.
 - Variant eviction (LRU or `TTF_GetFontGeneration` change) cascade-evicts every
   retained entry that referenced the variant before the variant `TTF_Font *`
@@ -5005,7 +5032,7 @@ int main(void) {
             // ... widgets ...
         wlx_end(&ctx);
             SDL_RenderPresent(ren);
-        wlx_sdl3_wait_frame(&ctx);   // optional: rest until a frame is needed
+        if (running) wlx_sdl3_wait_frame(&ctx);   // optional: rest until a frame is needed
     }
 
     wlx_context_destroy(&ctx);
@@ -5026,10 +5053,15 @@ dashboard showcase. Every `WLX_Backend` callback is bridged to a wasm import
 in the `"wlx"` module (`draw_rect`, `draw_text_slice`, `measure_text_advances`,
 `draw_texture`, `begin_scissor`, `get_frame_time`, `content_scale`,
 `clipboard_get_into`, `clipboard_set`, `set_cursor`, ...); structs are flattened to scalars and
-`WLX_Color` is packed as one `uint32_t` (`0xRRGGBBAA`). Two imports are
-taken only by a module that uses them: `schedule_frame`
-([`wlx_wasm_schedule_frame`](#wlx_wasm_schedule_frame)) and `perf_now_ns`
-(`WLX_WASM_PERF_TIMESTAMP`, below). The host provides both.
+`WLX_Color` is packed as one `uint32_t` (`0xRRGGBBAA`). Some imports are
+taken only by a module that uses them:
+- `schedule_frame`, by
+  [`wlx_wasm_schedule_frame`](#wlx_wasm_schedule_frame);
+- `font_load`, `font_unload` and `font_generation`, by
+  [`wlx_wasm_font_load`](#wlx_wasm_font_load--wlx_wasm_font_unload);
+- `perf_now_ns`, by `WLX_WASM_PERF_TIMESTAMP` (below).
+
+The host provides them all.
 
 ### `wlx_context_init_wasm`
 
@@ -5051,7 +5083,6 @@ a monotonic clock in nanoseconds, which `web/wollix_wasm.js` provides.
 
 ```c
 static inline void wlx_process_wasm_input(WLX_Context *ctx);
-static inline WLX_Input_State *wlx_wasm_get_input_ptr(void);
 ```
 
 The host writes `WLX_Input_State` straight into wasm memory before each
@@ -5059,10 +5090,12 @@ The host writes `WLX_Input_State` straight into wasm memory before each
 on both axes, three buttons with one-frame press edges, key codes incl.
 F-keys, modifiers, UTF-8 committed text and the composition string with
 its cursor and clause); `wlx_process_wasm_input` copies that block into
-`ctx->input`. The header `_Static_assert`s the field offsets the host's
-`INPUT_OFFSETS` table relies on (`keys_down` 16, `text_input` 144,
-`keys_repeated` 272, `modifiers` 336, `wheel_delta_x` 340,
-`mouse_right_down` 344, `preedit` 348, `preedit_cursor` 476,
+`ctx->input`. The application defines `WLX_Input_State wlx_wasm_input_state`
+and the build exports it (`-Wl,--export=wlx_wasm_input_state`); the host
+reads the struct's address from that exported global once, at init. The
+header `_Static_assert`s every field offset the host's `INPUT_OFFSETS` table
+relies on (`mouse_right_down` 10, `wheel_delta` 16, `keys_down` 24,
+`keys_repeated` 152, `modifiers` 216, `text_input` 220, `preedit` 348,
 `preedit_sel_len` 480, size 484) and the two text capacities, so a layout
 change fails the build until the JS table is updated. The host's
 `set_text_input_area` import places and focuses a hidden text proxy at
@@ -5137,6 +5170,106 @@ the next frame.
 An application whose picture changes for a reason Wollix cannot see asks
 with `wlx_request_frame` or `wlx_request_frame_after` before this call.
 
+### `wlx_wasm_font_load` / `wlx_wasm_font_unload`
+
+```c
+static inline WLX_Font wlx_wasm_font_load(const char *path);
+static inline void     wlx_wasm_font_unload(WLX_Font font);
+```
+
+Load a font file on the web.
+- **The path:** a URL relative to the page, for example
+  `"fonts/JetBrainsMono-Regular.ttf"`, served beside it. An absolute URL
+  follows the browser's cross-origin rules.
+- **The handle:** returned at once and nonzero, for the theme's `font`
+  or an option's `.font`, as a native handle is. `WLX_FONT_DEFAULT` for
+  a NULL or empty path.
+- **The load:** the host fetches the file in the background and builds
+  the face from its bytes.
+
+```c
+WLX_Font mono = wlx_wasm_font_load("JetBrainsMono-Regular.ttf");  // in wlx_wasm_init
+```
+
+- **Start-up:** the host holds the first frame until every face
+  requested inside `wlx_wasm_init` has loaded or failed, for at most
+  three seconds. Text then draws in the loaded face from the first
+  frame. No frame runs during the hold: not one that init asks for
+  (`wlx_wasm_schedule_frame`), nor the one a Ctrl+C or Ctrl+X runs for
+  the clipboard. A frame asked for during the hold runs when it ends.
+- **A face that arrives later,** or one loaded after start-up, swaps in
+  on the next frame. The host wakes a resting loop for it, and
+  `wlx_process_wasm_input` has the core measure text again once.
+- **Until a face has loaded,** and for good if its load failed, its
+  handle draws in the default face, the browser's sans-serif. A failure
+  is reported once on the console, with the path and the reason.
+- **`wlx_wasm_font_unload`** removes a face. Text still drawn with its
+  handle draws in the default face, re-measured. On native backends a
+  closed font must not be used; here it is harmless.
+- **Imports:** a module that never loads a font takes none of the three
+  font imports.
+
+### Text on the web
+
+How the web host measures and draws text, beside the two font calls
+above.
+
+- **Faces.** Handle 0 draws in the browser's sans-serif. A loaded face
+  draws in a family of its own, with sans-serif behind it for glyphs it
+  lacks. So CJK and emoji in a monospace face come from the browser's
+  fallback faces at their own widths, and do not line up in columns.
+- **Caret positions.** The host answers `measure_text_advances` in time
+  linear in the run. It classifies each face once: the default face at
+  start-up, a loaded face when it arrives. To do so it measures a sample
+  of kerning pairs, digit pairs and ligature-prone sequences at 64 px,
+  each whole and as the sum of its characters.
+  - **A face whose widths add up** (no kerning, no ligature that changes
+    width; a monospace face such as JetBrains Mono) is answered by the
+    running sum of its units' widths, each measured once per face and
+    size. The classification proves the sum for the face's own ASCII, so
+    an all-ASCII run takes the sum as it is.
+
+    Other text can take its width from its neighbours: glyphs from a
+    fallback face (the browser picks one per run, so CJK punctuation is
+    wider beside CJK), joining forms, conjuncts, jamo. So a run with any
+    other unit is also measured whole once. If that agrees with the sum
+    within 0.01 px, the sum stands. Otherwise each position is the run
+    so far measured whole: exact, at a cost that grows with the square
+    of the run's length. The one residual is a run whose context-dependent
+    widths cancel exactly in its total; it would keep summed positions
+    inside it, though none has been seen.
+  - **Any other face** is answered word by word. Inside a word, the word
+    so far is measured whole, so its kerning is the browser's own. At a
+    space, the space's width is added. A word that reaches 32 units also
+    restarts, but only between two ASCII units, so other text is always
+    measured with its neighbours. A kern across a space or an ASCII
+    restart is not seen: one kerning pair at one edge. A whole-prefix
+    measure makes the same size of error at its own end, where it cannot
+    see the kern to the next unit.
+
+  On a 10 MiB log in a read-only editor (`make web-check`), a page-sized
+  move spends about 1 ms measuring in JetBrains Mono and about 8 ms in
+  the default face. Text that fails the whole-run check costs more: on a
+  document of Japanese prose with punctuation, a page-sized move spends
+  about 20 ms in either face.
+- **Not on the web:** letter spacing (`spacing`) is not applied, and a
+  measured text height is the font size.
+- **Serving a font.** Put the file beside the page and pass its relative
+  path. A face under the SIL Open Font License, JetBrains Mono among
+  them, ships with its licence text (`demos/assets/JetBrainsMono-OFL.txt`
+  for the copy in this repository). The fetch starts when
+  `wlx_wasm_init` asks for it, after the module has loaded. A preload
+  link in the page starts it with the page instead:
+
+  ```html
+  <link rel="preload" href="JetBrainsMono-Regular.ttf" as="fetch" crossorigin>
+  ```
+
+  `as="fetch"` is the form the host's request reuses; `as="font"`
+  downloads the file a second time. On DevTools' Fast 3G profile, the
+  check module's first frame came at 5.1 s without the link and 4.0 s
+  with it.
+
 ### `wlx_wasm_texture_create` / `wlx_wasm_texture_destroy`
 
 ```c
@@ -5148,6 +5281,54 @@ Host-owned RGBA8 textures (the pixels are copied during the call; the handle
 is opaque and nonzero). `draw_texture` multiplies each RGB channel of the
 texture by the tint's (a white tint draws it unchanged) and applies the
 tint's alpha on every draw.
+
+### `WLX_WASM_TEXT_CACHE_CAP`, `WLX_WASM_TEXT_CACHE_PROBE_LIMIT`
+
+```c
+// #define WLX_WASM_TEXT_CACHE_CAP 2048        // before including the adapter
+// #define WLX_WASM_TEXT_CACHE_PROBE_LIMIT 8
+```
+
+Size the web adapter's measurement cache.
+- **What it answers:** whole-string measures (`measure_text`), when the
+  same bytes were measured before in the
+  same font, size and spacing. A frame that repeats an earlier one then
+  makes no measuring call into the host.
+- **What it leaves alone:** batched advances. The core keeps those per
+  line.
+- **The key:** font handle, size, spacing, length and a hash of the
+  bytes. The bytes are not stored, so a hash collision is a false hit,
+  as in the Raylib cache.
+- **Its memory:** the default of 2048 entries takes 4096 slots of 40
+  bytes (32 for the core index's slot, 8 for the measured size), about
+  160 KiB of linear memory. The table is zero-initialised,
+  so none of it adds to the module's size.
+- **Lookups and eviction:** a lookup walks at most `PROBE_LIMIT` slots.
+  A miss whose probe window is full evicts the entry used longest ago,
+  counted in frames by the adapter's frame-time callback, which the core
+  calls once per frame. So the strings a frame
+  repeats survive a table filled by everything measured before it, such
+  as the line numbers of a long document paged through.
+- **`0`** compiles the cache out, and every measure crosses into the
+  host.
+
+The adapter clears the table itself when the core's text environment
+changes: a style transform, or a content-scale change. The clear runs at
+the next `wlx_process_wasm_input`. A content-scale change is sampled after
+that call, so its clear lands one frame later. Canvas 2D widths are in
+CSS pixels and do not depend on the pixel ratio, so that frame measures
+the same. `make web-check` holds the host to it at ratios 1 and 2.
+
+### `wlx_wasm_text_cache_clear`
+
+```c
+static inline void wlx_wasm_text_cache_clear(void);
+```
+
+Drop every cached measurement, in O(1): the entries carry a generation,
+and this bumps it. Call it when text measures differently for a reason
+the key does not carry. `wlx_context_init_wasm` calls it. The
+`text_cache_*` perf counters are also reset, as on Raylib.
 
 ### `WLX_WASM_CLIPBOARD_MAX`, `WLX_RAYLIB_CLIPBOARD_MAX`, `WLX_SDL3_CLIPBOARD_MAX`
 
@@ -5205,7 +5386,7 @@ Core frame snapshot published after each completed `wlx_end()`.
 - `commands` stores the total command count, command-range count, and the
     `WLX_CMD_*` histogram.
 - `text` stores the backend's text traffic (`measure_calls` / `measured_bytes`
-    for every `measure_text` / `measure_text_slice` call, `advances_calls` /
+    for every `measure_text` call, `advances_calls` /
     `advances_bytes` for every `measure_text_advances` fill, each counted where
     the core makes the call), plus emitted-text and fitted-run counters.
 - `arena` stores per-arena count, capacity, high-water, grow-count, and byte
@@ -5290,8 +5471,12 @@ All three backend snapshot types share the same high-level shape:
 
 `WLX_Perf_SDL3_Frame` adds SDL3-specific counters for TTF size queries, text
 surface renders, renderer text-engine activity, font-variant lookups and
-lifecycle events, retained `TTF_Text` cache lookups/hits/misses/creates/
-destroys/evictions/collision-rejections/heap allocations and frees/color
+lifecycle events, retained `TTF_Text` cache lookups/probe steps/hits/misses/
+creates/destroys/evictions/collision-rejections/heap allocations and frees/color
 mutations and skips/variant-invalidation evictions/fallback resolutions,
 texture creation and destruction, render calls, clip changes, blend-mode
 changes, font-size changes, and font char-spacing changes.
+
+`WLX_Perf_Raylib_Frame` and `WLX_Perf_Wasm_Frame` add their measurement
+cache's lookups, hits, misses, evictions and collision rejections
+(`text_cache_*`).

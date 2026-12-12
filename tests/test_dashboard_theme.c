@@ -9,14 +9,6 @@
 //   - the font handle resolves from the supplied set,
 //   - dark and light produce distinct, mode-appropriate themes.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-
 #include "demos/dashboard/dashboard_theme.h"
 
 TEST(dashboard_theme_baseline_colors) {

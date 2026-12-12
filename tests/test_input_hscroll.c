@@ -13,17 +13,6 @@
 // font_size 10 -> glyphs are 5 px wide. The first test pins the band from
 // the records; later tests read it from hs_band().
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
 // Fixture
 // ============================================================================
@@ -35,7 +24,8 @@ static float hs_text_x0, hs_text_y0;
 static int   hs_caret_draws;
 static float hs_caret_x, hs_caret_y1, hs_caret_y2;
 
-static void hs_draw_text(const char *t, float x, float y, WLX_Text_Style s, void *u) {
+static void hs_draw_text(const char *t, size_t t_len, float x, float y, WLX_Text_Style s, void *u) {
+    (void)t_len;
     (void)t; (void)s; (void)u;
     if (hs_text_draws == 0) { hs_text_x0 = x; hs_text_y0 = y; }
     hs_text_draws++;
@@ -94,7 +84,7 @@ static bool hs_frame_mouse(WLX_Context *ctx, char *buf, size_t buf_size, HS_Opt 
 static bool hs_frame_type(WLX_Context *ctx, char *buf, size_t buf_size, HS_Opt o,
                           const char *text) {
     hs_reset_capture();
-    test_frame_begin_full(ctx, 200, 30, false, false, false, 0.0f,
+    test_frame_begin_full(ctx, 200, 30, false, false, 0.0f,
                           NULL, NULL, NULL, 0, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     bool focused = hs_inputbox(ctx, buf, buf_size, o);
@@ -108,7 +98,7 @@ static bool hs_frame_key(WLX_Context *ctx, char *buf, size_t buf_size, HS_Opt o,
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[key] = true;
     hs_reset_capture();
-    test_frame_begin_full(ctx, 200, 30, false, false, false, 0.0f,
+    test_frame_begin_full(ctx, 200, 30, false, false, 0.0f,
                           NULL, keys_pressed, NULL, mods, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     bool focused = hs_inputbox(ctx, buf, buf_size, o);
@@ -133,7 +123,7 @@ static WLX_Inputbox_State *hs_state(WLX_Context *ctx) {
 // the field inset on the left, caret room on the right.
 static WLX_Rect hs_band(void) {
     WLX_Rect input_rect = { 4.0f, 4.0f, 112.0f, 32.0f };
-    float w = input_rect.w - WLX_TEXT_FIELD_INSET - WLX_TEXT_CARET_WIDTH - WLX_TEXT_CARET_PADDING;
+    float w = input_rect.w - WLX_TEXT_FIELD_INSET - WLX_TEXT_CARET_ROOM;
     return (WLX_Rect){ input_rect.x + WLX_TEXT_FIELD_INSET, input_rect.y, w, input_rect.h };
 }
 
@@ -166,27 +156,32 @@ TEST(hscroll_single_line_ignores_wrap_option) {
     wlx_context_destroy(&ctx);
 }
 
-// The documented default stays: wlx_inputbox_opt_defaults() reports
-// wrap = true, and a multiline field with the default wraps its text.
-TEST(hscroll_default_wrap_stays_true_for_multiline) {
-    ASSERT_TRUE(wlx_inputbox_opt_defaults().wrap);
-
-    WLX_Context ctx;
-    hs_ctx_init(&ctx);
-    char buf[128] = "one two three four five six seven";
-    HS_Opt o = HS_DEFAULT;
-    o.multiline = true;
-    o.align = WLX_TOP_LEFT;
-    hs_frame_mouse(&ctx, buf, sizeof(buf), o, 60, 20, true, true);
-    ASSERT_TRUE(hs_text_draws >= 2);
-    wlx_context_destroy(&ctx);
+// The inputbox wraps only when asked: wlx_inputbox_opt_defaults() reports
+// wrap and label_wrap off, so a multiline field with the defaults keeps its
+// one hard line on one row; asked, it wraps. A textarea presets both on.
+TEST(hscroll_multiline_wraps_only_when_asked) {
+    ASSERT_FALSE(wlx_inputbox_opt_defaults().wrap);
+    ASSERT_FALSE(wlx_inputbox_opt_defaults().label_wrap);
+    for (int asked = 0; asked < 2; asked++) {
+        WLX_Context ctx;
+        hs_ctx_init(&ctx);
+        char buf[128] = "one two three four five six seven";
+        HS_Opt o = HS_DEFAULT;
+        o.multiline = true;
+        o.wrap = asked != 0;
+        o.align = WLX_TOP_LEFT;
+        hs_frame_mouse(&ctx, buf, sizeof(buf), o, 60, 20, true, true);
+        if (asked) ASSERT_TRUE(hs_text_draws >= 2);
+        else ASSERT_EQ_INT(1, hs_text_draws);
+        wlx_context_destroy(&ctx);
+    }
 }
 
 // ============================================================================
 // Overflow: one row, horizontal scroll, caret-follow
 // ============================================================================
 
-static float hs_caret_margin(void) { return WLX_TEXT_CARET_WIDTH + WLX_TEXT_CARET_PADDING; }
+static float hs_caret_margin(void) { return WLX_TEXT_CARET_ROOM; }
 
 // The frame drew exactly one caret, inside the band.
 static bool hs_caret_inside(void) {
@@ -554,9 +549,59 @@ static bool hs_frame_wheel_x(WLX_Context *ctx, char *buf, size_t buf_size, HS_Op
     return focused;
 }
 
+// Hold the pointer `overshoot` px past the right (or left) edge of the
+// single-line field holding 200 characters (1000 px), for 30 stepping
+// frames at frame time `dt`, and return how far scroll_x moved. Rightward
+// starts from Home, leftward from End.
+static float _hs_dt = 1.0f / 60.0f;
+static float _hs_frame_time(void *user) { (void)user; return _hs_dt; }
+
+static float hs_drag_px(bool right, int overshoot, float dt) {
+    WLX_Context ctx;
+    hs_ctx_init(&ctx);
+    ctx.backend.get_frame_time = _hs_frame_time;
+    _hs_dt = 1.0f / 60.0f;
+    static char buf[256];
+    HS_Opt o = HS_DEFAULT;
+    buf[0] = '\0';
+    hs_frame_mouse(&ctx, buf, sizeof(buf), o, 60, 20, true, true);
+    static char text[201];
+    for (int i = 0; i < 200; i++) text[i] = (char)('a' + i % 26);
+    text[200] = '\0';
+    hs_frame_type(&ctx, buf, sizeof(buf), o, text);
+    hs_frame_key(&ctx, buf, sizeof(buf), o, right ? WLX_KEY_HOME : WLX_KEY_END, 0);
+    WLX_Inputbox_State *st = hs_state(&ctx);
+    WLX_Rect band = hs_band();
+    hs_frame_mouse(&ctx, buf, sizeof(buf), o, (int)(band.x + band.w * 0.5f), 20, true, true);
+    float start = st->scroll_x;
+    _hs_dt = dt;
+    int hold_x = right ? (int)(band.x + band.w) + overshoot : (int)band.x - overshoot;
+    for (int i = 0; i < 31; i++) hs_frame_mouse(&ctx, buf, sizeof(buf), o, hold_x, 20, true, false);
+    float moved = st->scroll_x - start;
+    wlx_context_destroy(&ctx);
+    return moved < 0.0f ? -moved : moved;
+}
+
+// A drag held past either edge scrolls the row at 15 px a second per px
+// past the edge: 7.5, 30 and 150 px in 30 frames of 1/60 s for 1, 4 and
+// 20 px, and nothing when no time passes. The drag's hit, clamped one
+// pixel past the band and kept in view by the caret follow, moved the row
+// a character a frame instead, whatever the overshoot and the frame time.
+TEST(hscroll_drag_speed_follows_the_overshoot) {
+    const int over[] = { 1, 4, 20 };
+    const float want[] = { 7.5f, 30.0f, 150.0f };
+    for (int right = 0; right < 2; right++) {
+        for (int i = 0; i < 3; i++) {
+            ASSERT_EQ_F(want[i], hs_drag_px(right != 0, over[i], 1.0f / 60.0f), 0.01f);
+        }
+        ASSERT_EQ_F(0.0f, hs_drag_px(right != 0, 20, 0.0f), 0.0f);
+    }
+}
+
 // A drag held past the right edge auto-scrolls the row and grows the
 // selection to the end; held past the left edge it scrolls back to the
-// start. The anchor never moves.
+// start. The anchor never moves. The row moves at the speed its overshoot
+// sets (a few px past each edge here), so each way takes 120 frames.
 TEST(hscroll_drag_past_edges_autoscrolls) {
     WLX_Context ctx;
     hs_ctx_init(&ctx);
@@ -574,7 +619,7 @@ TEST(hscroll_drag_past_edges_autoscrolls) {
     hs_frame_mouse(&ctx, buf, sizeof(buf), o, (int)hs_band().x + 10, 20, true, true);
     ASSERT_EQ_INT(2, (int)st->caret.cursor_pos);
     ASSERT_EQ_INT(2, (int)st->caret.selection_anchor);
-    for (int i = 0; i < 60; i++) {
+    for (int i = 0; i < 120; i++) {
         hs_frame_mouse(&ctx, buf, sizeof(buf), o, 118, 20, true, false);
         ASSERT_EQ_INT(2, (int)st->caret.selection_anchor);
     }
@@ -613,7 +658,7 @@ TEST(hscroll_wheel_focused_overflow_consumes) {
     // A positive delta scrolls the offset back toward the start.
     hs_frame_wheel_x(&ctx, buf, sizeof(buf), o, 60, 20, 1.0f);
     ASSERT_EQ_F(0.0f, ctx.input.wheel_delta_x, 0.0001f);
-    ASSERT_EQ_F(max_scroll - WLX_SCROLL_PANEL_DEFAULT_WHEEL_SCROLL_SPEED, st->scroll_x, 0.01f);
+    ASSERT_EQ_F(max_scroll - WLX_WHEEL_SCROLL_SPEED, st->scroll_x, 0.01f);
     ASSERT_EQ_INT(40, (int)st->caret.cursor_pos);
     ASSERT_EQ_INT(0, hs_caret_draws);
 
@@ -773,8 +818,8 @@ TEST(hscroll_wheel_out_left_hides_caret) {
 
     // A negative delta scrolls the view on toward the row end.
     hs_frame_wheel_x(&ctx, buf, sizeof(buf), o, 60, 20, -1.0f);
-    ASSERT_EQ_F(WLX_SCROLL_PANEL_DEFAULT_WHEEL_SCROLL_SPEED, st->scroll_x, 0.01f);
-    ASSERT_EQ_F(hs_band().x - WLX_SCROLL_PANEL_DEFAULT_WHEEL_SCROLL_SPEED, hs_text_x0, 0.01f);
+    ASSERT_EQ_F(WLX_WHEEL_SCROLL_SPEED, st->scroll_x, 0.01f);
+    ASSERT_EQ_F(hs_band().x - WLX_WHEEL_SCROLL_SPEED, hs_text_x0, 0.01f);
     ASSERT_EQ_INT(0, (int)st->caret.cursor_pos);
     ASSERT_EQ_INT(0, hs_caret_draws);
 
@@ -832,7 +877,7 @@ TEST(hscroll_drag_hit_clamps_to_band_edge) {
 
 SUITE(input_hscroll) {
     RUN_TEST(hscroll_single_line_ignores_wrap_option);
-    RUN_TEST(hscroll_default_wrap_stays_true_for_multiline);
+    RUN_TEST(hscroll_multiline_wraps_only_when_asked);
     RUN_TEST(hscroll_fitting_row_keeps_band_alignment);
     RUN_TEST(hscroll_row_y_constant_typing_past_edge);
     RUN_TEST(hscroll_caret_stays_inside_band);
@@ -845,6 +890,7 @@ SUITE(input_hscroll) {
     RUN_TEST(hscroll_composition_anchor_inside_band);
     RUN_TEST(hscroll_unit_cap_row_end_reachable_then_frozen);
     RUN_TEST(hscroll_drag_past_edges_autoscrolls);
+    RUN_TEST(hscroll_drag_speed_follows_the_overshoot);
     RUN_TEST(hscroll_wheel_focused_overflow_consumes);
     RUN_TEST(hscroll_wheel_left_alone_when_nothing_can_move);
     RUN_TEST(hscroll_home_end_on_scrolled_row);

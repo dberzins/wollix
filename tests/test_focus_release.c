@@ -14,13 +14,13 @@ static const WLX_Rect fr_field_rect  = { 0, 100, 100, 40 };
 static const WLX_Rect fr_slider_rect = { 0, 200, 100, 40 };
 
 #define FR_BUTTON(ctx) \
-    wlx_get_interaction((ctx), fr_button_rect, \
+    wlx_get_interaction_impl((ctx), fr_button_rect, \
         WLX_INTERACT_CLICK | WLX_INTERACT_HOVER, "fr_button", 1)
 #define FR_FIELD(ctx) \
-    wlx_get_interaction((ctx), fr_field_rect, \
+    wlx_get_interaction_impl((ctx), fr_field_rect, \
         WLX_INTERACT_FOCUS | WLX_INTERACT_HOVER, "fr_field", 1)
 #define FR_SLIDER(ctx) \
-    wlx_get_interaction((ctx), fr_slider_rect, \
+    wlx_get_interaction_impl((ctx), fr_slider_rect, \
         WLX_INTERACT_DRAG | WLX_INTERACT_HOVER, "fr_slider", 1)
 
 // The review probe: button declared before a focused field. The press on the
@@ -95,7 +95,7 @@ TEST(focus_release_escape_blur_unchanged) {
     bool pressed[WLX_KEY_COUNT] = {0};
     down[WLX_KEY_ESCAPE] = true;
     pressed[WLX_KEY_ESCAPE] = true;
-    test_frame_begin_ex(&ctx, 400, 300, false, false, false, 0.0f,
+    test_frame_begin_ex(&ctx, 400, 300, false, false, 0.0f,
                         down, pressed, NULL);
     b = FR_FIELD(&ctx);
     ASSERT_TRUE(!b.focused);

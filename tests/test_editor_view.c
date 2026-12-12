@@ -10,148 +10,6 @@
 // font_size 10 -> input_rect {4,4,392,92}, band {9,4,383,92} before strips,
 // line_h 10.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
-// ============================================================================
-// Fixture
-// ============================================================================
-
-// One editor per test: the single state entry of matching size is its state,
-// and the single index cache entry is its line index.
-static WLX_Editor_State *ev_state(WLX_Context *ctx) {
-    for (size_t i = 0; i < ctx->states.capacity; i++) {
-        WLX_State_Map_Slot *slot = &ctx->states.slots[i];
-        if (slot->id != 0 && slot->data_size == sizeof(WLX_Editor_State))
-            return (WLX_Editor_State *)slot->data;
-    }
-    return NULL;
-}
-
-static WLX_Editor_Line_Index *ev_index(WLX_Context *ctx) {
-    return ctx->editor_indices.count > 0 ? &ctx->editor_indices.items[0] : NULL;
-}
-
-static bool ev_editor(WLX_Context *ctx, char *buf, size_t cap, size_t *len, uint32_t revision) {
-    bool focused = false;
-    (void)wlx_editor_impl(ctx, NULL, buf, cap, len,
-        wlx_default_editor_opt(.content_padding = 4, .font_size = 10,
-            .border_width = 0, .revision = revision, .out_focused = &focused),
-        __FILE__, __LINE__);
-    return focused;
-}
-
-static bool ev_frame_full(WLX_Context *ctx, char *buf, size_t cap, size_t *len, uint32_t rev,
-                          int mx, int my, bool down, bool clicked, float wheel, uint32_t mods,
-                          const bool *keys_pressed) {
-    test_frame_begin_full(ctx, mx, my, down, clicked, down, wheel, NULL, keys_pressed, NULL, mods, NULL);
-    wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
-    bool focused = ev_editor(ctx, buf, cap, len, rev);
-    wlx_layout_end(ctx);
-    test_frame_end(ctx);
-    return focused;
-}
-
-static bool ev_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *len, uint32_t rev) {
-    return ev_frame_full(ctx, buf, cap, len, rev, 0, 0, false, false, 0.0f, 0, NULL);
-}
-
-// Whole-struct staging variant for contract fields the parameter helpers do
-// not carry (horizontal wheel, right/middle buttons).
-static bool ev_frame_input(WLX_Context *ctx, char *buf, size_t cap, size_t *len, uint32_t rev,
-                           const WLX_Input_State *in) {
-    test_frame_begin_input(ctx, in);
-    wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
-    bool focused = ev_editor(ctx, buf, cap, len, rev);
-    wlx_layout_end(ctx);
-    test_frame_end(ctx);
-    return focused;
-}
-
-static bool ev_frame_key(WLX_Context *ctx, char *buf, size_t cap, size_t *len, uint32_t rev,
-                         WLX_Key_Code key) {
-    bool keys_pressed[WLX_KEY_COUNT] = {0};
-    keys_pressed[key] = true;
-    return ev_frame_full(ctx, buf, cap, len, rev, 200, 50, false, false, 0.0f, 0, keys_pressed);
-}
-
-// Fill buf with n short lines "l00\n".."lNN\n" (4 bytes each), returning the
-// length. Content height with line_h 10 is (n + trailing empty) * 10.
-static size_t ev_fill_lines(char *buf, size_t cap, size_t n) {
-    size_t off = 0;
-    for (size_t i = 0; i < n && off + 4 < cap; i++) {
-        buf[off++] = 'l';
-        buf[off++] = (char)('0' + (i / 10) % 10);
-        buf[off++] = (char)('0' + i % 10);
-        buf[off++] = '\n';
-    }
-    buf[off] = '\0';
-    return off;
-}
-
-// ============================================================================
-// Draw-text capture (records replay through the mock backend at wlx_end)
-// ============================================================================
-
-#define EV_MAX_CAPTURES_ 32
-
-static struct { char text[64]; float x; float y; } _ev_captures[EV_MAX_CAPTURES_];
-static int _ev_capture_count = 0;
-
-static void _ev_capture_draw_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
-    (void)user;
-    (void)style;
-    if (_ev_capture_count < EV_MAX_CAPTURES_) {
-        const char *src = text ? text : "";
-        size_t len = strlen(src);
-        if (len >= sizeof(_ev_captures[0].text)) len = sizeof(_ev_captures[0].text) - 1;
-        memcpy(_ev_captures[_ev_capture_count].text, src, len);
-        _ev_captures[_ev_capture_count].text[len] = '\0';
-        _ev_captures[_ev_capture_count].x = x;
-        _ev_captures[_ev_capture_count].y = y;
-        _ev_capture_count++;
-    }
-}
-
-static void _ev_reset_captures(void) {
-    memset(_ev_captures, 0, sizeof(_ev_captures));
-    _ev_capture_count = 0;
-}
-
-// Rect capture for the scrollbar thumb assertions.
-#define EV_MAX_RECTS_ 128
-
-static struct { WLX_Rect r; } _ev_rects[EV_MAX_RECTS_];
-static int _ev_rect_count = 0;
-
-static void _ev_capture_draw_rect(WLX_Rect r, WLX_Color c, void *user) {
-    (void)user;
-    (void)c;
-    if (_ev_rect_count < EV_MAX_RECTS_) _ev_rects[_ev_rect_count++].r = r;
-}
-
-static void _ev_reset_rects(void) {
-    memset(_ev_rects, 0, sizeof(_ev_rects));
-    _ev_rect_count = 0;
-}
-
-static bool _ev_rect_captured(WLX_Rect want, float eps) {
-    for (int i = 0; i < _ev_rect_count; i++) {
-        WLX_Rect g = _ev_rects[i].r;
-        if (fabsf(g.x - want.x) <= eps && fabsf(g.y - want.y) <= eps
-            && fabsf(g.w - want.w) <= eps && fabsf(g.h - want.h) <= eps) return true;
-    }
-    return false;
-}
-
 // ============================================================================
 // Line index construction and guards
 // ============================================================================
@@ -176,7 +34,7 @@ TEST(editor_index_matches_build_ground_truth) {
 
         ev_frame(&ctx, buf, sizeof(buf), &len, 0);
 
-        WLX_Editor_Line_Index *idx = ev_index(&ctx);
+        WLX_Line_Index *idx = ev_index(&ctx);
         ASSERT_TRUE(idx != NULL);
 
         // Ground truth: a full wide-rect build of the same text; each record
@@ -187,7 +45,7 @@ TEST(editor_index_matches_build_ground_truth) {
             .ctx = &ctx, .text = buf, .length = len,
             .style = (WLX_Text_Style){ .font_size = 10 },
             .rect = { 0, 0, 10000.0f, 10000.0f },
-            .wrap = false, .line_h = 10.0f,
+            .mode = WLX_TEXT_BUILD_LINE, .line_h = 10.0f,
             .text_unit_cap = 1u << 20,
         };
         WLX_Text_Build_Cursor cursor = {0};
@@ -208,7 +66,7 @@ TEST(editor_index_matches_build_ground_truth) {
     char buf[8] = "";
     size_t len = 0;
     ev_frame(&ctx, buf, sizeof(buf), &len, 0);
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     ASSERT_EQ_INT(1, (long)idx->count);
     ASSERT_EQ_INT(0, (long)idx->offsets[0]);
@@ -224,7 +82,7 @@ TEST(editor_index_idle_frames_never_rebuild) {
 
     for (int i = 0; i < 6; i++) ev_frame(&ctx, buf, sizeof(buf), &len, 0);
 
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     ASSERT_EQ_INT(1, (long)idx->rebuilds);
     ASSERT_EQ_INT(21, (long)idx->count); // 20 lines + trailing empty line
@@ -242,7 +100,7 @@ TEST(editor_index_guard_length_change) {
     buf[len++] = 'x'; // same revision, longer document
     ev_frame(&ctx, buf, sizeof(buf), &len, 0);
 
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     ASSERT_EQ_INT(2, (long)idx->rebuilds);
     // The trailing empty line became a one-char line: still 6 entries.
@@ -259,7 +117,7 @@ TEST(editor_index_guard_revision_bump) {
     ev_frame(&ctx, buf, sizeof(buf), &len, 0);
     ev_frame(&ctx, buf, sizeof(buf), &len, 0);
 
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     ASSERT_EQ_INT(1, (long)idx->rebuilds);
 
@@ -277,7 +135,7 @@ TEST(editor_index_guard_boundary_probe) {
     size_t len = 15;
     ev_frame(&ctx, buf, sizeof(buf), &len, 0);
 
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     ASSERT_EQ_INT(4, (long)idx->count); // offsets 0, 4, 8, 12
 
@@ -390,7 +248,7 @@ TEST(editor_inside_scroll_panel_wheel_routing) {
             // The 200-tall editor centers in the panel's 600px content, so it
             // spans y 200..400; y 250 is inside both editor and viewport.
             float wheel = (f == 1) ? -2.0f : 0.0f;
-            test_frame_begin_ex(&ctx, 200, 250, false, false, false, wheel, NULL, NULL, NULL);
+            test_frame_begin_ex(&ctx, 200, 250, false, false, wheel, NULL, NULL, NULL);
             wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
             wlx_scroll_panel_begin_impl(&ctx, 600.0f,
                 wlx_default_scroll_panel_opt(), "ev_panel", 1);
@@ -581,7 +439,7 @@ TEST(editor_vertical_thumb_floors_on_long_document) {
     int tx = (int)(want.x + want.w * 0.5f);
     int ty = (int)(want.y + want.h * 0.5f);
     ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, tx, ty, true, true, 0.0f, 0, NULL);
-    ASSERT_TRUE(st->caret.dragging_scrollbar);
+    ASSERT_TRUE(st->caret.vbar.active);
     ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, tx, 500, true, false, 0.0f, 0, NULL);
     ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, tx, 500, false, false, 0.0f, 0, NULL);
 
@@ -1005,7 +863,7 @@ TEST(editor_click_under_hbar_strip_is_not_a_text_click) {
     ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, 200, 85, true, true,
                   0.0f, 0, NULL);
     ev_frame(&ctx, buf, sizeof(buf), &len, 0);
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(idx != NULL && idx->count >= 10);
     ASSERT_TRUE(st->caret.cursor_pos >= idx->offsets[8]);
     ASSERT_TRUE(st->caret.cursor_pos < idx->offsets[9]);
@@ -1105,11 +963,11 @@ TEST(editor_gutter_numbers_and_band_shift) {
 
 // Arial-metric kerning on digits: each "11" pair measures 1px tighter
 // than the mock's per-byte advance, as the web host's sans-serif does.
-static void evg_kern11_measure(const char *text, WLX_Text_Style style,
+static void evg_kern11_measure(const char *text, size_t text_len, WLX_Text_Style style,
                                float *out_w, float *out_h, void *user) {
-    mock_measure_text(text, style, out_w, out_h, user);
+    mock_measure_text(text, text_len, style, out_w, out_h, user);
     if (!text || !out_w) return;
-    for (size_t i = 0; text[i] && text[i + 1]; i++)
+    for (size_t i = 0; i + 1 < text_len; i++)
         if (text[i] == '1' && text[i + 1] == '1') *out_w -= 1.0f;
 }
 
@@ -1168,6 +1026,114 @@ TEST(editor_gutter_press_is_inert) {
     wlx_context_destroy(&ctx);
 }
 
+// A band shorter than one row (8 px of a 10 px row), unwrapped: the follow
+// shows the top of the caret's line and stops there. It used to alternate
+// between that and aligning the line's bottom, moving the text 2 px on
+// every keystroke and arrow key.
+static void ev_frame_text(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
+                          const char *text) {
+    test_frame_begin_full(ctx, 200, 50, false, false, 0.0f, NULL, NULL, NULL, 0, text);
+    wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+    (void)ev_editor(ctx, buf, cap, len, 0);
+    wlx_layout_end(ctx);
+    test_frame_end(ctx);
+}
+
+TEST(editor_view_band_shorter_than_a_row_holds_still) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 16);
+    static char buf[256] = "hello world\nsecond\nthird\n";
+    size_t len = strlen(buf);
+    ev_frame(&ctx, buf, sizeof(buf), &len, 0);
+    WLX_Editor_State *state = ev_state(&ctx);
+    ASSERT_TRUE(state != NULL);
+    ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, 30, 8, true, true, 0.0f, 0, NULL);
+    ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, 30, 8, false, false, 0.0f, 0, NULL);
+    ASSERT_EQ_F(0.0f, state->y_frac, 0.0f);
+    const char *typed[] = { "a", "b", "c", "d", "e", "f" };
+    for (int i = 0; i < 6; i++) {
+        ev_frame_text(&ctx, buf, sizeof(buf), &len, typed[i]);
+        ASSERT_EQ_INT(0, (long)state->first_line);
+        ASSERT_EQ_F(0.0f, state->y_frac, 0.0f);
+    }
+    for (int i = 0; i < 4; i++) {
+        ev_frame_key(&ctx, buf, sizeof(buf), &len, 0, WLX_KEY_RIGHT);
+        ASSERT_EQ_F(0.0f, state->y_frac, 0.0f);
+    }
+    ev_frame_key(&ctx, buf, sizeof(buf), &len, 0, WLX_KEY_DOWN);
+    ASSERT_EQ_INT(1, (long)state->first_line);
+    ASSERT_EQ_F(0.0f, state->y_frac, 0.0f);
+    wlx_context_destroy(&ctx);
+}
+
+// Hold the pointer `overshoot` px past the band of an unwrapped editor in a
+// window `win_h` tall (band from y 4 to win_h - 4) for 30 stepping frames
+// of a drag through 300 lines, at frame time `dt`; return the lines the
+// view moved. Upward starts from Ctrl+End, downward from the top.
+static float _ev_dt = 1.0f / 60.0f;
+static float _ev_frame_time(void *user) { (void)user; return _ev_dt; }
+
+static long ev_drag_lines(bool down, int overshoot, float dt, int win_h,
+                          size_t *out_caret_line) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, (float)win_h);
+    ctx.backend.get_frame_time = _ev_frame_time;
+    _ev_dt = 1.0f / 60.0f;
+    static char buf[4096];
+    size_t len = ev_fill_lines(buf, sizeof(buf), 300);
+    ev_frame(&ctx, buf, sizeof(buf), &len, 0);
+    WLX_Editor_State *state = ev_state(&ctx);
+    ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, 20, 8, true, true, 0.0f, 0, NULL);
+    ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, 20, 8, false, false, 0.0f, 0, NULL);
+    if (!down) {
+        bool keys[WLX_KEY_COUNT] = {0};
+        keys[WLX_KEY_END] = true;
+        ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, 20, 8, false, false, 0.0f,
+                      test_command_mod(), keys);
+        ev_frame(&ctx, buf, sizeof(buf), &len, 0);
+    }
+    ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, 20, 30, true, true, 0.0f, 0, NULL);
+    long start = (long)state->first_line;
+    _ev_dt = dt;
+    int hold_y = down ? win_h - 4 + overshoot : 4 - overshoot;
+    for (int i = 0; i < 31; i++) {
+        ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, 20, hold_y, true, false, 0.0f, 0, NULL);
+    }
+    long moved = (long)state->first_line - start;
+    // Each fill line is 4 bytes.
+    if (out_caret_line != NULL) *out_caret_line = state->caret.cursor_pos / 4;
+    wlx_context_destroy(&ctx);
+    return moved < 0 ? -moved : moved;
+}
+
+// A drag held past the top or bottom edge auto-scrolls at 15 px a second
+// per px past the edge: 1, 4 and 20 px move about 0, 3 and 15 lines of
+// 10 px in 30 frames at 1/60 s, and nothing when no time passes. Revealing
+// the caret's partly visible edge line on every drag frame stepped a whole
+// line a frame instead (30 lines at any overshoot, and at a frame time of
+// 0 downward). The drag owns the view while it scrolls.
+TEST(editor_view_drag_speed_follows_the_overshoot) {
+    for (int down = 0; down < 2; down++) {
+        long slow = ev_drag_lines(down != 0, 1, 1.0f / 60.0f, 100, NULL);
+        long mid = ev_drag_lines(down != 0, 4, 1.0f / 60.0f, 100, NULL);
+        long fast = ev_drag_lines(down != 0, 20, 1.0f / 60.0f, 100, NULL);
+        ASSERT_TRUE(slow <= 1);
+        ASSERT_TRUE(mid >= 2 && mid <= 4);
+        ASSERT_TRUE(fast >= 13 && fast <= 17);
+        ASSERT_EQ_INT(0, ev_drag_lines(down != 0, 20, 0.0f, 100, NULL));
+    }
+}
+
+// A 90 px band shows lines 0 to 8 whole. A drag held below it puts the
+// caret on line 8, the last line inside the band, as a press there would:
+// the drag's hit was clamped to the band's bottom edge, one pixel past it,
+// and landed on line 9, out of view.
+TEST(editor_view_downward_drag_keeps_the_caret_on_a_visible_line) {
+    size_t caret_line = 0;
+    ASSERT_EQ_INT(0, ev_drag_lines(true, 5, 0.0f, 98, &caret_line));
+    ASSERT_EQ_INT(8, (long)caret_line);
+}
+
 SUITE(editor_view) {
     RUN_TEST(editor_index_matches_build_ground_truth);
     RUN_TEST(editor_index_idle_frames_never_rebuild);
@@ -1196,4 +1162,7 @@ SUITE(editor_view) {
     RUN_TEST(editor_gutter_numbers_and_band_shift);
     RUN_TEST(editor_gutter_width_ignores_digit_kerning);
     RUN_TEST(editor_gutter_press_is_inert);
+    RUN_TEST(editor_view_drag_speed_follows_the_overshoot);
+    RUN_TEST(editor_view_downward_drag_keeps_the_caret_on_a_visible_line);
+    RUN_TEST(editor_view_band_shorter_than_a_row_holds_still);
 }

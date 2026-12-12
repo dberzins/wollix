@@ -27,7 +27,7 @@ static void frame(WLX_Context *ctx, char *buf, size_t cap, bool click,
                   WLX_Key_Code key, uint32_t mods, const char *text) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key != WLX_KEY_NONE) keys_pressed[key] = true;
-    test_frame_begin_full(ctx, 200, 150, click, click, click, 0.0f, NULL,
+    test_frame_begin_full(ctx, 200, 150, click, click, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, mods, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     last_changed = wlx_inputbox_impl(ctx, NULL, buf, cap,
@@ -42,7 +42,7 @@ static void editor_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *len, b
                          WLX_Key_Code key, uint32_t mods, const char *text) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key != WLX_KEY_NONE) keys_pressed[key] = true;
-    test_frame_begin_full(ctx, 200, 150, click, click, click, 0.0f, NULL,
+    test_frame_begin_full(ctx, 200, 150, click, click, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, mods, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     last_changed = wlx_editor(ctx, "doc", buf, cap, len, .font_size = 10);

@@ -30,13 +30,15 @@ widget treats as 10.
 |-------|------|---------|-------------|
 | `pos` | `int` | `WLX_UNSET` | Target slot index in the parent layout. unset = next sequential slot |
 | `span` | `size_t` | `1` | Number of consecutive slots to occupy |
-| `overflow` | `bool` | `false` | Allow the widget rect to exceed slot bounds using explicit width/height |
 | `padding` | `float` | `0` | Uniform inset applied to the slot before the widget uses it |
+
+Layouts and grids take these placement fields too.
 
 ### Sizing fields (`WLX_WIDGET_SIZING_FIELDS`)
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
+| `overflow` | `bool` | `false` | Allow the widget rect to exceed slot bounds using explicit width/height. Widgets only: a layout or grid always stays inside its slot |
 | `slot_align` | `WLX_Align` | `WLX_LEFT` | Where to place the widget rect inside its slot when it is smaller than the slot |
 | `width` | `float` | `WLX_UNSET` | Widget width in units. unset = fill parent width; `0` is a zero width |
 | `height` | `float` | `WLX_UNSET` | Widget height in units. unset = fill parent height; `0` is a zero height (a text field takes its one-line minimum) |
@@ -66,7 +68,7 @@ Used by `label`, `button`, `checkbox`, `inputbox`, `toggle`, and `radio`.
 | `font` | `WLX_Font` | `WLX_FONT_DEFAULT` | Font handle. `0` = backend default / theme font |
 | `font_size` | `int` | `0` | Font size in units. `0` = use theme default |
 | `content_align` | `WLX_Align` | `WLX_LEFT` | Text alignment within the widget rect |
-| `wrap` | `bool` | varies | Enable fitted multi-line wrapping for long text. Width wrapping breaks at word boundaries: after the last space or tab that fits the row, inside a word only when it is wider than the row, with overflowing whitespace hanging on its row and left out of the row's alignment width. In the multiline inputbox and textarea an overflowing space or tab never hangs: the row cuts at the previous whitespace (the word before it moves down) or the whitespace opens the next row, so the caret stays inside the field. Explicit `\n`, `\r\n`, and `\r` always break lines. The inputbox honours `wrap` in multiline mode only: a single-line field is always one visual row that scrolls horizontally (see [Single-line overflow](#single-line-overflow)) |
+| `wrap` | `bool` | varies | Enable fitted multi-line wrapping for long text. Width wrapping breaks at word boundaries: after the last space or tab that fits the row, inside a word only when it is wider than the row, with overflowing whitespace hanging on its row and left out of the row's alignment width. In the multiline inputbox and textarea an overflowing space or tab never hangs: the row cuts at the previous whitespace (the word before it moves down) or the whitespace opens the next row, so the caret stays inside the field. Explicit `\n`, `\r\n`, and `\r` always break lines. The inputbox's `wrap` is off by default and applies in multiline mode only (`wlx_textarea` turns it on): a single-line field is always one visual row that scrolls horizontally (see [Single-line overflow](#single-line-overflow)) |
 | `spacing` | `int` | `0` | Opt-in extra tracking. `0` = natural backend spacing |
 
 Fitted text is measured and drawn as whole visible lines/runs. Horizontal
@@ -81,17 +83,15 @@ splits. An unshaped backend (Raylib, the SDL3 debug font) draws a ZWJ
 sequence as its parts and a combining mark beside its base, yet the caret
 still steps over the whole cluster and one Backspace removes all of it.
 
-Text spacing is backend-dependent. Raylib honors nonzero `.spacing` in both
-draw and measure. SDL3 custom-font spacing remains gated in this slice: the
-installed SDL_ttf exposes `TTF_SetFontCharSpacing`, but the backend still
-keeps natural spacing until safe font-variant handling and explicit SDL3
-spacing support land. SDL3 debug font and WASM ignore spacing in both draw
-and measure.
+Text spacing is backend-dependent; see the support matrix in
+[API_REFERENCE.md](API_REFERENCE.md#wlx_text_style). Raylib, SDL3's custom
+fonts (on the font-variant path) and the web host honor nonzero `.spacing`
+in both draw and measure: one gap between characters, so a measure adds
+`n - 1` gaps for `n` characters. The SDL3 debug font ignores it.
 
-For backend authors, `draw_text_slice` and `measure_text_slice` are the
-preferred text callbacks. Widgets measure and draw through byte spans
-internally; legacy `draw_text` and `measure_text` remain compatibility
-fallbacks for downstream backends that still expect NUL-terminated text.
+For backend authors, the text pair `draw_text` and `measure_text` takes
+byte spans `(text, len)`: widgets measure and draw through spans, and a
+span is not NUL-terminated at `len`.
 
 ### Color fields (`WLX_TEXT_COLOR_FIELDS`)
 
@@ -247,9 +247,13 @@ wlx_button(ctx, "Launch", .height = 44,
 ### Gradient fill fields (`WLX_GRADIENT_FIELDS`)
 
 A vertical two-stop gradient fill. Like glow/shadow it rides on the same
-`WLX_BORDER_FIELDS` group (and the container decor group), so any widget or
-container can request it through options alone. The gradient draws **in place of**
-the solid fill — after any glow/shadow, before the border — and shares the
+`WLX_BORDER_FIELDS` group (and the container decor group), so every container
+and every widget that draws a background box can request it through options
+alone: `wlx_widget`, label, button, the dropdown and menu-button faces,
+checkbox (its box), inputbox, textarea, editor, progress (its track) and the
+scroll panel. A label draws it even without `show_background`. The slider and
+toggle tracks keep their solid colours. The gradient draws **in place of** the
+solid fill — after any glow/shadow, before the border — and shares the
 element's corner roundness and scissor.
 
 | Field | Type | Default | Description |
@@ -309,7 +313,7 @@ Per-widget uniform defaults:
 | `wlx_tooltip_for` | `WLX_UNSET` | `6 px` all sides (`WLX_TOOLTIP_CONTENT_PADDING`) |
 | `wlx_split_begin` | `WLX_UNSET` | `4 px` all sides (`WLX_SPLIT_CONTENT_PADDING`) |
 | `wlx_panel_begin` | `WLX_UNSET` | `2 px` all sides (`WLX_PANEL_CONTENT_PADDING`) |
-| `wlx_inputbox`, `wlx_editor` | `WLX_UNSET` | `10 px` outer gutter (all sides, `WLX_INPUTBOX_CONTENT_PADDING`) |
+| `wlx_inputbox`, `wlx_editor` | `WLX_UNSET` | `10 px` outer gutter (all sides, `WLX_TEXT_FIELD_CONTENT_PADDING`) |
 
 Resolution rules (same for every consumer):
 - A per-side value `>= 0` wins unconditionally.
@@ -378,11 +382,17 @@ the measurement stays stable):
 | `wlx_label`, `wlx_button` | single-line measured text + resolved left/right content padding + the image band the face draws (`image_size`, else the auto band `font_size * 1.5` when text is present, else `texture_src` / texture width for image-only faces; + `image_text_gap` beside text; `TOP`/`BOTTOM` placements take the wider of image and text) |
 | `wlx_checkbox`, `wlx_toggle`, `wlx_radio` | glyph box + label gap + single-line label measure + padding (checkbox uses `font_size` as the glyph's upper bound) |
 | `wlx_dropdown` | the widest of the label and every option (single-line measures) + resolved left/right content padding, so the face does not resize when the selection changes |
-| `wlx_menu_button_begin` | single-line measured label + resolved left/right content padding (the face; the list takes `menu_width`) |
+| `wlx_menu_button_begin` | single-line measured label + resolved left/right content padding (the face; the list takes `list_width`) |
 | `wlx_image` | source sub-rect width, else texture width |
 | `wlx_separator` | its `thickness` (it renders as a vertical divider) |
 | `wlx_slider`, `wlx_progress`, `wlx_inputbox`, `wlx_textarea`, `wlx_editor`, `wlx_scroll_panel`, `wlx_widget` | none — these fill their slot; explicit `.width` or the slot's `MIN` clamp only |
 | nested layouts | none — place the width-defining widget directly in the slot, or give the slot an explicit size or `MIN` clamp |
+
+The slot or column takes the offered width at least at the widget's
+`min_width`, plus its slot padding (`.padding` and the per-side fields),
+and rounds it up to the device-pixel grid. So a label whose text measures
+36.25 px gets a 37 px slot and draws unwrapped, and a padded label keeps
+its text inside the padding.
 
 The measured width settles one frame after content changes (use
 `WLX_SLOT_CONTENT_MIN` to avoid the first-frame pop, exactly as with
@@ -400,9 +410,9 @@ Every operable widget can be reached and driven without a pointer.
 
 **Tab / Shift-Tab** move the keyboard focus ring through the widgets in
 declaration order (wrapping at both ends): buttons, checkboxes, toggles,
-radios, dropdowns, menu buttons, inputboxes, textareas, and the editor are
-Tab stops; sliders, separators, labels, progress bars, disabled widgets, and
-widgets whose hit zone is clipped away entirely (scrolled out of a panel or
+radios, dropdowns, menu buttons, sliders, inputboxes, textareas, and the
+editor are Tab stops; separators, labels, progress bars, scrollbars,
+disabled widgets, and widgets whose hit zone is clipped away entirely (scrolled out of a panel or
 cropped by a `.clip` layout) are skipped. When a popup (menu, dropdown list)
 is open, Tab cycles only inside it. While a widget holds the ring, an accent
 outline is drawn around its visible part, kept inside the viewport or `.clip`
@@ -413,6 +423,13 @@ include).
 **Enter / Space** activate the focused button-like widget exactly like a
 click (`wlx_button` returns `true`, a checkbox flips, a dropdown opens).
 Hovering a widget and pressing Enter/Space still works as before.
+
+**Slider.** While a slider holds the ring, Left/Down move it down by
+`.step` and Right/Up up by `.step`, PageDown/PageUp by ten steps, and
+Home/End to `min_value`/`max_value`. A held key repeats, and a key that
+moves the value returns `true`, as a drag does. The keys act only while
+the slider holds the ring, never on hover; Enter and Space do nothing on
+a slider.
 
 **Inputbox / textarea.** Tabbing onto a field focuses it for typing; Tab
 again moves on (the field never swallows Tab - a form should stay
@@ -498,7 +515,7 @@ greyed-out and inert:
 1. Embed `WLX_WIDGET_STATE_FIELDS` in the option struct (adds
    `bool disabled`) and `WLX_WIDGET_STATE_DEFAULTS` in the default-opt
    macro.
-2. Route the interaction call through
+2. Route the interaction call through the library's internal
    `wlx_get_interaction_for(ctx, rect, flags, opt.disabled, file, line)`.
 3. Use `wlx_color_hover_tint(c, inter.hover, inter.disabled, brightness)`
    for any hover tint; the helper applies the disabled gate.
@@ -534,15 +551,14 @@ static void flash(WLX_Context *ctx) {
     // Advance by the frame's own time. After a rest that is the whole
     // rest, so the timer keeps real time without frames of its own.
     if (st->lit > 0.0f) {
-        st->lit -= wlx_get_frame_time(ctx);
+        st->lit -= wlx_frame_time(ctx);
         if (st->lit < 0.0f) st->lit = 0.0f;
     }
 
     WLX_Color color = st->lit > 0.0f ? (WLX_Color){ 255, 200, 60, 255 }
                                      : (WLX_Color){ 70, 70, 70, 255 };
     wlx_widget(ctx, .height = 32, .back_color = color);
-    WLX_Interaction it = wlx_get_interaction(ctx, wlx_last_rect(ctx),
-        WLX_INTERACT_CLICK, __FILE__, __LINE__);
+    WLX_Interaction it = wlx_get_interaction(ctx, wlx_last_rect(ctx), WLX_INTERACT_CLICK);
     if (it.clicked) st->lit = 0.5f;
 
     // The picture changes when the time runs out, and nothing else brings
@@ -558,7 +574,7 @@ static void flash(WLX_Context *ctx) {
   `wlx_request_frame(ctx)` on each frame while it runs.
 - **A request lasts one frame.** `wlx_begin` clears it, so the widget asks
   again on every frame the timer is pending, and stops by not asking.
-- **Time comes from `wlx_get_frame_time`.** It is the real time since the
+- **Time comes from `wlx_frame_time`.** It is the real time since the
   previous frame, a rest included, so a timer that subtracts it stays
   right however few frames are drawn. A step that must not be long, an
   animation's for example, is bounded by the widget.
@@ -636,7 +652,7 @@ In `WLX_Label_Opt`:
 | `content_padding_right` | `float` | `WLX_UNSET` | Right-side override. |
 | `content_padding_bottom` | `float` | `WLX_UNSET` | Bottom-side override. |
 | `content_padding_left` | `float` | `WLX_UNSET` | Left-side override. |
-| `style` | `WLX_Text_Style` | `{0}` | Optional aggregate typography (`font`, `font_size`, `color`, `spacing`). When `style.font_size > 0` the aggregate overrides the individual `font`, `font_size`, `spacing`, and `front_color` fields. A `style.color` of all-zero falls back to the resolved `front_color`. Setting both `style.font_size > 0` and `font_size > 0` is a misuse: `style` wins and `WLX_DEBUG` builds emit a once-per-site warning. |
+| `style` | `WLX_Text_Style` | `{0}` | Optional aggregate typography (`font`, `font_size`, `color`, `spacing`). When `style.font_size > 0` the aggregate replaces the individual `font`, `font_size`, `spacing`, and `front_color` fields before anything resolves, so it sizes the label as they do (minimum height, CONTENT rows, the image gap) and its colour takes the label's opacity. A `style.color` of all-zero leaves `front_color` as it is. Setting both `style.font_size > 0` and `font_size > 0` is a misuse: `style` wins and `WLX_DEBUG` builds emit a once-per-site warning. |
 | `vertical_metric` | `WLX_Vertical_Metric` | `WLX_VMETRIC_LINE_HEIGHT` | Vertical centering basis. `WLX_VMETRIC_LINE_HEIGHT` (default) centers using the backend's reported line height. `WLX_VMETRIC_FONT_SIZE` centers using the font size (em box), which produces consistent cap-height placement across backends whose line heights differ from the font size. |
 
 All shared placement, sizing, typography, color, and border fields also apply.
@@ -985,6 +1001,7 @@ In `WLX_Checkbox_Opt`:
 | `roundness` | `float` | `WLX_UNSET` | Indicator corner roundness. unset = theme default |
 | `rounded_segments` | `int` | `WLX_UNSET` | Segment count for rounded drawing. unset = theme default |
 | `check_color` | `WLX_Color` | `{0}` | Checkmark color (native mode only). `{0}` = theme `checkbox.check` |
+| `hover_brightness` | `float` | `WLX_UNSET` | Hover brightness override for the indicator. Unset = theme `hover_brightness` |
 | `tex_checked` | `WLX_Texture` | zero handle | Texture used for the checked state |
 | `tex_unchecked` | `WLX_Texture` | zero handle | Texture used for the unchecked state |
 | `tex_checked_src` | `WLX_Rect` | `{0}` | Source rect within `tex_checked`. `{0}` = full texture |
@@ -1083,8 +1100,8 @@ Text input field. Click to focus, type to edit, press Enter or Escape (or
 click elsewhere) to unfocus. With `.multiline = true`, Enter instead inserts
 a newline and keeps focus — Escape or a click elsewhere leaves the field (see
 [Multiline mode](#multiline-mode)). Returns `true` when the buffer text
-changed this frame (typed or deleted) — since v0.6; focus state is reported
-through the `.out_focused` out-param (the pre-v0.6 return value).
+changed this frame (typed or deleted); focus state is reported through the
+`.out_focused` out-param.
 
 Uses persistent state internally (`WLX_Inputbox_State`) to track cursor
 position, selection, blink timer and scroll across frames. The buffer is
@@ -1103,7 +1120,7 @@ bool wlx_inputbox(WLX_Context *ctx, const char *label, char *buffer, size_t buff
 
 | Parameter | Description |
 |-----------|-------------|
-| `label` | Label drawn to the left of the input area |
+| `label` | Label drawn to the left of the input area. The input keeps at least three times `font_size` in width; a label too wide for the rest is clipped at the field box, or, with `.label_wrap`, wraps into rows over the field's height |
 | `buffer` | Writable `char` array for the current text content |
 | `buffer_size` | Total size of `buffer` (must be ≥ 2) |
 
@@ -1129,6 +1146,7 @@ In `WLX_Inputbox_Opt`:
 | `content_padding_right` | `float` | `WLX_UNSET` | Right-side override. `< 0` falls back to `content_padding`. |
 | `content_padding_bottom` | `float` | `WLX_UNSET` | Bottom-side override. `< 0` falls back to `content_padding`. |
 | `content_padding_left` | `float` | `WLX_UNSET` | Left-side override. `< 0` falls back to `content_padding`. |
+| `label_wrap` | `bool` | `false` | A label too wide for the field wraps into rows over the field's height instead of being clipped at the field box. Applies in any mode; a label that fits is unaffected. `wlx_textarea` turns it on |
 | `border_color` | `WLX_Color` | `{0}` | Border color in unfocused state. `{0}` = theme `border` |
 | `border_width` | `float` | `WLX_UNSET` | Border width. unset = theme `input.border_width`, then theme `border_width` |
 | `roundness` | `float` | `WLX_UNSET` | Corner roundness. unset = theme default |
@@ -1149,9 +1167,10 @@ In `WLX_Inputbox_Opt`:
 | `image_text_gap` | `float` | `WLX_UNSET` | Gap between the icon band and the text. `< 0` is font-derived (`font_size * 0.5`). |
 
 All shared placement, sizing, typography, and color fields also apply.
-Default `wrap` is `true` for inputbox and applies to multiline fields, where
-long buffers display over multiple visual lines inside the widget and cursor
-placement stays aligned with that wrapped rendering. A single-line field
+`wrap` is off by default for the inputbox and applies to multiline fields,
+where long lines display over multiple visual rows inside the widget and
+cursor placement stays aligned with that wrapped rendering. `wlx_textarea`
+turns it on; a multiline `wlx_inputbox` asks for it with `.wrap = true`. A single-line field
 ignores `wrap`: it is always one visual row, and text wider than the field
 scrolls horizontally (see [Single-line overflow](#single-line-overflow)).
 
@@ -1179,7 +1198,7 @@ modifier** below is Cmd on Apple platforms and Ctrl elsewhere
 | BACKSPACE / DELETE | Delete backward / forward by grapheme cluster; repeats while held |
 | LEFT / RIGHT | Move caret by grapheme cluster; repeats while held |
 | Ctrl/Alt + LEFT / RIGHT | Move caret by word |
-| HOME / END | Jump to the start / end of the caret's **visual line** (follows wrapping in a multiline field; the one row of a single-line field) |
+| HOME / END | Jump to the start / end of the caret's **visual line** (follows wrapping in a multiline field; the one row of a single-line field). On a wrapped line, END stops one text unit before the soft break, which belongs to the next row, so the caret stays drawn on its line |
 | command + HOME / END | Jump to the buffer start / end |
 | UP / DOWN | *(multiline only)* Move the caret to the adjacent visual line, keeping a sticky column; repeats while held |
 | SHIFT + any caret motion | Extend the selection from the anchor |
@@ -1324,10 +1343,10 @@ horizontally, the model of a browser's single-line `<input>`:
   so deleting text while scrolled slides the row back and the field never
   shows empty space at its right edge once the text fits again.
 - **Drag-select.** A drag held past the left or right edge auto-scrolls
-  toward the pointer and extends the selection beyond the visible part of
-  the row; the hit stays at the field edge while the view moves, so the
-  auto-scroll speed, not the pointer's distance past the edge, carries the
-  selection on.
+  toward the pointer, at a speed that grows with the distance past the
+  edge, and extends the selection beyond the visible part of the row. The
+  hit stays at the field's last visible character while the view moves, so
+  the scrolling, not the pointer's position, carries the selection on.
 - **Horizontal wheel.** While the field is hovered, focused, and its row
   overflows, `wheel_delta_x` scrolls the row without moving the caret and
   the delta is consumed; otherwise it is left to the enclosing panel. A
@@ -1354,11 +1373,9 @@ horizontally, the model of a browser's single-line `<input>`:
 - **Password** fields scroll their mask the same way; the composition
   anchor reported to the platform follows the scrolled caret.
 
-Pre-v0.9 a non-multiline field honoured `.wrap`, showing several rows when
-tall enough and blurring on Enter; a one-row field with overflowing text
-jumped up and lost its caret. Where several rows were meant, set
-`.multiline = true` (or use `wlx_textarea`); where one row was meant, drop
-`.wrap`.
+A non-multiline field is always one row: `.wrap` does not apply to it.
+For several rows, use `wlx_textarea` (or set `.multiline = true,
+.wrap = true`).
 
 ### Multiline mode
 
@@ -1397,20 +1414,25 @@ jumped up and lost its caret. Where several rows were meant, set
     dragging it never moves the caret, starts a selection, or blurs the
     field. The thumb is never shorter than 20px: over long content its
     length floors and its travel maps the scroll range onto the remaining
-    track.
+    track. A press goes to the thumb only where the pointer belongs to
+    the field: an overlay over the thumb takes the press, and so does
+    whatever lies under a thumb that a scroll panel or `.clip` layout cuts
+    out of view.
   - **Drag-select auto-scroll**: dragging a selection past the top or bottom
     edge scrolls toward the pointer (speed grows with the overshoot), so a
     selection can span more than one viewport.
 
-The `wlx_textarea` macro is sugar for a multiline field with a top-left text
-anchor; both presets can still be overridden per call:
+The `wlx_textarea` macro is sugar for a multiline field that wraps its text
+and its label, with a top-left text anchor; each preset can still be
+overridden per call:
 
 ```c
 static char notes[512] = "";
 wlx_textarea(ctx, "Notes:", notes, sizeof(notes), .height = 120);
 // equivalent to:
 // wlx_inputbox(ctx, "Notes:", notes, sizeof(notes),
-//     .multiline = true, .content_align = WLX_TOP_LEFT, .height = 120);
+//     .multiline = true, .wrap = true, .label_wrap = true,
+//     .content_align = WLX_TOP_LEFT, .height = 120);
 ```
 
 Current limits: the field is **caller-sized** (`.height`) and does not grow
@@ -1536,7 +1558,7 @@ bool wlx_editor(WLX_Context *ctx, const char *label, char *buffer,
 
 | Parameter | Description |
 |-----------|-------------|
-| `label` | Optional label drawn to the left of the editor area (`NULL` = none) |
+| `label` | Optional label drawn to the left of the editor area (`NULL` = none). The editor area keeps at least three times `font_size` in width; a label too wide for the rest is clipped at the editor box |
 | `buffer` | Writable byte buffer holding the document (need not be NUL-terminated) |
 | `buffer_cap` | Total capacity of `buffer`; bounds every insert |
 | `length` | In/out: the authoritative document length in bytes |
@@ -1656,8 +1678,8 @@ on Ctrl/Alt), Ctrl/Cmd+C/X/V clipboard, Ctrl/Cmd+A select-all, Ctrl/Cmd+Z
 undo and Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y redo (the inputbox's
 [undo journal](#undo-and-redo): the same steps, caps and `.revision`
 guard, with Tab and Enter as steps of their own). Arrows with
-word motion, HOME/END on the caret's line, Ctrl/Cmd+Home/End to the document
-ends, UP/DOWN with a sticky column, PageUp/PageDown move the caret by one
+word motion, HOME/END on the caret's line (its visual row under `.wrap`),
+Ctrl/Cmd+Home/End to the document ends, UP/DOWN with a sticky column, PageUp/PageDown move the caret by one
 viewport. Mouse: click places the caret, double-click selects the word,
 triple-click selects all, dragging extends the selection with auto-scroll on
 both axes past the band edges. Focus follows the inputbox contract (click to
@@ -1672,9 +1694,12 @@ reach the editor.
 
 Under `.wrap`, UP/DOWN and PageUp/PageDown step **visual rows** with a
 row-relative sticky column, and drag auto-scroll is vertical only; HOME/END
-keep hard-line semantics. A caret offset exactly at a wrap break belongs to
-the row it starts, so the right edge of a wrapped row is not a caret render
-position — clicking there places the caret at the next row's start.
+go to the start and the end of the caret's visual row, as in the textarea
+(Ctrl/Cmd+Home/End still go to the document ends). A caret offset exactly at
+a wrap break belongs to
+the row it starts, as in the textarea: a click past a row's last glyph
+places the caret at that row's last position, one text unit before the
+break (after the last word, where the row keeps its space).
 
 ### Scrolling model
 
@@ -1684,11 +1709,15 @@ position — clicking there places the caret at the next row's start.
   band or font changes cost nothing.
 - The vertical scrollbar is exact when unwrapped: content height is
   `line_count * line_h` from the line index.
+- Caret-follow scrolls the least distance that shows the caret's line
+  (its row, under `.wrap`) whole. In an editor shorter than one line it
+  shows the line's top and stays there while you type.
 - Thumbs never draw shorter than 20px on either axis: a 30k-line document's
   proportional thumb would be a fraction of a pixel, so the length floors and
   the thumb's travel maps the scroll range onto the remaining track (the
   track end still means the document end, and a held thumb stays under the
-  pointer).
+  pointer). As in the inputbox, an overlay over a thumb, or a container
+  that clips it out of view, takes the press.
 - Under `.wrap` the vertical thumb is an **approximation**: it maps hard
   lines (as if nothing wrapped), so it moves at uneven speed through
   heavily wrapped regions and a drag lands on a hard line. It is
@@ -1727,7 +1756,7 @@ position — clicking there places the caret at the next row's start.
   line's geometry fills in a few batched calls instead of one backend
   measure per character. These are asserted bounds in
   `make perf-editor`, not tendencies.
-- `WLX_EDITOR_MAX_LINE_UNITS` (`#ifndef`-overridable, default 1024
+- `WLX_TEXT_LINE_MAX_UNITS` (`#ifndef`-overridable, default 1024
   text units, i.e. grapheme clusters) is a **per-record safety cap, not
   a reach limit**.
   Unwrapped, a line longer than the budget is measured from a window
@@ -1755,8 +1784,10 @@ position — clicking there places the caret at the next row's start.
 ## `wlx_slider`
 
 Horizontal slider for `float` values. Click and drag the thumb, or click
-anywhere on the track to jump. Returns `true` on frames where the value
-changes.
+anywhere on the track to jump. A slider is a Tab stop: while it holds the
+keyboard focus ring, the arrow keys, PageUp/PageDown and Home/End move it
+(see [Keyboard operation](#keyboard-operation)). Returns `true` on frames
+where the value changes.
 
 ### Signature
 
@@ -1767,7 +1798,7 @@ bool wlx_slider(WLX_Context *ctx, const char *label, float *value, ...options);
 | Parameter | Description |
 |-----------|-------------|
 | `label` | Text label drawn to the left of the track (can be `NULL`) |
-| `value` | Pointer to a `float` — clamped to `[min_value, max_value]` automatically |
+| `value` | Pointer to a `float`. A value outside `[min_value, max_value]` (NaN included) is clamped and written back, and the call returns `true` on that frame, as for any change. A reversed range (`min_value` above `max_value`) is reported through the error surface, and the value takes `max_value` |
 
 ### Minimal example
 
@@ -1795,7 +1826,7 @@ In `WLX_Slider_Opt`:
 | `font_size` | `int` | `0` | Font size. `0` = use theme default |
 | `content_align` | `WLX_Align` | `WLX_LEFT` | Text alignment for the label |
 | `spacing` | `int` | `0` | Opt-in extra tracking for label and value text. `0` = natural backend spacing |
-| `show_value` | `bool` | `true` | Show the numeric value readout to the right of the track (renamed from `show_label` in v0.6; the alias was removed in v0.7) |
+| `show_value` | `bool` | `true` | Show the numeric value readout to the right of the track (the label text always shows) |
 | `track_color` | `WLX_Color` | `{0}` | Track bar background color. `{0}` = derive from theme `slider.track` |
 | `thumb_color` | `WLX_Color` | `{0}` | Thumb handle color. `{0}` = theme `slider.thumb` |
 | `label_color` | `WLX_Color` | `{0}` | Text label color. `{0}` = theme `slider.label` |
@@ -1806,10 +1837,11 @@ In `WLX_Slider_Opt`:
 | `roundness` | `float` | `WLX_UNSET` | Corner rounding for track/fill/thumb. unset = theme default |
 | `rounded_segments` | `int` | `WLX_UNSET` | Segment count for rounded drawing. unset = theme default |
 | `hover_brightness` | `float` | `WLX_UNSET` | Brightness shift on track hover. Unset = theme default |
-| `thumb_hover_brightness` | `float` | `WLX_UNSET` | Brightness shift on thumb hover. Unset = theme default |
+| `thumb_hover_brightness` | `float` | `WLX_UNSET` | Brightness shift on thumb hover. Unset = half of `hover_brightness` |
 | `fill_inactive_brightness` | `float` | `-0.3` | Brightness offset for the filled portion of the track |
 | `min_value` | `float` | `0.0` | Minimum slider value |
 | `max_value` | `float` | `1.0` | Maximum slider value |
+| `step` | `float` | `0` | The keys' step while the slider holds the focus ring: arrows move one step, PageUp/PageDown ten. `<= 0` = `(max_value - min_value) / 100`. Dragging stays continuous |
 | `content_padding` | `float` | `WLX_UNSET` | Uniform inner inset around the label / track / value region. See [Content padding](#content-padding-wlx_content_padding_fields). Default resolves to `0`. |
 | `content_padding_top` | `float` | `WLX_UNSET` | Top-side override. |
 | `content_padding_right` | `float` | `WLX_UNSET` | Right-side override. |
@@ -1869,7 +1901,7 @@ In `WLX_Separator_Opt`:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `back_color` | `WLX_Color` | `{0}` | Divider color. `{0}` = theme `border` (renamed from `color` in v0.6; the alias was removed in v0.7) |
+| `back_color` | `WLX_Color` | `{0}` | Divider color. `{0}` = theme `border` |
 | `thickness` | `float` | `1.0` | Line thickness in units |
 
 Shared placement and sizing fields also apply.
@@ -2028,9 +2060,14 @@ In `WLX_Toggle_Opt`:
 | `content_padding_bottom` | `float` | `WLX_UNSET` | Bottom-side override. |
 | `content_padding_left` | `float` | `WLX_UNSET` | Left-side override. |
 
-Shared placement, sizing, typography, text-color, and border fields also
-apply. Default `wrap` is `false`. `front_color` styles the label text;
-`back_color` is currently unused by this widget.
+Shared placement, sizing and typography fields also apply, with
+`front_color` for the label text and the stroke fields (`border_color`,
+`border_width`, `roundness`, `rounded_segments`, shadow and glow) for the
+track. An unset `roundness` is 1.0, a pill, not the theme's; the thumb takes
+the same roundness, and `.roundness = 0` draws a square switch. Default
+`wrap` is `false`; with `.wrap` the label wraps into the full content height.
+The track is font-sized and shrinks to 0.8 of a content rect shorter than
+the font.
 
 `content_padding*` insets the compound content rect (track + label) before
 alignment. The click/hover hit rect stays at the full slot rect.
@@ -2062,8 +2099,9 @@ wlx_toggle(ctx, "Live preview", &live_preview,
 
 ## `wlx_radio`
 
-Radio button bound to an integer selection group. Returns `true` on the frame
-the control is clicked and writes `index` into `*active`.
+Radio button bound to an integer selection group. A click writes `index`
+into `*active`; the call returns `true` on the frame that changed the
+selection, and `false` for a click on the option already selected.
 
 ### Signature
 
@@ -2103,9 +2141,10 @@ In `WLX_Radio_Opt`:
 | `content_padding_bottom` | `float` | `WLX_UNSET` | Bottom-side override. |
 | `content_padding_left` | `float` | `WLX_UNSET` | Left-side override. |
 
-Shared placement, sizing, typography, and text-color fields also apply.
-Default `wrap` is `false`. `front_color` styles the label text; `back_color`
-is currently unused by this widget.
+Shared placement, sizing and typography fields also apply, with
+`front_color` for the label text. Default `wrap` is `false`; with `.wrap` the
+label wraps into the full content height. The ring is font-sized and shrinks
+to 0.8 of a content rect shorter than the font.
 
 `content_padding*` insets the compound content rect (ring + label) before
 alignment. The click/hover hit rect stays at the full slot rect.
@@ -2179,8 +2218,8 @@ In `WLX_Scroll_Panel_Opt`:
 | `show_scrollbar` | `bool` | `true` | Whether to draw the scrollbar |
 | `border_color` | `WLX_Color` | `{0}` | Panel border color. `{0}` = theme `border` |
 | `border_width` | `float` | `WLX_UNSET` | Panel border width. unset = theme `border_width` |
-| `roundness` | `float` | `WLX_UNSET` | Ignored: the panel fill is square (its scissor is rectangular). `corner_radius` still rounds it |
-| `rounded_segments` | `int` | `WLX_UNSET` | Ignored, with `roundness` |
+| `roundness` | `float` | `WLX_UNSET` | Corner rounding of the panel's fill and border. Unset = `0`, square (not the theme's roundness). The scissor stays rectangular, so scrolled content can draw past a rounded corner; `corner_radius` behaves the same |
+| `rounded_segments` | `int` | `WLX_UNSET` | Segments for a rounded panel. Unset = theme default |
 
 Shared placement and sizing fields also apply (no typography or text-color fields).
 When `.id` is set, that scope stays active for the full scroll-panel body
@@ -2253,7 +2292,7 @@ float h = wlx_list_clipper_height(count, ROW_H, NULL);
 wlx_scroll_panel_begin(ctx, h, .id = "log");
     WLX_List_Clipper c = wlx_list_clipper_begin(ctx, count, ROW_H,
         .id = "rows", .overscan = ROW_H);
-    for (int i = c.first; i < c.last; i++) {
+    for (size_t i = c.first; i < c.last; i++) {
         // build row i (e.g. a HORZ layout with labels)
     }
     wlx_list_clipper_end(ctx, &c);
@@ -2266,7 +2305,7 @@ Variable-height rows: pass a prefix-sum `item_offsets` array (length
 ```c
 WLX_List_Clipper c = wlx_list_clipper_begin(ctx, count, fallback_h,
     .id = "rows", .item_offsets = offsets);
-for (int i = c.first; i < c.last; i++) {
+for (size_t i = c.first; i < c.last; i++) {
     wlx_layout_auto_slot_px(ctx, wlx_list_clipper_item_height(&c, i));
     // build row i
 }
@@ -2341,8 +2380,7 @@ wlx_split_end(ctx);
 | `content_padding_bottom` | `float` | `WLX_UNSET` | Bottom-side override. `< 0` falls back to `content_padding`. |
 | `content_padding_left` | `float` | `WLX_UNSET` | Left-side override. `< 0` falls back to `content_padding`. |
 | `gap` | `float` | `0` | Space between the two panes |
-| `first_back_color` | `WLX_Color` | `{0}` | First pane background. `{0}` = theme default |
-| `second_back_color` | `WLX_Color` | `{0}` | Second pane background. `{0}` = theme default |
+| `first_back_color` | `WLX_Color` | `{0}` | First pane background. `{0}` = theme default. The second pane takes `wlx_split_next(.back_color)` |
 | `id` | `const char *` | `NULL` | Scope ID applied to the full split body |
 
 ### `wlx_split_next` options (`WLX_Split_Next_Opt`)
@@ -2447,8 +2485,8 @@ wlx_panel_end(ctx);
 | `title_align` | `WLX_Align` | `WLX_CENTER` | Heading text alignment |
 | `title_back_color` | `WLX_Color` | `{0}` | Heading background color |
 | `back_color` | `WLX_Color` | `{0}` | Panel body background color. `{0}` = transparent |
-| `border_color` | `WLX_Color` | `{0}` | Panel border color. `{0}` = theme `border` (v0.6) |
-| `border_width` | `float` | `WLX_UNSET` | Border thickness in units. unset inherits theme `border_width` (v0.6); explicit `0` = borderless |
+| `border_color` | `WLX_Color` | `{0}` | Panel border color. `{0}` = theme `border` |
+| `border_width` | `float` | `WLX_UNSET` | Border thickness in units. unset inherits theme `border_width`; explicit `0` = borderless |
 | `roundness` | `float` | `WLX_UNSET` | Corner roundness for border/background (fraction of the shorter side). unset inherits theme `roundness` (the bundled themes ship `0`); `0` = sharp |
 | `rounded_segments` | `int` | `WLX_UNSET` | Corner tessellation. unset or `0` = theme `rounded_segments` |
 | `corner_radius` | `float` | `0` | Absolute corner radius in **units**. `> 0` overrides `roundness`; `0` = unset. See [Absolute corner radius](#absolute-corner-radius-corner_radius) |
@@ -2533,9 +2571,6 @@ viewport draw and take presses, while base widgets scrolled out of their
 panel stay unclickable underneath. A nested overlay starts its own clip
 context again and the enclosing one returns at its `wlx_overlay_end`.
 
-Deferred mode only; in immediate mode the body draws in place at the call
-position (a `WLX_DEBUG` build warns once per site).
-
 ### Signature
 
 ```c
@@ -2582,7 +2617,9 @@ clicking it toggles an overlay list anchored below at face width. Choosing
 an option writes `*selected`, closes the list, and returns `true`. The
 list closes on Escape or on a press whose owner lies outside the dropdown
 (the press still reaches its own target). Lists taller than
-`max_list_height` scroll.
+`max_list_height` scroll. A dropdown with no options (`count == 0`) never
+opens: a face click shows nothing, and the list stays closed when options
+arrive later.
 
 Uses persistent state internally (`WLX_Dropdown_State`) for the open flag.
 In a `CONTENT`-sized column the face width follows the widest option, so
@@ -2637,7 +2674,9 @@ light its tip from under whatever covers it.
 
 **Draw-only:** the tooltip never takes part in input, so it cannot steal
 hover or a press from the widget it describes. A press hides the tip and
-restarts the delay.
+restarts the delay, and so does a frame that does not call
+`wlx_tooltip_for` for the anchor (its view was replaced, say): when the
+anchor comes back under a resting pointer, the delay starts again.
 
 ### Signature
 
@@ -2754,7 +2793,8 @@ if (wlx_menu_item(ctx, "More...", .keep_open = true))
 if (wlx_submenu_begin(ctx, &submenu_open)) { ... wlx_menu_end(ctx); }
 ```
 
-Menus nest at most `WLX_MENU_STACK_MAX` (4) levels deep.
+Menus nest at most `WLX_MENU_STACK_MAX` (4) levels deep; a deeper menu
+is reported through the error surface and stays closed.
 
 ## `wlx_menu_button_begin`
 
@@ -2794,7 +2834,7 @@ follows its label. The list adds, in `WLX_Menu_Button_Opt`:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `id` | `const char *` | `NULL` | Scope id (needed for loop-generated menu buttons) |
-| `menu_width` | `float` | `0` | List width. `<= 0` = the face's resolved width |
+| `list_width` | `float` | `WLX_UNSET` | List width. Unset = the face's resolved width; `0` is a zero-width list |
 | `row_height` | `float` | `0` | Item height. `<= 0` = `font_size + 12` |
 | `item_padding` | `float` | `WLX_UNSET` | Item text left/right inset. `< 0` = 8 |
 | `list_back_color` | `WLX_Color` | `{0}` | List panel + item fill. `{0}` = theme background |
@@ -2860,7 +2900,7 @@ In `WLX_Widget_Opt`:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `back_color` | `WLX_Color` | `{0}` | Fill color of the rectangle (renamed from `color` in v0.6; the alias was removed in v0.7) |
+| `back_color` | `WLX_Color` | `{0}` | Fill color of the rectangle |
 
 All shared placement, sizing, and border fields also apply.
 
@@ -2872,6 +2912,39 @@ wlx_widget(ctx,
     .back_color = (WLX_Color){ 80, 80, 80, 255 }
 );
 ```
+
+---
+
+## A slot of your own: `wlx_slot_rect` and `wlx_rect_divide`
+
+`wlx_slot_rect` takes the next slot as a widget would and returns its
+rect, drawing nothing. `wlx_rect_divide` splits a rect as a layout of the
+same slots would, with no context. Together they give an application a
+region of its own inside a layout: here a strip of four clickable cells,
+each labelled with `wlx_draw_text`.
+
+```c
+static int picked = -1;
+static const char *names[4] = { "One", "Two", "Three", "Four" };
+
+WLX_Rect strip = wlx_slot_rect(ctx, .height = 24);   // sizes a CONTENT slot to 24
+WLX_Rect cells[4];
+wlx_rect_divide(strip, WLX_HORZ, 4, NULL, 4.0f, cells);
+for (int i = 0; i < 4; i++) {
+    wlx_push_id(ctx, (WLX_Id)i + 1);
+    WLX_Interaction it = wlx_get_interaction(ctx, cells[i],
+        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK);
+    wlx_pop_id(ctx);
+    if (it.clicked) picked = i;
+    wlx_draw_text(ctx, names[i], cells[i].x + 4.0f, cells[i].y + 4.0f,
+        (WLX_Text_Style){ .font_size = 14, .color = (WLX_Color){ 230, 230, 230, 255 } });
+}
+```
+
+In a `WLX_SLOT_CONTENT` slot, `wlx_slot_rect` reports only the size it is
+given, so the slot holds what the call asks for and nothing more. See
+[`wlx_slot_rect`](API_REFERENCE.md#wlx_slot_rect) and
+[`wlx_rect_divide`](API_REFERENCE.md#wlx_rect_divide).
 
 ---
 
@@ -2974,10 +3047,10 @@ wlx_image(ctx, icon_texture,
 
 ### Notes
 
-- **Empty texture**: if `texture.width <= 0` or `texture.height <= 0`, no draw
-  command is emitted and the widget frame still closes cleanly so subsequent
-  widgets in the layout receive the correct slots. Under `-DWLX_DEBUG` an
-  assertion fires to catch unloaded textures early.
+- **Empty texture**: if `texture.width <= 0` or `texture.height <= 0`, the
+  call is reported as `WLX_ERR_BAD_ARGUMENT` in every build, no draw command
+  is emitted, and the widget still takes its slot, so subsequent widgets in
+  the layout receive the correct slots.
 - **Full texture by default**: `src.w <= 0` (including a zero-initialized `src`)
   means "use the entire texture". Set `src` only when you need a sub-region.
 - **Spritesheet pattern**: combine `scale = WLX_IMAGE_SCALE_NONE` with a `src`

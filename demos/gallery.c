@@ -129,7 +129,7 @@ static void gallery_frame_cost_renew(WLX_Context *ctx) {
     bool warming = fc->seen < GALLERY_FRAME_COST_WARMUP;
     if (warming) fc->seen++;
     bool asked = fc->prev_delay >= 0.0f
-        && fc->prev_delay <= wlx_get_frame_time(ctx) + 0.001f;
+        && fc->prev_delay <= wlx_frame_time(ctx) + 0.001f;
     double now = gallery_platform_now();
     bool due = asked && fc->frames > 0
         && (warming || (!fc->read_last && now - fc->last >= GALLERY_FRAME_COST_PERIOD));
@@ -638,9 +638,15 @@ static Gallery_Semantic_Theme gallery_semantic_theme(const WLX_Theme *theme) {
     };
 }
 
+// The gallery's own type and spacing floor: a sub-heading's size, and the
+// smallest inset a padded row takes (and the spacing base for a theme
+// without one).
+#define GALLERY_HEADING_FONT_SIZE 20
+#define GALLERY_MIN_PADDING       8.0f
+
 static Gallery_Semantic_Spacing gallery_semantic_spacing(const WLX_Theme *theme) {
-    float base = theme ? theme->padding : (float)WLX_STYLE_CONTENT_PADDING;
-    if (base < 0.0f) base = (float)WLX_STYLE_CONTENT_PADDING;
+    float base = theme ? theme->padding : GALLERY_MIN_PADDING;
+    if (base < 0.0f) base = GALLERY_MIN_PADDING;
 
     return (Gallery_Semantic_Spacing){
         .space_shell = 0.0f,
@@ -862,7 +868,7 @@ static void gallery_panel_heading_helper(WLX_Context *ctx,
 
 #define SUB_HEADING(ctx, title) \
     wlx_label(ctx, title, \
-        .font_size = WLX_STYLE_HEADING_FONT_SIZE, .content_align = WLX_LEFT, .height = SUB_HEADING_H, \
+        .font_size = GALLERY_HEADING_FONT_SIZE, .content_align = WLX_LEFT, .height = SUB_HEADING_H, \
         .show_background = true, .back_color = SECTION_BG(ctx), \
         .content_padding_top = GALLERY_SPACING(ctx, space_heading_y), \
         .content_padding_right = GALLERY_SPACING(ctx, space_heading_x), \
@@ -889,7 +895,7 @@ static void gallery_panel_heading_helper(WLX_Context *ctx,
 
 static float gallery_option_content_padding(WLX_Context *ctx) {
     float inset = GALLERY_SPACING(ctx, space_control_x);
-    float minimum = (float)WLX_STYLE_CONTENT_PADDING;
+    float minimum = GALLERY_MIN_PADDING;
     return inset < minimum ? minimum : inset;
 }
 
@@ -1477,9 +1483,8 @@ static void section_inputbox(WLX_Context *ctx, Gallery_State *st) {
             .height = ih, .font_size = fs);
         wlx_inputbox(ctx, "Email: ", st->inputs[1], sizeof(st->inputs[1]),
             .height = ih, .font_size = fs);
-        wlx_inputbox(ctx, "Note:  ", st->inputs[2], sizeof(st->inputs[2]),
-            .height = ih*3, .font_size = fs, .content_align = WLX_TOP_LEFT,
-            .multiline = true);
+        wlx_textarea(ctx, "Note:  ", st->inputs[2], sizeof(st->inputs[2]),
+            .height = ih*3, .font_size = fs);
 
         SUB_HEADING(ctx, "Custom Focus Color");
         wlx_inputbox(ctx, "Styled: ", st->inputs[3], sizeof(st->inputs[3]),
@@ -1773,8 +1778,8 @@ static void section_scroll_panel(WLX_Context *ctx, Gallery_State *st) {
             .scrollbar_width = st->scroll_sb_width,
             .wheel_scroll_speed = st->scroll_wheel_speed,
             .show_scrollbar = st->scroll_show_scrollbar);
-            // Demonstrate wlx_get_scroll_panel_viewport - show viewport dims
-            WLX_Rect sp_vp = wlx_get_scroll_panel_viewport(ctx);
+            // Demonstrate wlx_scroll_panel_viewport - show viewport dims
+            WLX_Rect sp_vp = wlx_scroll_panel_viewport(ctx);
             char vp_buf[64];
             snprintf(vp_buf, sizeof(vp_buf), "  Viewport: %.0f x %.0f", sp_vp.w, sp_vp.h);
 
@@ -2626,7 +2631,7 @@ static void theme_lab_token_swatches(WLX_Context *ctx, const Gallery_Semantic_Th
         light.color_success, light.color_warning, light.color_danger,
     };
 
-    int column_count = theme_lab_token_columns(wlx_get_available_width(ctx));
+    int column_count = theme_lab_token_columns(wlx_parent_rect(ctx).w);
     wlx_grid_begin_auto(ctx, column_count, theme_lab_token_row_height(spacing),
         .padding = spacing->space_preview, .gap = spacing->gap_dense,
         .back_color = semantic->color_surface_2,
@@ -2703,7 +2708,7 @@ static void section_tokens(WLX_Context *ctx, Gallery_State *st) {
 
     SECTION_NEXT(ctx);
 
-        float token_width = wlx_get_available_width(ctx);
+        float token_width = wlx_parent_rect(ctx).w;
         float token_height = theme_lab_token_grid_height(theme_lab_token_columns(token_width), &spacing);
 
         wlx_layout_begin_s(ctx, WLX_VERT,
@@ -2980,7 +2985,7 @@ static void section_theme_lab(WLX_Context *ctx, Gallery_State *st) {
         gallery_update_custom_theme(st, custom_font);
         semantic = gallery_semantic_theme(ctx->theme);
         spacing = gallery_semantic_spacing(ctx->theme);
-        float theme_lab_width = wlx_get_available_width(ctx);
+        float theme_lab_width = wlx_parent_rect(ctx).w;
         int token_columns = theme_lab_token_columns(theme_lab_width);
         int preset_columns = theme_lab_preset_columns(theme_lab_width);
         float token_height = theme_lab_token_grid_height(token_columns, &spacing);
@@ -4358,7 +4363,7 @@ static bool gallery_platform_init(Gallery_State *gs) {
     }
 
     SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
-    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 8);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 4);
 
     g_sdl3_window = SDL_CreateWindow("Wollix Widget Gallery",
         gallery_perf_window_width(WINDOW_WIDTH), gallery_perf_window_height(WINDOW_HEIGHT),
@@ -4598,7 +4603,7 @@ static bool gallery_platform_init(Gallery_State *gs) {
         .contiguous = NULL,
         .general    = &g_wasm_alloc,
     };
-    wlx_context_init_ex(g_wasm_ctx, &cfg);
+    wlx_context_set_allocators(g_wasm_ctx, &cfg);
     wlx_context_init_wasm(g_wasm_ctx);
 
     gallery_icon_atlas_create(g_wasm_ctx);

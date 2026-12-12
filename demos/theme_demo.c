@@ -433,7 +433,7 @@ static void preview_card(WLX_Context *ctx, const char *name, const char *tag,
 }
 
 static int responsive_columns(WLX_Context *ctx, int max_columns, float min_cell_width) {
-    float available = wlx_get_available_width(ctx);
+    float available = wlx_parent_rect(ctx).w;
     int columns = (int)(available / min_cell_width);
     if (columns < 1) columns = 1;
     if (columns > max_columns) columns = max_columns;
@@ -739,8 +739,7 @@ int main(void) {
                     .first_size = WLX_SLOT_PCT_MINMAX(34, 320, 390),
                     .content_padding = 0,
                     .gap = 8,
-                    .first_back_color = ctx->theme->background,
-                    .second_back_color = ctx->theme->background);
+                    .first_back_color = ctx->theme->background);
 
                     controls_panel(ctx, &app);
 

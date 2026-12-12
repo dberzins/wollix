@@ -39,7 +39,7 @@ static void cs_three_slots(WLX_Context *ctx, float out_x[3]) {
     wlx_layout_begin(ctx, 3, WLX_HORZ);
     for (int i = 0; i < 3; i++) {
         wlx_layout_begin(ctx, 1, WLX_VERT);
-        out_x[i] = wlx_get_parent_rect(ctx).x;
+        out_x[i] = wlx_parent_rect(ctx).x;
         wlx_layout_end(ctx);
     }
     wlx_layout_end(ctx);
@@ -138,7 +138,7 @@ static void cs_auto_ends(bool grid, float scale, float size, float out_end[3]) {
     for (int i = 0; i < 3; i++) {
         wlx_push_id(&ctx, (size_t)i);
         wlx_layout_begin(&ctx, 1, WLX_VERT);
-        WLX_Rect r = wlx_get_parent_rect(&ctx);
+        WLX_Rect r = wlx_parent_rect(&ctx);
         out_end[i] = r.y + r.h;
         wlx_layout_end(&ctx);
         wlx_pop_id(&ctx);

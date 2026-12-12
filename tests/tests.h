@@ -49,6 +49,31 @@ static int tests_assertions = 0;
 static const char *_test_current_name  = NULL;
 static int         _test_current_failed = 0;
 
+// The suite filter: the suites named on a program's command line, or every
+// suite when none is named (`./tests/test_runner grid text_probe`). A name
+// that matches no suite fails the run, so a typo cannot pass as an empty
+// one. Set by tests_select_suites from main.
+#define TESTS_FILTER_MAX 64
+static int          tests_filter_count = 0;
+static char *const *tests_filter = NULL;
+static int          tests_filter_hit[TESTS_FILTER_MAX];
+
+static inline void tests_select_suites(int argc, char *const *argv) {
+    tests_filter_count = argc > 1 ? (argc - 1 < TESTS_FILTER_MAX ? argc - 1 : TESTS_FILTER_MAX) : 0;
+    tests_filter = argv + 1;
+}
+
+static inline int tests_suite_selected(const char *name) {
+    if (tests_filter_count == 0) return 1;
+    for (int i = 0; i < tests_filter_count; i++) {
+        if (strcmp(tests_filter[i], name) == 0) {
+            tests_filter_hit[i] = 1;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 // ============================================================================
 // Color output (auto-detect terminal)
 // ============================================================================
@@ -91,8 +116,10 @@ static inline int _test_use_color(void) {
 #define SUITE(name) static void suite_##name(void)
 
 #define RUN_SUITE(name) do {                                                   \
-    printf("\n── %s ──\n", #name);                                             \
-    suite_##name();                                                            \
+    if (tests_suite_selected(#name)) {                                         \
+        printf("\n── %s ──\n", #name);                                         \
+        suite_##name();                                                        \
+    }                                                                          \
 } while(0)
 
 // ============================================================================
@@ -217,6 +244,12 @@ static inline int _test_use_color(void) {
 
 static inline int test_summary(void) {
     printf("\n");
+    for (int i = 0; i < tests_filter_count; i++) {
+        if (!tests_filter_hit[i]) {
+            printf("%s: no suite named %s\n", _TEST_RED("FAILED"), tests_filter[i]);
+            tests_failed++;
+        }
+    }
     if (tests_failed > 0) {
         printf("%s: %d passed, %d failed (%d assertions)\n",
                _TEST_RED("FAILED"), tests_passed, tests_failed, tests_assertions);

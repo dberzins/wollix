@@ -1,7 +1,8 @@
 // test_tab_traversal.c - keyboard focus traversal: Tab / Shift-Tab walk the
 // previous frame's focusable candidates in declaration order (wrapping at
-// both ends, topmost layer only), skipping sliders, disabled and decoration
-// widgets; Tab continues from a mouse-focused field and hands it the blur
+// both ends, topmost layer only), skipping drag-only queries (a scrollbar
+// thumb), disabled and decoration widgets; a slider is a stop whose keys move
+// it while it holds the ring; Tab continues from a mouse-focused field and hands it the blur
 // edge; a Tab-focused button activates on Enter / Space; Escape and a
 // pointer press clear the ring, and a Tab in the same frame as a press
 // leaves focus to the press; a focused widget that disappears is GC'd;
@@ -12,22 +13,11 @@
 // in the test_focus_release.c style. Every traversal resolves against the
 // candidate list of the frame before, so fixtures stage a plain frame first.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef WOLLIX_EDITOR_H_
-#include "wollix_editor.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
-// Fixture: button / field / slider / button, declared in that order
+// Fixture: button / field / drag-only query / button, declared in that
+// order. The drag-only query (HOVER | DRAG, no KEYBOARD) stands for a
+// scrollbar thumb: not a Tab stop. The slider widget, which adds KEYBOARD,
+// is a stop (its tests are further down).
 // ============================================================================
 
 static const WLX_Rect tt_b1_rect     = { 0, 0,   100, 40 };
@@ -45,17 +35,17 @@ static TT_Result tt_frame(WLX_Context *ctx, int mx, int my, bool down, bool clic
                           WLX_Key_Code key, uint32_t mods, bool b2_disabled) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key != WLX_KEY_NONE) keys_pressed[key] = true;
-    test_frame_begin_full(ctx, mx, my, down, clicked, down, 0.0f, NULL,
+    test_frame_begin_full(ctx, mx, my, down, clicked, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, mods, NULL);
     TT_Result r;
-    r.b1 = wlx_get_interaction(ctx, tt_b1_rect,
+    r.b1 = wlx_get_interaction_impl(ctx, tt_b1_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "tt_b1", 1);
-    r.field = wlx_get_interaction(ctx, tt_field_rect,
+    r.field = wlx_get_interaction_impl(ctx, tt_field_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS, "tt_field", 1);
-    (void)wlx_get_interaction(ctx, ((WLX_Rect){ 200, 0, 100, 40 }),
+    (void)wlx_get_interaction_impl(ctx, ((WLX_Rect){ 200, 0, 100, 40 }),
         WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD
             | WLX_INTERACT_TAB_SKIP, "tt_label", 1);
-    r.slider = wlx_get_interaction(ctx, tt_slider_rect,
+    r.slider = wlx_get_interaction_impl(ctx, tt_slider_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_DRAG, "tt_slider", 1);
     r.b2 = wlx_get_interaction_for(ctx, tt_b2_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD,
@@ -90,12 +80,12 @@ TEST(tab_walks_declaration_order_and_wraps) {
     r = tt_tab(&ctx);                          // none -> first stop: b1
     ASSERT_EQ_ID(r.b1.id, wlx_focused_id(&ctx));
 
-    r = tt_tab(&ctx);                          // b1 -> field (label, slider skipped later)
+    r = tt_tab(&ctx);                          // b1 -> field (label, drag-only query skipped later)
     ASSERT_EQ_ID(r.field.id, wlx_focused_id(&ctx));
     ASSERT_TRUE(r.field.focused);              // FOCUS-class target is now typing-focused
     ASSERT_TRUE(r.field.just_focused);
 
-    r = tt_tab(&ctx);                          // field -> b2 (label + slider skipped)
+    r = tt_tab(&ctx);                          // field -> b2 (label + drag-only query skipped)
     ASSERT_EQ_ID(r.b2.id, wlx_focused_id(&ctx));
     ASSERT_FALSE(r.field.focused);             // field released
     ASSERT_TRUE(r.field.just_unfocused);
@@ -144,8 +134,8 @@ TEST(held_tab_repeats_walk_the_ring) {
     bool rep[WLX_KEY_COUNT] = {0};
     rep[WLX_KEY_TAB] = true;
     // An OS auto-repeat tick (no fresh press) still advances.
-    test_frame_begin_full(&ctx, 300, 300, false, false, false, 0.0f, NULL, NULL, rep, 0, NULL);
-    WLX_Interaction b1 = wlx_get_interaction(&ctx, tt_b1_rect,
+    test_frame_begin_full(&ctx, 300, 300, false, false, 0.0f, NULL, NULL, rep, 0, NULL);
+    WLX_Interaction b1 = wlx_get_interaction_impl(&ctx, tt_b1_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "tt_b1", 1);
     test_frame_end(&ctx);
     ASSERT_EQ_ID(b1.id, wlx_focused_id(&ctx));
@@ -246,7 +236,7 @@ TEST(focused_widget_disappearing_is_collected) {
 
     // A frame that declares only the field: b1 was not seen, focus drops.
     test_frame_begin(&ctx, 300, 300, false, false);
-    (void)wlx_get_interaction(&ctx, tt_field_rect,
+    (void)wlx_get_interaction_impl(&ctx, tt_field_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS, "tt_field", 1);
     test_frame_end(&ctx);
     ASSERT_EQ_ID(0, wlx_focused_id(&ctx));
@@ -265,15 +255,15 @@ TEST(overlay_open_ring_cycles_top_layer_only) {
     for (int frame = 0; frame < 4; frame++) {
         bool keys_pressed[WLX_KEY_COUNT] = {0};
         if (frame >= 1) keys_pressed[WLX_KEY_TAB] = true;
-        test_frame_begin_ex(&ctx, 300, 300, false, false, false, 0.0f,
+        test_frame_begin_ex(&ctx, 300, 300, false, false, 0.0f,
             NULL, frame >= 1 ? keys_pressed : NULL, NULL);
         wlx_layout_begin(&ctx, 1, WLX_VERT);
-        WLX_Interaction base = wlx_get_interaction(&ctx, tt_b1_rect,
+        WLX_Interaction base = wlx_get_interaction_impl(&ctx, tt_b1_rect,
             WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "ov_base", 1);
         wlx_overlay_begin(&ctx, 1, ((WLX_Rect){ 150, 0, 100, 100 }));
-        WLX_Interaction a = wlx_get_interaction(&ctx, ((WLX_Rect){ 150, 0, 100, 40 }),
+        WLX_Interaction a = wlx_get_interaction_impl(&ctx, ((WLX_Rect){ 150, 0, 100, 40 }),
             WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "ov_a", 1);
-        WLX_Interaction b = wlx_get_interaction(&ctx, ((WLX_Rect){ 150, 50, 100, 40 }),
+        WLX_Interaction b = wlx_get_interaction_impl(&ctx, ((WLX_Rect){ 150, 50, 100, 40 }),
             WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "ov_b", 1);
         wlx_overlay_end(&ctx);
         wlx_layout_end(&ctx);
@@ -309,9 +299,9 @@ static bool tt_editor_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *len
                             WLX_Interaction *out_button) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key != WLX_KEY_NONE) keys_pressed[key] = true;
-    test_frame_begin_full(ctx, mx, my, down, clicked, down, 0.0f, NULL,
+    test_frame_begin_full(ctx, mx, my, down, clicked, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, 0, NULL);
-    WLX_Interaction b = wlx_get_interaction(ctx, tt_b1_rect,
+    WLX_Interaction b = wlx_get_interaction_impl(ctx, tt_b1_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "tt_ed_btn", 1);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 40, .gap = 0);
     bool focused = false;
@@ -504,7 +494,7 @@ TEST(focus_ring_follows_top_layer_in_retained_mode) {
         bool keys_pressed[WLX_KEY_COUNT] = {0};
         if (frame == 1) keys_pressed[WLX_KEY_TAB] = true;
         _tt_line_count = 0;
-        test_frame_begin_ex(&ctx, 300, 300, false, false, false, 0.0f,
+        test_frame_begin_ex(&ctx, 300, 300, false, false, 0.0f,
             NULL, frame == 1 ? keys_pressed : NULL, NULL);
         wlx_layout_begin_s(&ctx, WLX_VERT,
             WLX_SIZES(WLX_SLOT_PX(40), WLX_SLOT_FLEX(1)), .padding = 0, .gap = 0);
@@ -635,7 +625,7 @@ TEST(focus_ring_wraps_editor_including_gutter) {
     // tt_editor_frame's body would drift, so drive the editor directly.
     for (int warm = 0; warm < 2; warm++) {
         test_frame_begin(&ctx, 300, 290, false, false);
-        (void)wlx_get_interaction(&ctx, tt_b1_rect,
+        (void)wlx_get_interaction_impl(&ctx, tt_b1_rect,
             WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "tt_rg_btn", 1);
         wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 40, .gap = 0);
         (void)wlx_editor_impl(&ctx, NULL, buf, sizeof(buf), &len,
@@ -650,8 +640,8 @@ TEST(focus_ring_wraps_editor_including_gutter) {
     keys[WLX_KEY_TAB] = true;
     for (int tab = 0; tab < 2; tab++) {                 // button, then editor
         _tt_line_count = 0;
-        test_frame_begin_ex(&ctx, 300, 290, false, false, false, 0.0f, NULL, keys, NULL);
-        (void)wlx_get_interaction(&ctx, tt_b1_rect,
+        test_frame_begin_ex(&ctx, 300, 290, false, false, 0.0f, NULL, keys, NULL);
+        (void)wlx_get_interaction_impl(&ctx, tt_b1_rect,
             WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "tt_rg_btn", 1);
         wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 40, .gap = 0);
         (void)wlx_editor_impl(&ctx, NULL, buf, sizeof(buf), &len,
@@ -684,18 +674,18 @@ typedef struct { WLX_Interaction b1, field, b2; } TC_Result;
 static TC_Result tc_frame(WLX_Context *ctx, WLX_Key_Code key, uint32_t mods, WLX_Rect field_rect) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key != WLX_KEY_NONE) keys_pressed[key] = true;
-    test_frame_begin_full(ctx, 300, 290, false, false, false, 0.0f, NULL,
+    test_frame_begin_full(ctx, 300, 290, false, false, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, mods, NULL);
     TC_Result r;
     wlx_layout_begin_s(ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(40), WLX_SLOT_PX(200)),
                        .padding = 0, .gap = 0);
         wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .clip = true);         // clip 0..40
-            r.b1 = wlx_get_interaction(ctx, ((WLX_Rect){ 0, 0, 100, 30 }),
+            r.b1 = wlx_get_interaction_impl(ctx, ((WLX_Rect){ 0, 0, 100, 30 }),
                 WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "tc_b1", 1);
-            r.field = wlx_get_interaction(ctx, field_rect,
+            r.field = wlx_get_interaction_impl(ctx, field_rect,
                 WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS, "tc_field", 1);
         wlx_layout_end(ctx);
-        r.b2 = wlx_get_interaction(ctx, ((WLX_Rect){ 0, 100, 100, 40 }),
+        r.b2 = wlx_get_interaction_impl(ctx, ((WLX_Rect){ 0, 100, 100, 40 }),
             WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD, "tc_b2", 1);
     wlx_layout_end(ctx);
     test_frame_end(ctx);
@@ -774,12 +764,12 @@ static TT_Pair tt_pair_frame(WLX_Context *ctx, int mx, int my, bool clicked,
                              WLX_Key_Code key, uint32_t mods) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key != WLX_KEY_NONE) keys_pressed[key] = true;
-    test_frame_begin_full(ctx, mx, my, clicked, clicked, clicked, 0.0f, NULL,
+    test_frame_begin_full(ctx, mx, my, clicked, clicked, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, mods, NULL);
     TT_Pair r;
-    r.f1 = wlx_get_interaction(ctx, tt_f1_rect,
+    r.f1 = wlx_get_interaction_impl(ctx, tt_f1_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS, "tt_f1", 1);
-    r.f2 = wlx_get_interaction(ctx, tt_f2_rect,
+    r.f2 = wlx_get_interaction_impl(ctx, tt_f2_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS, "tt_f2", 1);
     test_frame_end(ctx);
     return r;
@@ -914,6 +904,116 @@ TEST(press_on_the_focused_editor_with_tab_inserts_it) {
     wlx_context_destroy(&ctx);
 }
 
+// ============================================================================
+// The slider: a Tab stop whose keys move it while it holds the ring
+// ============================================================================
+
+// A button, a slider over [0, 100] (the default step is 1), and a second
+// slider that is disabled when asked. Each widget fills a 40 px slot:
+// button 0..40, slider 40..80, second slider 80..120. Keys are pressed, or
+// repeated (held), this frame; the pointer rests at (mx, my).
+static float ts_value, ts_value2;
+static float ts_step;            // 0: the default step
+static bool ts_button_clicked;
+static bool ts_frame(WLX_Context *ctx, int mx, int my, WLX_Key_Code key, bool repeated,
+                     bool second_disabled) {
+    bool keys[WLX_KEY_COUNT] = {0};
+    if (key != WLX_KEY_NONE) keys[key] = true;
+    const bool *pressed = (key != WLX_KEY_NONE && !repeated) ? keys : NULL;
+    const bool *held    = (key != WLX_KEY_NONE && repeated) ? keys : NULL;
+    test_frame_begin_full(ctx, mx, my, false, false, 0.0f,
+        key != WLX_KEY_NONE ? keys : NULL, pressed, held, 0, NULL);
+    wlx_layout_begin(ctx, 3, WLX_VERT, .padding = 0, .gap = 0);
+    ts_button_clicked = wlx_button(ctx, "b");
+    bool changed = wlx_slider(ctx, NULL, &ts_value, .show_value = false,
+                              .min_value = 0.0f, .max_value = 100.0f, .step = ts_step);
+    (void)wlx_slider(ctx, NULL, &ts_value2, .show_value = false, .disabled = second_disabled,
+                     .min_value = 0.0f, .max_value = 100.0f);
+    wlx_layout_end(ctx);
+    test_frame_end(ctx);
+    return changed;
+}
+
+static void ts_reset(WLX_Context *ctx) {
+    test_ctx_init(ctx, 200, 120);
+    ts_value = 50.0f;
+    ts_value2 = 50.0f;
+    ts_step = 0.0f;
+    (void)ts_frame(ctx, 300, 300, WLX_KEY_NONE, false, true);
+}
+
+// Tab reaches the slider after the button, and each key moves the focused
+// slider by its amount, returning true: arrows one step, PageUp/PageDown
+// ten, Home/End to the ends. A key at an end moves nothing and returns
+// false. Before the ring reaches it, its keys do nothing.
+TEST(tab_reaches_slider_and_its_keys_move_it) {
+    WLX_Context ctx;
+    ts_reset(&ctx);
+    (void)ts_frame(&ctx, 300, 300, WLX_KEY_TAB, false, true);     // ring: the button
+    ASSERT_FALSE(ts_frame(&ctx, 300, 300, WLX_KEY_RIGHT, false, true));
+    ASSERT_EQ_F(50.0f, ts_value, 0.0f);
+    (void)ts_frame(&ctx, 300, 300, WLX_KEY_TAB, false, true);     // ring: the slider
+    ASSERT_TRUE(wlx_focused_id(&ctx) != 0);
+
+    struct { WLX_Key_Code key; float expect; } seq[] = {
+        { WLX_KEY_RIGHT, 51.0f }, { WLX_KEY_UP, 52.0f }, { WLX_KEY_LEFT, 51.0f },
+        { WLX_KEY_DOWN, 50.0f }, { WLX_KEY_PAGE_UP, 60.0f }, { WLX_KEY_PAGE_DOWN, 50.0f },
+        { WLX_KEY_END, 100.0f }, { WLX_KEY_HOME, 0.0f },
+    };
+    for (size_t i = 0; i < sizeof seq / sizeof seq[0]; i++) {
+        ASSERT_TRUE(ts_frame(&ctx, 300, 300, seq[i].key, false, true));
+        ASSERT_EQ_F(seq[i].expect, ts_value, 1e-4f);
+    }
+    ASSERT_FALSE(ts_frame(&ctx, 300, 300, WLX_KEY_LEFT, false, true));   // at min
+    ASSERT_EQ_F(0.0f, ts_value, 0.0f);
+
+    ts_step = 5.0f;                                               // an explicit step
+    ASSERT_TRUE(ts_frame(&ctx, 300, 300, WLX_KEY_RIGHT, false, true));
+    ASSERT_EQ_F(5.0f, ts_value, 1e-4f);
+    ASSERT_TRUE(ts_frame(&ctx, 300, 300, WLX_KEY_PAGE_UP, false, true));
+    ASSERT_EQ_F(55.0f, ts_value, 1e-4f);
+    wlx_context_destroy(&ctx);
+}
+
+// Hovering a slider that does not hold the ring: its keys move nothing.
+TEST(hovered_slider_ignores_keys) {
+    WLX_Context ctx;
+    ts_reset(&ctx);
+    (void)ts_frame(&ctx, 100, 60, WLX_KEY_NONE, false, true);     // hover settles
+    ASSERT_FALSE(ts_frame(&ctx, 100, 60, WLX_KEY_RIGHT, false, true));
+    ASSERT_FALSE(ts_frame(&ctx, 100, 60, WLX_KEY_END, false, true));
+    ASSERT_EQ_F(50.0f, ts_value, 0.0f);
+    ASSERT_EQ_ID(0, wlx_focused_id(&ctx));
+    wlx_context_destroy(&ctx);
+}
+
+// A disabled slider is not a stop: from the enabled slider, Tab wraps to
+// the button, which then activates on Enter.
+TEST(tab_skips_disabled_slider) {
+    WLX_Context ctx;
+    ts_reset(&ctx);
+    (void)ts_frame(&ctx, 300, 300, WLX_KEY_TAB, false, true);     // the button
+    (void)ts_frame(&ctx, 300, 300, WLX_KEY_TAB, false, true);     // the slider
+    (void)ts_frame(&ctx, 300, 300, WLX_KEY_TAB, false, true);     // skips the disabled one
+    (void)ts_frame(&ctx, 300, 300, WLX_KEY_ENTER, false, true);
+    ASSERT_TRUE(ts_button_clicked);
+    ASSERT_FALSE(ts_frame(&ctx, 300, 300, WLX_KEY_RIGHT, false, true));
+    ASSERT_EQ_F(50.0f, ts_value2, 0.0f);
+    wlx_context_destroy(&ctx);
+}
+
+// A held key repeats: each repeat moves the focused slider one more step.
+TEST(held_key_repeats_on_a_focused_slider) {
+    WLX_Context ctx;
+    ts_reset(&ctx);
+    (void)ts_frame(&ctx, 300, 300, WLX_KEY_TAB, false, true);
+    (void)ts_frame(&ctx, 300, 300, WLX_KEY_TAB, false, true);     // the slider
+    ASSERT_TRUE(ts_frame(&ctx, 300, 300, WLX_KEY_RIGHT, false, true));
+    for (int i = 0; i < 3; i++) ASSERT_TRUE(ts_frame(&ctx, 300, 300, WLX_KEY_RIGHT, true, true));
+    ASSERT_EQ_F(54.0f, ts_value, 1e-4f);
+    wlx_context_destroy(&ctx);
+}
+
 SUITE(tab_traversal) {
     RUN_TEST(tab_walks_declaration_order_and_wraps);
     RUN_TEST(shift_tab_walks_backward_and_wraps);
@@ -947,4 +1047,8 @@ SUITE(tab_traversal) {
     RUN_TEST(press_on_a_field_with_shift_tab_leaves_no_ring_elsewhere);
     RUN_TEST(press_on_an_unfocused_editor_with_tab_consumes_it);
     RUN_TEST(press_on_the_focused_editor_with_tab_inserts_it);
+    RUN_TEST(tab_reaches_slider_and_its_keys_move_it);
+    RUN_TEST(hovered_slider_ignores_keys);
+    RUN_TEST(tab_skips_disabled_slider);
+    RUN_TEST(held_key_repeats_on_a_focused_slider);
 }

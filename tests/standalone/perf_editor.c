@@ -135,7 +135,7 @@ typedef struct {
 
 static void run_frame_input(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
                             float wheel, bool clicked, const char *text, bool wrap) {
-    test_frame_begin_full(ctx, 40, 40, clicked, clicked, clicked, wheel,
+    test_frame_begin_full(ctx, 40, 40, clicked, clicked, wheel,
         NULL, NULL, NULL, 0, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     (void)wlx_editor_impl(ctx, NULL, buf, cap, len,
@@ -400,7 +400,7 @@ static Traffic traffic_frame_ex(WLX_Context *ctx, char *buf, size_t cap, size_t 
         // A composition frame stages the string as state beside the text.
         test_frame_begin_ime(ctx, text, preedit, -1, -1);
     } else {
-        test_frame_begin_full(ctx, 40, 40, click, click, click, wheel,
+        test_frame_begin_full(ctx, 40, 40, click, click, wheel,
             pressed_key >= 0 ? keys_down : NULL,
             pressed_key >= 0 ? keys_pressed : NULL,
             NULL, mods, text);
@@ -490,7 +490,7 @@ static Traffic_Result run_traffic_case(const char *name, char *buf, size_t cap,
     tr.name = name;
     WLX_Context ctx;
     test_ctx_init(&ctx, 800, 600);
-    ctx.backend.measure_text_slice = traffic_measure_slice;
+    ctx.backend.measure_text = traffic_measure_slice;
     if (advances) ctx.backend.measure_text_advances = traffic_measure_advances;
     g_highlight = highlighted;
 

@@ -3,17 +3,6 @@
 // UTF-8-safe paste truncation, empty-selection no-ops, and the masked-field
 // hard gate (copy and cut fully suppressed).
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
 // Fixture (same stable-call-site pattern as the selection suite)
 // ============================================================================
@@ -39,7 +28,7 @@ static void clip_frame_key(WLX_Context *ctx, char *buf, size_t buf_size,
                            WLX_Key_Code key, uint32_t mods) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[key] = true;
-    test_frame_begin_full(ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_full(ctx, 200, 150, false, false, 0.0f,
                           NULL, keys_pressed, NULL, mods, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     clip_inputbox(ctx, buf, buf_size);
@@ -48,7 +37,7 @@ static void clip_frame_key(WLX_Context *ctx, char *buf, size_t buf_size,
 }
 
 static void clip_frame_type(WLX_Context *ctx, char *buf, size_t buf_size, const char *text) {
-    test_frame_begin_ex(ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(ctx, 200, 150, false, false, 0.0f,
                         NULL, NULL, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     clip_inputbox(ctx, buf, buf_size);
@@ -79,7 +68,7 @@ static void clip_frame_key_pw(WLX_Context *ctx, char *buf, size_t buf_size,
                               WLX_Key_Code key, uint32_t mods) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[key] = true;
-    test_frame_begin_full(ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_full(ctx, 200, 150, false, false, 0.0f,
                           NULL, keys_pressed, NULL, mods, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     clip_inputbox_pw(ctx, buf, buf_size);

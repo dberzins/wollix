@@ -12,32 +12,6 @@
 // the vertical strip narrows the band to 373 (74 chars per wrapped row).
 // Reuses the ev_* fixture from test_editor_view.c.
 
-// Editor call with wrap controls; same fixture geometry as ev_editor.
-static bool ew_editor(WLX_Context *ctx, char *buf, size_t cap, size_t *len, uint32_t revision,
-                      bool wrap, bool line_numbers) {
-    bool focused = false;
-    (void)wlx_editor_impl(ctx, NULL, buf, cap, len,
-        wlx_default_editor_opt(.content_padding = 4, .font_size = 10,
-            .border_width = 0, .revision = revision, .out_focused = &focused,
-            .wrap = wrap, .line_numbers = line_numbers),
-        __FILE__, __LINE__);
-    return focused;
-}
-
-static bool ew_frame_full(WLX_Context *ctx, char *buf, size_t cap, size_t *len, uint32_t rev,
-                          bool wrap, bool line_numbers,
-                          int mx, int my, bool down, bool clicked, float wheel) {
-    test_frame_begin_full(ctx, mx, my, down, clicked, down, wheel, NULL, NULL, NULL, 0, NULL);
-    wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
-    bool focused = ew_editor(ctx, buf, cap, len, rev, wrap, line_numbers);
-    wlx_layout_end(ctx);
-    test_frame_end(ctx);
-    return focused;
-}
-
-static bool ew_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *len, uint32_t rev) {
-    return ew_frame_full(ctx, buf, cap, len, rev, true, false, 200, 50, false, false, 0.0f);
-}
 
 static bool ew_frame_wheel(WLX_Context *ctx, char *buf, size_t cap, size_t *len, uint32_t rev,
                            float wheel) {
@@ -239,7 +213,7 @@ TEST(editor_wrap_thumb_drag_to_track_end_reaches_document_end) {
     int ty = (int)(thumb.y + thumb.h * 0.5f);
 
     ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, tx, ty, true, true, 0.0f);
-    ASSERT_TRUE(state->caret.dragging_scrollbar);
+    ASSERT_TRUE(state->caret.vbar.active);
     ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, tx, 500, true, false, 0.0f);
     ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, tx, 500, false, false, 0.0f);
 
@@ -442,7 +416,7 @@ static bool ew_frame_key(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
                          WLX_Key_Code key, uint32_t mods) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[key] = true;
-    test_frame_begin_full(ctx, 200, 50, false, false, false, 0.0f, NULL, keys_pressed,
+    test_frame_begin_full(ctx, 200, 50, false, false, 0.0f, NULL, keys_pressed,
         NULL, mods, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     bool focused = ew_editor(ctx, buf, cap, len, 0, true, false);
@@ -720,13 +694,119 @@ TEST(editor_wrap_caret_draws_on_its_row) {
 
 static bool ew_frame_text(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
                           const char *text) {
-    test_frame_begin_full(ctx, 200, 50, false, false, false, 0.0f, NULL, NULL, NULL, 0, text);
+    test_frame_begin_full(ctx, 200, 50, false, false, 0.0f, NULL, NULL, NULL, 0, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     bool focused = ew_editor(ctx, buf, cap, len, 0, true, false);
     wlx_layout_end(ctx);
     test_frame_end(ctx);
     return focused;
 }
+
+// Hold the pointer `overshoot` px past the band (y 4 to 96) for 30
+// stepping frames of a drag through a long document, at frame time `dt`,
+// and return how many lines the view moved. Upward, the press lands mid
+// band after Ctrl+End, so the anchor row is partly hidden as the drag
+// begins; downward, it starts from the top.
+static float _ew_dt = 1.0f / 60.0f;
+static float _ew_frame_time(void *user) { (void)user; return _ew_dt; }
+
+static long ew_drag_lines(bool down, int overshoot, float dt) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 100);
+    ctx.backend.get_frame_time = _ew_frame_time;
+    _ew_dt = 1.0f / 60.0f;
+    static char buf[4096];
+    size_t len = ev_fill_lines(buf, sizeof(buf), 300);
+    ew_frame(&ctx, buf, sizeof(buf), &len, 0);
+    WLX_Editor_State *state = ev_state(&ctx);
+    ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 20, 8, true, true, 0.0f);
+    ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 20, 8, false, false, 0.0f);
+    if (!down) {
+        ew_frame_key(&ctx, buf, sizeof(buf), &len, WLX_KEY_END, test_command_mod());
+        ew_frame(&ctx, buf, sizeof(buf), &len, 0);
+    }
+    ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 20, 50, true, true, 0.0f);
+    long start = (long)state->first_line;
+    _ew_dt = dt;
+    int hold_y = down ? 96 + overshoot : 4 - overshoot;
+    // The first frame past the edge steps nothing; 30 frames step after it.
+    for (int i = 0; i < 31; i++) {
+        ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 20, hold_y,
+                      true, false, 0.0f);
+    }
+    long moved = (long)state->first_line - start;
+    wlx_context_destroy(&ctx);
+    return moved < 0 ? -moved : moved;
+}
+
+static long ew_upward_drag_lines(int overshoot) {
+    return ew_drag_lines(false, overshoot, 1.0f / 60.0f);
+}
+
+// The speed of a drag's auto-scroll follows how far past the band the
+// pointer is held: 15 px a second per px of overshoot, so with 10 px rows
+// and 1/60 s frames, 1, 4 and 20 px move about 0, 3 and 15 rows in 30
+// frames. An upward drag keeps the caret on the partly hidden anchor row,
+// which a keyboard move there reveals; done on a drag frame, that snapped
+// the fraction away and the view moved a whole row every frame (30 rows at
+// any overshoot).
+TEST(editor_wrap_upward_drag_speed_follows_the_overshoot) {
+    long slow = ew_upward_drag_lines(1);
+    long mid = ew_upward_drag_lines(4);
+    long fast = ew_upward_drag_lines(20);
+    ASSERT_TRUE(slow <= 1);
+    ASSERT_TRUE(mid >= 2 && mid <= 4);
+    ASSERT_TRUE(fast >= 13 && fast <= 17);
+}
+
+// Downward too: the drag's hit sits on the partly visible bottom row, and
+// revealing that row on every drag frame stepped a whole row a frame (30
+// rows at any overshoot, and at a frame time of 0). The drag owns the view
+// while it scrolls; with no time passing, nothing moves either way.
+TEST(editor_wrap_downward_drag_speed_follows_the_overshoot) {
+    long slow = ew_drag_lines(true, 1, 1.0f / 60.0f);
+    long mid = ew_drag_lines(true, 4, 1.0f / 60.0f);
+    long fast = ew_drag_lines(true, 20, 1.0f / 60.0f);
+    ASSERT_TRUE(slow <= 1);
+    ASSERT_TRUE(mid >= 2 && mid <= 4);
+    ASSERT_TRUE(fast >= 13 && fast <= 17);
+    ASSERT_EQ_INT(0, ew_drag_lines(true, 20, 0.0f));
+    ASSERT_EQ_INT(0, ew_drag_lines(false, 20, 0.0f));
+}
+
+// A band shorter than one row (8 px of a 10 px row) cannot show the caret's
+// row whole. The follow shows the top of the caret's row and stops there.
+// It used to alternate between that and bottom-aligning the row, moving
+// the text 2 px on every keystroke and arrow key.
+TEST(editor_wrap_band_shorter_than_a_row_holds_still) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 16);
+    static char buf[256] = "hello world\nsecond\nthird\n";
+    size_t len = strlen(buf);
+    ew_frame(&ctx, buf, sizeof(buf), &len, 0);
+    WLX_Editor_State *state = ev_state(&ctx);
+    ASSERT_TRUE(state != NULL);
+    ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 30, 8, true, true, 0.0f);
+    ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 30, 8, false, false, 0.0f);
+    ASSERT_EQ_F(0.0f, state->y_frac, 0.0f);
+    const char *typed[] = { "a", "b", "c", "d", "e", "f" };
+    for (int i = 0; i < 6; i++) {
+        ew_frame_text(&ctx, buf, sizeof(buf), &len, typed[i]);
+        ASSERT_EQ_INT(0, (long)state->first_line);
+        ASSERT_EQ_INT(0, (long)state->first_row);
+        ASSERT_EQ_F(0.0f, state->y_frac, 0.0f);
+    }
+    for (int i = 0; i < 4; i++) {
+        ew_frame_key(&ctx, buf, sizeof(buf), &len, WLX_KEY_RIGHT, 0);
+        ASSERT_EQ_F(0.0f, state->y_frac, 0.0f);
+    }
+    // Down onto the next line shows that row's top.
+    ew_frame_key(&ctx, buf, sizeof(buf), &len, WLX_KEY_DOWN, 0);
+    ASSERT_EQ_INT(1, (long)state->first_line);
+    ASSERT_EQ_F(0.0f, state->y_frac, 0.0f);
+    wlx_context_destroy(&ctx);
+}
+
 
 TEST(editor_wrap_typing_inserts_at_row_caret) {
     WLX_Context ctx;
@@ -759,7 +839,7 @@ TEST(editor_wrap_enter_splits_wrapped_line) {
     size_t len = ew_fill_long_first(buf, sizeof(buf), 200, 20);
     ew_frame(&ctx, buf, sizeof(buf), &len, 0);
     WLX_Editor_State *state = ev_state(&ctx);
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(state != NULL && idx != NULL);
     size_t lines_before = idx->count;
 
@@ -785,7 +865,7 @@ TEST(editor_wrap_frozen_tail_caret_pins_and_appends) {
     // One hard line longer than the per-line budget: its tail is frozen
     // out of geometry, but the caret can still reach the document end and
     // edits there work.
-    enum { EW_FROZEN_ = WLX_EDITOR_MAX_LINE_UNITS + 50 };
+    enum { EW_FROZEN_ = WLX_TEXT_LINE_MAX_UNITS + 50 };
     static char buf[EW_FROZEN_ + 64];
     memset(buf, 'a', EW_FROZEN_);
     buf[EW_FROZEN_] = '\0';
@@ -822,7 +902,7 @@ TEST(editor_wrap_select_all_replace_clamps_anchor) {
     size_t len = ev_fill_lines(buf, sizeof(buf), 30);
     ew_frame(&ctx, buf, sizeof(buf), &len, 0);
     WLX_Editor_State *state = ev_state(&ctx);
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(state != NULL && idx != NULL);
 
     // Scroll to the bottom, then select-all and type: the document
@@ -904,7 +984,7 @@ TEST(editor_wrap_caret_col0_draws_at_row_start) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
     ctx.backend.draw_line = _ew_capture_draw_line;
-    ctx.backend.measure_text_slice = ew_poison_measure;
+    ctx.backend.measure_text = ew_poison_measure;
 
     static char buf[512];
     size_t len = ew_fill_long_first(buf, sizeof(buf), 200, 5);
@@ -982,7 +1062,7 @@ TEST(editor_wrap_vertical_motion_keeps_column_across_word_break) {
     wlx_context_destroy(&ctx);
 }
 
-TEST(editor_wrap_click_past_row_end_lands_on_next_row_start) {
+TEST(editor_wrap_click_past_row_end_stays_on_the_row) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
     ctx.backend.draw_line = _ew_capture_draw_line;
@@ -993,20 +1073,20 @@ TEST(editor_wrap_click_past_row_end_lands_on_next_row_start) {
     ASSERT_TRUE(state != NULL);
 
     // Click right of row 0's last glyph (content x 362, past the cut's
-    // trailing space at 355..360): the break offset 72, which belongs to
-    // the row it starts.
+    // trailing space at 355..360). The break offset 72 belongs to the row
+    // it starts, so the click lands on row 0's last caret position, 71,
+    // before the kept space.
     ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 371, 8, true, true, 0.0f);
-    ASSERT_EQ_INT(72, (long)state->caret.cursor_pos);
+    ASSERT_EQ_INT(71, (long)state->caret.cursor_pos);
     ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 371, 8, false, false, 0.0f);
 
-    // The caret draws at row 1's start, inside the band, not past row 0's
-    // trailing space.
+    // The caret draws on row 0, at its end, not at row 1's start.
     _ew_line_count = 0;
     ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 200, 50, false, false, 0.0f);
     ASSERT_TRUE(_ew_line_count >= 1);
     for (int i = 0; i < _ew_line_count; i++) {
-        ASSERT_TRUE(_ew_lines[i].x < 60.0f);
-        ASSERT_TRUE(_ew_lines[i].y0 >= 13.0f);
+        ASSERT_TRUE(_ew_lines[i].x > 300.0f);
+        ASSERT_TRUE(_ew_lines[i].y0 < 13.0f);
     }
     wlx_context_destroy(&ctx);
 }
@@ -1019,7 +1099,7 @@ TEST(editor_wrap_row_counts_agree_with_and_without_store_on_prose) {
     ew_frame(&ctx, buf, sizeof(buf), &len, 0);
     ew_frame(&ctx, buf, sizeof(buf), &len, 0);
     WLX_Editor_State *state = ev_state(&ctx);
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(state != NULL && idx != NULL);
 
     WLX_Text_Style ts = { .font = 0, .font_size = 10, .color = {255,255,255,255}, .spacing = 0 };
@@ -1105,6 +1185,9 @@ SUITE(editor_wrap) {
     RUN_TEST(editor_wrap_ctrl_end_bottom_aligns_and_home_returns);
     RUN_TEST(editor_wrap_home_reveals_partly_hidden_first_row);
     RUN_TEST(editor_wrap_drag_select_auto_scrolls_rows);
+    RUN_TEST(editor_wrap_upward_drag_speed_follows_the_overshoot);
+    RUN_TEST(editor_wrap_downward_drag_speed_follows_the_overshoot);
+    RUN_TEST(editor_wrap_band_shorter_than_a_row_holds_still);
     RUN_TEST(editor_wrap_caret_draws_on_its_row);
     RUN_TEST(editor_wrap_typing_inserts_at_row_caret);
     RUN_TEST(editor_wrap_enter_splits_wrapped_line);
@@ -1113,7 +1196,7 @@ SUITE(editor_wrap) {
     RUN_TEST(editor_wrap_toggle_preserves_caret_and_selection);
     RUN_TEST(editor_wrap_caret_col0_draws_at_row_start);
     RUN_TEST(editor_wrap_vertical_motion_keeps_column_across_word_break);
-    RUN_TEST(editor_wrap_click_past_row_end_lands_on_next_row_start);
+    RUN_TEST(editor_wrap_click_past_row_end_stays_on_the_row);
     RUN_TEST(editor_wrap_row_counts_agree_with_and_without_store_on_prose);
     RUN_TEST(editor_wrap_caret_draws_inside_trailing_spaces);
 }

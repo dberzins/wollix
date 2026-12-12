@@ -21,7 +21,7 @@ int main(void) {
     }
 
     SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
-    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 8);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 4);
 
     SDL_Window *window = SDL_CreateWindow("Wollix SDL3 Demo", WINDOW_WIDTH, WINDOW_HEIGHT,
             SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY);
@@ -182,8 +182,9 @@ int main(void) {
         wlx_end(ctx);
         SDL_RenderPresent(renderer);
         // Nothing here animates: wait for input (or a blinking caret's next
-        // edge) instead of drawing the same frame again.
-        wlx_sdl3_wait_frame(ctx);
+        // edge) instead of drawing the same frame again. A loop that is
+        // ending does not wait.
+        if (running) wlx_sdl3_wait_frame(ctx);
     }
 
     wlx_context_destroy(ctx);

@@ -10,17 +10,6 @@
 // built straight through the kernel (wlx_text_build_lines) so the row
 // width, the tab advance and the unit budget are under direct control.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 #define WW_MAX_RECS 32
 
 static WLX_Text_Style ww_style(void) {
@@ -42,8 +31,7 @@ static size_t ww_build_opt(WLX_Context *ctx, const char *text, float row_w, bool
         .length = strlen(text),
         .style = ts,
         .rect = wlx_rect(0, 0, row_w, 100),
-        .wrap = wrap,
-        .wrap_strict_ws = strict_ws,
+        .mode = !wrap ? WLX_TEXT_BUILD_LINE : strict_ws ? WLX_TEXT_BUILD_WRAP_STRICT : WLX_TEXT_BUILD_WRAP,
         .line_h = wlx_text_line_height(ctx, ts, NULL),
         .text_unit_cap = unit_cap > 0 ? unit_cap : (size_t)WLX_TEXT_RUN_MAX_UNITS,
         .tab_advance = tab_advance,

@@ -7,8 +7,9 @@
 //   - wlx_scissor_scope_begin aborts on scissor-stack overflow
 //   - wlx_prepare_content_sizes clamps (warn + no CONTENT tracking) instead of
 //     smashing the stack when a CONTENT layout exceeds WLX_CONTENT_SLOTS_MAX
-//   - wlx_menu_end / wlx_menu_item / wlx_submenu_begin abort on an empty
-//     menu stack instead of indexing menu_stack[-1]
+//   - a menu end with no menu open and a menu nested past its cap report
+//     and return instead of touching the menu stack out of bounds; the
+//     frame completes
 //   - the sub-arena size_t-overflow guards abort instead of wrapping to an
 //     undersized reserve (out-of-bounds writes), and so does the editor's
 //     line-index growth
@@ -18,6 +19,8 @@
 //     once per site through WLX_ERROR_PRINT and returns (it aborts only in a
 //     build without NDEBUG), and a hard assert's text reaches the sink
 //     before abort()
+//   - a NULL context at wlx_begin aborts with the entry named, before any
+//     field is read (on wasm32 the read would not fault)
 //
 // Death checks fork: the child triggers the guard and must die with SIGABRT.
 
@@ -47,10 +50,12 @@ static char   test_sink_buf[8192];
 static size_t test_sink_len;
 static int    test_sink_lines;
 static int    test_sink_exit_on_fatal;   // nonzero: a "wollix fatal" line _exit()s with it
+static const char *test_sink_fatal_needle; // non-NULL: that line must contain it, else _exit(2)
 
 static void test_sink_capture(const char *msg) {
     size_t n = strlen(msg);
     if (test_sink_exit_on_fatal != 0 && strstr(msg, "wollix fatal") != NULL) {
+        if (test_sink_fatal_needle != NULL && strstr(msg, test_sink_fatal_needle) == NULL) _exit(2);
         // +1 when a contract error line was already captured: proves the
         // report came before the abort.
         _exit(test_sink_exit_on_fatal + (strstr(test_sink_buf, "wollix error:") != NULL ? 1 : 0));
@@ -95,7 +100,6 @@ static Child_Result run_in_child(void (*fn)(void)) {
 
 static void trigger_state_size_mismatch(void) {
     WLX_Context ctx = {0};
-    wlx_context_init(&ctx);
     // Same file/line + empty id stack -> same state id, different sizes.
     (void)wlx_get_state_impl(&ctx, 4, "collide", 1);
     (void)wlx_get_state_impl(&ctx, 8, "collide", 1);
@@ -103,7 +107,7 @@ static void trigger_state_size_mismatch(void) {
 
 static void trigger_scissor_stack_overflow(void) {
     WLX_Context ctx = {0};
-    wlx_context_init(&ctx);
+    wlx_context_set_allocators(&ctx, NULL);   // the pools the scissors record into
     for (int i = 0; i <= WLX_SCISSOR_STACK_MAX; i++) {
         (void)wlx_scissor_scope_begin(&ctx, (WLX_Rect){ 0, 0, 10, 10 });
     }
@@ -126,28 +130,37 @@ static void content_slots_over_max_frame(void) {
 
 static void trigger_overlay_end_without_begin(void) {
     WLX_Context ctx = {0};
-    wlx_context_init(&ctx);
     wlx_overlay_end(&ctx);   // empty layout stack: count - 1 would wrap
 }
 
-static void trigger_menu_stack_overflow(void) {
+static void menu_nesting_past_the_cap_frame(void) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 800, 600);
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
-    static bool open = true;
+    static bool open[WLX_MENU_STACK_MAX + 1];
+    int opened = 0;
     for (int i = 0; i <= WLX_MENU_STACK_MAX; i++) {
+        open[i] = true;
         wlx_push_id(&ctx, (size_t)i + 1);
-        (void)wlx_menu_begin(&ctx, &open, 10, 10);
+        if (wlx_menu_begin(&ctx, &open[i], 10, 10)) opened++;   // the last is reported, closed
+        wlx_pop_id(&ctx);
     }
+    for (int i = 0; i < opened; i++) wlx_menu_end(&ctx);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
 }
 
-static void trigger_menu_end_without_begin(void) {
+static void menu_end_without_begin_frame(void) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 800, 600);
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
-    wlx_menu_end(&ctx);      // empty menu stack: count would go to -1
+    wlx_menu_end(&ctx);      // no menu open: reported, nothing touched
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
 }
 
 static void trigger_sub_arena_reserve_overflow(void) {
@@ -183,12 +196,12 @@ TEST(hard_assert_fires_on_overlay_end_without_begin) {
     ASSERT_TRUE(run_in_child(trigger_overlay_end_without_begin) == CHILD_ABORTED);
 }
 
-TEST(hard_assert_fires_on_menu_stack_overflow) {
-    ASSERT_TRUE(run_in_child(trigger_menu_stack_overflow) == CHILD_ABORTED);
+TEST(menu_nesting_past_the_cap_returns_in_release) {
+    ASSERT_TRUE(run_in_child(menu_nesting_past_the_cap_frame) == CHILD_EXITED_CLEAN);
 }
 
-TEST(hard_assert_fires_on_menu_end_without_begin) {
-    ASSERT_TRUE(run_in_child(trigger_menu_end_without_begin) == CHILD_ABORTED);
+TEST(menu_end_without_begin_returns_in_release) {
+    ASSERT_TRUE(run_in_child(menu_end_without_begin_frame) == CHILD_EXITED_CLEAN);
 }
 
 TEST(hard_assert_fires_on_sub_arena_reserve_overflow) {
@@ -200,7 +213,7 @@ TEST(hard_assert_fires_on_sub_arena_reserve_overflow) {
 // to 0 and spun, so the child arms an alarm to fail rather than hang.
 static void trigger_editor_index_reserve_overflow(void) {
     alarm(5);
-    WLX_Editor_Line_Index idx;
+    WLX_Line_Index idx;
     memset(&idx, 0, sizeof(idx));
     (void)wlx_editor_index_reserve(&idx, SIZE_MAX);
 }
@@ -236,10 +249,10 @@ TEST(hard_assert_fires_on_delete_past_length) {
     ASSERT_TRUE(run_in_child(trigger_text_delete_past_length) == CHILD_ABORTED);
 }
 
-// A backend table that never declared the v2 contract (a pre-0.9 table
+// A backend table that never declared a contract version (a pre-0.9 table
 // assigned field by field, or one whose author forgot the version) must
 // fail at wlx_begin in every build, since calling its callbacks through
-// the v2 signatures would be memory-unsafe.
+// the current signatures would be memory-unsafe.
 static void trigger_backend_contract_mismatch(void) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
@@ -253,6 +266,22 @@ TEST(hard_assert_fires_on_backend_contract_mismatch) {
     ASSERT_TRUE(run_in_child(trigger_backend_contract_mismatch) == CHILD_ABORTED);
 }
 
+// A table of the previous contract (version 2: a NUL-terminated text pair
+// beside the span pair) is refused at wlx_begin in every build: its text
+// callbacks would be called through the version 3 signatures.
+static void trigger_backend_contract_v2(void) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    ctx.backend.contract_version = 2;
+    test_frame_begin(&ctx, 0, 0, false, false);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
+}
+
+TEST(hard_assert_fires_on_a_version_2_table) {
+    ASSERT_TRUE(run_in_child(trigger_backend_contract_v2) == CHILD_ABORTED);
+}
+
 // --- The release error surface: default handler and sink, no handler installed ---
 
 TEST(default_handler_returns_under_ndebug) {
@@ -264,6 +293,28 @@ TEST(default_handler_returns_under_ndebug) {
     ASSERT_EQ_INT(1, test_sink_lines);
     ASSERT_TRUE(strstr(test_sink_buf, "probe.c:3: wollix error: probe message") != NULL);
     ASSERT_EQ_INT(1, wlx_error_count(&ctx));
+    wlx_context_destroy(&ctx);
+}
+
+// The split pairing contract runs in a build without WLX_DEBUG: a split
+// ended without its second pane, and a stray wlx_split_next, each report
+// (one sink line per site), and the frame completes.
+TEST(split_pairing_reports_without_debug) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    test_sink_reset();
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 1, WLX_VERT);
+    wlx_split_begin(&ctx);
+    wlx_split_end(&ctx);                        // the second pane was never opened
+    ASSERT_EQ_INT(1, wlx_error_count(&ctx));
+    ASSERT_TRUE(strstr(test_sink_buf, "without wlx_split_next") != NULL);
+    wlx_split_next(&ctx);                       // no split open; the pane ends it
+    ASSERT_TRUE(wlx_error_count(&ctx) >= 2);    // runs report their own damage
+    ASSERT_TRUE(strstr(test_sink_buf, "wlx_split_next without a matching wlx_split_begin") != NULL);
+    ASSERT_EQ_INT(0, ctx.split_depth);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
     wlx_context_destroy(&ctx);
 }
 
@@ -420,7 +471,6 @@ static void probe_orphan_widget(void) {
 // channel (the default handler returns under NDEBUG), then fatal.
 static void trigger_backend_not_ready(void) {
     WLX_Context ctx = {0};
-    wlx_context_init(&ctx);
     ctx.backend.contract_version = WLX_BACKEND_CONTRACT_VERSION;
     test_sink_reset();
     test_sink_exit_on_fatal = 43;
@@ -438,7 +488,6 @@ TEST(backend_not_ready_reports_then_aborts) {
 // learns what is missing.
 static void trigger_backend_zeroed(void) {
     WLX_Context ctx = {0};
-    wlx_context_init(&ctx);
     test_sink_reset();
     test_sink_exit_on_fatal = 43;
     wlx_begin(&ctx, wlx_rect(0, 0, 10, 10), _test_input_handler);
@@ -478,6 +527,30 @@ TEST(hard_assert_prints_before_abort) {
     ASSERT_EQ_INT(42, last_child_exit_code);   // the sink saw "wollix fatal" before abort()
 }
 
+// A NULL context at the frame entry is fatal in every build, before any
+// field is read: SIGABRT here, not the SIGSEGV of the first read. On
+// wasm32 that read would not fault at all (address 0 is linear memory).
+static void trigger_null_context_begin(void) {
+    wlx_begin(NULL, wlx_rect(0, 0, 10, 10), _test_input_handler);
+}
+
+static void trigger_null_context_begin_through_sink(void) {
+    test_sink_reset();
+    test_sink_exit_on_fatal = 46;
+    test_sink_fatal_needle = "wlx_begin requires a non-NULL context";
+    trigger_null_context_begin();
+}
+
+TEST(hard_assert_fires_on_null_context_at_begin) {
+    ASSERT_TRUE(run_in_child(trigger_null_context_begin) == CHILD_ABORTED);
+}
+
+TEST(null_context_at_begin_names_the_entry) {
+    Child_Result r = run_in_child(trigger_null_context_begin_through_sink);
+    ASSERT_TRUE(r == CHILD_OTHER);
+    ASSERT_EQ_INT(46, last_child_exit_code);   // 2: the fatal line did not name wlx_begin
+}
+
 TEST(plain_assert_is_inert_under_ndebug) {
     // Meta-check: this TU really is a release-style build.
     int reached = 0;
@@ -491,14 +564,16 @@ SUITE(hard_assert) {
     RUN_TEST(hard_assert_fires_on_scissor_stack_overflow);
     RUN_TEST(content_slots_over_max_clamps_instead_of_corrupting);
     RUN_TEST(hard_assert_fires_on_overlay_end_without_begin);
-    RUN_TEST(hard_assert_fires_on_menu_stack_overflow);
-    RUN_TEST(hard_assert_fires_on_menu_end_without_begin);
+    RUN_TEST(menu_nesting_past_the_cap_returns_in_release);
+    RUN_TEST(menu_end_without_begin_returns_in_release);
+    RUN_TEST(split_pairing_reports_without_debug);
     RUN_TEST(hard_assert_fires_on_sub_arena_reserve_overflow);
     RUN_TEST(hard_assert_fires_on_sub_arena_alloc_count_overflow);
     RUN_TEST(hard_assert_fires_on_editor_index_reserve_overflow);
     RUN_TEST(hard_assert_fires_on_insert_past_length);
     RUN_TEST(hard_assert_fires_on_delete_past_length);
     RUN_TEST(hard_assert_fires_on_backend_contract_mismatch);
+    RUN_TEST(hard_assert_fires_on_a_version_2_table);
     RUN_TEST(default_handler_returns_under_ndebug);
     RUN_TEST(default_handler_wrong_kind_end_closes_the_panel);
     RUN_TEST(default_handler_reports_id_pushed_at_end);
@@ -506,6 +581,8 @@ SUITE(hard_assert) {
     RUN_TEST(default_sink_names_the_open_layout);
     RUN_TEST(default_sink_suppresses_after_table_full);
     RUN_TEST(hard_assert_prints_before_abort);
+    RUN_TEST(hard_assert_fires_on_null_context_at_begin);
+    RUN_TEST(null_context_at_begin_names_the_entry);
     RUN_TEST(backend_not_ready_reports_then_aborts);
     RUN_TEST(backend_zeroed_reports_before_the_version_check);
     RUN_TEST(release_probe_slot_overrun_exits_clean);

@@ -18,17 +18,6 @@
 //   Under WLX_PERF, the frame's state counts drop when a reclaimed widget's
 //   index and journal are retired in place.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 #include <string.h>
 
 // ============================================================================
@@ -315,7 +304,7 @@ TEST(evict_unreachable_trigger_disables_sweep) {
 
 // One editor frame at a synthetic site; two editors are two lines.
 static void sev_editor_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *len, int line) {
-    test_frame_begin_full(ctx, 0, 0, false, false, false, 0.0f, NULL, NULL, NULL, 0, NULL);
+    test_frame_begin_full(ctx, 0, 0, false, false, 0.0f, NULL, NULL, NULL, 0, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     (void)wlx_editor_impl(ctx, NULL, buf, cap, len,
         wlx_default_editor_opt(.content_padding = 4, .font_size = 10,
@@ -328,7 +317,7 @@ static void sev_editor_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *le
 // One inputbox frame: a click at (200, 150) focuses it, text types into it.
 static void sev_box_frame(WLX_Context *ctx, char *buf, size_t size,
                           bool click, const char *text, bool password) {
-    test_frame_begin_full(ctx, 200, 150, click, click, click, 0.0f, NULL, NULL, NULL, 0, text);
+    test_frame_begin_full(ctx, 200, 150, click, click, 0.0f, NULL, NULL, NULL, 0, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     (void)wlx_inputbox_impl(ctx, NULL, buf, size,
         wlx_default_inputbox_opt(.content_padding = 4, .font_size = 10,
@@ -350,7 +339,7 @@ static int sev_live_journals(const WLX_Context *ctx) {
     return n;
 }
 
-static const WLX_Editor_Line_Index *sev_first_live_index(const WLX_Context *ctx) {
+static const WLX_Line_Index *sev_first_live_index(const WLX_Context *ctx) {
     for (size_t i = 0; i < ctx->editor_indices.count; i++)
         if (ctx->editor_indices.items[i].id != 0) return &ctx->editor_indices.items[i];
     return NULL;
@@ -414,7 +403,7 @@ TEST(cascade_keeps_live) {
     sev_editor_frame(&ctx, b, sizeof(b), &blen, 2);
 
     ASSERT_EQ_INT(sev_live_indices(&ctx), 1);
-    const WLX_Editor_Line_Index *live = sev_first_live_index(&ctx);
+    const WLX_Line_Index *live = sev_first_live_index(&ctx);
     ASSERT_TRUE(live != NULL);
     ASSERT_EQ_INT((int)live->count, 3);      // editor 2's three lines
     ASSERT_EQ_INT((int)live->rebuilds, 1);   // never rebuilt: the index survived intact

@@ -27,7 +27,7 @@ static void _mn_frame_ex(WLX_Context *ctx, int mx, int my,
                          bool down, bool clicked, bool escape) {
     bool keys[WLX_KEY_COUNT] = {0};
     if (escape) keys[WLX_KEY_ESCAPE] = true;
-    test_frame_begin_ex(ctx, mx, my, down, clicked, down, 0.0f,
+    test_frame_begin_ex(ctx, mx, my, down, clicked, 0.0f,
                         escape ? keys : NULL, escape ? keys : NULL, NULL);
     wlx_layout_begin_s(ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(30)), .padding = 0);
     _mn_base_clicked |= wlx_button(ctx, "base", .height = 30);
@@ -297,6 +297,60 @@ TEST(menu_button_anchors_below_face) {
     wlx_context_destroy(&ctx);
 }
 
+// The list's width follows Rule U: unset (omitted or WLX_UNSET) is the
+// face's resolved width, a positive width is taken as given, and 0 is a
+// zero-width list, not the face's width.
+static float _mb_list_w;
+static bool _mb_list_w_given;
+static void _mb_list_frame(WLX_Context *ctx, int mx, int my, bool down, bool clicked) {
+    test_frame_begin(ctx, mx, my, down, clicked);
+    wlx_layout_begin_s(ctx, WLX_VERT,
+        WLX_SIZES(WLX_SLOT_PX(30), WLX_SLOT_PX(200), WLX_SLOT_PX(30)),
+        .padding = 0, .gap = 0);
+    bool open = _mb_list_w_given
+        ? wlx_menu_button_begin(ctx, "open", &_mb_open, .height = 30, .row_height = 30,
+                                .list_width = _mb_list_w)
+        : wlx_menu_button_begin(ctx, "open", &_mb_open, .height = 30, .row_height = 30);
+    if (open) {
+        (void)wlx_menu_item(ctx, "item a");
+        (void)wlx_menu_item(ctx, "item b");
+        wlx_menu_end(ctx);
+    }
+    wlx_layout_end(ctx);
+    test_frame_end(ctx);
+}
+
+// The width of the list's background rect (the rect at the face's bottom
+// edge, two rows tall); -1 when none was drawn.
+static float _mb_list_rect_w(bool given, float w) {
+    WLX_Context ctx;
+    _mb_reset(&ctx);
+    _mb_list_w_given = given;
+    _mb_list_w = w;
+    ctx.backend.draw_rect = _mn_rec_rect;
+    _mb_list_frame(&ctx, 200, 150, false, false); // warm this call site's candidates
+    _mb_list_frame(&ctx, 200, 150, false, false);
+    _mb_list_frame(&ctx, 10, 15, true, true);     // open
+    _mb_list_frame(&ctx, 10, 15, false, false);
+    _mb_list_frame(&ctx, 10, 15, false, false);   // item count now 2
+    _mn_rect_count = 0;
+    _mb_list_frame(&ctx, 10, 15, false, false);
+    float found = -1.0f;
+    for (int i = 0; i < _mn_rect_count; i++) {
+        WLX_Rect r = _mn_rects[i];
+        if (r.x == 0.0f && r.y == 30.0f && r.h == 60.0f) { found = r.w; break; }
+    }
+    wlx_context_destroy(&ctx);
+    return found;
+}
+
+TEST(menu_button_list_width_rule_u) {
+    ASSERT_EQ_F(400.0f, _mb_list_rect_w(false, 0.0f), 0.0f);        // omitted: the face's width
+    ASSERT_EQ_F(400.0f, _mb_list_rect_w(true, WLX_UNSET), 0.0f);    // explicit unset: the same
+    ASSERT_EQ_F(150.0f, _mb_list_rect_w(true, 150.0f), 0.0f);       // given
+    ASSERT_EQ_F(0.0f, _mb_list_rect_w(true, 0.0f), 0.0f);          // literal zero
+}
+
 // ---------------------------------------------------------------------------
 // wlx_submenu_begin: no coordinates - the list anchors flush to the parent
 // panel's right edge at the trigger item's row, inherits the parent's
@@ -554,7 +608,10 @@ TEST(menu_button_face_draws_like_a_button_in_a_short_slot) {
     Test_Stream da = _mfe_record_slot(&a, true, 10.0f);
     Test_Stream db = _mfe_record_slot(&b, false, 10.0f);
     ASSERT_TRUE(da.count >= 2 && db.count >= 2);
-    ASSERT_EQ_F(db.cmds[0].rect.h, 20.0f, 0.01f);
+    // The face spans the 20 unit slot: its border (the second command)
+    // takes the whole rect, the fill stops under the opaque border.
+    ASSERT_EQ_INT(2, db.cmds[1].kind);
+    ASSERT_EQ_F(db.cmds[1].rect.h, 20.0f, 0.01f);
     ASSERT_EQ_F(da.cmds[0].rect.h, db.cmds[0].rect.h, 0.01f);
     ASSERT_TRUE(test_stream_equal(&da, &db));
     wlx_context_destroy(&a);
@@ -615,7 +672,7 @@ TEST(menu_stack_allocated_once_and_freed) {
 
     _mn_open = true;
     _mn_frame(&ctx, 300, 200, false, false);  // menu body built: stack allocated
-    WLX_Menu_Frame *stack = ctx.menu_stack;
+    WLX_Menu_Call *stack = ctx.menu_stack;
     ASSERT_TRUE(stack != NULL);
     ASSERT_TRUE(ctx.menu_stack_count == 0);   // balanced after the frame
 
@@ -644,6 +701,7 @@ SUITE(menu) {
     RUN_TEST(menu_button_item_fires_and_closes);
     RUN_TEST(menu_button_outside_press_closes);
     RUN_TEST(menu_button_anchors_below_face);
+    RUN_TEST(menu_button_list_width_rule_u);
     RUN_TEST(submenu_anchors_beside_trigger_row);
     RUN_TEST(submenu_trigger_toggles_without_flicker);
     RUN_TEST(submenu_item_click_closes_the_whole_chain);

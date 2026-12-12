@@ -5,14 +5,6 @@
 // Covers: u8 and color interpolation, desaturation, the frosted blur tint, and
 // glow ring alpha falloff.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-
 #include "demos/dashboard/dashboard_effects.h"
 
 TEST(dashboard_lerp_u8_endpoints_and_mid) {

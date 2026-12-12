@@ -3,17 +3,6 @@
 // fully outside the active clip are dropped while overlapping ones are kept;
 // excluded types (text) survive; nested clips intersect (superset safety).
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 static int cull_count_type(WLX_Context *ctx, WLX_Cmd_Type t) {
     WLX_Cmd *cmds = wlx_pool_commands(ctx);
     int n = 0;

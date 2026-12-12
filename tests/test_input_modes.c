@@ -3,17 +3,6 @@
 // rejection in read-only (with focus/selection/copy still working), and the
 // combination of both modes.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
 // Fixture
 // ============================================================================
@@ -21,12 +10,12 @@
 static int _modes_text_draw_count = 0;
 static char _modes_text_drawn[64];
 
-static void modes_capture_draw_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
+static void modes_capture_draw_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style style, void *user) {
     (void)user;
     (void)x; (void)y; (void)style;
     _modes_text_draw_count++;
     const char *source = text ? text : "";
-    size_t len = strlen(source);
+    size_t len = text_len;
     if (len >= sizeof(_modes_text_drawn)) len = sizeof(_modes_text_drawn) - 1;
     memcpy(_modes_text_drawn, source, len);
     _modes_text_drawn[len] = '\0';
@@ -65,7 +54,7 @@ static void modes_frame_key(WLX_Context *ctx, char *buf, size_t buf_size,
                             WLX_Key_Code key, uint32_t mods) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[key] = true;
-    test_frame_begin_full(ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_full(ctx, 200, 150, false, false, 0.0f,
                           NULL, keys_pressed, NULL, mods, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     modes_inputbox(ctx, buf, buf_size, password, read_only);
@@ -75,7 +64,7 @@ static void modes_frame_key(WLX_Context *ctx, char *buf, size_t buf_size,
 
 static void modes_frame_type(WLX_Context *ctx, char *buf, size_t buf_size,
                              bool password, bool read_only, const char *text) {
-    test_frame_begin_ex(ctx, 200, 150, false, false, false, 0.0f,
+    test_frame_begin_ex(ctx, 200, 150, false, false, 0.0f,
                         NULL, NULL, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     modes_inputbox(ctx, buf, buf_size, password, read_only);

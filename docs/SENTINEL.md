@@ -20,6 +20,14 @@ border", "sharp corners", "no hover effect"). Two rules decide, per field,
 what omission means and what `0` means. A designator follows the
 same rule in every option struct that declares it.
 
+In `wollix.h` and `wollix_editor.h`, each option field's comment opens
+with its rule: `[Z]`, `[U]`, `[U signed]`, `[gap]`, `[0 unset]` or
+`[literal]`, as the sections below define them. A group field whose rule
+differs in one struct names it (`[literal; U in WLX_Panel_Opt]`).
+`make docs-check` requires the tag on every field and holds it to the
+value the defaults install: `WLX_UNSET` for the Rule U tags, zero for
+`[Z]` and `[gap]`.
+
 ---
 
 ## Rule Z: zero is unset
@@ -31,7 +39,7 @@ installs `0` / `{0}`; the resolver replaces it.
 |---|---|---|
 | colors (`back_color`, `border_color`, `front_color`, ...) | `{0,0,0,0}` | theme color (`wlx_color_is_zero`); transparent black is not expressible |
 | `font` | `WLX_FONT_DEFAULT` (`0`) | theme font |
-| `font_size`, `track_height`, `thumb_width`, `row_height`, `menu_width`, `max_list_height`, `title_font_size`, `title_height`, `capacity` | `0` (checked `<= 0`) | theme value or widget constant |
+| `font_size`, `track_height`, `thumb_width`, `step`, `row_height`, `max_list_height`, `title_font_size`, `title_height`, `capacity` | `0` (checked `<= 0`) | theme value or widget constant |
 | `shadow_blur`, `shadow_layers`, `glow_spread`, `glow_rings` | `0` | theme defaults (a `{0}` shadow/glow color disables the effect) |
 | `corner_radius` | `0` | pixel-radius mode off; `roundness` drives rounding |
 | `rounded_corners` | `0` | all corners |
@@ -62,6 +70,7 @@ fallback and passes every value `>= 0` through unchanged. Writing
 | `opacity` | `1.0` (opaque) | fully transparent |
 | `width`, `height` | the slot's size | zero-sized |
 | `menu` `width` | 180 px | zero-width list |
+| `list_width` (menu button) | the face's resolved width | zero-width list |
 | `pos` | the next sequential slot | slot 0 |
 | `padding_top/right/bottom/left` (slot inset) | the uniform slot `padding` | no inset on that side |
 | `content_padding` (uniform) | `0` on leaf widgets; the compound widget's own default (inputbox and editor 10, split 4, panel 2, tooltip 6) | no inset |
@@ -84,13 +93,14 @@ wlx_slider(ctx, "Vol", &v, .hover_brightness = 0.0f);   // no hover effect
 wlx_slider(ctx, "Vol", &v, .hover_brightness = -0.1f);  // darken on hover
 ```
 
-**Four fields read 0 as unset too.** None of them has a usable literal
+**Five fields read 0 as unset too.** None of them has a usable literal
 zero, so `0` and `WLX_UNSET` both take the default:
 
 | Field | `0` or unset resolves to | Why zero is not literal |
 |---|---|---|
 | `rounded_segments` (widgets, panel and every container) | the theme's segment count | no backend draws a zero-segment corner |
 | `wheel_scroll_speed` (scroll panel) | 20 px per wheel notch | a zero speed would swallow the wheel event, and the panel behind would not scroll either |
+| `tab_columns` (editor) | 4 columns | a zero-width tab stop has no position to advance to |
 | scroll panel `roundness`, `rounded_segments` | ignored: the fill is square | the panel's scissor is rectangular; `corner_radius` still rounds the fill |
 
 ---
@@ -119,9 +129,7 @@ Rule U for `border_width` and `roundness`.
 spacing on every container (layouts, grids, the overlay body, the split and
 the panel): `0` and any value above it are used as written, and a negative
 value (`WLX_UNSET`, a computed gap that went below zero)
-reads as `0`, silently, as the other non-negative Rule U fields do. The
-direct constructors (`wlx_create_layout`, `wlx_create_grid`,
-`wlx_create_grid_auto`) apply the same rule.
+reads as `0`, silently, as the other non-negative Rule U fields do.
 
 ```c
 wlx_layout_begin(ctx, 3, WLX_VERT, .roundness = 0.3f, .back_color = bg);
@@ -178,7 +186,7 @@ are not unset markers and never appear in a default macro.
 | Rule U field with a non-negative domain (`border_width`, `roundness`, `opacity`, `content_padding`, `scrollbar_width`, ...) | `wlx_is_negative_unset(x)` (`!(x >= 0)`: negative or NaN) |
 | Rule U field with a signed domain (the four brightness fields) | `wlx_is_float_unset(x)` (`x <= -1.0f`) |
 | Rule Z color | `wlx_color_is_zero(c)`, `wlx_color_or(a, b)` |
-| Content padding with a widget default | `WLX_RESOLVE_CONTENT_PADDING_EX(ctx, opt, widget_default)`; leaf widgets use `WLX_RESOLVE_CONTENT_PADDING(ctx, opt)` |
+| Content padding with a widget default | `WLX_RESOLVE_CONTENT_PADDING_EX(ctx, opt, widget_default)`; leaf widgets use `WLX_RESOLVE_CONTENT_PADDING(ctx, opt)`. Both exist only in the file that defines `WOLLIX_IMPLEMENTATION` |
 
 Callers who need a struct's defaults as a value (to assign fields instead
 of writing designators) take `wlx_<widget>_opt_defaults()`, which returns

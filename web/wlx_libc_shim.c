@@ -1,4 +1,4 @@
-// wlx_libc_shim.c — implementations for the bare-wasm32 libc shim
+// wlx_libc_shim.c - implementations for the bare-wasm32 libc shim
 // Compiled alongside wollix when targeting wasm32-unknown-unknown -nostdlib.
 
 #include "wlx_libc_shim.h"
@@ -58,6 +58,12 @@ void *malloc(size_t size) {
     if (size == 0) size = 1;
 
     unsigned char *base = align_up(heap_ptr, ALLOC_ALIGN);
+    // The header, the payload and the alignment of the next block must fit
+    // between base and the top of the address space. A request past that
+    // cannot be met, and the sums below would wrap: return NULL instead.
+    size_t room = (size_t)-1 - (size_t)base;
+    size_t overhead = sizeof(Alloc_Header) + ALLOC_ALIGN;
+    if (room < overhead || size > room - overhead) return 0;
     size_t total = sizeof(Alloc_Header) + size;
     heap_ensure((size_t)(base - heap_ptr) + total);
 
@@ -69,6 +75,7 @@ void *malloc(size_t size) {
 }
 
 void *calloc(size_t count, size_t size) {
+    if (size != 0 && count > (size_t)-1 / size) return 0;   // count * size wraps
     size_t total = count * size;
     void *p = malloc(total);
     if (p) memset(p, 0, total);
@@ -91,7 +98,7 @@ void *realloc(void *ptr, size_t new_size) {
 }
 
 void free(void *ptr) {
-    (void)ptr; // bump allocator — no-op
+    (void)ptr; // bump allocator - no-op
 }
 
 // ============================================================================
@@ -171,7 +178,7 @@ float fmodf(float x, float y) {
 }
 
 // ============================================================================
-// stdio.h — minimal snprintf / vsnprintf
+// stdio.h - minimal snprintf / vsnprintf
 // ============================================================================
 //
 // Supports: %s, %d, %i, %u, %f, %.Nf, %%, %c, %p, %x, %X, %ld, %li, %lu, %zu

@@ -174,7 +174,7 @@ existing document-identity machinery:
 
 The store is LRU-bounded at about twice the window's line count
 (minimum 16 entries; not an exposed knob), its allocations grow and are
-reused but never freed per frame, and it is `WLX_MEMORY_DEBUG`-tracked.
+reused but never freed per frame, and they are counted under `WLX_PERF`.
 The measured consequences, asserted by the `make perf-editor` traffic
 gate: an idle or post-scroll steady frame issues zero line measures
 (one reference measure for the frame's line height is all that
@@ -300,7 +300,7 @@ measured from mid-line origins.
   replay retained geometry without measuring.
 - **Views wider than a budget.** A band wider than a budget's worth of
   units (a very wide editor, a tiny font, or a lowered
-  `WLX_EDITOR_MAX_LINE_UNITS`) cannot be covered from any origin, and
+  `WLX_TEXT_LINE_MAX_UNITS`) cannot be covered from any origin, and
   the half-band back margin is then unaffordable. The origin aims at
   the view's left edge instead, so the whole budget lands inside the
   view, and it never advances past that edge — an origin the view
@@ -338,7 +338,7 @@ Spatially, with the view deep inside a giant line:
     byte-walked  |  (half a  | scroll_x+band w  |               |
     only)        |   band)   |                  |               |
                  |<-- measured coverage: origin + at most ------>|
-                 |    WLX_EDITOR_MAX_LINE_UNITS units            |
+                 |    WLX_TEXT_LINE_MAX_UNITS units            |
 
    origin_x: 0 at the line start, stitched exactly across moves
    over measured units, estimated (average advance) only after a
@@ -398,6 +398,27 @@ The anchor, the rows, and the band:
   re-anchor by filling a viewport of rows *backward* from the caret,
   which touches at most a viewport of lines because every line is at
   least one row.
+- Caret-follow shows the caret's row whole. The anchor row counts as
+  above the band while `y_frac` hides part of it, so a key that lands
+  the caret there reveals the row. A band shorter than one row can show
+  no row whole, so the follow shows the top of the caret's row (unwrapped
+  too).
+- A gesture that moves the view owns it for the frame, and caret-follow
+  does not run, wrapped or not. The inputbox applies the same rule
+  through the same shared predicate:
+  - an active drag of either thumb, so typing with a thumb held keeps
+    the view where the thumb put it;
+  - a drag-select that is auto-scrolling. It steps the view by the
+    pointer's distance past the edge, through `y_frac` when wrapped.
+    Revealing the caret's partly visible edge row on top of it would
+    move the view a row a frame, whatever the distance. The drag's hit
+    is clamped to the band's last pixel, so the caret stays on a row the
+    band shows.
+
+  A drag-select that ends without its release reaching the pointer
+  driver (the editor loses focus mid-drag, say on Escape, or a
+  composition takes the pointer) stops its auto-scroll too, so a later
+  caret change is followed again.
 - The bottom clamp is structural, not arithmetic: when the window shows
   the document tail ending above the band's bottom edge, the anchor
   moves to the **bottom anchor** — the `(line, row, y_frac)` that
@@ -508,7 +529,7 @@ including `wollix_editor.h`:
 #include "wollix_editor.h"
 ```
 
-The other editor-relevant caps — `WLX_EDITOR_MAX_LINE_UNITS`,
+The other editor-relevant caps — `WLX_TEXT_LINE_MAX_UNITS`,
 `WLX_EDITOR_ORIGIN_BACKSCAN`, `WLX_TEXT_ADVANCES_CHUNK` — are defined
 by the core (the geometry machinery consuming them lives there) and are
 documented with the shared budgets in
@@ -589,7 +610,10 @@ pieces. Per record the cheapest authoritative tier wins:
    pieces placed from the **stored advances**, zero backend measures —
    a span edge is a unit boundary of the same predicate that produced
    the entry's unit ends, so its x is always stored;
-3. otherwise: per-piece measure, tab stops by the next-stop rule.
+3. otherwise: each span placed where the caret and the selection put
+   its start, the prefix measure from the record's start (a sum of the
+   pieces' own widths would drift by the kerning at each span edge), and
+   its tab segments measured with tab stops by the next-stop rule.
 
 Piece x replays in the record-relative frame both wrap modes share, so
 a span crossing a wrapped row boundary is simply asked again at the

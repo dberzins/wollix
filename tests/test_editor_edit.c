@@ -29,7 +29,7 @@ static bool ed_frame_ex(WLX_Context *ctx, char *buf, size_t cap, size_t *len, ui
                         WLX_Key_Code key, uint32_t mods, const char *text) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     if (key != WLX_KEY_NONE) keys_pressed[key] = true;
-    test_frame_begin_full(ctx, mx, my, down, clicked, down, 0.0f, NULL,
+    test_frame_begin_full(ctx, mx, my, down, clicked, 0.0f, NULL,
         key != WLX_KEY_NONE ? keys_pressed : NULL, NULL, mods, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     bool focused = ed_editor(ctx, buf, cap, len, rev, ed_read_only);
@@ -71,7 +71,7 @@ TEST(edit_typing_inserts_at_caret_and_patches) {
     // Caret after 'a' (content x 5 -> column 1 on line 0).
     ed_click(&ctx, buf, sizeof(buf), &len, 14, 9);
     WLX_Editor_State *st = ev_state(&ctx);
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(st != NULL && idx != NULL);
     ASSERT_EQ_INT(1, (long)st->caret.cursor_pos);
     uint32_t rebuilds_before = idx->rebuilds;
@@ -101,7 +101,7 @@ TEST(edit_enter_inserts_newline_and_grows_index) {
     ed_click(&ctx, buf, sizeof(buf), &len, 19, 9); // caret at column 2
 
     WLX_Editor_State *st = ev_state(&ctx);
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(st != NULL && idx != NULL);
     ASSERT_EQ_INT(2, (long)st->caret.cursor_pos);
     ASSERT_EQ_INT(1, (long)idx->count);
@@ -162,7 +162,7 @@ TEST(edit_same_length_replace_still_patches_index) {
     ed_click(&ctx, buf, sizeof(buf), &len, 9, 9); // caret at 0
 
     WLX_Editor_State *st = ev_state(&ctx);
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(st != NULL && idx != NULL);
 
     // Select "a", replace with "x": the length does not change, so only the
@@ -189,7 +189,7 @@ TEST(edit_crlf_pairs_delete_bytewise_and_by_selection) {
     ed_click(&ctx, buf, sizeof(buf), &len, 9, 19); // line 1 start = offset 3
 
     WLX_Editor_State *st = ev_state(&ctx);
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(st != NULL && idx != NULL);
     ASSERT_EQ_INT(3, (long)st->caret.cursor_pos);
     ASSERT_EQ_INT(2, (long)idx->count);
@@ -231,7 +231,7 @@ TEST(edit_select_all_replace_whole_document) {
     ed_frame_ex(&ctx, buf, sizeof(buf), &len, 0, 200, 50, false, false, WLX_KEY_A, test_command_mod(), NULL);
     ed_type(&ctx, buf, sizeof(buf), &len, "z");
 
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     ASSERT_EQ_INT(1, (long)len);
     ASSERT_TRUE(buf[0] == 'z');
@@ -258,7 +258,7 @@ TEST(edit_paste_multiline_block) {
     ed_key(&ctx, buf, sizeof(buf), &len, WLX_KEY_V, test_command_mod());
 
     WLX_Editor_State *st = ev_state(&ctx);
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(st != NULL && idx != NULL);
     ASSERT_EQ_INT(15, (long)len);
     ASSERT_TRUE(memcmp(buf, "aone\ntwo\nthreeb", 15) == 0);
@@ -277,7 +277,7 @@ TEST(edit_cut_across_window_boundary) {
     ed_click(&ctx, buf, sizeof(buf), &len, 9, 9);
 
     WLX_Editor_State *st = ev_state(&ctx);
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(st != NULL && idx != NULL);
 
     // Select from line 2 to line 30 (far outside the 9-line window).
@@ -364,7 +364,7 @@ TEST(edit_revision_guard_interplay_with_edits) {
     ed_frame_ex(&ctx, buf, sizeof(buf), &len, 1, 0, 0, false, false, WLX_KEY_NONE, 0, NULL);
     ed_frame_ex(&ctx, buf, sizeof(buf), &len, 1, 200, 50, true, true, WLX_KEY_NONE, 0, NULL);
 
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     ASSERT_EQ_INT(1, (long)idx->rebuilds);
 
@@ -557,7 +557,7 @@ TEST(edit_same_frame_in_place_mutation_rebuilds_not_patches) {
     ed_frame(&ctx, buf, sizeof(buf), &len);
     ed_click(&ctx, buf, sizeof(buf), &len, 200, 9); // focus, caret at the end of line 0
 
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     ASSERT_EQ_INT(3, (long)idx->count);
     uint32_t rebuilds_before = idx->rebuilds;
@@ -602,7 +602,7 @@ static void ed_print_doc(const char *buf, size_t len) {
 
 // Apply the edit, patch one index, rebuild the other; true when equal. A
 // mismatch prints the document, the span and both arrays.
-static bool ed_patch_matches_rebuild(WLX_Editor_Line_Index *patched, WLX_Editor_Line_Index *ref,
+static bool ed_patch_matches_rebuild(WLX_Line_Index *patched, WLX_Line_Index *ref,
                                      char *buf, size_t *len, size_t start, size_t old_end,
                                      const char *rep, size_t rep_len) {
     *len = ed_apply_edit(buf, *len, start, old_end, rep, rep_len);
@@ -639,7 +639,7 @@ TEST(editor_index_patch_equals_rebuild) {
     static const char *reps[] = { "", "x", "\n", "\r", "\r\n", "x\r\ny\n" };
     const size_t rep_count = sizeof(reps) / sizeof(reps[0]);
     char buf[256];
-    WLX_Editor_Line_Index patched = {0}, ref = {0};
+    WLX_Line_Index patched = {0}, ref = {0};
     bool ok = true;
 
     // Corpus half: every (start, old_end) pair of every pipeline corpus with
@@ -891,7 +891,7 @@ static void is_row_case(const Is_Row *r) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
 
-    WLX_Editor_Line_Index *idx = wlx_editor_index_get(&ctx, id);
+    WLX_Line_Index *idx = wlx_editor_index_get(&ctx, id);
     ASSERT_TRUE(idx != NULL);
     ASSERT_TRUE(wlx_editor_index_rebuild(idx, base, 8));
     WLX_Text_Geom_Env env = { .font_size = 10, .band_w = 100.0f, .line_h = 10.0f };
@@ -900,7 +900,10 @@ static void is_row_case(const Is_Row *r) {
     ASSERT_TRUE(wlx_text_geom_acquire(&idx->geom, 6, 8) != NULL);
     WLX_Text_Undo_Journal *j = wlx_text_undo_get(&ctx, id, 8, 0, false);
     ASSERT_TRUE(j != NULL);
-    wlx_text_undo_record(j, 0, NULL, 0, 1, 1, 1);
+    // One recorded step, as a key handler's transaction would leave it.
+    WLX_Text_Undo_Txn txn = { .j = j };
+    wlx_text_undo_txn_begin(&txn, 1, 1);
+    wlx_text_undo_record(&txn, 0, NULL, 0, 1, 1, 1);
     ASSERT_EQ_INT(1, (long)j->undo.count);
 
     WLX_Editor_State st;

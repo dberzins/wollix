@@ -78,7 +78,7 @@ DEFAULT_TARGETS = $(addprefix $(DEMO_DIR)/,$(RAYLIB_DEMOS))
 WASM_SITE_TARGETS = $(WASM_SITE_DIR)/dashboard.wasm $(WASM_SITE_DIR)/index.html $(WASM_SITE_DIR)/wollix_wasm.js $(WASM_SITE_DIR)/wollix_wasm_tint_tests.js $(WASM_SITE_DIR)/sitemap.xml $(WASM_SITE_DIR)/og-image.png
 GALLERY_WASM_SITE_TARGETS = $(GALLERY_WASM_SITE_DIR)/gallery.wasm $(GALLERY_WASM_SITE_DIR)/index.html $(GALLERY_WASM_SITE_DIR)/wollix_wasm.js $(GALLERY_WASM_SITE_DIR)/wollix_wasm_tint_tests.js $(GALLERY_WASM_SITE_DIR)/og-image.png
 
-.PHONY: all clean debug release help test test-single-pass test-sdl3 test-raylib check-sdl3-ndebug docs-check perf-test test-asan test-demos wasm-bare wasm-site gallery-wasm-site pages-site dashboard dashboard_sdl3 dashboard_perf dashboard-wasm-site $(DEMO_NAMES) $(PERF_DEMOS)
+.PHONY: all clean debug release help test test-single-pass test-sdl3 test-raylib check-sdl3-ndebug docs-check perf-test test-asan test-demos wasm-bare wasm-site gallery-wasm-site pages-site web-check dashboard dashboard_sdl3 dashboard_perf dashboard-wasm-site $(DEMO_NAMES) $(PERF_DEMOS)
 
 # The dashboard is the primary showcase, so the default build includes it. It
 # keeps its own -DWLX_PERF recipe ($(DASHBOARD_BIN)) rather than joining the
@@ -204,6 +204,29 @@ pages-site: wasm-site gallery-wasm-site
 	node $(WASM_SRC_DIR)/check_wasm_imports.mjs $(WASM_SRC_DIR)/wollix_wasm.js \
 	   $(WASM_SITE_DIR)/dashboard.wasm $(WASM_SITE_DIR)/gallery/gallery.wasm
 
+# ── Browser check of the web host's text measuring (opt-in) ──────────────────
+# Builds a check module with the published modules' flags and runs it in
+# headless Chrome (and Firefox, when installed) through tools/web_check.py.
+# Needs a local browser, so it is not part of `make test` or CI.
+WEB_CHECK_DIR = dist/web-check
+
+$(WEB_CHECK_DIR):
+	mkdir -p $@
+
+$(WEB_CHECK_DIR)/text_check.wasm: $(WASM_SRC_DIR)/checks/text_check.c $(WASM_SRC_DIR)/wlx_libc_shim.c $(WASM_SRC_DIR)/wlx_libc_shim.h wollix.h wollix_editor.h wollix_wasm.h | $(WEB_CHECK_DIR)
+	$(WASM_CC) $(WASM_BARE_CFLAGS) -o $@ $(WASM_SRC_DIR)/checks/text_check.c $(WASM_SRC_DIR)/wlx_libc_shim.c
+
+# The same module with the measurement cache compiled out: accuracy only.
+$(WEB_CHECK_DIR)/text_check_nocache.wasm: $(WASM_SRC_DIR)/checks/text_check.c $(WASM_SRC_DIR)/wlx_libc_shim.c $(WASM_SRC_DIR)/wlx_libc_shim.h wollix.h wollix_editor.h wollix_wasm.h | $(WEB_CHECK_DIR)
+	$(WASM_CC) $(WASM_BARE_CFLAGS) -DWLX_WASM_TEXT_CACHE_CAP=0 -o $@ $(WASM_SRC_DIR)/checks/text_check.c $(WASM_SRC_DIR)/wlx_libc_shim.c
+
+# The published modules are checked too: a module that loads no font must
+# import none of the host's font imports.
+web-check: $(WEB_CHECK_DIR)/text_check.wasm $(WEB_CHECK_DIR)/text_check_nocache.wasm $(WASM_SITE_DIR)/dashboard.wasm $(GALLERY_WASM_SITE_DIR)/gallery.wasm
+	node $(WASM_SRC_DIR)/check_wasm_imports.mjs $(WASM_SRC_DIR)/wollix_wasm.js $(WEB_CHECK_DIR)/text_check.wasm $(WEB_CHECK_DIR)/text_check_nocache.wasm
+	python3 tools/web_check.py --module $(WEB_CHECK_DIR)/text_check.wasm --module-nocache $(WEB_CHECK_DIR)/text_check_nocache.wasm \
+	   --published $(WASM_SITE_DIR)/dashboard.wasm,$(GALLERY_WASM_SITE_DIR)/gallery.wasm
+
 debug: CFLAGS += -DDEBUG -O0
 debug: layout
 
@@ -212,17 +235,20 @@ release: layout
 
 # ── Tests ────────────────────────────────────────────────────────────────────
 TEST_DIR = tests
+# The programs that build as their own translation unit, each under its own
+# flags or overrides; every other tests/*.c is included by the runner.
+SOLO_DIR = $(TEST_DIR)/standalone
 TEST_BIN = $(TEST_DIR)/test_runner
-SINGLE_PASS_BIN = $(TEST_DIR)/test_single_pass
-HARD_ASSERT_BIN = $(TEST_DIR)/test_hard_assert
-CONFIG_OVERRIDE_BIN = $(TEST_DIR)/test_config_override
-OFFSET_STACK_OVERRIDE_BIN = $(TEST_DIR)/test_offset_stack_override
-UNDO_DISABLED_BIN = $(TEST_DIR)/test_undo_disabled
-FRAME_CHECK_BIN = $(TEST_DIR)/test_frame_check
-DEFAULTS_ONCE_BIN = $(TEST_DIR)/test_defaults_once
-CPP_PATH_BIN = $(TEST_DIR)/test_cpp_path
-TEST_SDL3_BIN = $(TEST_DIR)/test_adapter_sdl3
-TEST_RAYLIB_BIN = $(TEST_DIR)/test_adapter_raylib
+SINGLE_PASS_BIN = $(SOLO_DIR)/test_single_pass
+HARD_ASSERT_BIN = $(SOLO_DIR)/test_hard_assert
+CONFIG_OVERRIDE_BIN = $(SOLO_DIR)/test_config_override
+OFFSET_STACK_OVERRIDE_BIN = $(SOLO_DIR)/test_offset_stack_override
+UNDO_DISABLED_BIN = $(SOLO_DIR)/test_undo_disabled
+FRAME_CHECK_BIN = $(SOLO_DIR)/test_frame_check
+DEFAULTS_ONCE_BIN = $(SOLO_DIR)/test_defaults_once
+CPP_PATH_BIN = $(SOLO_DIR)/test_cpp_path
+TEST_SDL3_BIN = $(SOLO_DIR)/test_adapter_sdl3
+TEST_RAYLIB_BIN = $(SOLO_DIR)/test_adapter_raylib
 
 # One list, mirrored by the CMake test list in CMakeLists.txt: a binary added
 # here is added there in the same commit, and vice versa.
@@ -236,64 +262,65 @@ test: $(TEST_BIN) $(SINGLE_PASS_BIN) $(HARD_ASSERT_BIN) $(CONFIG_OVERRIDE_BIN) $
 	./$(FRAME_CHECK_BIN)
 	./$(DEFAULTS_ONCE_BIN)
 	./$(CPP_PATH_BIN)
+	node --test $(TEST_DIR)/web_host.test.mjs
 
-$(TEST_BIN): $(TEST_DIR)/test_main.c $(wildcard $(TEST_DIR)/*.c) $(wildcard $(TEST_DIR)/*.h) $(DASHBOARD_HEADERS) wollix.h wollix_editor.h wollix_wasm.h
-	$(CC) $(BASE_CFLAGS) -I. -o $@ $(TEST_DIR)/test_main.c -lm
+$(TEST_BIN): $(TEST_DIR)/test_main.c $(wildcard $(TEST_DIR)/*.c) $(wildcard $(TEST_DIR)/*.h) $(wildcard $(TEST_DIR)/fixtures/*.h) $(DASHBOARD_HEADERS) wollix.h wollix_editor.h wollix_wasm.h
+	$(CC) $(BASE_CFLAGS) -I. -o $@ $(TEST_DIR)/test_main.c $(TEST_DIR)/test_second_tu.c -lm
 
 # Opt-out path: redistribution disabled via WLX_SLOT_SINGLE_PASS_CLAMP. Built as
 # its own translation unit so the default suite keeps redistribution on.
 test-single-pass: $(SINGLE_PASS_BIN)
 	./$(SINGLE_PASS_BIN)
 
-$(SINGLE_PASS_BIN): $(TEST_DIR)/test_single_pass.c wollix.h
-	$(CC) $(BASE_CFLAGS) -DWLX_SLOT_SINGLE_PASS_CLAMP -I. -o $@ $(TEST_DIR)/test_single_pass.c -lm
+$(SINGLE_PASS_BIN): $(SOLO_DIR)/test_single_pass.c wollix.h
+	$(CC) $(BASE_CFLAGS) -DWLX_SLOT_SINGLE_PASS_CLAMP -I. -I$(TEST_DIR) -o $@ $(SOLO_DIR)/test_single_pass.c -lm
 
 # Release-build guard coverage: WLX_HARD_ASSERT must fire with NDEBUG defined,
 # while plain assert() compiles out. Built as its own translation unit.
-$(HARD_ASSERT_BIN): $(TEST_DIR)/test_hard_assert.c $(TEST_DIR)/tests.h $(TEST_DIR)/test_mock_backend.h wollix.h wollix_editor.h
-	$(CC) $(BASE_CFLAGS) -DNDEBUG -I. -o $@ $(TEST_DIR)/test_hard_assert.c -lm
+$(HARD_ASSERT_BIN): $(SOLO_DIR)/test_hard_assert.c $(TEST_DIR)/tests.h $(TEST_DIR)/test_mock_backend.h wollix.h wollix_editor.h
+	$(CC) $(BASE_CFLAGS) -DNDEBUG -I. -I$(TEST_DIR) -o $@ $(SOLO_DIR)/test_hard_assert.c -lm
 
 # The documented limit macros must honor a pre-include user definition. Built
 # as its own translation unit; the overrides live in the test source itself.
-$(CONFIG_OVERRIDE_BIN): $(TEST_DIR)/test_config_override.c wollix.h
-	$(CC) $(BASE_CFLAGS) -I. -o $@ $(TEST_DIR)/test_config_override.c -lm
+$(CONFIG_OVERRIDE_BIN): $(SOLO_DIR)/test_config_override.c wollix.h
+	$(CC) $(BASE_CFLAGS) -I. -I$(TEST_DIR) -o $@ $(SOLO_DIR)/test_config_override.c -lm
 
 # A CONTENT layout under a lowered WLX_OFFSET_STACK_LIMIT takes its solver
 # block from the byte scratch that holds its sizes copy. Built as its own
 # translation unit with the override in the test source itself.
-$(OFFSET_STACK_OVERRIDE_BIN): $(TEST_DIR)/test_offset_stack_override.c $(TEST_DIR)/test_mock_backend.h wollix.h
-	$(CC) $(BASE_CFLAGS) -I. -o $@ $(TEST_DIR)/test_offset_stack_override.c -lm
+$(OFFSET_STACK_OVERRIDE_BIN): $(SOLO_DIR)/test_offset_stack_override.c $(TEST_DIR)/test_mock_backend.h wollix.h
+	$(CC) $(BASE_CFLAGS) -I. -I$(TEST_DIR) -o $@ $(SOLO_DIR)/test_offset_stack_override.c -lm
 
 # The undo journal compiles out at WLX_TEXT_UNDO_ENTRIES 0: the text widgets
 # build and edit without history and the undo chords are inert. Built as its
 # own translation unit with the override in the test source itself.
-$(UNDO_DISABLED_BIN): $(TEST_DIR)/test_undo_disabled.c $(TEST_DIR)/test_mock_backend.h wollix.h wollix_editor.h
-	$(CC) $(BASE_CFLAGS) -I. -o $@ $(TEST_DIR)/test_undo_disabled.c -lm
+$(UNDO_DISABLED_BIN): $(SOLO_DIR)/test_undo_disabled.c $(TEST_DIR)/test_mock_backend.h wollix.h wollix_editor.h
+	$(CC) $(BASE_CFLAGS) -I. -I$(TEST_DIR) -o $@ $(SOLO_DIR)/test_undo_disabled.c -lm
 
 # WLX_FRAME_CHECK: the core reports a frame that drew something new although
 # no input arrived and no frame request was due. Built as its own translation
 # unit with the switch and a capturing print sink in the test source itself.
-$(FRAME_CHECK_BIN): $(TEST_DIR)/test_frame_check.c $(TEST_DIR)/test_mock_backend.h wollix.h
-	$(CC) $(BASE_CFLAGS) -I. -o $@ $(TEST_DIR)/test_frame_check.c -lm
+$(FRAME_CHECK_BIN): $(SOLO_DIR)/test_frame_check.c $(TEST_DIR)/test_mock_backend.h wollix.h
+	$(CC) $(BASE_CFLAGS) -I. -I$(TEST_DIR) -o $@ $(SOLO_DIR)/test_frame_check.c -lm
 
 # Every option default macro sets each designator once, and every option
 # struct has a wlx_*_opt_defaults function: the declaration TU is built with
 # the initializer-override warning promoted to an error (the inverse of
 # BASE_CFLAGS); the implementation TU keeps the normal flags.
-$(DEFAULTS_ONCE_BIN): $(TEST_DIR)/test_defaults_once.c $(TEST_DIR)/test_defaults_once_impl.c $(TEST_DIR)/option_structs.h wollix.h wollix_editor.h
-	$(CC) $(BASE_CFLAGS) $(DEFAULTS_ONCE_FLAGS) -I. -c -o $(TEST_DIR)/test_defaults_once.o $(TEST_DIR)/test_defaults_once.c
-	$(CC) $(BASE_CFLAGS) -I. -c -o $(TEST_DIR)/test_defaults_once_impl.o $(TEST_DIR)/test_defaults_once_impl.c
-	$(CC) -o $@ $(TEST_DIR)/test_defaults_once.o $(TEST_DIR)/test_defaults_once_impl.o -lm
-	rm -f $(TEST_DIR)/test_defaults_once.o $(TEST_DIR)/test_defaults_once_impl.o
+$(DEFAULTS_ONCE_BIN): $(SOLO_DIR)/test_defaults_once.c $(SOLO_DIR)/test_defaults_once_impl.c $(TEST_DIR)/option_structs.h wollix.h wollix_editor.h
+	$(CC) $(BASE_CFLAGS) $(DEFAULTS_ONCE_FLAGS) -I. -I$(TEST_DIR) -c -o $(SOLO_DIR)/test_defaults_once.o $(SOLO_DIR)/test_defaults_once.c
+	$(CC) $(BASE_CFLAGS) -I. -I$(TEST_DIR) -c -o $(SOLO_DIR)/test_defaults_once_impl.o $(SOLO_DIR)/test_defaults_once_impl.c
+	$(CC) -o $@ $(SOLO_DIR)/test_defaults_once.o $(SOLO_DIR)/test_defaults_once_impl.o -lm
+	rm -f $(SOLO_DIR)/test_defaults_once.o $(SOLO_DIR)/test_defaults_once_impl.o
 
 # The documented C++ path: a C++11 caller TU over the public halves of the
 # headers and the mock backend, linked against the implementation compiled
 # as C11 in its own TU (the defaults-once implementation TU, reused as is).
-$(CPP_PATH_BIN): $(TEST_DIR)/test_cpp_path.cpp $(TEST_DIR)/test_defaults_once_impl.c $(TEST_DIR)/test_mock_backend.h $(TEST_DIR)/option_structs.h wollix.h wollix_editor.h
-	$(CXX) $(CXX_GATE_FLAGS) -I. -I$(TEST_DIR) -c -o $(TEST_DIR)/test_cpp_path.o $(TEST_DIR)/test_cpp_path.cpp
-	$(CC) $(BASE_CFLAGS) -I. -c -o $(TEST_DIR)/test_cpp_path_impl.o $(TEST_DIR)/test_defaults_once_impl.c
-	$(CXX) -o $@ $(TEST_DIR)/test_cpp_path.o $(TEST_DIR)/test_cpp_path_impl.o -lm
-	rm -f $(TEST_DIR)/test_cpp_path.o $(TEST_DIR)/test_cpp_path_impl.o
+$(CPP_PATH_BIN): $(SOLO_DIR)/test_cpp_path.cpp $(SOLO_DIR)/test_defaults_once_impl.c $(TEST_DIR)/test_mock_backend.h $(TEST_DIR)/option_structs.h wollix.h wollix_editor.h
+	$(CXX) $(CXX_GATE_FLAGS) -I. -I$(TEST_DIR) -c -o $(SOLO_DIR)/test_cpp_path.o $(SOLO_DIR)/test_cpp_path.cpp
+	$(CC) $(BASE_CFLAGS) -I. -I$(TEST_DIR) -c -o $(SOLO_DIR)/test_cpp_path_impl.o $(SOLO_DIR)/test_defaults_once_impl.c
+	$(CXX) -o $@ $(SOLO_DIR)/test_cpp_path.o $(SOLO_DIR)/test_cpp_path_impl.o -lm
+	rm -f $(SOLO_DIR)/test_cpp_path.o $(SOLO_DIR)/test_cpp_path_impl.o
 
 PERF_TEST_BIN = $(TEST_DIR)/test_runner_perf
 
@@ -303,7 +330,7 @@ PERF_TEST_BIN = $(TEST_DIR)/test_runner_perf
 test-sdl3: $(TEST_SDL3_BIN)
 	./$(TEST_SDL3_BIN)
 
-$(TEST_SDL3_BIN): $(TEST_DIR)/test_adapter_sdl3.c $(TEST_DIR)/tests.h wollix.h wollix_sdl3.h
+$(TEST_SDL3_BIN): $(SOLO_DIR)/test_adapter_sdl3.c $(TEST_DIR)/tests.h wollix.h wollix_sdl3.h
 	$(CC) $(SDL3_CFLAGS) $(SDL3_INCLUDES) -I$(TEST_DIR) -o $@ $< $(SDL3_LDFLAGS) $(SDL3_LIBS)
 
 # The Raylib adapter's input path and wait helper against a scripted
@@ -313,7 +340,7 @@ $(TEST_SDL3_BIN): $(TEST_DIR)/test_adapter_sdl3.c $(TEST_DIR)/tests.h wollix.h w
 test-raylib: $(TEST_RAYLIB_BIN)
 	./$(TEST_RAYLIB_BIN)
 
-$(TEST_RAYLIB_BIN): $(TEST_DIR)/test_adapter_raylib.c $(TEST_DIR)/tests.h $(TEST_DIR)/test_mock_backend.h wollix.h wollix_raylib.h
+$(TEST_RAYLIB_BIN): $(SOLO_DIR)/test_adapter_raylib.c $(TEST_DIR)/tests.h $(TEST_DIR)/test_mock_backend.h wollix.h wollix_raylib.h
 	$(CC) $(BASE_CFLAGS) $(INCLUDES) -I$(TEST_DIR) -o $@ $< -lm
 
 # The SDL3 translation units compiled once as a release build makes them:
@@ -326,7 +353,7 @@ check-sdl3-ndebug:
 	$(CC) $(SDL3_NDEBUG_FLAGS) $(SDL3_INCLUDES) -c -o /dev/null $(DEMO_DIR)/sdl3_demo.c
 	$(CC) $(SDL3_NDEBUG_FLAGS) $(SDL3_INCLUDES) -DWLX_GALLERY_SDL3 -c -o /dev/null $(DEMO_DIR)/gallery.c
 	$(CC) $(SDL3_NDEBUG_FLAGS) $(SDL3_INCLUDES) -DWLX_PERF -DWLX_DASHBOARD_SDL3 -c -o /dev/null $(DASHBOARD_DIR)/dashboard.c
-	$(CC) $(SDL3_NDEBUG_FLAGS) $(SDL3_INCLUDES) -I$(TEST_DIR) -c -o /dev/null $(TEST_DIR)/test_adapter_sdl3.c
+	$(CC) $(SDL3_NDEBUG_FLAGS) $(SDL3_INCLUDES) -I$(TEST_DIR) -c -o /dev/null $(SOLO_DIR)/test_adapter_sdl3.c
 
 perf-test: $(PERF_TEST_BIN)
 	./$(PERF_TEST_BIN)
@@ -345,41 +372,43 @@ DOCS_INCLUDES ?= $(HOME)/opt/raylib/include $(HOME)/opt/sdl3/include $(HOME)/opt
 docs-check:
 	DOCS_INCLUDES="$(DOCS_INCLUDES)" DOCS_LINK="$(LIBS)" python3 tools/docs_check.py
 
-$(PERF_TEST_BIN): $(TEST_DIR)/test_main.c $(wildcard $(TEST_DIR)/*.c) $(wildcard $(TEST_DIR)/*.h) $(DASHBOARD_HEADERS) wollix.h wollix_editor.h wollix_wasm.h
-	$(CC) $(BASE_CFLAGS) -DWLX_PERF -I. -o $@ $(TEST_DIR)/test_main.c -lm
+$(PERF_TEST_BIN): $(TEST_DIR)/test_main.c $(wildcard $(TEST_DIR)/*.c) $(wildcard $(TEST_DIR)/*.h) $(wildcard $(TEST_DIR)/fixtures/*.h) $(DASHBOARD_HEADERS) wollix.h wollix_editor.h wollix_wasm.h
+	$(CC) $(BASE_CFLAGS) -DWLX_PERF -I. -o $@ $(TEST_DIR)/test_main.c $(TEST_DIR)/test_second_tu.c -lm
 
 # Sanitizer gate: the runner under ASan + UBSan with leak detection on. LSan
 # is off by default on some hosts, so the option is spelled out; hosts whose
 # runtime has no LeakSanitizer (Apple Silicon macOS) pass ASAN_DETECT_LEAKS=0
 # and keep the address and undefined-behaviour checks. The runner alone is
-# the gate; test_hard_assert longjmps out of asserts by design.
+# the gate; test_hard_assert longjmps out of asserts by design. Undefined
+# behaviour halts the run, so a UB defect fails the gate instead of printing
+# a runtime error the run then passes.
 TEST_ASAN_BIN = $(TEST_DIR)/test_runner_asan
 SANITIZE_FLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer
 ASAN_DETECT_LEAKS ?= 1
 
 test-asan: $(TEST_ASAN_BIN)
-	ASAN_OPTIONS=detect_leaks=$(ASAN_DETECT_LEAKS) ./$(TEST_ASAN_BIN)
+	ASAN_OPTIONS=detect_leaks=$(ASAN_DETECT_LEAKS) UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ./$(TEST_ASAN_BIN)
 
-$(TEST_ASAN_BIN): $(TEST_DIR)/test_main.c $(wildcard $(TEST_DIR)/*.c) $(wildcard $(TEST_DIR)/*.h) $(DASHBOARD_HEADERS) wollix.h wollix_editor.h wollix_wasm.h
-	$(CC) $(BASE_CFLAGS) $(SANITIZE_FLAGS) -I. -o $@ $(TEST_DIR)/test_main.c -lm
+$(TEST_ASAN_BIN): $(TEST_DIR)/test_main.c $(wildcard $(TEST_DIR)/*.c) $(wildcard $(TEST_DIR)/*.h) $(wildcard $(TEST_DIR)/fixtures/*.h) $(DASHBOARD_HEADERS) wollix.h wollix_editor.h wollix_wasm.h
+	$(CC) $(BASE_CFLAGS) $(SANITIZE_FLAGS) -I. -o $@ $(TEST_DIR)/test_main.c $(TEST_DIR)/test_second_tu.c -lm
 
 # Editor perf gate: frame cost flat with document size (100 KB vs 10 MB),
 # idle frames free of O(document) work. Optimized build, headless (mock
 # backend), structural bounds enforced by the binary's exit code.
-PERF_EDITOR_BIN = $(TEST_DIR)/perf_editor
+PERF_EDITOR_BIN = $(SOLO_DIR)/perf_editor
 
 perf-editor: $(PERF_EDITOR_BIN)
 	./$(PERF_EDITOR_BIN)
 
-$(PERF_EDITOR_BIN): $(TEST_DIR)/perf_editor.c $(TEST_DIR)/test_mock_backend.h wollix.h wollix_editor.h
-	$(CC) $(BASE_CFLAGS) -O2 -I. -I$(TEST_DIR) -o $@ $(TEST_DIR)/perf_editor.c -lm
+$(PERF_EDITOR_BIN): $(SOLO_DIR)/perf_editor.c $(TEST_DIR)/test_mock_backend.h wollix.h wollix_editor.h
+	$(CC) $(BASE_CFLAGS) -O2 -I. -I$(TEST_DIR) -o $@ $(SOLO_DIR)/perf_editor.c -lm
 
 test-demos: $(DEFAULT_TARGETS) $(DASHBOARD_BIN)
 	@echo "All demos built successfully."
 
 clean:
 	rm -f $(TARGETS) $(PERF_TARGETS) $(DASHBOARD_BIN) $(DASHBOARD_SDL3_BIN) $(DASHBOARD_PERF_BIN) $(TEST_BIN) $(SINGLE_PASS_BIN) $(HARD_ASSERT_BIN) $(CONFIG_OVERRIDE_BIN) $(OFFSET_STACK_OVERRIDE_BIN) $(UNDO_DISABLED_BIN) $(FRAME_CHECK_BIN) $(DEFAULTS_ONCE_BIN) $(CPP_PATH_BIN) $(TEST_SDL3_BIN) $(TEST_RAYLIB_BIN) $(PERF_TEST_BIN) $(TEST_ASAN_BIN) $(PERF_EDITOR_BIN) $(WASM_SRC_DIR)/gallery.wasm $(WASM_SRC_DIR)/index.html
-	rm -rf $(WASM_SITE_DIR) $(GALLERY_WASM_SITE_DIR)
+	rm -rf $(WASM_SITE_DIR) $(GALLERY_WASM_SITE_DIR) $(WEB_CHECK_DIR)
 
 # Help target
 help:
@@ -408,5 +437,6 @@ help:
 	@echo "  test-raylib  - Run the Raylib adapter test against a stand-in (needs raylib.h, no window)"
 	@echo "  check-sdl3-ndebug - Compile the SDL3 targets as a release build (NDEBUG, -O2, -Werror)"
 	@echo "  docs-check   - Check the docs: examples, README pair, anchors, names, registries, option defaults, identity"
+	@echo "  web-check    - Check the web host's text measuring in headless Chrome and Firefox (needs a local browser)"
 	@echo "  test-demos   - Build all Raylib demos and verify exit codes"
 	@echo "  help         - Show this help message"

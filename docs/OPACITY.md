@@ -103,14 +103,14 @@ the context-stack factor.
 ```c
 void  wlx_push_opacity(WLX_Context *ctx, float opacity);
 void  wlx_pop_opacity(WLX_Context *ctx);
-float wlx_get_opacity(const WLX_Context *ctx);
+float wlx_opacity(const WLX_Context *ctx);
 ```
 
 - **`wlx_push_opacity`** multiplies `opacity` with the current stack top and
   pushes the result. This means nested pushes compound automatically.
 - **`wlx_pop_opacity`** removes the top entry. Every push must have a
   matching pop within the same frame.
-- **`wlx_get_opacity`** returns the current stack top, or `1.0` when the
+- **`wlx_opacity`** returns the current stack top, or `1.0` when the
   stack is empty.
 
 The stack resets to empty at the start of every frame (`wlx_begin`).
@@ -202,7 +202,7 @@ the theme and the stack.
 |----------|----------|---------|
 | Widget `.opacity` | `< 0` (default `-1`) | Unset, treated as `1.0` |
 | `WLX_Theme.opacity` | `< 0` (default `-1`) | Unset, treated as `1.0` |
-| Context stack | empty stack | `wlx_get_opacity` returns `1.0` |
+| Context stack | empty stack | `wlx_opacity` returns `1.0` |
 
 ### Backend Requirements
 

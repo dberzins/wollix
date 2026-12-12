@@ -37,7 +37,7 @@ The dashboard is the primary Wollix showcase. Try the live demo:
     gradient fills, and glow/shadow effects
 - Frames on demand: one opt-in call per backend lets the loop rest until
     a frame is needed, so an untouched application draws nothing
-- Current version: `WOLLIX_VERSION` = `"0.10.0"`
+- Current version: `WOLLIX_VERSION` = `"0.11.0"`
 
 ## Quick Start
 
@@ -243,24 +243,11 @@ clang++ -std=c++11 -I. -I ~/opt/raylib/include -c main.cpp
 clang++ -o hello wollix_impl.o main.o -L ~/opt/raylib/lib -lraylib -lm -lpthread -ldl -lrt -lX11
 ```
 
-`make test` compiles this path on every run (`tests/test_cpp_path.cpp`, a
-C++11 caller linked against the implementation compiled as C11). See
+`make test` compiles this path on every run
+(`tests/standalone/test_cpp_path.cpp`, a C++11 caller linked against
+the implementation compiled as C11). See
 [docs/API_REFERENCE.md](docs/API_REFERENCE.md#calling-from-c) for the
 list of `_impl` entries.
-
-## Optional short aliases
-
-The canonical API uses `wlx_` prefixes. If you prefer terser names, define
-`WLX_SHORT_NAMES` before including [wollix.h](wollix.h):
-
-```c
-#define WLX_SHORT_NAMES
-#include "wollix.h"
-
-layout_begin(&ctx, 2, WLX_VERT);
-button(&ctx, "OK");
-layout_end(&ctx);
-```
 
 ## Project Structure
 
@@ -299,14 +286,16 @@ layout_end(&ctx);
 
 ## Text Rendering
 
-The Raylib and SDL3 backends support real TTF font rendering:
+All three backends draw text in the font files you load:
 
 - **Raylib**: pass a `Font*` via `wlx_font_from_raylib()`
 - **SDL3**: pass a `TTF_Font*` via `wlx_font_from_sdl3()` (requires SDL3_ttf)
-- **WASM**: text rendering is handled by the JavaScript host via canvas 2D
+- **WASM**: load a font file served beside the page with
+  `wlx_wasm_font_load()`; the JavaScript host draws it through canvas 2D
 
 When no font is set (`WLX_FONT_DEFAULT`), the SDL3 backend falls back to the
-built-in 8×8 debug font. The Raylib backend uses its default font.
+built-in 8×8 debug font. The Raylib backend uses its default font, and the
+web host the browser's sans-serif.
 
 **Limitations:** Wollix provides real TTF font rendering, not a full typography
 engine. Normal fitted widget text is measured and drawn as whole visible
@@ -370,9 +359,9 @@ retained widget tree to hand to UI Automation, NSAccessibility, AT-SPI or
 ARIA, and its output is drawn pixels, so an application with an accessibility
 requirement should not rely on Wollix to meet it today. Keyboard operation is
 what exists: Tab and Shift-Tab move a visible focus ring through buttons,
-checkboxes, toggles, radios, dropdowns, menu buttons, text fields and the
-editor, Enter and Space activate, and text editing is fully keyboard-driven.
-Sliders are not Tab stops. [Keyboard operation](docs/WIDGETS.md#keyboard-operation)
+checkboxes, toggles, radios, dropdowns, menu buttons, sliders, text fields
+and the editor, Enter and Space activate, the arrow keys move a focused
+slider, and text editing is fully keyboard-driven. [Keyboard operation](docs/WIDGETS.md#keyboard-operation)
 has the details, and accessibility needs are tracked as
 [GitHub issues](https://github.com/dberzins/wollix/issues).
 
@@ -455,10 +444,11 @@ All executables are written to `./demos/`.
 ### Using CMake
 
 The repository is also a CMake package. The target `wollix::wollix` is
-header-only and carries the include path, C11, and the compiler flags the
+header-only and carries the include path, C11, the compiler flags the
 option macros need (`-Wno-override-init` and
 `-Wno-override-init-side-effects` on gcc, `-Wno-initializer-overrides` on
-clang, `/Zc:preprocessor` on MSVC), so a consumer sets none of them:
+clang, `/Zc:preprocessor` on MSVC) and, off Windows, the C maths library
+(`m`), so a consumer sets none of them:
 
 ```cmake
 # Installed package (cmake --install / vcpkg):

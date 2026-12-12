@@ -6,13 +6,21 @@
 // optional dependency. Built with SDL_ttf, as every SDL3 target is: the
 // default font still takes the adapter's debug-font path, and the SDL_ttf
 // section opens demos/assets/DejaVuSans.ttf (run from the repository root).
+// Built with WLX_PERF, so the text cache tests can read the adapter's
+// counters.
 
+#define WLX_PERF
 #define WOLLIX_IMPLEMENTATION
 #include "wollix.h"
 #include <SDL3_ttf/SDL_ttf.h>
 #include "wollix_sdl3.h"
+// The adapter keeps its timing macros to itself.
+#if defined(WLX_SDL3_SCOPE_BEGIN) || defined(WLX_SDL3_SCOPE_END) || defined(WLX_SDL3_PERF_INC)
+#error "the adapter header leaks its timing macros"
+#endif
 #include "tests.h"
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -30,7 +38,7 @@ static void sa_input(WLX_Context *ctx) {
     if (sa_click >= 0) {
         ctx->input.mouse_x = sa_mouse_x;
         ctx->input.mouse_y = 30;
-        ctx->input.mouse_down = ctx->input.mouse_clicked = ctx->input.mouse_held = sa_click != 0;
+        ctx->input.mouse_down = ctx->input.mouse_clicked = sa_click != 0;
     }
 }
 
@@ -165,10 +173,10 @@ TEST(sdl3_diagonal_line_honours_thickness) {
     sa_close(win);
 }
 
-// The legacy C-string text callbacks agree with the slice pair: the same
-// measure, and the same pixels, also against a slice cut out of a longer
-// string. (No SDL_ttf here: the debug-font path.)
-TEST(sdl3_legacy_text_callbacks_match_the_slice_pair) {
+// A span cut out of a longer string measures and draws exactly as the
+// whole short string does: the adapter reads len bytes, never past them.
+// (No SDL_ttf here: the debug-font path.)
+TEST(sdl3_text_span_matches_the_whole_string) {
     SDL_Window *win = sa_open(200, 100);
     ASSERT_TRUE(win != NULL);
     WLX_Context *ctx = calloc(1, sizeof *ctx);
@@ -177,28 +185,28 @@ TEST(sdl3_legacy_text_callbacks_match_the_slice_pair) {
     WLX_Text_Style style = { .font = WLX_FONT_DEFAULT, .font_size = 16,
                              .color = { 255, 255, 255, 255 } };
     float lw = 0, lh = 0, sw = 0, sh = 0;
-    b->measure_text("Hello", style, &lw, &lh, b->user);
-    b->measure_text_slice("Hello, world", 5, style, &sw, &sh, b->user);
+    b->measure_text("Hello", 5, style, &lw, &lh, b->user);
+    b->measure_text("Hello, world", 5, style, &sw, &sh, b->user);
     ASSERT_EQ_F(lw, sw, 0.0f);
     ASSERT_EQ_F(lh, sh, 0.0f);
     ASSERT_TRUE(lw > 0.0f);
-    b->measure_text("", style, &lw, &lh, b->user);
-    b->measure_text_slice("x", 0, style, &sw, &sh, b->user);
+    b->measure_text("", 0, style, &lw, &lh, b->user);
+    b->measure_text("x", 0, style, &sw, &sh, b->user);
     ASSERT_EQ_F(lw, sw, 0.0f);
     ASSERT_EQ_F(lh, sh, 0.0f);
 
     enum { W = 120, H = 24 };
-    static Uint8 legacy[W * H * 4], slice[W * H * 4];
+    static Uint8 whole[W * H * 4], slice[W * H * 4];
     SDL_Rect r = { 0, 0, W, H };
     sa_clear(win);
-    b->draw_text("Hello", 4.0f, 4.0f, style, b->user);
-    ASSERT_TRUE(sa_read(win, r, legacy));
+    b->draw_text("Hello", 5, 4.0f, 4.0f, style, b->user);
+    ASSERT_TRUE(sa_read(win, r, whole));
     sa_clear(win);
-    b->draw_text_slice("Hello, world", 5, 4.0f, 4.0f, style, b->user);
+    b->draw_text("Hello, world", 5, 4.0f, 4.0f, style, b->user);
     ASSERT_TRUE(sa_read(win, r, slice));
-    ASSERT_TRUE(memcmp(legacy, slice, sizeof legacy) == 0);
+    ASSERT_TRUE(memcmp(whole, slice, sizeof whole) == 0);
     int lit = 0;
-    for (int i = 0; i < W * H; i++) lit += legacy[i * 4] > 128;
+    for (int i = 0; i < W * H; i++) lit += whole[i * 4] > 128;
     ASSERT_TRUE(lit > 0);
     wlx_context_destroy(ctx);
     free(ctx);
@@ -262,6 +270,35 @@ TEST(sdl3_event_watch_survives_sdl_reinit) {
     ASSERT_TRUE(SDL_PushEvent(&e));
     wlx_process_sdl3_input(ctx);
     ASSERT_EQ_F(ctx->input.wheel_delta, 1.0f, 1e-6f);
+    wlx_context_destroy(ctx);
+    free(ctx);
+    sa_close(win);
+}
+
+// SDL_Quit destroys every cursor: a context initialised after a re-init
+// holds none it would hand SDL again, and no button edge from the session
+// before.
+TEST(sdl3_reinit_forgets_cursors_and_button_edges) {
+    SDL_Window *win = sa_open(200, 100);
+    ASSERT_TRUE(win != NULL);
+    WLX_Context *ctx = calloc(1, sizeof *ctx);
+    wlx_context_init_sdl3(ctx, win, SDL_GetRenderer(win));
+    ctx->backend.set_cursor(WLX_CURSOR_IBEAM, ctx->backend.user);
+    // A driver without system cursors creates none: stand one in, so the
+    // re-init has a slot to forget. SDL is never handed it.
+    if (g_wlx_sdl3.cursors[WLX_CURSOR_IBEAM] == NULL)
+        g_wlx_sdl3.cursors[WLX_CURSOR_IBEAM] = (SDL_Cursor *)ctx;
+    g_wlx_sdl3.prev_mouse_down = true;   // a button held when SDL quits
+    sa_close(win);
+    SDL_Quit();
+
+    ASSERT_TRUE(sa_init());
+    win = sa_open(200, 100);
+    ASSERT_TRUE(win != NULL);
+    wlx_context_init_sdl3(ctx, win, SDL_GetRenderer(win));
+    for (int i = 0; i < WLX_CURSOR_COUNT; i++)
+        ASSERT_TRUE(g_wlx_sdl3.cursors[i] == NULL);
+    ASSERT_FALSE(g_wlx_sdl3.prev_mouse_down);
     wlx_context_destroy(ctx);
     free(ctx);
     sa_close(win);
@@ -613,7 +650,7 @@ TEST(sdl3_ttf_advances_end_at_the_measure) {
         for (size_t i = 1; i < n; i++) ASSERT_TRUE(adv[i] >= adv[i - 1]);
         ASSERT_TRUE(adv[0] > 0.0f);
         float w = 0, h = 0;
-        b->measure_text_slice(s, strlen(s), style, &w, &h, b->user);
+        b->measure_text(s, strlen(s), style, &w, &h, b->user);
         ASSERT_EQ_F(adv[n - 1], w, 0.001f);
     }
     wlx_sdl3_text_cache_clear();
@@ -646,9 +683,9 @@ TEST(sdl3_ttf_measure_holds_across_scale) {
         const char *s = samples[k];
         float w1 = 0, h1 = 0, w2 = 0, h2 = 0;
         g_wlx_sdl3.scale = 1.0f;
-        b->measure_text_slice(s, strlen(s), style, &w1, &h1, b->user);
+        b->measure_text(s, strlen(s), style, &w1, &h1, b->user);
         g_wlx_sdl3.scale = 2.0f;
-        b->measure_text_slice(s, strlen(s), style, &w2, &h2, b->user);
+        b->measure_text(s, strlen(s), style, &w2, &h2, b->user);
         g_wlx_sdl3.scale = 1.0f;
         size_t ends[16];
         size_t clusters = sa_unit_ends(s, ends, 16);
@@ -662,6 +699,265 @@ TEST(sdl3_ttf_measure_holds_across_scale) {
     sa_close(win);
     TTF_CloseFont(font);
     TTF_Quit();
+}
+
+// ============================================================================
+// SDL_ttf retained-text cache
+// ============================================================================
+
+#if WLX_SDL3_HAS_TEXT_CACHE
+// The cache through the backend's measure callback: one font at one size is
+// one variant, so each distinct string is one entry.
+typedef struct {
+    SDL_Window  *win;
+    WLX_Context *ctx;
+    TTF_Font    *font;
+} SA_Cache;
+
+static bool sa_cache_open(SA_Cache *c) {
+    if (!TTF_Init()) return false;
+    c->font = TTF_OpenFont(SA_FONT_PATH, 16.0f);
+    c->win = sa_open(200, 100);
+    if (c->font == NULL || c->win == NULL) return false;
+    c->ctx = calloc(1, sizeof *c->ctx);
+    wlx_context_init_sdl3(c->ctx, c->win, SDL_GetRenderer(c->win));
+    g_wlx_sdl3.scale = 1.0f;
+    wlx_sdl3_text_cache_clear();
+    return true;
+}
+
+static void sa_cache_close(SA_Cache *c) {
+    wlx_sdl3_text_cache_clear();
+    wlx_context_destroy(c->ctx);
+    free(c->ctx);
+    sa_close(c->win);
+    TTF_CloseFont(c->font);
+    TTF_Quit();
+}
+
+// Measure "label <i>" for i in [from, to) at one size, inside one perf
+// frame, and return what the adapter counted.
+static WLX_Perf_SDL3_Frame sa_cache_measure(SA_Cache *c, int size, int from, int to) {
+    WLX_Text_Style style = { .font = wlx_font_from_sdl3(c->font), .font_size = size,
+                             .color = { 255, 255, 255, 255 } };
+    WLX_Backend *b = &c->ctx->backend;
+    wlx_perf_sdl3_begin_frame(1);
+    for (int i = from; i < to; i++) {
+        char label[32];
+        int len = snprintf(label, sizeof label, "label %05d", i);
+        float w = 0, h = 0;
+        b->measure_text(label, (size_t)len, style, &w, &h, b->user);
+    }
+    wlx_perf_sdl3_end_frame(1);
+    return *wlx_perf_sdl3_get_last_frame();
+}
+
+static int sa_cache_live(void) {
+    int n = 0;
+    for (int i = 0; i < (int)WLX_SDL3_TEXT_CACHE_SLOTS; i++) n += g_wlx_sdl3_text_cache[i].text != NULL;
+    return n;
+}
+
+// One frame, as the core counts it: the adapter's frame-time callback.
+static void sa_cache_next_frame(void) {
+    (void)wlx_sdl3_get_frame_time(NULL);
+}
+
+// The index and the entries agree: a slot is live exactly while its entry
+// holds a TTF_Text, and every live key sits inside the probe window from its
+// home, where a lookup reads.
+static bool sa_cache_index_consistent(void) {
+    const WLX_Cache_Index *ix = &g_wlx_sdl3_text_index;
+    uint32_t mask = ix->slot_count - 1u;
+    for (uint32_t i = 0; i < ix->slot_count; i++) {
+        bool live = g_wlx_sdl3_text_slots[i].generation == ix->generation;
+        if (live != (g_wlx_sdl3_text_cache[i].text != NULL)) return false;
+        if (!live) continue;
+        uint32_t home = wlx_cache_home(ix, &g_wlx_sdl3_text_slots[i].key);
+        if (((i - home) & mask) >= ix->probe_limit) return false;
+    }
+    return true;
+}
+
+// Live entries of one font variant.
+static int sa_cache_live_for(TTF_Font *variant) {
+    int n = 0;
+    for (int i = 0; i < (int)WLX_SDL3_TEXT_CACHE_SLOTS; i++) {
+        n += g_wlx_sdl3_text_cache[i].text != NULL
+            && g_wlx_sdl3_text_slots[i].key.font == (uintptr_t)variant;
+    }
+    return n;
+}
+#endif
+
+// A lookup reads at most one probe window however full the table is: nearly
+// a capacity of strings goes in, then every one is looked up again, then
+// the same after a clear. Below the capacity a full window, the only cause
+// of an eviction, stays rare. Before the core index, a table walked from its
+// first entry read about half the entries per hit, and a miss that searched
+// for a free entry read every used one.
+TEST(sdl3_text_cache_lookup_cost_holds_at_any_fill) {
+#if WLX_SDL3_HAS_TEXT_CACHE
+    SA_Cache c;
+    ASSERT_TRUE(sa_cache_open(&c));
+    const int n = WLX_SDL3_TEXT_CACHE_CAP * 31 / 32;
+    const uint64_t window = WLX_SDL3_TEXT_CACHE_PROBE_LIMIT;
+    for (int round = 0; round < 2; round++) {
+        sa_cache_next_frame();
+        WLX_Perf_SDL3_Frame f = sa_cache_measure(&c, 16, 0, n);
+        ASSERT_EQ_INT(n, f.text_cache_misses);
+        ASSERT_EQ_INT(n, f.text_cache_creates);
+        ASSERT_TRUE(f.text_cache_evictions * 100 <= (uint64_t)n);
+        ASSERT_TRUE(f.text_cache_probe_steps <= window * (uint64_t)n);
+        uint64_t evicted = f.text_cache_evictions;
+        sa_cache_next_frame();
+        f = sa_cache_measure(&c, 16, 0, n);
+        ASSERT_EQ_INT(n, f.text_cache_hits + f.text_cache_misses);
+        ASSERT_TRUE(f.text_cache_misses <= 2 * evicted);
+        ASSERT_TRUE(f.text_cache_probe_steps <= window * (uint64_t)n);
+        ASSERT_TRUE(sa_cache_index_consistent());
+        wlx_sdl3_text_cache_clear();
+    }
+    sa_cache_close(&c);
+#endif
+}
+
+// A table filled well past its slots by earlier frames still keeps the
+// strings the current frames repeat: a full window evicts the entry used
+// longest ago, counted in frames by the adapter's frame-time callback, never
+// one this frame used, and each eviction destroys its TTF_Text.
+TEST(sdl3_text_cache_full_window_evicts_least_recently_used) {
+#if WLX_SDL3_HAS_TEXT_CACHE
+    SA_Cache c;
+    ASSERT_TRUE(sa_cache_open(&c));
+    const int filler = 2 * (int)WLX_SDL3_TEXT_CACHE_SLOTS;
+    uint64_t evictions = 0, destroys = 0;
+    for (int i = 0; i < filler; i += 64) {
+        sa_cache_next_frame();
+        WLX_Perf_SDL3_Frame f = sa_cache_measure(&c, 16, i, i + 64);
+        evictions += f.text_cache_evictions;
+        destroys += f.text_cache_destroys;
+    }
+    ASSERT_TRUE(evictions > 0);
+    ASSERT_EQ_INT((int)evictions, (int)destroys);
+    for (int frame = 0; frame < 4; frame++) {
+        sa_cache_next_frame();
+        WLX_Perf_SDL3_Frame f = sa_cache_measure(&c, 16, 90000, 90080);
+        ASSERT_EQ_INT(frame == 0 ? 80 : 0, f.text_cache_misses);
+    }
+    ASSERT_TRUE(sa_cache_index_consistent());
+    sa_cache_close(&c);
+#endif
+}
+
+// The frame-time callback is the adapter's frame hook: the core calls it
+// exactly once per frame, whatever input handler runs, and each call counts
+// one frame for the retained-text cache's eviction order (the core suite
+// covers the order itself). Three frames through wlx_begin, three counted.
+TEST(sdl3_frame_hook_counts_each_frame_for_the_cache) {
+#if WLX_SDL3_HAS_TEXT_CACHE
+    SA_Cache c;
+    ASSERT_TRUE(sa_cache_open(&c));
+    uint32_t before = g_wlx_sdl3_text_index.frame;
+    for (int i = 0; i < 3; i++) {
+        wlx_begin(c.ctx, wlx_sdl3_root_rect(), wlx_process_sdl3_input);
+        wlx_end(c.ctx);
+    }
+    ASSERT_EQ_INT(3, (int)(g_wlx_sdl3_text_index.frame - before));
+    sa_cache_close(&c);
+#endif
+}
+
+// Removing entries keeps the others findable: two sizes are measured in
+// turn, so their entries sit mixed in the table, then every entry of one
+// size is evicted (as closing its font variant does) and the other size is
+// all hits.
+TEST(sdl3_text_cache_index_holds_through_removals) {
+#if WLX_SDL3_HAS_TEXT_CACHE
+    SA_Cache c;
+    ASSERT_TRUE(sa_cache_open(&c));
+    const int m = WLX_SDL3_TEXT_CACHE_CAP * 3 / 8;
+    sa_cache_next_frame();
+    for (int i = 0; i < m; i++) {
+        sa_cache_measure(&c, 16, i, i + 1);
+        sa_cache_measure(&c, 17, i, i + 1);
+    }
+    TTF_Font *v16 = wlx_sdl3_get_font_variant(c.font, 16, 0, 1.0f);
+    TTF_Font *v17 = wlx_sdl3_get_font_variant(c.font, 17, 0, 1.0f);
+    ASSERT_TRUE(v16 != NULL && v17 != NULL);
+    int live16 = sa_cache_live_for(v16);
+    ASSERT_TRUE(live16 * 50 >= m * 49);              // a full window is rare
+    ASSERT_EQ_INT(live16 + sa_cache_live_for(v17), sa_cache_live());
+    wlx_sdl3_evict_text_cache_for_variant(v17);
+    ASSERT_EQ_INT(live16, sa_cache_live());
+    ASSERT_TRUE(sa_cache_index_consistent());
+    sa_cache_next_frame();
+    WLX_Perf_SDL3_Frame f = sa_cache_measure(&c, 16, 0, m);
+    ASSERT_EQ_INT(live16, f.text_cache_hits);
+    ASSERT_EQ_INT(m - live16, f.text_cache_misses);
+    f = sa_cache_measure(&c, 17, 0, m);
+    ASSERT_EQ_INT(m, f.text_cache_misses);
+    ASSERT_TRUE(sa_cache_index_consistent());
+    sa_cache_close(&c);
+#endif
+}
+
+// A hash match whose bytes differ, or whose font generation moved on, is
+// replaced by a new entry for the same string, measured the same, and the
+// next lookup finds the new one.
+TEST(sdl3_text_cache_stale_match_is_replaced) {
+#if WLX_SDL3_HAS_TEXT_CACHE
+    SA_Cache c;
+    ASSERT_TRUE(sa_cache_open(&c));
+    for (int k = 0; k < 2; k++) {
+        sa_cache_measure(&c, 16, 0, 64);
+        WLX_SDL3_Text_Cache_Entry *e = NULL;
+        for (int i = 0; i < (int)WLX_SDL3_TEXT_CACHE_SLOTS && e == NULL; i++) {
+            if (g_wlx_sdl3_text_cache[i].text != NULL
+                    && memcmp(g_wlx_sdl3_text_cache[i].inline_bytes, "label 00007", 11) == 0) {
+                e = &g_wlx_sdl3_text_cache[i];
+            }
+        }
+        ASSERT_TRUE(e != NULL);
+        float w_before = e->cached_w;
+        if (k == 0) e->inline_bytes[0] = 'L';   // same hash and length, other bytes
+        else e->font_generation ^= 1u;
+        WLX_Perf_SDL3_Frame f = sa_cache_measure(&c, 16, 7, 8);
+        ASSERT_EQ_INT(k == 0 ? 1 : 0, f.text_cache_collision_rejections);
+        ASSERT_EQ_INT(1, f.text_cache_misses);
+        ASSERT_EQ_INT(1, f.text_cache_creates);
+        ASSERT_EQ_INT(64, sa_cache_live());
+        ASSERT_TRUE(sa_cache_index_consistent());
+        f = sa_cache_measure(&c, 16, 0, 64);
+        ASSERT_EQ_INT(64, f.text_cache_hits);
+        for (int i = 0; i < (int)WLX_SDL3_TEXT_CACHE_SLOTS; i++) {
+            if (g_wlx_sdl3_text_cache[i].text != NULL
+                    && memcmp(g_wlx_sdl3_text_cache[i].inline_bytes, "label 00007", 11) == 0) {
+                ASSERT_EQ_F(w_before, g_wlx_sdl3_text_cache[i].cached_w, 0.0f);
+            }
+        }
+        wlx_sdl3_text_cache_clear();
+    }
+    sa_cache_close(&c);
+#endif
+}
+
+// A context re-bound to a replacement window keeps no retained text: each
+// entry was made for the renderer before.
+TEST(sdl3_rebind_drops_retained_text) {
+#if WLX_SDL3_HAS_TEXT_CACHE
+    SA_Cache c;
+    ASSERT_TRUE(sa_cache_open(&c));
+    sa_cache_measure(&c, 16, 0, 8);
+    ASSERT_EQ_INT(8, sa_cache_live());
+    sa_close(c.win);
+    c.win = sa_open(200, 100);
+    ASSERT_TRUE(c.win != NULL);
+    wlx_context_init_sdl3(c.ctx, c.win, SDL_GetRenderer(c.win));
+    ASSERT_EQ_INT(0, sa_cache_live());
+    ASSERT_TRUE(sa_cache_index_consistent());
+    sa_cache_close(&c);
+#endif
 }
 
 // ============================================================================
@@ -758,7 +1054,28 @@ TEST(sdl3_wait_frame_waits_out_a_timed_request) {
     sa_close(win);
 }
 
-// A frame that is due now is not waited for, events or no events.
+// The median time wlx_sdl3_wait_frame takes over 21 calls with the queue
+// empty. A call that does not wait returns in microseconds; the shortest
+// wait it can make is a 1 ms timeout. The median keeps a one-off
+// preemption on a loaded machine from deciding.
+static Uint64 sa_median_wait_ns(WLX_Context *ctx) {
+    Uint64 t[21];
+    for (int i = 0; i < 21; i++) {
+        sa_drain_events();
+        Uint64 t0 = SDL_GetTicksNS();
+        wlx_sdl3_wait_frame(ctx);
+        t[i] = SDL_GetTicksNS() - t0;
+    }
+    for (int i = 1; i < 21; i++) {
+        for (int j = i; j > 0 && t[j - 1] > t[j]; j--) {
+            Uint64 x = t[j]; t[j] = t[j - 1]; t[j - 1] = x;
+        }
+    }
+    return t[10];
+}
+
+// A frame that is due now is not waited for at all, not even for the
+// shortest timeout: the call returns without blocking.
 TEST(sdl3_wait_frame_returns_at_once_when_a_frame_is_due) {
     SDL_Window *win = sa_open(200, 100);
     ASSERT_TRUE(win != NULL);
@@ -768,17 +1085,146 @@ TEST(sdl3_wait_frame_returns_at_once_when_a_frame_is_due) {
     sa_drain_events();
     sa_static_frame(ctx);                      // a context's first frame asks for the next
     ASSERT_EQ_F(0.0f, wlx_frame_delay(ctx), 0.0f);
-    sa_drain_events();
-    Uint64 t0 = SDL_GetTicks();
-    wlx_sdl3_wait_frame(ctx);
-    ASSERT_TRUE(SDL_GetTicks() - t0 < 200);
+    ASSERT_TRUE(sa_median_wait_ns(ctx) < 500000);
 
     for (int i = 0; i < 4; i++) { sa_drain_events(); sa_static_frame(ctx); }
     wlx_request_frame(ctx);                    // asked for after wlx_end
-    sa_drain_events();
-    t0 = SDL_GetTicks();
+    ASSERT_EQ_F(0.0f, wlx_frame_delay(ctx), 0.0f);
+    ASSERT_TRUE(sa_median_wait_ns(ctx) < 500000);
+
+    wlx_context_destroy(ctx);
+    free(ctx);
+    sa_close(win);
+}
+
+// Pushes the user event whose code is the timer's userdata, once. SDL runs
+// it on its timer thread, as an application's worker would push.
+static Uint32 SDLCALL sa_timer_push(void *userdata, SDL_TimerID id, Uint32 interval) {
+    (void)id;
+    (void)interval;
+    sa_push_user((Sint32)(intptr_t)userdata);
+    return 0;
+}
+
+// Pushes a quit from the timer thread, as a signal's would arrive while the
+// loop is idle in the wait.
+static Uint32 SDLCALL sa_timer_push_quit(void *userdata, SDL_TimerID id, Uint32 interval) {
+    (void)userdata;
+    (void)id;
+    (void)interval;
+    SDL_Event q;
+    SDL_zero(q);
+    q.type = SDL_EVENT_QUIT;
+    SDL_PushEvent(&q);
+    return 0;
+}
+
+// Milliseconds one wait takes while a timer pushes the user event `code`
+// after `after_ms`; the timer is gone when it returns.
+static Uint64 sa_timed_wait(WLX_Context *ctx, Uint32 after_ms, Sint32 code) {
+    SDL_TimerID timer = SDL_AddTimer(after_ms, sa_timer_push, (void *)(intptr_t)code);
+    Uint64 t0 = SDL_GetTicks();
     wlx_sdl3_wait_frame(ctx);
-    ASSERT_TRUE(SDL_GetTicks() - t0 < 200);
+    Uint64 waited = SDL_GetTicks() - t0;
+    SDL_RemoveTimer(timer);
+    return waited;
+}
+
+// The application's loop as the setup pattern writes it, on the frame a
+// close arrives: its poll takes the event, and the frame it then draws is
+// the same picture, so nothing is scheduled.
+static void sa_close_arrives_polled(WLX_Context *ctx) {
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) {}
+    sa_static_frame(ctx);
+}
+
+static void sa_close_arrives(WLX_Context *ctx, SDL_Window *win, Uint32 type) {
+    sa_drain_events();
+    SDL_Event q;
+    SDL_zero(q);
+    q.type = type;
+    if (type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) q.window.windowID = SDL_GetWindowID(win);
+    SDL_PushEvent(&q);
+    sa_close_arrives_polled(ctx);
+}
+
+// With nothing scheduled the wait lasts until an event arrives, here one
+// pushed from another thread 150 ms in.
+TEST(sdl3_wait_frame_blocks_until_an_event_arrives) {
+    SDL_Window *win = sa_open(200, 100);
+    ASSERT_TRUE(win != NULL);
+    WLX_Context *ctx = calloc(1, sizeof *ctx);
+    wlx_context_init_sdl3(ctx, win, SDL_GetRenderer(win));
+    for (int i = 0; i < 4; i++) { sa_drain_events(); sa_static_frame(ctx); }
+    ASSERT_TRUE(wlx_frame_delay(ctx) < 0.0f);
+
+    sa_drain_events();
+    Uint64 waited = sa_timed_wait(ctx, 150, 515);
+    ASSERT_TRUE(waited >= 120);       // the event ended it, less timer slop
+    ASSERT_TRUE(waited < 2000);
+    ASSERT_TRUE(sa_poll_user(515));
+
+    wlx_context_destroy(ctx);
+    free(ctx);
+    sa_close(win);
+}
+
+// A quit, or a window's close request, that the loop's poll took before it
+// drew an unchanged frame ends the wait that follows at once: otherwise an
+// idle application would sit in that wait, with its loop already told to
+// stop, until some other event arrived. A guard timer bounds the test.
+TEST(sdl3_wait_frame_returns_at_once_after_a_quit) {
+    SDL_Window *win = sa_open(200, 100);
+    ASSERT_TRUE(win != NULL);
+    WLX_Context *ctx = calloc(1, sizeof *ctx);
+    wlx_context_init_sdl3(ctx, win, SDL_GetRenderer(win));
+    for (int i = 0; i < 4; i++) { sa_drain_events(); sa_static_frame(ctx); }
+
+    const Uint32 types[2] = { SDL_EVENT_QUIT, SDL_EVENT_WINDOW_CLOSE_REQUESTED };
+    for (int k = 0; k < 2; k++) {
+        sa_close_arrives(ctx, win, types[k]);
+        ASSERT_TRUE(wlx_frame_delay(ctx) < 0.0f);
+        ASSERT_TRUE(sa_timed_wait(ctx, 2000, 516) < 200);
+        sa_drain_events();
+    }
+
+    // The quit arrives while the loop is idle in the wait. That wait
+    // returns for the event; the one after the loop's last frame returns at
+    // once as well.
+    sa_static_frame(ctx);
+    ASSERT_TRUE(wlx_frame_delay(ctx) < 0.0f);
+    sa_drain_events();
+    SDL_TimerID quit = SDL_AddTimer(100, sa_timer_push_quit, NULL);
+    ASSERT_TRUE(sa_timed_wait(ctx, 2000, 519) < 1000);
+    SDL_RemoveTimer(quit);
+    sa_close_arrives_polled(ctx);
+    ASSERT_TRUE(wlx_frame_delay(ctx) < 0.0f);
+    ASSERT_TRUE(sa_timed_wait(ctx, 2000, 520) < 200);
+
+    wlx_context_destroy(ctx);
+    free(ctx);
+    sa_close(win);
+}
+
+// An application may cancel the quit ("save changes?"). The wait that
+// returned for it has used it up: the one after waits for an event again.
+TEST(sdl3_wait_frame_waits_again_after_a_cancelled_quit) {
+    SDL_Window *win = sa_open(200, 100);
+    ASSERT_TRUE(win != NULL);
+    WLX_Context *ctx = calloc(1, sizeof *ctx);
+    wlx_context_init_sdl3(ctx, win, SDL_GetRenderer(win));
+    for (int i = 0; i < 4; i++) { sa_drain_events(); sa_static_frame(ctx); }
+
+    sa_close_arrives(ctx, win, SDL_EVENT_QUIT);
+    (void)sa_timed_wait(ctx, 2000, 517);
+    sa_drain_events();
+    sa_static_frame(ctx);
+    ASSERT_TRUE(wlx_frame_delay(ctx) < 0.0f);
+    sa_drain_events();
+    Uint64 waited = sa_timed_wait(ctx, 150, 518);
+    ASSERT_TRUE(waited >= 120);
+    ASSERT_TRUE(sa_poll_user(518));
 
     wlx_context_destroy(ctx);
     free(ctx);
@@ -792,9 +1238,10 @@ TEST(sdl3_wait_frame_returns_at_once_when_a_frame_is_due) {
 SUITE(adapter_sdl3) {
     RUN_TEST(sdl3_outline_honours_thickness);
     RUN_TEST(sdl3_diagonal_line_honours_thickness);
-    RUN_TEST(sdl3_legacy_text_callbacks_match_the_slice_pair);
+    RUN_TEST(sdl3_text_span_matches_the_whole_string);
     RUN_TEST(sdl3_rebound_context_restarts_text_input);
     RUN_TEST(sdl3_event_watch_survives_sdl_reinit);
+    RUN_TEST(sdl3_reinit_forgets_cursors_and_button_edges);
     RUN_TEST(sdl3_text_burst_ends_at_the_first_overflow);
     RUN_TEST(sdl3_preedit_state_machine);
     RUN_TEST(sdl3_field_move_clears_preedit);
@@ -803,9 +1250,18 @@ SUITE(adapter_sdl3) {
     RUN_TEST(sdl3_ttf_advances_registered_with_font_variants);
     RUN_TEST(sdl3_ttf_advances_end_at_the_measure);
     RUN_TEST(sdl3_ttf_measure_holds_across_scale);
+    RUN_TEST(sdl3_text_cache_lookup_cost_holds_at_any_fill);
+    RUN_TEST(sdl3_text_cache_full_window_evicts_least_recently_used);
+    RUN_TEST(sdl3_frame_hook_counts_each_frame_for_the_cache);
+    RUN_TEST(sdl3_text_cache_index_holds_through_removals);
+    RUN_TEST(sdl3_text_cache_stale_match_is_replaced);
+    RUN_TEST(sdl3_rebind_drops_retained_text);
     RUN_TEST(sdl3_wait_frame_ends_on_an_event_and_leaves_it_queued);
     RUN_TEST(sdl3_wait_frame_waits_out_a_timed_request);
     RUN_TEST(sdl3_wait_frame_returns_at_once_when_a_frame_is_due);
+    RUN_TEST(sdl3_wait_frame_blocks_until_an_event_arrives);
+    RUN_TEST(sdl3_wait_frame_returns_at_once_after_a_quit);
+    RUN_TEST(sdl3_wait_frame_waits_again_after_a_cancelled_quit);
 }
 
 int main(void) {

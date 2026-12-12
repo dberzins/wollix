@@ -1,14 +1,6 @@
 // test_edge_cases.c - edge-case tests for layout math, geometry, and color
 // Covers: zero-size slots, negative values, very large layouts, degenerate rects.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-
 #define EDGE_EPS 0.01f
 
 // ============================================================================
@@ -242,12 +234,12 @@ TEST(edge_intersect_negative_coords) {
 }
 
 // ============================================================================
-// wlx_get_align_rect edge cases
+// wlx_align_rect edge cases
 // ============================================================================
 
 TEST(edge_align_zero_size_parent) {
     WLX_Rect parent = wlx_rect(50, 50, 0, 0);
-    WLX_Rect r = wlx_get_align_rect(parent, 100, 100, WLX_CENTER);
+    WLX_Rect r = wlx_align_rect(parent, 100, 100, WLX_CENTER);
     // Parent is 0x0 -> child can't be bigger, w/h clamped to parent (0)
     ASSERT_EQ_F(r.w, 0.0f, EDGE_EPS);
     ASSERT_EQ_F(r.h, 0.0f, EDGE_EPS);
@@ -255,7 +247,7 @@ TEST(edge_align_zero_size_parent) {
 
 TEST(edge_align_zero_size_child) {
     WLX_Rect parent = wlx_rect(0, 0, 400, 300);
-    WLX_Rect r = wlx_get_align_rect(parent, 0, 0, WLX_CENTER);
+    WLX_Rect r = wlx_align_rect(parent, 0, 0, WLX_CENTER);
     // 0-size child -> w/h set to 0 (width >= 0 && parent.w > width is true)
     ASSERT_EQ_F(r.w, 0.0f, EDGE_EPS);
     ASSERT_EQ_F(r.h, 0.0f, EDGE_EPS);
@@ -268,7 +260,7 @@ TEST(edge_align_zero_size_child) {
 TEST(edge_align_child_equals_parent) {
     // Child exactly matches parent -> no movement needed
     WLX_Rect parent = wlx_rect(10, 20, 300, 200);
-    WLX_Rect r = wlx_get_align_rect(parent, 300, 200, WLX_CENTER);
+    WLX_Rect r = wlx_align_rect(parent, 300, 200, WLX_CENTER);
     // width > 0 but parent.w > width is false (300 > 300 is false)
     // So no centering applied, x stays at parent.x, w stays at parent.w
     ASSERT_EQ_F(r.x, 10.0f, EDGE_EPS);
@@ -280,35 +272,35 @@ TEST(edge_align_child_equals_parent) {
 TEST(edge_align_negative_dims) {
     // Both width and height < 0 -> returns parent rect unchanged
     WLX_Rect parent = wlx_rect(10, 20, 300, 200);
-    WLX_Rect r = wlx_get_align_rect(parent, -1, -1, WLX_CENTER);
+    WLX_Rect r = wlx_align_rect(parent, -1, -1, WLX_CENTER);
     ASSERT_EQ_RECT(r, parent, EDGE_EPS);
 }
 
 // ============================================================================
-// wlx_point_in_rect edge cases
+// wlx_rect_contains edge cases
 // ============================================================================
 
 TEST(edge_point_zero_size_rect) {
     // Zero-dimension rect -> nothing is inside
-    ASSERT_FALSE(wlx_point_in_rect(50, 50, 50, 50, 0, 0));
-    ASSERT_FALSE(wlx_point_in_rect(50, 50, 50, 50, 0, 10));
-    ASSERT_FALSE(wlx_point_in_rect(50, 50, 50, 50, 10, 0));
+    ASSERT_FALSE(wlx_rect_contains(wlx_rect(50, 50, 0, 0), 50, 50));
+    ASSERT_FALSE(wlx_rect_contains(wlx_rect(50, 50, 0, 10), 50, 50));
+    ASSERT_FALSE(wlx_rect_contains(wlx_rect(50, 50, 10, 0), 50, 50));
 }
 
 TEST(edge_point_negative_coords) {
     // Rect at negative coordinates
-    ASSERT_TRUE(wlx_point_in_rect(-10, -10, -20, -20, 40, 40));
-    ASSERT_FALSE(wlx_point_in_rect(-21, -21, -20, -20, 40, 40));
-    ASSERT_TRUE(wlx_point_in_rect(19, 19, -20, -20, 40, 40));
-    ASSERT_FALSE(wlx_point_in_rect(20, 20, -20, -20, 40, 40));  // exclusive
+    ASSERT_TRUE(wlx_rect_contains(wlx_rect(-20, -20, 40, 40), -10, -10));
+    ASSERT_FALSE(wlx_rect_contains(wlx_rect(-20, -20, 40, 40), -21, -21));
+    ASSERT_TRUE(wlx_rect_contains(wlx_rect(-20, -20, 40, 40), 19, 19));
+    ASSERT_FALSE(wlx_rect_contains(wlx_rect(-20, -20, 40, 40), 20, 20));  // exclusive
 }
 
 TEST(edge_point_unit_rect) {
     // 1x1 rect -> only the top-left pixel is inside
-    ASSERT_TRUE(wlx_point_in_rect(5, 5, 5, 5, 1, 1));
-    ASSERT_FALSE(wlx_point_in_rect(6, 5, 5, 5, 1, 1));
-    ASSERT_FALSE(wlx_point_in_rect(5, 6, 5, 5, 1, 1));
-    ASSERT_FALSE(wlx_point_in_rect(4, 5, 5, 5, 1, 1));
+    ASSERT_TRUE(wlx_rect_contains(wlx_rect(5, 5, 1, 1), 5, 5));
+    ASSERT_FALSE(wlx_rect_contains(wlx_rect(5, 5, 1, 1), 6, 5));
+    ASSERT_FALSE(wlx_rect_contains(wlx_rect(5, 5, 1, 1), 5, 6));
+    ASSERT_FALSE(wlx_rect_contains(wlx_rect(5, 5, 1, 1), 4, 5));
 }
 
 // ============================================================================
@@ -390,71 +382,47 @@ TEST(edge_opacity_negative) {
 
 // ── Border clamp ────────────────────────────────────────────────────────────
 
+// One frame drawing one outline: the replay leaves its thickness and colour
+// in the mock's last-border record.
+static void border_clamp_frame(WLX_Context *ctx, float thick, WLX_Color c) {
+    test_frame_begin(ctx, 0, 0, false, false);
+    wlx_draw_rect_lines(ctx, (WLX_Rect){ 10, 10, 100, 50 }, thick, c);
+    test_frame_end(ctx);
+}
+
 TEST(border_clamp_subpixel) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
-    test_frame_begin(&ctx, 0, 0, false, false);
-    ctx.immediate_mode = true;
-
-    WLX_Rect r = {10, 10, 100, 50};
     WLX_Color white = {255, 255, 255, 255};
 
     // Sub-pixel: thick clamped to 1px, alpha scaled by thickness
-    wlx_draw_rect_lines(&ctx, r, 0.5f, white);
+    border_clamp_frame(&ctx, 0.5f, white);
     ASSERT_EQ_F(_mock_last_border_thick, 1.0f, 0.001f);
     ASSERT_EQ_INT(_mock_last_border_color.a, 128);  // 255 * 0.5 ≈ 128
 
-    wlx_draw_rect_lines(&ctx, r, 0.3f, white);
+    border_clamp_frame(&ctx, 0.3f, white);
     ASSERT_EQ_F(_mock_last_border_thick, 1.0f, 0.001f);
     ASSERT_EQ_INT(_mock_last_border_color.a, 77);   // 255 * 0.3 ≈ 77
 
-    wlx_draw_rect_lines(&ctx, r, 0.001f, white);
+    border_clamp_frame(&ctx, 0.001f, white);
     ASSERT_EQ_F(_mock_last_border_thick, 1.0f, 0.001f);
     ASSERT_TRUE(_mock_last_border_color.a <= 1);     // nearly transparent
 
     // At or above 1px: no alpha change
-    wlx_draw_rect_lines(&ctx, r, 1.0f, white);
+    border_clamp_frame(&ctx, 1.0f, white);
     ASSERT_EQ_F(_mock_last_border_thick, 1.0f, 0.001f);
     ASSERT_EQ_INT(_mock_last_border_color.a, 255);   // unchanged
 
-    wlx_draw_rect_lines(&ctx, r, 2.5f, white);
+    border_clamp_frame(&ctx, 2.5f, white);
     ASSERT_EQ_F(_mock_last_border_thick, 2.5f, 0.001f);
     ASSERT_EQ_INT(_mock_last_border_color.a, 255);   // unchanged
 
     // Sub-pixel with pre-existing partial alpha
     WLX_Color half = {255, 255, 255, 128};
-    wlx_draw_rect_lines(&ctx, r, 0.5f, half);
+    border_clamp_frame(&ctx, 0.5f, half);
     ASSERT_EQ_F(_mock_last_border_thick, 1.0f, 0.001f);
     ASSERT_EQ_INT(_mock_last_border_color.a, 64);    // 128 * 0.5 = 64
 
-    test_frame_end(&ctx);
-    wlx_context_destroy(&ctx);
-}
-
-// ── wlx_begin_immediate opt-out ─────────────────────────────────────────────
-
-TEST(begin_immediate_dispatches_directly) {
-    WLX_Context ctx;
-    test_ctx_init(&ctx, 400, 300);
-
-    // Use wlx_begin_immediate instead of test_frame_begin
-    memset(&_test_staged_input, 0, sizeof(_test_staged_input));
-    wlx_begin_immediate(&ctx, ctx.rect, _test_input_handler);
-
-    // immediate_mode should be set
-    ASSERT_TRUE(ctx.immediate_mode);
-
-    // Draws should dispatch directly, observable via mock state
-    WLX_Rect r = {10, 20, 100, 50};
-    WLX_Color white = {255, 255, 255, 255};
-    wlx_draw_rect_lines(&ctx, r, 3.0f, white);
-    ASSERT_EQ_F(_mock_last_border_thick, 3.0f, 0.001f);
-    ASSERT_EQ_INT(_mock_last_border_color.a, 255);
-
-    // No commands should be recorded
-    ASSERT_EQ_INT((int)ctx.arena.commands.count, 0);
-
-    test_frame_end(&ctx);
     wlx_context_destroy(&ctx);
 }
 
@@ -490,13 +458,13 @@ SUITE(edge_cases) {
     RUN_TEST(edge_intersect_adjacent);
     RUN_TEST(edge_intersect_negative_coords);
 
-    // wlx_get_align_rect
+    // wlx_align_rect
     RUN_TEST(edge_align_zero_size_parent);
     RUN_TEST(edge_align_zero_size_child);
     RUN_TEST(edge_align_child_equals_parent);
     RUN_TEST(edge_align_negative_dims);
 
-    // wlx_point_in_rect
+    // wlx_rect_contains
     RUN_TEST(edge_point_zero_size_rect);
     RUN_TEST(edge_point_negative_coords);
     RUN_TEST(edge_point_unit_rect);
@@ -515,7 +483,4 @@ SUITE(edge_cases) {
 
     // Border clamp
     RUN_TEST(border_clamp_subpixel);
-
-    // Opt-out (wlx_begin_immediate)
-    RUN_TEST(begin_immediate_dispatches_directly);
 }

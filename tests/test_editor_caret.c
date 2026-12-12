@@ -520,7 +520,7 @@ TEST(caret_scrollbar_press_excluded) {
     // the caret (thumb spans y 4..24.6 at scroll 0).
     ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, 390, 60, false, false, 0.0f, 0, NULL);
     ev_frame_full(&ctx, buf, sizeof(buf), &len, 0, 390, 10, true, true, 0.0f, 0, NULL);
-    ASSERT_TRUE(st->caret.dragging_scrollbar);
+    ASSERT_TRUE(st->caret.vbar.active);
     ASSERT_EQ_INT((long)caret_before, (long)st->caret.cursor_pos);
     wlx_context_destroy(&ctx);
 }
@@ -541,15 +541,14 @@ TEST(caret_cluster_click_and_vertical_motion_land_on_boundaries) {
     ev_frame(&ctx, buf, sizeof(buf), &len, 0);
     ev_frame(&ctx, buf, sizeof(buf), &len, 0);
     WLX_Editor_State *st = ev_state(&ctx);
-    WLX_Editor_Line_Index *idx = ev_index(&ctx);
+    WLX_Line_Index *idx = ev_index(&ctx);
     ASSERT_TRUE(st != NULL && idx != NULL);
 
     // The hit test a click resolves through, swept across the family and
     // its neighbours: only 2 or 20 come back, split at the midpoint.
     WLX_Text_Style ts = { .font_size = 10 };
     for (float cx = 8.0f; cx <= 102.0f; cx += 1.0f) {
-        size_t off = wlx_editor_offset_at_x(&ctx, buf, len, ts, idx->geom.env.line_h,
-            idx->geom.env.tab_advance, idx, &idx->geom, 0, 1000.0f, 0.0f, cx);
+        size_t off = wlx_editor_offset_at_x(&(WLX_Text_Measure_Args){ &ctx, buf, len, ts, idx->geom.env.tab_advance, 0.0f }, idx->geom.env.line_h, idx, &idx->geom, 0, 1000.0f, 0.0f, cx);
         size_t want = cx < 55.0f ? 2 : 20;
         ASSERT_EQ_INT((long)want, (long)off);
     }

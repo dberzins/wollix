@@ -1,6 +1,6 @@
 {
   "name": "wollix",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "A header-only, immediate-mode UI toolkit for C11 that includes a text editor, with backends for Raylib, SDL3 and the web.",
   "homepage": "https://github.com/dberzins/wollix",
   "license": "MIT",

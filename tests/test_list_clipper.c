@@ -2,17 +2,6 @@
 // Covers fixed-pitch range math, positioning via spacers, virtualization
 // (visible count independent of total count), and variable-height mode.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // Stable source location for the panel state across frames within a test.
 static WLX_Scroll_Panel_State *lc_open(WLX_Context *ctx, float total) {
     wlx_layout_begin(ctx, 1, WLX_VERT);
@@ -30,7 +19,7 @@ static void lc_close(WLX_Context *ctx) {
 // Build the visible rows as empty nested layouts (no draw). Exercises the
 // spacer + row interaction under WLX_DEBUG.
 static void lc_build_rows(WLX_Context *ctx, const WLX_List_Clipper *c) {
-    for (int i = c->first; i < c->last; i++) {
+    for (size_t i = c->first; i < c->last; i++) {
         wlx_layout_begin(ctx, 1, WLX_VERT);
         wlx_layout_end(ctx);
     }
@@ -57,8 +46,8 @@ TEST(clipper_range_top) {
 
     test_frame_begin(&ctx, 0, 0, false, false);
     lc_open(&ctx, wlx_list_clipper_height(100, 20.0f, NULL));
-    WLX_Rect vp = wlx_get_scroll_panel_viewport(&ctx);
-    float off = wlx_get_scroll_panel_offset(&ctx);
+    WLX_Rect vp = wlx_scroll_panel_viewport(&ctx);
+    float off = wlx_scroll_panel_offset(&ctx);
     ASSERT_EQ_F(off, 0.0f, 0.5f);
 
     WLX_List_Clipper c = wlx_list_clipper_begin(&ctx, 100, 20.0f, .id = "rows");
@@ -91,8 +80,8 @@ TEST(clipper_range_scrolled_and_position) {
     // Frame 2: offset is now 500; check range and first-row placement.
     test_frame_begin(&ctx, 0, 0, false, false);
     lc_open(&ctx, total);
-    WLX_Rect vp = wlx_get_scroll_panel_viewport(&ctx);
-    float off = wlx_get_scroll_panel_offset(&ctx);
+    WLX_Rect vp = wlx_scroll_panel_viewport(&ctx);
+    float off = wlx_scroll_panel_offset(&ctx);
     ASSERT_EQ_F(off, 500.0f, 1.0f);
 
     WLX_List_Clipper c = wlx_list_clipper_begin(&ctx, 100, 20.0f, .id = "rows");
@@ -100,7 +89,7 @@ TEST(clipper_range_scrolled_and_position) {
     ASSERT_EQ_INT(c.last, (int)ceilf((off + vp.h) / 20.0f)); // 40
 
     // The first built row should sit at the viewport top: y = vp.y - off + before.
-    for (int i = c.first; i < c.last; i++) {
+    for (size_t i = c.first; i < c.last; i++) {
         wlx_layout_begin(&ctx, 1, WLX_VERT);
         if (i == c.first) {
             WLX_Layout *row = &wlx_pool_layouts(&ctx)[ctx.arena.layouts.count - 1];
@@ -195,7 +184,7 @@ TEST(clipper_variable_range_top) {
     ASSERT_EQ_F(wlx_list_clipper_item_height(&c, 0), 50.0f, 0.01f);
     ASSERT_EQ_F(wlx_list_clipper_item_height(&c, 1), 10.0f, 0.01f);
     ASSERT_EQ_F(wlx_list_clipper_item_height(&c, 2), 140.0f, 0.01f);
-    for (int i = c.first; i < c.last; i++) {
+    for (size_t i = c.first; i < c.last; i++) {
         wlx_layout_auto_slot_px(&ctx, wlx_list_clipper_item_height(&c, i));
         wlx_layout_begin(&ctx, 1, WLX_VERT);
         wlx_layout_end(&ctx);
@@ -225,7 +214,7 @@ TEST(clipper_variable_range_scrolled) {
     // Frame 2: offset 150, bottom ~250 -> items 2,3 visible.
     test_frame_begin(&ctx, 0, 0, false, false);
     lc_open(&ctx, total);
-    float off = wlx_get_scroll_panel_offset(&ctx);
+    float off = wlx_scroll_panel_offset(&ctx);
     ASSERT_EQ_F(off, 150.0f, 1.0f);
     WLX_List_Clipper c = wlx_list_clipper_begin(&ctx, 5, 20.0f,
         .id = "rows", .item_offsets = offs);

@@ -7,8 +7,498 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-12
+
+The cleanup release: a smaller and more regular public API, fonts on the
+web, and about fifty fixes. Getters drop `get_`, counts are `size_t`,
+option structs declare only the fields their widget reads, and helpers
+and types meant for the library itself are now internal. A custom backend
+moves to contract v3, where one text pair takes byte spans. Most of these
+breaks stop the build at the old name; a few change only behaviour, such
+as the inputbox's `.wrap`, now off by default. Each is listed under
+Changed (Breaking) with its migration. On the web, an application can
+load its own fonts, text spacing is honoured, and paging through a long
+document spends several times less on measuring text. `wlx_slot_rect`
+gives a custom widget a layout slot of its own, and sliders work from the
+keyboard. A Raylib loop that rests between frames answers a key sooner,
+and SDL3 text no longer slows down with every page an application shows.
+The API is not frozen yet: that waits for the release announced as the
+1.0 candidate.
+
+### Changed (Breaking)
+
+- **List counts and the error count are `size_t`.** A count, or an
+  index that can never be "none", is a `size_t`; a value that carries a
+  "none" or "next" sentinel stays `int` (a dropdown's `selected`, a
+  grid cell's `-1`).
+  - `wlx_list_clipper_begin` and `wlx_list_clipper_height` take a
+    `size_t item_count`, and `wlx_list_clipper_item_height` a `size_t`
+    index.
+  - `WLX_List_Clipper`'s `first`, `last` and `count` are `size_t`.
+  - `wlx_error_count` returns `size_t`.
+  - A negative `int` count used to be read as an empty list. Converted
+    to `size_t`, it is now past `PTRDIFF_MAX`: `wlx_list_clipper_begin`
+    reports `WLX_ERR_BAD_ARGUMENT` and builds no rows, and
+    `wlx_list_clipper_height` returns 0.
+  - **Migration:** loop with `for (size_t i = c.first; i < c.last; i++)`,
+    and keep counts you pass in a `size_t`. An `int` loop variable is a
+    sign-compare warning under `-Wextra`.
+- **Getters drop `get_`, and shared constants drop a widget's name.**
+  A call that only reads current state is named for what it returns
+  (`wlx_last_rect`, `wlx_frame_time`); one that creates or claims
+  something keeps its verb (`wlx_get_state`, `wlx_get_interaction`). A
+  constant read by more than one widget is not named after one of them.
+
+  | Before | After |
+  |---|---|
+  | `wlx_get_parent_rect` | `wlx_parent_rect` |
+  | `wlx_get_scroll_panel_viewport` | `wlx_scroll_panel_viewport` |
+  | `wlx_get_scroll_panel_offset` | `wlx_scroll_panel_offset` |
+  | `wlx_get_opacity` | `wlx_opacity` |
+  | `wlx_get_align_rect` | `wlx_align_rect` |
+  | `WLX_INPUTBOX_CONTENT_PADDING` | `WLX_TEXT_FIELD_CONTENT_PADDING` |
+  | `WLX_SCROLL_PANEL_DEFAULT_WHEEL_SCROLL_SPEED` | `WLX_WHEEL_SCROLL_SPEED` |
+  | `WLX_EDITOR_MAX_LINE_UNITS` | `WLX_TEXT_LINE_MAX_UNITS` |
+  | `WLX_Editor_Line_Index` (inside `WLX_Context`) | `WLX_Line_Index` |
+
+  - **Migration:** rename the calls and constants as in the table. A
+    build that defines `WLX_EDITOR_MAX_LINE_UNITS` to change the
+    budget defines `WLX_TEXT_LINE_MAX_UNITS` instead: the old name is
+    no longer read, and nothing reports it.
+- **Five widget states are internal.** `WLX_Inputbox_State`,
+  `WLX_Scroll_Panel_State`, `WLX_Dropdown_State`, `WLX_Menu_State` and
+  `WLX_Tooltip_State` are defined only in the implementation now. No
+  public function takes one; each is the record a widget keeps between
+  frames.
+  - **Migration:** code that reached into a widget's state through
+    `wlx_get_state` with these types reads the widget's own outputs
+    instead (its return value, `out_*` options, `wlx_last_rect`), or
+    keeps its own state.
+- **The sub-arena helpers are internal.** `wlx_sub_arena_init`,
+  `_reserve`, `_alloc`, `_alloc_bytes`, `_reset`, `_destroy`, `_at` and
+  `_bytes_at` now exist only in the file that defines
+  `WOLLIX_IMPLEMENTATION`. They were documented as operations on
+  `WLX_Sub_Arena`, the buffer behind each of the context's frame arenas,
+  and any source file could call them. The type stays in the header,
+  because `WLX_Context` embeds it.
+  - **Migration:** there is no replacement, since they managed the
+    library's own buffers. Code that kept data in a `WLX_Sub_Arena` keeps
+    it in a growable array of its own.
+- **`WLX_SHORT_NAMES` is removed.** The opt-in un-prefixed aliases
+  (`layout_begin`, `button`, `slider` and the rest) doubled the names to
+  document and test for a few saved characters. Defining the flag now
+  does nothing.
+  - **Migration:** spell the `wlx_` names (`layout_begin` becomes
+    `wlx_layout_begin`), or keep the aliases you use as your own
+    `#define`s.
+- **Dead knobs, types and a debug flag removed.**
+  - **Style constants:** `WLX_STYLE_ROW_HEIGHT`, `_BUTTON_HEIGHT`,
+    `_INPUT_HEIGHT`, `_BORDER_WIDTH` and `_ROUNDNESS` had no reader.
+    `WLX_STYLE_HEADING_FONT_SIZE` and `WLX_STYLE_CONTENT_PADDING` were read
+    only by the gallery (and by a NULL-theme branch that never ran), so
+    the gallery keeps its own. `WLX_SCISSOR_STACK_MAX` moves to the
+    limits block, unchanged.
+  - **Types:** `WLX_Scratch_Offsets` and `WLX_Scratch_Bytes` were unused.
+  - **`WLX_MEMORY_DEBUG`** is gone: it printed every internal allocation.
+    The allocation wrappers no longer take a site, so the header no
+    longer uses `__FUNCTION__`. Defining the flag does nothing.
+    `WLX_SLOT_MINMAX_REDISTRIBUTE`, already ignored, is no longer
+    mentioned.
+  - **Migration:** a define of a removed knob does nothing; delete it.
+    For allocation counts build with `WLX_PERF`; for leaks use
+    AddressSanitizer (`make test-asan`).
+- **One mouse-button pair; `wlx_get_interaction` takes its call site;
+  context setup without the wiping init.**
+  - **Mouse buttons:** `WLX_Mouse_Button` (`WLX_MOUSE_LEFT`, `_RIGHT`,
+    `_MIDDLE`) with `wlx_is_mouse_down(ctx, button)` and
+    `wlx_is_mouse_pressed(ctx, button)` replace
+    `wlx_is_mouse_right_down`, `_right_clicked`, `_middle_down` and
+    `_middle_clicked`. They mirror the key queries, and the left button
+    has them too.
+  - **The interaction query:** `wlx_get_interaction(ctx, rect, flags)` is
+    a macro that supplies `__FILE__` / `__LINE__`. The function is
+    `wlx_get_interaction_impl`, for a custom widget that passes its
+    caller's site.
+  - **Context setup:** `wlx_context_init` is removed: a zeroed context is
+    the starting point. `wlx_context_init_ex` becomes
+    `wlx_context_set_allocators(ctx, cfg)`. It no longer zeroes the
+    context, so calling it after the adapter's init no longer wipes the
+    backend. After the first frame it is reported and ignored.
+  - **Migration:**
+    - `wlx_is_mouse_right_down(ctx)` becomes
+      `wlx_is_mouse_down(ctx, WLX_MOUSE_RIGHT)`, and each `_clicked` form
+      becomes `wlx_is_mouse_pressed`;
+    - drop the `__FILE__, __LINE__` arguments of `wlx_get_interaction`,
+      or call `wlx_get_interaction_impl` with a site of your own;
+    - replace `wlx_context_init(&ctx)` with zeroing the context, and
+      `wlx_context_init_ex(&ctx, &cfg)` with zeroing plus
+      `wlx_context_set_allocators(&ctx, &cfg)` before the first frame.
+- **The layout constructors are internal; one slot-style call; a plain
+  `wlx_split_end`.**
+  - **Internal now:** `wlx_create_layout`, `wlx_create_layout_auto`,
+    `wlx_create_grid`, `wlx_create_grid_auto` and `wlx_get_slot_rect`
+    were public, though only the begin / end calls build on them. Open
+    layouts with the begin macros.
+  - **`wlx_point_in_rect` is removed.** It converted its ints and called
+    `wlx_rect_contains`.
+  - **`wlx_grid_cell_style` is merged into `wlx_slot_style`,** which now
+    styles the next slot of a linear layout or the next cell of a grid.
+    Only "no layout open" is reported; a layout of either kind is
+    valid.
+  - **One rule for the pending style:** a new style replaces any pending
+    one. `wlx_grid_cell` sets the next cell's style the same way, so a
+    cell placed without a style now clears an earlier `wlx_slot_style`
+    (it used to keep it).
+  - **`wlx_split_end` is a plain function,** not a macro over
+    `wlx_split_end_impl`. C callers do not change.
+  - **Migration:**
+    - open layouts with the begin macros;
+    - `wlx_point_in_rect(px, py, x, y, w, h)` becomes
+      `wlx_rect_contains(wlx_rect(x, y, w, h), px, py)`;
+    - rename `wlx_grid_cell_style` to `wlx_slot_style`, and style a cell
+      after its `wlx_grid_cell` (or pass the style to `wlx_grid_cell`);
+    - a C++ caller of `wlx_split_end_impl` calls `wlx_split_end`.
+- **`wlx_begin_immediate` is removed; every frame records and replays.**
+  The opt-out sent draws straight to the backend during the frame. It
+  skipped the replay that the slot offsets, the scissor clamps, the
+  overlay layers and the frame-demand comparison rest on: under it,
+  `wlx_frame_delay` always read 0, so the application never rested.
+  `WLX_Context.immediate_mode` goes with it.
+  - **Migration:** call `wlx_begin`. A backend receives the same calls,
+    in order, inside `wlx_end`. A test that read the backend in the
+    middle of a frame reads it after `wlx_end`.
+- **Input state v3: `mouse_held` removed, and the struct re-packed.**
+  `WLX_Input_State.mouse_held` was a legacy twin of `mouse_down` that no
+  core path read. The fields are now grouped: mouse (the three buttons
+  together), wheel, keys, committed text, composition. The size is
+  unchanged.
+  - **The web host** writes the new offsets, which the module asserts.
+    Serve `web/wollix_wasm.js` with a module built from this release.
+  - **The host** now reads the input block's address only from the
+    module's exported `wlx_wasm_input_state` global, and no longer offers
+    seven unused `env` math imports (`roundf` and the rest).
+    `wlx_wasm_get_input_ptr` is removed.
+  - **Migration:** stop writing `mouse_held`; a host that writes the
+    struct by byte offset takes the new ones from `wollix_wasm.h`'s
+    asserts.
+- **Backend contract v3: one text pair, taking byte spans.**
+  `WLX_BACKEND_CONTRACT_VERSION` is 3. `WLX_Backend.draw_text` and
+  `measure_text` now take `(text, len)` byte spans, and are required.
+  - **Removed:** the NUL-terminated pair, the `draw_text_slice` /
+    `measure_text_slice` member names, and the core's fallback that
+    copied spans for a table without the span pair.
+  - **What a callback receives:**
+    - a span is never NUL-terminated at `len`, and never `NULL` (an empty
+      span is `("", 0)`);
+    - `measure_text` always receives both output pointers.
+  - **Member order:** the table lists its required callbacks first, then
+    the optional ones.
+  - **`wlx_begin` refuses a version 2 table** in every build. The core's
+    own text functions keep their names: `wlx_draw_text` /
+    `wlx_measure_text` take a C string, `wlx_draw_text_slice` /
+    `wlx_measure_text_slice` take a span.
+  - **The web host** (`web/wollix_wasm.js`) no longer provides the
+    NUL-terminated `draw_text` / `measure_text` imports. Serve it with a
+    module built from this release.
+  - **Migration:**
+    - a table that set `draw_text_slice` / `measure_text_slice` renames
+      them to `draw_text` / `measure_text` and drops the NUL-terminated
+      pair;
+    - a table with only the NUL-terminated pair wraps each callback under
+      the span signature, copying the span into a NUL-terminated buffer
+      first (in the file that defines `WOLLIX_IMPLEMENTATION`,
+      `WLX_CStr_Tmp` does this: a stack buffer, a heap one for long
+      spans);
+    - either way, set `.contract_version = WLX_BACKEND_CONTRACT_VERSION`.
+- **Option structs declare only fields their widget reads.** Several
+  fields did nothing, and the docs said so case by case. They are
+  deleted, and the toggle's roundness now works.
+  - **The toggle and the slider take the stroke group:** `border_color`,
+    `border_width`, `roundness`, `rounded_segments`, shadow and glow
+    (`WLX_STROKE_FIELDS`), not the whole border group. Their per-side
+    border, `corner_radius`, `rounded_corners` and gradient fields were
+    never drawn.
+  - **The toggle honours `roundness`** for its track and its thumb. Unset
+    is `1.0`, the pill it always drew; `.roundness = 0` draws a square
+    switch.
+  - **Deleted:**
+    - `WLX_Split_Opt.second_back_color`: colour the second pane with
+      `wlx_split_next(.back_color = ...)`;
+    - the toggle's and the radio's `back_color`;
+    - the tooltip's `content_align`;
+    - `.overflow` on `wlx_layout_begin` and the grids, with
+      `WLX_Layout.overflow`. `overflow` stays on every widget; it now
+      belongs to the sizing fields (`WLX_WIDGET_SIZING_FIELDS`), not
+      the placement fields.
+  - **Migration:** delete the designator; none of these fields had an
+    effect. For the split, move the colour to `wlx_split_next`.
+- **The menu button's `menu_width` is `list_width`, and `0` means zero.**
+  It joins the other `list_*` fields that style the button's list, and it
+  follows the unset rule of the menu's own `width`. Unset (omitted, or
+  `WLX_UNSET`) is the face's resolved width, as before. `0` is now a
+  zero-width list; it used to mean the face's width.
+  - **Migration:** rename `.menu_width = w` to `.list_width = w`. Where
+    `.menu_width = 0` asked for the face's width, delete the designator.
+- **The inputbox's `.wrap` is off by default and wraps only the body; a
+  new `.label_wrap` wraps the label.** `.wrap` defaulted to `true` and
+  reached both the multiline body and the label. A multiline
+  `wlx_inputbox` now keeps each line on one row unless it asks for
+  `.wrap = true`. A label too wide for its field wraps only under
+  `.label_wrap` (default `false`); otherwise it is clipped at the field
+  box. A single-line or password field still ignores `.wrap`.
+  `wlx_textarea` presets `.wrap` and `.label_wrap`, so a textarea looks
+  as before.
+  - **Migration:** a multiline `wlx_inputbox` that relied on wrapping
+    becomes `wlx_textarea`, or adds `.wrap = true` (and `.label_wrap =
+    true` for a long label in a narrow field).
+- **In a wrapped editor, HOME and END stay on the caret's visual row.**
+  Under `.wrap`, `wlx_editor`'s HOME and END went to the start and the
+  end of the caret's whole document line, several rows away on a wrapped
+  paragraph. They now go to the start and the end of the row the caret
+  is on, as in the textarea. END stops at the row's last caret position,
+  before a soft break. Ctrl/Cmd+Home/End still go to the document ends,
+  and an unwrapped editor is unchanged. Keyboard behaviour only; no code
+  change is needed.
+- **`wlx_radio` returns whether the selection changed.** It returned `true`
+  for any click, including a click on the option already selected. It now
+  returns `true` only on the frame its click changed `*active`, as
+  `wlx_checkbox`, `wlx_toggle` and `wlx_slider` report a change. Migration:
+  code that needs every click, the reselect included, compares `*active`
+  with the option's index after the call instead.
+- **A scrollbar thumb's drag state has one shape.** The thumb gesture
+  fields of a widget's state become one embedded struct,
+  `WLX_Thumb_Drag` (`active`, `offset`, `frozen_range`). Code that read
+  an editor's directly renames:
+  - `WLX_Text_Edit_State`, the editor's `caret`:
+    `dragging_scrollbar` -> `vbar.active`, `sb_drag_offset` ->
+    `vbar.offset`;
+  - `WLX_Editor_State`: `dragging_hbar` -> `hbar.active`,
+    `hb_drag_offset` -> `hbar.offset`, `hb_drag_content_w` ->
+    `hbar.frozen_range`.
+
+  A release now returns the whole struct to zero; the offset and the
+  frozen range used to keep their last values.
+- **The frame time is `wlx_frame_time`, and any source file can call
+  it.** `wlx_get_frame_time` existed only in the file that defines
+  `WOLLIX_IMPLEMENTATION`, so a timer in a widget written in another file
+  had no frame time to read. It is now declared with the rest of the API
+  as `float wlx_frame_time(const WLX_Context *ctx)`, with the same value.
+  Migration: rename `wlx_get_frame_time` to `wlx_frame_time`.
+- **`wlx_get_available_width` and `wlx_get_available_height` are
+  removed.** They returned the size of the innermost layout's rect.
+  Migration: `wlx_parent_rect(ctx).w` and `.h`.
+- **`wlx_calc_cursor_position` is removed.** It returned where a caret
+  would sit after the last byte of a text laid out like a label, and no
+  widget used it. Migration: for one line, measure the text with
+  `wlx_measure_text` and add its width to the line's x.
+
+### Added
+
+- **`wlx_slot_rect` and `wlx_rect_divide`: a slot of your own.**
+  - **`wlx_slot_rect(ctx, ...)`** takes the next slot as a widget does and
+    returns its rect, drawing nothing. `pos`, `span` and the slot
+    paddings apply, and a set `width` / `height` places a sized rect in
+    the slot. In a CONTENT slot it reports only the size it is given.
+    It replaces opening a layout, calling `wlx_widget` and reading
+    `wlx_last_rect` to get a rect to draw in.
+  - **`wlx_rect_divide(r, orient, count, sizes, gap, out)`** divides a
+    rect as a layout of the same slots would, with no context: for
+    drawing that splits a rect itself, such as a chart's bars. CONTENT
+    and FILL resolve as FLEX(1), and `sizes == NULL` divides equally.
+- **The slider works from the keyboard.** Every enabled slider is now a
+  Tab stop and draws the focus ring. While it holds the ring, Left/Down
+  and Right/Up move it by one step, PageDown/PageUp by ten, and Home/End
+  to `min_value`/`max_value`. A held key repeats, and a key that moves
+  the value returns `true`, as a drag does. Keys never act on a hovered
+  slider that does not hold the ring, and Enter and Space do nothing on
+  it. The new `.step` sets the keys' step (`0` = a hundredth of the
+  range); dragging stays continuous. Sliders join the Tab order of every
+  form that has them.
+- **`wlx_set_debug_warn_handler` routes a debug build's warnings.** A
+  `WLX_DEBUG` build's warnings (a widget hit twice without an id push, a
+  clipped widget, an option struct not built from its defaults) go to the
+  receiver it installs, which can be set before the first frame. Without
+  one they print through `WLX_ERROR_PRINT`, the sink contract errors use,
+  so they also reach the console on bare WASM, where `stderr` printed
+  nothing. The receiver was reachable only through the debug context's
+  private struct, which does not exist before the first frame.
+- **Fonts on the web.**
+  - `wlx_wasm_font_load(path)` loads a font file served beside the page
+    and returns its handle at once, for the theme's `font` or an option's
+    `.font`, as `wlx_font_from_raylib` and `wlx_font_from_sdl3` do on the
+    desktop. `wlx_wasm_font_unload` removes one. Until now the web host
+    drew every face in the browser's sans-serif and ignored the handle.
+  - The host fetches the file and builds the face from its bytes.
+  - The host holds the first frame until the faces requested in
+    `wlx_wasm_init` have loaded or failed, for at most three seconds,
+    including a frame init asks for and one a Ctrl+C or Ctrl+X runs for
+    the clipboard. A
+    face that arrives later swaps in on the next frame, which the host
+    wakes for, and text is measured again once.
+  - A face that failed to load is reported once on the console, and draws
+    in the default face.
+  - A face whose glyph widths add up, a monospace face such as JetBrains
+    Mono, takes the fast caret path: a page-sized move through a 10 MiB
+    log spends about 1 ms measuring.
+  - A module that loads no font imports none of the three new host
+    imports (`font_load`, `font_unload`, `font_generation`).
+
 ### Changed
 
+- **An input event asks for one frame after it, not two.**
+  `wlx_frame_delay` compares a frame's held input with the previous
+  frame's: the pointer position, the buttons and keys held, the modifiers
+  and the composition string. Events count only on their own frame: a
+  press, a wheel step, a key press or repeat, committed text.
+  - Before, an event was counted again on the frame after it, because it
+    had gone. That frame asked for a third that drew nothing new.
+  - A keystroke now costs four frames instead of five, on every backend.
+    A button press, a wheel step, an auto-repeat tick or an IME commit
+    costs two instead of three.
+  - Typing on the dashboard's Editor page, measured: 5.15 frames per
+    keystroke before, 4.20 after. That is GPU work saved while the
+    machine is shared with another busy application.
+  - Nothing to change in an application. One that changes what it draws
+    two frames after an input, without asking, needs `wlx_request_frame`,
+    as for any change Wollix cannot see. `WLX_FRAME_CHECK` reports such
+    a frame.
+- **Raylib: a key reaches a waiting loop in about 2 ms, not 8.**
+  While a frame is scheduled, as it always is with a text field focused
+  (the caret's next blink), `wlx_raylib_wait_frame` sleeps in slices and
+  looks for input after each. Raylib has no wait that input can end, so a
+  key waited for the slice to end. The slice was 1/60 s, an average wait
+  of 8.2 ms; it is now 1/240 s, 1.9 ms, measured with no more processor
+  time (4.6 % of one core with a caret blinking, against 5.4 %).
+  - The new `WLX_RAYLIB_WAIT_SLICE` sets it, before including
+    `wollix_raylib.h`.
+  - SDL3 and the web host already woke on input at once; on a quiet GPU
+    this wait was the whole difference in typing latency between Raylib
+    and SDL3.
+- **Display text measures by bisection.** Labels, buttons and the
+  other widgets outside the editor fit their text from a few prefix
+  measures instead of one per character.
+  - A label that fits costs one measure call a frame: a 40-character
+    label goes from 41 calls to 2, with the line height.
+  - A cut line or wrapped row is bisected. A 400-character label
+    wrapped at 300 px goes from 423 calls to 110, and an unfocused
+    200-character inputbox from 204 to 6.
+  - A click or drag in a text field bisects its hit test the same way:
+    16 measures a drag frame instead of 79.
+  - The results are the per-character walk's exactly. Negative
+    tracking and lines with a tab keep the walk.
+- **The web host honours text spacing.** `WLX_Text_Style.spacing` was
+  ignored on the web in both draw and measure, so tracked text was set
+  differently there than on Raylib and SDL3: the dashboard's labels
+  (+1 px) were tighter and its display figures (-1 px) looser. The module's text imports now carry it, and the host
+  applies it as canvas `letterSpacing`.
+  - **The gap rule:** one gap between characters, as Raylib's adapter
+    does, so a measure adds `n - 1` gaps for `n` characters.
+  - **Batched advances:** spaced text gets none from the host; the core
+    measures each prefix through the spaced measure instead.
+  - **Older browsers:** one without `letterSpacing` still ignores spacing.
+  - Serve `web/wollix_wasm.js` with a module built from this release: the
+    text imports take one more argument.
+- **A slider that clamps its value returns `true`.** A value outside
+  `[min_value, max_value]` was clamped and written back, but the call
+  returned `false`, so the caller never learned its value had changed.
+  That happens when an application narrows a slider's range below its
+  current value. The call now returns `true` on that frame, as for any
+  change. A NaN value is clamped to `min_value` the same way; it used to
+  pass through unclamped. A reversed range (`min_value` above
+  `max_value`) is now reported through the error surface; the value
+  takes `max_value`, as before.
+- **A scroll panel's `roundness` works on request.** The panel forced
+  its roundness to 0, so `.roundness` did nothing, though `corner_radius`
+  rounded it. It now rounds the fill and the border. An unset value is
+  still 0, a square panel, not the theme's roundness. The scissor stays
+  rectangular, so scrolled content can draw past a rounded corner.
+- **`WLX_Perf_Arena_Stats.grow_count` counts growths where they happen.**
+  It is now the number of times the arena's buffer was reallocated in the
+  frame. Before, it was derived from the frame's start and end capacities
+  by assuming a doubling from `WLX_DA_INIT_CAP`. That counted one large
+  growth several times: a single 3000-byte request on an empty scratch
+  arena reported 5. (`WLX_PERF` builds only.)
+- **The Raylib measurement cache clears when the text environment
+  changes.** A style transform or a content-scale change now clears it, at
+  the next `wlx_process_raylib_input`. Its lookup, eviction and clearing
+  come from one cache index in the core, which the SDL3 and web caches
+  share.
+- **Including an adapter header from C++ stops with a message.**
+  `wollix_raylib.h`, `wollix_sdl3.h` and `wollix_wasm.h` were documented
+  as not includable from C++ but carried `extern "C"` guards, and a C++
+  file that included one failed deep inside it on an implementation
+  internal. Each now stops at its top with an `#error` that says to
+  include it in the C file that defines `WOLLIX_IMPLEMENTATION`.
+- **`wlx_get_interaction_for` is no longer documented.** It is the
+  disabled-aware interaction query the built-in widgets use internally,
+  and like them it exists only in the file that defines
+  `WOLLIX_IMPLEMENTATION`. Code there that calls it still compiles;
+  elsewhere, a custom widget calls `wlx_get_interaction`.
+- **A CONTENT slot holds its content: rounded up, padding and minimum
+  included.** A measured CONTENT size, of a linear slot or a grid row or
+  column, is now rounded up to the device-pixel grid, so CONTENT slots
+  can grow by up to one device pixel where a measure had a fraction.
+  Before, a 36.25 px label got a 36 px column and wrapped its last letter
+  onto a clipped second line. A widget also offers its slot padding and
+  its minimum to a CONTENT track: a label with `.padding = 8` gets its
+  text width plus 16 px, a button's `min_width` holds in a CONTENT column,
+  and a widget with `.height = 30` and `.padding = 8` gets a 46 px slot
+  instead of being squeezed to 14 px. A widget in a fixed or flexible
+  slot offers no padding, so this does not change scroll panel heights.
+- **A grid with a flexible row as an auto-height scroll panel's body takes
+  its content's height.** It filled the panel's viewport before, only
+  because its rows' total held the height the panel started with (see the
+  grid fix under Fixed). A linear body already takes its content's
+  height.
+- **A widget in a fixed slot of a vertical layout counts the whole slot.**
+  A widget or scroll panel in one `PX` slot of a vertical layout now adds
+  the slot's height to the layout's content height, whatever its own
+  height, as a nested layout already did (see the fix under Fixed). Where
+  that layout is an auto-height scroll panel's body, or sits in one, a
+  widget shorter than its slot now lets the panel scroll to the slot's
+  end. A widget over several slots, or in a slot of any other kind,
+  counts its own height as before.
+- **The web host measures a line's caret positions in linear time.**
+  - It used to measure each unit of a run on the whole prefix so far, so
+    the time grew with the square of the line's length. A page-sized move
+    through a long document (Page Down, a jump) cost a frame of 80 to
+    180 ms.
+  - Now each face is classified once, when the host starts, by whether
+    its glyph widths add up.
+  - A face whose widths add up (no kerning, no width-changing ligatures)
+    is answered by summing unit widths, each measured once per face and
+    size.
+    - An all-ASCII run takes the sum as it is.
+    - A run with any other text is also measured whole once. Where the
+      two differ, the run is measured prefix by prefix, as before. That
+      happens where a glyph's width depends on its neighbours: CJK
+      punctuation from a fallback face, Devanagari, Arabic, Hangul jamo.
+  - Any other face is answered by measuring each word as it grows, adding
+    the space at each space, and restarting a word every 32 units between
+    two ASCII units.
+  - Caret positions are unchanged: they match the old answer within
+    0.01 px in Chrome and Firefox, CJK punctuation, Hindi, Arabic and
+    jamo included. The dashboard's editor and the gallery draw pixel for
+    pixel as before.
+  - On a 10 MiB log in the default face, a page-sized move spends a
+    median of 7 ms measuring, down from 40 to 50 ms (the measurement
+    cache below included). A face whose widths add up takes about 1 ms a
+    page. Japanese prose with punctuation still takes about 20 ms a
+    page, in either face.
+  - `ctx.font` is now assigned only when it changes.
+- **The web adapter caches text measurements.**
+  - A whole-string measure that was taken before, in the same font, size
+    and spacing, is answered in `wollix_wasm.h` without a call into the
+    host, as the Raylib and SDL3 adapters already do.
+  - On a 10 MiB log in a read-only editor, an unchanged frame went from
+    77 measuring calls to none.
+  - A full table evicts the entry used longest ago, so the strings a
+    frame repeats stay cached after a long document has been paged
+    through.
+  - `WLX_WASM_TEXT_CACHE_CAP` (default 2048; 0 compiles the cache out),
+    `WLX_WASM_TEXT_CACHE_PROBE_LIMIT` and `wlx_wasm_text_cache_clear()`
+    mirror the Raylib knobs. The cache costs about 160 KiB of linear
+    memory and no module size.
 - **The published demo pages can be found and previewed.** The dashboard
   and the gallery on GitHub Pages carry a description, a canonical
   address and link-preview tags that show the README screenshots, and
@@ -29,6 +519,385 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A NULL context stops at the frame entry in every build.**
+  - The bug: on wasm32, address 0 is ordinary linear memory, so a NULL
+    context did not fault. `wlx_begin` wrote the frame's state over the
+    module's static data, and the frame died later at an unrelated check
+    with a garbled message. Native builds fault at the first read.
+  - Now: `wlx_begin`, `wlx_context_init_raylib`, `wlx_context_init_sdl3`
+    and `wlx_context_init_wasm` abort on a NULL context in every build,
+    before any write, with a message that names the call. Other entries
+    keep no check: every call in a frame follows `wlx_begin`.
+- **Typing in the SDL3 demos keeps up when the GPU is busy.**
+  - The bug: the SDL3 dashboard, gallery and `demos/sdl3_demo.c` asked for
+    8x multisampling, twice what the Raylib demos ask for. Typing redraws
+    the window several times a key. On an integrated GPU shared with
+    another busy application, an 8x window fell behind: on the dashboard's
+    maximized Editor page, a key took a median 72 ms to reach the screen,
+    against 44 ms at 4x.
+  - Now: the SDL3 demos ask for 4x multisampling, as the Raylib demos do.
+    On a quiet GPU a key takes about 20 ms instead of 25.
+- **A text field's label no longer runs under the field box.** The
+  inputbox and the editor keep at least three times `font_size` for their
+  input. When the field was too narrow for the label and that minimum,
+  the label was drawn at its full width first, and the box was drawn
+  over its tail; with a transparent box, the label's tail and the text
+  overlapped. The label is now drawn into the width left to it: it stops
+  at the box, or, in a multiline inputbox with `wrap`, it wraps into rows
+  over the field's height. A label that fits is drawn as before.
+- **An empty dropdown no longer stays open.** A face click on a dropdown
+  with no options opened it with nothing to show. An outside press did
+  not close it (only Escape or another face click did), and when options
+  arrived later the list appeared without a click. A dropdown with no
+  options now stays closed.
+- **A slider's label follows `content_align`.** The label was always
+  drawn vertically centred and left-aligned, whatever `content_align`
+  said. In a slider taller than its font, top and bottom alignment now
+  move the label.
+- **Editor colour spans line up with the caret on a kerning backend when
+  the line is measured.** With no stored geometry for a line (a
+  `span_color` editor's first frame, or a line outside the retained
+  window), the editor placed each colour span at the sum of the spans
+  before it. On a backend that kerns (SDL3, the web), that drifted from
+  the caret and the selection by the kerning at each span edge: in
+  "AV|X", the X drew a pixel right of the caret after the V. Spans are
+  now placed by the same prefix measure the caret uses.
+- **A string measured in many text styles stays in the Raylib
+  measurement cache.** Every style of one string started its lookup at
+  the same slot, and a lookup reads only eight. A string in more than
+  eight styles kept evicting its own entries: N styles were measured
+  again N - 7 times every frame. The core does this every frame by
+  measuring a space in each text style it lays out, so a page with ten
+  styles re-measured three spaces a frame. The style now offsets where
+  the lookup starts. A string in a single style starts where it did.
+- **The web adapter's measure ignores NULL size outputs.** It wrote the
+  host's measurement through them, which in a browser lands at address 0
+  of linear memory. It now measures nothing, as the Raylib and SDL3
+  adapters do; NULL text still measures as the empty string.
+- **A paste on Raylib is capped like one on SDL3 and the web.** The
+  Raylib adapter handed the core Raylib's clipboard string as it was; it
+  is now copied under `WLX_RAYLIB_CLIPBOARD_MAX` (16 MiB by default, the
+  cap the copy direction already had), cut at a UTF-8 boundary.
+- **SDL3 shows the text cursor again after an SDL re-init.** The adapter
+  kept the system cursors it created for the life of the process, but
+  `SDL_Quit` destroys every cursor, so after an `SDL_Quit` / `SDL_Init`
+  cycle and `wlx_context_init_sdl3` the I-beam never showed again. The
+  cursors and the mouse buttons' previous state now belong to the window
+  state that a re-bind resets, and `wlx_context_init_sdl3` drops the
+  retained text of the renderer before, as the Raylib and web inits clear
+  their caches.
+- **The caret at a soft wrap is drawn on the row it was sent to.** At a
+  wrap break the end of one row and the start of the next are the same
+  text offset, and the textarea and the editor drew it on opposite rows.
+  - **Textarea:** a caret at column 0 could not move DOWN past a wrapped
+    line (it stayed drawn at the end of the row above). HOME on a
+    continuation row and a click at its left edge also landed on the row
+    above.
+  - **Editor:** a click past a row's last glyph landed at the start of
+    the next row.
+  - **The fix:** both now follow one rule. A break belongs to the row it
+    starts, and a row's last caret position is one text unit before its
+    break, where END, a click past the row's end, and an UP/DOWN past a
+    shorter row's end land.
+- **A widget given a NULL required pointer keeps its slot.** `wlx_inputbox`,
+  `wlx_textarea`, `wlx_slider`, `wlx_toggle`, `wlx_radio`, `wlx_dropdown`
+  and `wlx_menu_button_begin` reported the NULL and returned before
+  taking their slot, so every widget after it in the layout moved up one
+  slot. `wlx_checkbox` accepted a NULL `checked` silently and stayed
+  clickable. Each now reports, then draws itself disabled on a stand-in
+  value (empty, off, unselected, closed) in its own slot, and returns
+  `false`.
+- **A label's `.style` sizes it like its flat typography fields.** A
+  label given its typography through `.style` drew in the style's font
+  but measured and sized from the theme's: in a CONTENT row,
+  `.style.font_size = 40` gave a 16 px row with the text overflowing it.
+  The style's colour also skipped the label's `.opacity`, so a faded label
+  kept full-strength text. `.style` now replaces `font`, `font_size`,
+  `spacing` and `front_color` before anything resolves, so the minimum
+  height, the CONTENT size, the image gap and the opacity all follow it.
+- **The gradient and the corner radius reach every widget's background
+  box.**
+  - **Gradient:** `.gradient_top` / `.gradient_bottom` drew only on
+    `wlx_widget` and containers, though every widget declares them. They
+    now draw on label, button, the dropdown and menu-button faces,
+    checkbox, inputbox, textarea, editor, progress and the scroll panel.
+    A label draws its gradient without `show_background`.
+  - **Corner radius:** `.corner_radius` now shapes the checkbox's box and
+    the progress track.
+  - **Light theme:** a disabled widget in a theme that brightens disabled
+    colours (the built-in light theme) no longer draws an invisible shadow
+    and glow from its unset colours.
+- **The checkbox, toggle and radio share one frame.** They had drifted
+  apart since the toggle and radio were copied from the checkbox.
+  - **Wrapping:** with `.wrap`, a toggle or radio label wraps into the
+    widget's content height, as a checkbox label did, instead of the
+    height of one row.
+  - **Small slots:** in a content rect shorter than the font, the toggle's
+    track and the radio's ring shrink as the checkbox's box did, instead
+    of overflowing.
+  - **Hover:** `wlx_checkbox` gains `.hover_brightness` (unset is the
+    theme's), as the other two have.
+- **Including `wollix.h` twice in the implementation file compiles.**
+  The public half had an include guard and the implementation did not, so
+  a second include in the file that defines `WOLLIX_IMPLEMENTATION`
+  redefined every function. The implementation now expands once per
+  translation unit.
+- **Split pairing mistakes report in every build.** A `wlx_split_next` or
+  `wlx_split_end` with no split open, and a `wlx_split_end` whose second
+  pane was never opened, reported only in `WLX_DEBUG` builds; a release
+  build saw only the scroll-panel and layout reports the stray call
+  caused, if any. The split's depth now lives in `WLX_Context` and the
+  check runs in every build.
+- **A debug build's once-per-site warnings stay once per site.** Once
+  `WLX_DEBUG` had warned at 64 distinct sites, every further new site
+  warned on every frame it was reached. One line now says further sites
+  are suppressed, and they stay silent. The duplicate-id check, which
+  stops tracking past 384 widget sites in a frame, now says when it
+  stops. One warning carried a non-ASCII dash.
+- **Menu and image misuse reports instead of aborting.** A `wlx_menu_end`
+  with no menu open, a `wlx_menu_item` or `wlx_submenu_begin` outside a
+  menu body, and a menu nested deeper than `WLX_MENU_STACK_MAX` aborted
+  release builds. An unloaded `wlx_image` texture failed a plain `assert`
+  in debug builds. Each now reports through the error surface and
+  degrades: the end is ignored, the item is not drawn, the submenu or
+  over-deep menu stays closed, and the image draws nothing in its slot.
+  The `WLX_IMAGE_ASSERT_TEXTURE_VALID` override macro is gone; an error
+  handler sees the report instead.
+- **Rounded borders lie inside their rect on Raylib and on the web.**
+  Raylib drew a rounded outline outside the widget's rect, and the web
+  centred it on the rect's edge, so the same border sat up to its width
+  further out than on SDL3, and a thick one overlapped its neighbours.
+  Every backend now draws an outline inside its rect, sharp or rounded,
+  keeping the corner's outer radius. A border too thick for its rect
+  fills it, which on the web also stops a sharp one spilling out. On
+  Raylib, a rounded border at least as thick as its corner radius has
+  square corners. Raylib now builds a rounded border from corner rings
+  and side rects on the fill's own corners, so it lands in the same place
+  on Raylib 5.5 and on newer builds, and a 1 px one is no longer a line
+  centred on the edge. A fill under an opaque border stops at the
+  border's centre line (boxes, buttons, containers, and the toggle and
+  slider tracks), so the fill no longer shows through the border's
+  anti-aliased edge on the web. The `WLX_Backend` contract states the
+  rule for custom backends.
+- **The text and effect entries for custom widgets can be called from any
+  source file.** `wlx_measure_text`, `wlx_measure_text_slice`,
+  `wlx_draw_text`, `wlx_draw_text_slice`, `wlx_cmd_record_shadow`,
+  `wlx_cmd_record_glow` and `wlx_cmd_record_gradient_v` were documented as
+  public, but they existed only in the file that defines
+  `WOLLIX_IMPLEMENTATION`. From any other source file a call did not
+  compile under C99 rules, or did not link. They are now declared with
+  the rest of the API and have external linkage.
+- **Typing with a scrollbar thumb held keeps the view where the thumb put
+  it.** In the textarea and the unwrapped editor, the frame a character
+  was typed on scrolled back to the caret, and the next frame the held
+  thumb pulled the view back, so the text jumped once per key. The
+  editor's horizontal thumb did the same. The wrapped editor already held
+  its view.
+- **An editor follows its caret again after a drag-select that ended in a
+  blur.** If Escape was pressed while a drag-select was scrolling past the
+  editor's edge, with the button still held, the auto-scroll stayed marked
+  as running after the release. From then on the editor did not scroll to
+  its caret: after Tab and Ctrl+Home the caret was at the document start
+  and out of view. A drag-select now stops its auto-scroll however it
+  ends: on release, on a blur, or when a composition takes the pointer.
+  The inputbox already recovered on its next focused frame.
+- **A text field's scrollbar thumb takes a press only where the pointer
+  belongs to it.** The thumbs of the inputbox and of the editor (both
+  bars) tested only their own rect. A press on an overlay over a thumb,
+  such as a dropdown list or a menu over a textarea, also dragged the
+  field under it, and a thumb that a scroll panel had scrolled out of view
+  still took presses at its hidden position. A press now needs the pointer
+  over the thumb inside the clips of its containers, and the thumb's layer
+  on top there, as a scroll panel's own thumb already did.
+- **A debug build no longer warns about FLEX in a slot with a fixed
+  height.** In an auto-height scroll panel, a `WLX_DEBUG` build warns when
+  a layout's FLEX slots have no fixed height to divide. It also warned
+  when that layout sat in an auto slot sized in pixels, or in a pixel row
+  of a grid, where the height is fixed. Those are quiet now; a layout in a
+  FLEX auto slot still warns.
+- **A scroll panel in a CONTENT slot counts its slot padding.** The panel
+  reported its height without the padding around it, so a CONTENT slot
+  holding a 100 px panel with `.padding = 10` was 100 px: the panel's
+  viewport was cut to 80 px and the next sibling overlapped it. The panel
+  now reports as a widget does, padding included, on both axes (an
+  explicit `.width` in a horizontal CONTENT slot offers its padding too).
+- **A child in an auto layout's slot, or in a vertical FILL slot, counts
+  the slot.**
+  - A child in a pixel slot of a vertical layout already counted the
+    slot's height toward the layout's content height. Children of auto
+    layouts (`wlx_layout_begin_auto`) and of FILL slots counted their own
+    height instead.
+  - In an auto-height scroll panel, a label taller than its auto slot,
+    beside a FLEX auto slot, then added its overflow every frame and the
+    panel never rested.
+  - Rows shorter than their auto or FILL slot left the content short, and
+    the rows past the viewport could not be scrolled to: ten 20 px labels
+    in 40 px auto slots reported 200 px of a 400 px list.
+  - Every fixed slot now counts its height: pixel slots, vertical FILL
+    slots (which take the visible height) and auto slots, whether sized by
+    the layout or by `wlx_layout_auto_slot`. A PERCENT or FLEX auto slot
+    still counts the child, since its size follows the layout's.
+- **A vertical layout counts its gaps once, and a nested layout reports
+  them.**
+  - A layout added one gap per slot its children consumed, so a child over
+    two slots added the gap inside its span a second time. In an
+    auto-height scroll panel whose children report their slots, the
+    content then grew by one gap every frame and the UI never rested. A
+    layout now adds one gap between each two children it placed.
+  - A nested layout reported its height to a CONTENT slot before adding
+    its own gaps, so the slot came up short and the next sibling
+    overlapped its last row (60 px for three 20 px rows 10 px apart). It
+    now reports the whole height.
+  - A nested layout over several pixel slots credited only the last of
+    them; it now reports its own height over the span, as a widget over
+    the same slots does.
+- **An inputbox no longer reads or writes past a buffer that has no NUL
+  inside `buffer_size`.**
+  - The bug: the widget took the buffer's length with an unbounded
+    `strlen`. A buffer filled to `buffer_size` with no terminator was read
+    into the memory after it, and a Backspace or Delete then wrote there.
+    Nothing was reported.
+  - Now: the widget reads at most `buffer_size` bytes. A buffer with no
+    NUL among them is reported as `WLX_ERR_BAD_ARGUMENT` and terminated at
+    its last byte, and the edit stays inside it.
+- **A segmented progress bar given NaN no longer runs into undefined
+  behaviour.** NaN passed both of the value's clamps and reached a
+  float-to-int conversion. NaN now counts as 0, an empty bar, which is
+  what a continuous bar already drew.
+- **`make test-asan` stops at undefined behaviour.** The sanitizer run
+  printed a runtime error and went on to pass. It now halts there, so a
+  defect of that kind fails the gate.
+- **The web build's `calloc` and `malloc` return NULL for a size that
+  would wrap.** The bare-WASM libc shim multiplied and added sizes
+  unchecked, so a huge request from application code could hand back a
+  block smaller than asked for. The core already bounds its own sizes.
+- **SDL3 text no longer gets slower with every page an application
+  shows.**
+  - The bug: the SDL3 adapter found a retained text by walking its cache
+    from the first entry. The cache fills in the order strings are first
+    drawn, so the strings of a page opened later sat behind those of every
+    page before it, and each text measure and draw read all of them.
+  - On the dashboard's Editor page, opened after the Overview, a frame cost
+    about 12 ms in the demo build, where Raylib took about 4 ms. After every
+    other page had been visited it cost about 28 ms.
+  - Now: the cache has a hashed index, and a lookup reads at most
+    `WLX_SDL3_TEXT_CACHE_PROBE_LIMIT` slots (8, a new knob) at any fill.
+    The same page costs 4.7 to 5.9 ms, whatever was shown before (3.1 to
+    3.7 ms at `-O2`).
+  - A miss whose eight slots are all in use evicts the entry used longest
+    ago among them; before, it was the one used longest ago in the whole
+    table.
+  - `WLX_SDL3_TEXT_CACHE_CAP` (4096) entries now take 8192 slots, about
+    1.1 MiB of static storage instead of about 610 KiB.
+  - `WLX_Perf_SDL3_Frame` gains `text_cache_probe_steps`, the slots the
+    lookups read.
+- **The web canvas keeps its scale after a browser zoom.**
+  - The bug: the host scaled the canvas drawing to the pixel ratio only
+    when it resized the canvas. A zoom can change the ratio and the
+    canvas's CSS size together and leave its pixel size as it was, as
+    from 1280x800 at ratio 1 to 1024x640 at 1.25. Drawing then kept the
+    old scale, and no longer matched the pointer or filled the canvas.
+  - Now: the transform follows the ratio on every frame.
+- **A grid with a flexible row no longer grows on every frame.** In a
+  grid with a `PX` row and a `FLEX` row, a cell taller than the `PX` row
+  made the grid report its overflow as content; inside a CONTENT slot or
+  an auto-height scroll panel the grid grew by that much, the `FLEX` row
+  took the growth, and the same happened on the next frame. Beside a
+  flexible row a fixed row now counts at most its own height, the taller
+  cell draws past its row, and a `WLX_DEBUG` build reports the row once.
+  A `PX` row whose cells are shorter than it now counts its whole height
+  as well, so the flexible row beside it gets all of its content instead
+  of coming up short by the difference.
+- **A grid sized by its own content no longer grows without bound or
+  holds its height.** Earlier releases have this too, back to v0.3.0 at
+  least.
+  - Which grids: one in a CONTENT slot or row, one that is an auto-height
+    scroll panel's body, or one inside a layout sized that way.
+  - It reported the larger of its rows' content and their resolved total.
+    Percentage, `FILL`, `FLEX` and `AUTO` rows resolve from the grid's own
+    height, so the total fed that height back.
+  - Rows adding up to more than the grid (a `FILL` row beside another row,
+    or percentages over 100 %) grew it on every frame. A flexible row held
+    it at its largest, so it never shrank when its content did.
+  - Such a grid now reports its rows' content alone. Rows that add up to
+    more than the grid draw past it.
+  - A `WLX_DEBUG` build reports them, and also rows that resolve past a
+    grid's height in any slot.
+  - `FILL` in a grid has always been a share of the grid, not of the
+    viewport, and the docs now say so.
+- **A vertical layout sized by its content keeps its fixed slots.**
+  Earlier releases have this too, back to v0.3.0 at least.
+  - The bug: a widget in a `PX` slot added its own height to the layout's
+    content height, not the slot's. A layout in a CONTENT slot or an
+    auto-height scroll panel is sized from that height.
+  - A widget shorter than its slot (a 20 px label in a 25 px slot) left a
+    `FLEX` slot beside it short by the difference, or, with nothing else
+    to size the layout, drew the slot past the layout's end.
+  - A widget taller than its slot, beside a widget that fills its `FLEX`
+    slot, grew the layout by the overflow on every frame.
+  - Now: the slot counts its own height, the `FLEX` slot gets its
+    content, and a taller widget draws past its slot, as in a grid's
+    pixel rows.
+- **An auto-height scroll panel no longer rests with a stale scrollbar.**
+  The panel draws its scrollbar from the content height the frame before
+  measured. When the frame that measured a new height drew nothing new
+  (a blank spacer added, rows culled below the viewport), a loop that
+  waits rested before the scrollbar caught up, until the next input. The
+  panel now asks for the next frame when its measured height changes.
+- **A grid's CONTENT column or row applies its new size without input.**
+  A grid lays out with its CONTENT tracks a frame late. When a widget's
+  explicit `.width` or `.height` grew past its track, it was clamped to
+  the old cell, the frame drew what the last one drew, and its neighbour
+  kept its place until the next input. The grid now asks for the next
+  frame when a track's measurement changes.
+- **A tooltip waits out its delay when its anchor comes back.** A frame
+  that skipped `wlx_tooltip_for` (another view shown for a while) left the
+  hover running, so the first frame back added its whole frame time, in a
+  loop that waits possibly many seconds, and the tip showed at once. A
+  skipped frame now ends the hover as a pointer that leaves does.
+- **An idle SDL3 application quits at once.** A loop written as the setup
+  pattern showed polled the quit, drew one more frame and then called
+  `wlx_sdl3_wait_frame`. That frame was unchanged and scheduled nothing,
+  so the helper waited for an event and the window stayed open until the
+  mouse moved or a key was pressed. The adapter now notes a quit or a
+  window's close request as it is queued, and the next wait returns at
+  once; the call that returns uses the note up, so a loop that cancels the
+  quit waits normally after it. The pattern and `demos/sdl3_demo.c` skip
+  the wait once the loop is ending. Under Emscripten the helper returns at
+  once, as the Raylib helper does on the web.
+- **The Raylib adapter's measurement cache no longer re-measures a frame's
+  strings once it is full.**
+  - When a lookup's 8-slot probe window was full, the miss evicted the
+    slot its hash named, even an entry the current frame had just used.
+  - After a session had measured more distinct strings than the table
+    holds (other pages of an application, a long document paged
+    through), the strings a frame repeats evicted one another on every
+    frame.
+  - Measured with the adapter's code: a 1,700-string frame (about the
+    dashboard's Theme Lab) after 2,000 to 8,000 earlier strings
+    re-measured 178 to 506 strings every frame. That cost about 1 ms of
+    text measuring a frame at `-O2`, against 0.12 ms now.
+  - A miss now evicts the entry used longest ago in its window, so it
+    re-measures 0 to 2 strings.
+  - The adapter counts frames for that order in its frame-time callback,
+    which the core calls once per frame, so the order holds whatever
+    input handler an application uses.
+  - The SDL3 adapter's cache, a least-recently-used table, was not
+    affected.
+
+- **The CMake target links the C maths library.** `wollix::wollix` did not
+  carry `libm`, so a program that linked the target alone failed on Linux
+  with undefined `roundf`, `floorf`, `ceilf` and `fmodf`; one that also
+  linked Raylib or SDL3 got the library from them and never noticed. The
+  target now links `m` on every platform but Windows, where the C runtime
+  holds these functions, and the installed package does the same.
+- **The installed CMake package accepts 32-bit consumers.** Its version file
+  declared it 64-bit only, so a 32-bit or wasm32 project, Emscripten's
+  among them, could not use a prefix that a 64-bit build had installed. A
+  header-only package suits every pointer size, and the version file now
+  says so. A new CTest test, `cmake_consumer`, installs the package, builds
+  a program against it with `wollix::wollix` alone and runs it, and reads
+  the version file as a 32-bit consumer would.
 - **The editor's text no longer moves sideways when a line is added or
   removed.** The line-number gutter is sized by the digit count of the
   line total, as documented, instead of by the total's own digits. Fonts
@@ -40,6 +909,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   partly hidden after Ctrl+End: the caret on that row counted as visible
   because the row was the window's top row, so no key brought the top of
   the document back into view.
+- **Drag-select scrolls at the speed the pointer's distance sets.**
+  - The bug: a drag held past the edge of an editor or an inputbox moved
+    the view a whole line, or a character, on every frame, whatever the
+    distance. That was 60 lines a second on a 60 Hz display and 144 on a
+    144 Hz one, and the view moved even when no time passed.
+  - The cause: the caret-follow scrolled to show the caret's partly
+    visible edge line on top of the auto-scroll. A drag past the bottom
+    or right edge also placed the caret on the line just out of view.
+  - Now: the view moves 15 px a second for each pixel past the edge (up
+    to 60 px), in every direction, as documented. Affected were the
+    editor (wrapped downward, unwrapped both ways), the multi-line
+    inputbox, and the single-line inputbox sideways.
+- **An editor shorter than one line no longer jumps on every caret move.**
+  With the band a few pixels shorter than a line, caret-follow
+  alternated between showing the top and the bottom of the caret's line.
+  The text moved 2 px on every keystroke and arrow key. It now shows the
+  line's top and stays there.
 
 ## [0.10.0] - 2026-11-18
 

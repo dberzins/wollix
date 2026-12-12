@@ -3,13 +3,6 @@
 
 #include <stdlib.h>
 #include <time.h>
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
 
 // Number of random iterations per fuzz test
 #define FUZZ_ITERATIONS 5000
@@ -313,7 +306,7 @@ TEST(fuzz_offsets_nonnegative_sizes) {
 }
 
 // ============================================================================
-// Fuzz: wlx_get_align_rect invariants
+// Fuzz: wlx_align_rect invariants
 // ============================================================================
 
 static void fuzz_align_rect_contained_round(unsigned int seed) {
@@ -338,7 +331,7 @@ static void fuzz_align_rect_contained_round(unsigned int seed) {
 
         WLX_Align align = aligns[fuzz_randi(0, num_aligns - 1)];
 
-        WLX_Rect r = wlx_get_align_rect(parent, (float)cw, (float)ch, align);
+        WLX_Rect r = wlx_align_rect(parent, (float)cw, (float)ch, align);
 
         // Result x >= parent.x
         if (r.x < parent.x - 0.01f) {
@@ -465,7 +458,7 @@ TEST(fuzz_rect_intersect_commutative) {
 }
 
 // ============================================================================
-// Fuzz: wlx_point_in_rect boundary invariants
+// Fuzz: wlx_rect_contains boundary invariants
 // ============================================================================
 
 static void fuzz_point_in_rect_boundary_round(unsigned int seed) {
@@ -478,17 +471,17 @@ static void fuzz_point_in_rect_boundary_round(unsigned int seed) {
         int rh = fuzz_randi(1, 800);
 
         // Top-left corner is always inside (inclusive)
-        ASSERT_TRUE(wlx_point_in_rect(rx, ry, rx, ry, rw, rh));
+        ASSERT_TRUE(wlx_rect_contains(wlx_rect(rx, ry, rw, rh), rx, ry));
 
         // Bottom-right edge is always outside (exclusive)
-        ASSERT_FALSE(wlx_point_in_rect(rx + rw, ry + rh, rx, ry, rw, rh));
+        ASSERT_FALSE(wlx_rect_contains(wlx_rect(rx, ry, rw, rh), rx + rw, ry + rh));
 
         // Just inside the right/bottom edges
-        ASSERT_TRUE(wlx_point_in_rect(rx + rw - 1, ry + rh - 1, rx, ry, rw, rh));
+        ASSERT_TRUE(wlx_rect_contains(wlx_rect(rx, ry, rw, rh), rx + rw - 1, ry + rh - 1));
 
         // Just outside each edge
-        ASSERT_FALSE(wlx_point_in_rect(rx - 1, ry, rx, ry, rw, rh));
-        ASSERT_FALSE(wlx_point_in_rect(rx, ry - 1, rx, ry, rw, rh));
+        ASSERT_FALSE(wlx_rect_contains(wlx_rect(rx, ry, rw, rh), rx - 1, ry));
+        ASSERT_FALSE(wlx_rect_contains(wlx_rect(rx, ry, rw, rh), rx, ry - 1));
     }
 }
 

@@ -19,176 +19,6 @@
 // 5120px of coverage per origin. The mock is additive, so every origin
 // estimate is exact: content x == 5 * byte offset is asserted literally.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
-// ============================================================================
-// Fixture
-// ============================================================================
-
-enum { WO_BAND_X_ = 9, WO_BAND_W_ = 383 };
-#define WO_UNIT_W_ 5.0f
-
-static unsigned long long wo_calls;
-
-static void wo_counting_measure(const char *text, size_t len, WLX_Text_Style style,
-                                float *out_w, float *out_h, void *user) {
-    (void)user;
-    (void)text;
-    wo_calls++;
-    int fs = style.font_size > 0 ? style.font_size : 10;
-    if (out_w) *out_w = (float)len * (float)fs * 0.5f;
-    if (out_h) *out_h = (float)fs;
-}
-
-#define WO_MAX_TEXTS_ 32
-static struct { char text[80]; float x; float y; size_t len; } wo_texts[WO_MAX_TEXTS_];
-static int wo_text_count;
-
-static void wo_capture_draw_text(const char *text, float x, float y, WLX_Text_Style style, void *user) {
-    (void)user;
-    (void)style;
-    if (wo_text_count < WO_MAX_TEXTS_) {
-        const char *src = text ? text : "";
-        size_t len = strlen(src);
-        wo_texts[wo_text_count].len = len;
-        if (len >= sizeof(wo_texts[0].text)) len = sizeof(wo_texts[0].text) - 1;
-        memcpy(wo_texts[wo_text_count].text, src, len);
-        wo_texts[wo_text_count].text[len] = '\0';
-        wo_texts[wo_text_count].x = x;
-        wo_texts[wo_text_count].y = y;
-        wo_text_count++;
-    }
-}
-
-#define WO_MAX_RECTS_ 64
-static WLX_Rect wo_rects[WO_MAX_RECTS_];
-static int wo_rect_count;
-
-static void wo_capture_draw_rect(WLX_Rect r, WLX_Color c, void *user) {
-    (void)user;
-    (void)c;
-    if (wo_rect_count < WO_MAX_RECTS_) wo_rects[wo_rect_count++] = r;
-}
-
-static void wo_reset_captures(void) {
-    memset(wo_texts, 0, sizeof(wo_texts));
-    wo_text_count = 0;
-    memset(wo_rects, 0, sizeof(wo_rects));
-    wo_rect_count = 0;
-}
-
-// advances true installs the batched measure callback; both measurement
-// paths must produce identical origin geometry on the shared mock model.
-static void wo_ctx_init_w(WLX_Context *ctx, bool advances, float ctx_w) {
-    test_ctx_init(ctx, ctx_w, 100);
-    ctx->backend.measure_text_slice = wo_counting_measure;
-    ctx->backend.draw_text = wo_capture_draw_text;
-    if (advances) test_install_mock_advances(ctx);
-    wo_calls = 0;
-    wo_reset_captures();
-}
-
-static void wo_ctx_init(WLX_Context *ctx, bool advances) {
-    wo_ctx_init_w(ctx, advances, 400);
-}
-
-static unsigned long long wo_frame_full(WLX_Context *ctx, char *buf, size_t cap,
-    size_t *len, int mx, int my, bool clicked, float wheel, uint32_t mods,
-    const bool *keys_pressed, const char *text)
-{
-    wo_calls = 0;
-    wo_reset_captures();
-    test_frame_begin_full(ctx, mx, my, clicked, clicked, clicked, wheel,
-        NULL, keys_pressed, NULL, mods, text);
-    wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
-    (void)wlx_editor_impl(ctx, NULL, buf, cap, len,
-        wlx_default_editor_opt(.content_padding = 4, .font_size = 10,
-            .border_width = 0),
-        "wo_editor", 1);
-    wlx_layout_end(ctx);
-    test_frame_end(ctx);
-    return wo_calls;
-}
-
-static unsigned long long wo_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *len) {
-    return wo_frame_full(ctx, buf, cap, len, 0, 0, false, 0.0f, 0, NULL, NULL);
-}
-
-static unsigned long long wo_frame_key(WLX_Context *ctx, char *buf, size_t cap,
-    size_t *len, WLX_Key_Code key, uint32_t mods)
-{
-    bool keys[WLX_KEY_COUNT] = {0};
-    keys[key] = true;
-    return wo_frame_full(ctx, buf, cap, len, 200, 50, false, 0.0f, mods, keys, NULL);
-}
-
-static WLX_Editor_State *wo_state(WLX_Context *ctx) {
-    for (size_t i = 0; i < ctx->states.capacity; i++) {
-        WLX_State_Map_Slot *slot = &ctx->states.slots[i];
-        if (slot->id != 0 && slot->data_size == sizeof(WLX_Editor_State))
-            return (WLX_Editor_State *)slot->data;
-    }
-    return NULL;
-}
-
-static WLX_Editor_Line_Index *wo_index(WLX_Context *ctx) {
-    return ctx->editor_indices.count > 0 ? &ctx->editor_indices.items[0] : NULL;
-}
-
-static WLX_Text_Geom_Entry *wo_entry(WLX_Context *ctx, size_t line_start) {
-    WLX_Editor_Line_Index *idx = wo_index(ctx);
-    if (idx == NULL) return NULL;
-    for (size_t i = 0; i < idx->geom.count; i++) {
-        WLX_Text_Geom_Entry *e = &idx->geom.entries[i];
-        if (e->used && e->line_start == line_start) return e;
-    }
-    return NULL;
-}
-
-static float wo_caret_x(WLX_Context *ctx, char *buf, size_t len, size_t caret) {
-    WLX_Editor_Line_Index *idx = wo_index(ctx);
-    WLX_Text_Style ts = { .font_size = 10 };
-    return wlx_editor_caret_x(ctx, buf, len, ts, 20.0f, &idx->geom, len, 0, caret, true);
-}
-
-static size_t wo_offset_at_x(WLX_Context *ctx, char *buf, size_t len,
-    float scroll_x, float content_x)
-{
-    WLX_Editor_Line_Index *idx = wo_index(ctx);
-    WLX_Text_Style ts = { .font_size = 10 };
-    return wlx_editor_offset_at_x(ctx, buf, len, ts, 10.0f, 20.0f, idx,
-        &idx->geom, 0, scroll_x + (float)WO_BAND_W_, (float)WO_BAND_W_, content_x);
-}
-
-// One giant hard line of 'a' (no newline): 8000 units = 40000px, nearly
-// eight budget windows wide.
-enum { WO_GIANT_ = 8000 };
-
-static size_t wo_fill_giant(char *buf, size_t cap) {
-    size_t n = WO_GIANT_ < cap - 1 ? WO_GIANT_ : cap - 1;
-    memset(buf, 'a', n);
-    buf[n] = '\0';
-    return n;
-}
-
-// The additive-mock exactness invariant for tab-free content: an origin's
-// frozen x always equals 5px times its byte offset, whether it was set at
-// the line start, stitched, or estimated across a far jump.
-static void wo_assert_origin_exact(WLX_Context *ctx, size_t line_start) {
-    WLX_Text_Geom_Entry *e = wo_entry(ctx, line_start);
-    ASSERT_TRUE(e != NULL);
-    ASSERT_EQ_F(WO_UNIT_W_ * (float)e->origin_rel, e->origin_x, 0.01f);
-}
-
 // ============================================================================
 // Seam agreement: caret, hit-test, and draw share the window's origin
 // ============================================================================
@@ -355,7 +185,7 @@ TEST(origin_held_view_and_small_wheel_never_reanchor) {
 }
 
 // A view wider than a budget's worth of units (a very wide band, a tiny
-// font, or a narrowed WLX_EDITOR_MAX_LINE_UNITS) cannot be covered from
+// font, or a narrowed WLX_TEXT_LINE_MAX_UNITS) cannot be covered from
 // any origin: the half-view back margin the advance rule wants is then
 // unaffordable. The policy must still settle - aim at the view's left
 // edge so the whole budget lands inside the view, and hold there. Before
@@ -602,6 +432,53 @@ TEST(origin_editing_at_far_depth_keeps_caret_visible_and_exact) {
     }
 }
 
+// The caret query anchored at the middle of a giant line whose origin sits
+// near its end, then near its end again: the caret-anchored retreat re-anchors half a budget before
+// the caret, more than a budget behind the old origin, so its x is the gap
+// estimate (the average advance times the units between), not a stitch.
+// On the additive mock that estimate is exact, so the new origin lands on
+// 5px a byte; so does the far advance's on the way back. The query runs on its own: inside a frame the window build
+// re-anchors to the view afterwards and hides the retreat's estimate.
+TEST(origin_caret_jump_back_reanchors_exact) {
+    for (int spaced = 0; spaced < 2; spaced++) {
+        WLX_Context ctx;
+        wo_ctx_init(&ctx, false);
+        static char buf[8200];
+        size_t len = wo_fill_giant(buf, sizeof(buf));
+        // The second pass breaks the line into 16-byte words: the new
+        // origin then starts a word (the snap inside the backscan window).
+        if (spaced) for (size_t i = 15; i < len; i += 16) buf[i] = ' ';
+        wo_frame(&ctx, buf, sizeof(buf), &len);
+        ASSERT_TRUE(wo_state(&ctx) != NULL);
+        wo_frame_full(&ctx, buf, sizeof(buf), &len, 20, 10, true, 0.0f, 0, NULL, NULL);
+        wo_frame_key(&ctx, buf, sizeof(buf), &len, WLX_KEY_END, 0);
+        WLX_Text_Geom_Entry *e = wo_entry(&ctx, 0);
+        ASSERT_TRUE(e != NULL);
+        size_t far_origin = e->origin_rel;
+        ASSERT_TRUE(far_origin > 3 * 1024);
+
+        size_t mid = len / 2 + 5;       // half a budget back is then mid-word
+        (void)wo_caret_x(&ctx, buf, len, mid);
+        e = wo_entry(&ctx, 0);
+        ASSERT_TRUE(e->origin_rel < mid);
+        ASSERT_TRUE(mid - e->origin_rel <= 1024);              // half a budget, snapped
+        ASSERT_TRUE(far_origin - e->origin_rel > 1024);        // past a stitch's reach
+        wo_assert_origin_exact(&ctx, 0);
+        if (spaced) ASSERT_EQ_INT(' ', (long)buf[e->origin_rel - 1]);
+
+        // And forward again: a caret more than a budget past the coverage
+        // takes the far advance, whose x is the same kind of estimate.
+        size_t back_origin = e->origin_rel;
+        size_t far = len - 300;
+        (void)wo_caret_x(&ctx, buf, len, far);
+        e = wo_entry(&ctx, 0);
+        ASSERT_TRUE(e->origin_rel > back_origin + 1024);
+        ASSERT_TRUE(e->origin_rel < far);
+        wo_assert_origin_exact(&ctx, 0);
+        wlx_context_destroy(&ctx);
+    }
+}
+
 // ============================================================================
 // Near-content regime: origins stay at line starts
 // ============================================================================
@@ -627,7 +504,7 @@ TEST(origin_near_content_keeps_line_start_origins) {
     wo_frame(&ctx, buf, sizeof(buf), &len);
     wo_frame(&ctx, buf, sizeof(buf), &len);
 
-    WLX_Editor_Line_Index *idx = wo_index(&ctx);
+    WLX_Line_Index *idx = wo_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     size_t used = 0;
     for (size_t i = 0; i < idx->geom.count; i++) {
@@ -769,6 +646,7 @@ SUITE(editor_windowed_origin) {
     RUN_TEST(origin_tab_stops_restart_at_origin);
     RUN_TEST(origin_end_reaches_line_end_and_view_follows);
     RUN_TEST(origin_editing_at_far_depth_keeps_caret_visible_and_exact);
+    RUN_TEST(origin_caret_jump_back_reanchors_exact);
     RUN_TEST(origin_near_content_keeps_line_start_origins);
     RUN_TEST(origin_backscan_counts_bytes);
 }

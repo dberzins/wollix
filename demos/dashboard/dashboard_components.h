@@ -136,7 +136,7 @@ static inline void dashboard_status_chip(WLX_Context *ctx, const Dashboard_Token
         .back_color = tk->glass.fill,
         .roundness = 0.5f, .rounded_segments = 12,
         .border_color = status, .border_width = 1.0f);
-    WLX_Rect r = wlx_get_parent_rect(ctx);
+    WLX_Rect r = wlx_parent_rect(ctx);
     float pr = r.h * 0.16f;
     float pip_center = r.h * 0.5f;                 // pip center from the left edge
     float caption_inset = pip_center + pr + (float)tk->spacing.sm;
@@ -189,7 +189,7 @@ static inline void dashboard_status_pip(WLX_Context *ctx, const Dashboard_Tokens
                                         WLX_Color color) {
     (void)tk;
     wlx_layout_begin(ctx, 1, WLX_VERT);
-    WLX_Rect r = wlx_get_parent_rect(ctx);
+    WLX_Rect r = wlx_parent_rect(ctx);
     float pr = (r.w < r.h ? r.w : r.h) * 0.22f;
     WLX_Color halo = { color.r, color.g, color.b, 110 };
     // A single centered disc whose first-class glow stands in for the former
@@ -210,7 +210,7 @@ static inline void dashboard_segmented_progress(WLX_Context *ctx, const Dashboar
                                                 float value, int segments) {
     if (segments < 1) segments = 1;
     wlx_layout_begin(ctx, 1, WLX_VERT);
-        WLX_Rect r = wlx_get_parent_rect(ctx);
+        WLX_Rect r = wlx_parent_rect(ctx);
         float gap = (float)tk->spacing.xs;
         WLX_Color glow = tk->color.accent;
         glow.a = 90;
@@ -327,7 +327,7 @@ static inline int dashboard_sidebar(WLX_Context *ctx, const Dashboard_Tokens *tk
 static inline void dashboard_responsive_grid_begin(WLX_Context *ctx,
                                                    const Dashboard_Tokens *tk,
                                                    int *out_cols) {
-    int cols = dashboard_grid_columns(wlx_get_available_width(ctx));
+    int cols = dashboard_grid_columns(wlx_parent_rect(ctx).w);
     if (out_cols) *out_cols = cols;
     wlx_grid_begin(ctx, 1, (size_t)cols, .gap = (float)tk->spacing.lg);
 }

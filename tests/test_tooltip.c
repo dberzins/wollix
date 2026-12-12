@@ -116,7 +116,7 @@ TEST(tooltip_draws_over_base_content) {
 // with a tooltip on wlx_last_rect, above 560px of filler. The wheel scrolls
 // the panel when the pointer is inside it.
 static bool _tt_scrolled_frame(WLX_Context *ctx, int mx, int my, float wheel) {
-    test_frame_begin_ex(ctx, mx, my, false, false, false, wheel, NULL, NULL, NULL);
+    test_frame_begin_ex(ctx, mx, my, false, false, wheel, NULL, NULL, NULL);
     wlx_layout_begin_s(ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(100), WLX_SLOT_FLEX(1)),
                        .padding = 0, .gap = 0);
         wlx_button(ctx, "top bar", .height = 100);

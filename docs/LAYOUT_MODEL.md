@@ -80,18 +80,14 @@ The backend init helpers (`wlx_context_init_raylib`, `wlx_context_init_sdl3`,
 enough for default arena settings: `wlx_begin` lazily initializes the arena pool
 on the first frame.
 
-If you want to pre-initialize the arenas or pass a custom
-`WLX_Arena_Pool_Config`, call the core init function before attaching the
-backend, because `wlx_context_init` and `wlx_context_init_ex` zero the context:
+To give the arenas a custom allocator (`WLX_Arena_Pool_Config`), set it
+before the first frame. It does not zero the context, so the order with the
+adapter's init does not matter:
 
 ```c
-// Optional default pre-init:
-wlx_context_init(&ctx);
+WLX_Context ctx = {0};
 wlx_context_init_raylib(&ctx);
-
-// Or, for custom arena/pool sizing:
-wlx_context_init_ex(&ctx, &cfg);
-wlx_context_init_raylib(&ctx);
+wlx_context_set_allocators(&ctx, &cfg);   // before the first wlx_begin
 ```
 
 When the context is no longer needed, free its buffers:
@@ -139,9 +135,12 @@ positive number of seconds (no frame is needed until then unless input
 arrives) or negative (nothing is scheduled: only input needs a frame).
 Three things set it, and the earliest wins:
 
-- **Input.** A frame whose input differs from the previous frame's, or
-  carries an event (a press, wheel motion, a key press or repeat,
-  committed text), asks for the next frame.
+- **Input.** A frame whose held input differs from the previous frame's
+  (the pointer position, a button or key held, the modifiers, the
+  composition string), or that carries an event (a press, wheel motion, a
+  key press or repeat, committed text), asks for the next frame. An event
+  asks once: the frame after it does not count as changed because the
+  event is over.
 - **A change in what was drawn.** `wlx_end` compares the frame's backend
   draw calls, with their resolved positions, against the previous
   frame's. A frame that differs asks for one more. A hover highlight, a
@@ -152,7 +151,11 @@ Three things set it, and the earliest wins:
   `wlx_request_frame_after(ctx, seconds)` for one no later than that.
   Wollix asks for its own timers through the same two calls: the caret's
   next blink edge, the rest of a tooltip's delay, and the next frame of
-  a drag that scrolls a text widget while the view can still move.
+  a drag that scrolls a text widget while the view can still move. It
+  also asks when an auto-height scroll panel or a grid's CONTENT column or
+  row measures a new size: those lay out with it a frame late, and the
+  frame that measured it can look just like the one before (a blank
+  spacer added, a widget still clamped to its old cell).
 
 A static UI is at rest a few frames after the last input. A focused text
 field costs about four frames a second: each blink edge is one frame that
@@ -193,8 +196,13 @@ which input arrives, so a timer that this input starts or resets (the
 caret's blink after a click, a tooltip's delay when the pointer arrives)
 must not take that frame's time: Wollix advances its own clocks before
 any reset and starts them from the next frame. Read it with
-[`wlx_get_frame_time`](API_REFERENCE.md#wlx_get_frame_time), and bound
+[`wlx_frame_time`](API_REFERENCE.md#wlx_frame_time), and bound
 the step of an animation that a long frame would overshoot.
+
+**Install the style transform once.** `wlx_set_style_transform` changes
+the text environment on every call, the same function or not, and the
+frame after it differs by definition. Call it when the transform changes;
+a call before every frame keeps the loop drawing.
 
 **Ages count frames.** Persistent state ages in frames, not seconds
 (`WLX_STATE_MIN_AGE`). An application at rest draws few frames, so unused
@@ -221,9 +229,6 @@ stands still until the pointer moves. Build with
 helpers then never wait, and the core reports a frame that drew something
 new although no input arrived and no request was due, naming the first
 draw call that differs.
-
-Under [`wlx_begin_immediate`](#immediate-mode-opt-out) nothing is
-compared, so the value is always `0` and the application never rests.
 
 ---
 
@@ -335,8 +340,8 @@ wlx_layout_end(ctx);
 |------|---------------------------|
 | `WLX_SLOT_PX(px)` | Exact value in units |
 | `WLX_SLOT_PCT(pct)` | Percentage of the layout rect |
-| `WLX_SLOT_FILL` | Full viewport height/width |
-| `WLX_SLOT_FILL_PCT(pct)` | Percentage of viewport |
+| `WLX_SLOT_FILL` | Full viewport height/width (in a grid, the grid's own) |
+| `WLX_SLOT_FILL_PCT(pct)` | Percentage of viewport (in a grid, of the grid) |
 | `WLX_SLOT_FLEX(w)` | **Greedy** — takes all remaining space |
 | `WLX_SLOT_AUTO` | Same as FLEX (greedy remaining) |
 | `WLX_SLOT_CONTENT` | Uses `size.value` as pre-resolved pixels (0 if unset, then normal 1px floor) |
@@ -365,7 +370,6 @@ arguments, the `WLX_LAYOUT_SLOT_FIELDS` group:
 |-----------|---------|-------------|
 | `pos`     | `WLX_UNSET`    | Target slot index (unset = next sequential) |
 | `span`    | `1`     | Number of consecutive slots to occupy (`0` takes one; a negative value is reported and takes one) |
-| `overflow`| `false` | Allow widget to exceed slot bounds |
 | `padding` | `0`     | Uniform inset applied to the slot rect |
 | `padding_top/right/bottom/left` | `WLX_UNSET` | Per-side slot inset; values `>= 0` override `padding` |
 
@@ -402,8 +406,8 @@ wlx_layout_begin(ctx, 4, WLX_HORZ, .sizes = sizes);
 | `WLX_SLOT_PX(px)` | `WLX_SIZE_PIXELS` | Fixed size in units |
 | `WLX_SLOT_PCT(pct)` | `WLX_SIZE_PERCENT` | Percentage of parent size |
 | `WLX_SLOT_FLEX(w)` | `WLX_SIZE_FLEX` | Weighted share of remaining space |
-| `WLX_SLOT_FILL` | `WLX_SIZE_FILL` | Fill entire viewport (the layer's innermost scroll panel, else the window, or an overlay's body) |
-| `WLX_SLOT_FILL_PCT(pct)` | `WLX_SIZE_FILL` | Fill percentage of viewport |
+| `WLX_SLOT_FILL` | `WLX_SIZE_FILL` | Fill entire viewport (the layer's innermost scroll panel, else the window, or an overlay's body); in a grid, the grid's own height or width |
+| `WLX_SLOT_FILL_PCT(pct)` | `WLX_SIZE_FILL` | Fill percentage of viewport (in a grid, of the grid) |
 | `WLX_SLOT_CONTENT` | `WLX_SIZE_CONTENT` | Measured from child content (frame-delayed): main-axis extent in linear layouts (heights in VERT, intrinsic/explicit widths in HORZ), row heights and column widths in grids |
 
 **Resolution order:** pixels and percents are subtracted from the total first.
@@ -436,8 +440,7 @@ to its min or max, its surplus or deficit is handed to unfrozen flex/auto
 siblings so the resolved boundary stays at `total` (no gap, no overflow). Define
 `WLX_SLOT_SINGLE_PASS_CLAMP` before including `wollix.h` to opt out and use the
 simpler O(n) single-pass clamp, which may leave a gap or overflow when min/max
-fires. (`WLX_SLOT_MINMAX_REDISTRIBUTE`, the former opt-in symbol, is
-ignored: defining it has no effect, and it stays accepted.)
+fires.
 
 Redistribution cannot remove a *physical* floor: if the fixed and min-clamped
 sizes together exceed the container, there is no slack to redistribute and the
@@ -553,26 +556,107 @@ content overflows or clips by the widget's own options. Give one of the
 spanned tracks `WLX_SLOT_CONTENT_MIN` or a fixed size to make room.
 
 A row-spanning cell does not make the grid taller either. A grid tells
-its parent how tall its content is: the larger of its rows' total and the
-sum of the tallest one-row cell of each row. A CONTENT slot or an
-auto-height scroll panel around the grid sizes to that. Cells that span
-rows are left out of the sum, since a widget with no height reports the
-height of its cell, which over a span already includes the other rows.
+its parent how tall its content is, and a CONTENT slot or an auto-height
+scroll panel around the grid sizes to that. It reports the sum of the
+tallest one-row cell of each row, or its rows' total when that is larger
+(except in the case below). Cells that span rows are left out of the sum,
+since a widget with no height reports the height of its cell, which over
+a span already includes the other rows.
 
-So a grid whose every cell spans rows reports its rows alone. When a
-parent sizes to such a grid, give the rows a size.
+So a grid whose every cell spans rows reports at most its rows' total.
+When a parent sizes to such a grid, give the rows a pixel size.
+
+A percentage, `FILL`, `FLEX` or `AUTO` row resolves from the grid's own
+height. In a grid, `FILL` is a share of the grid, not of the viewport: a
+`FILL` row is the grid's whole height, gaps included, and
+`WLX_SLOT_FILL_PCT(p)` that share of it. Some grids get their height from
+their own last report:
+- a grid in a CONTENT slot or a CONTENT row;
+- a grid that is an auto-height scroll panel's body;
+- a grid in a percentage, `FILL`, flexible or equal slot of a layout
+  that itself gets its height that way.
+
+There, the rows' total would feed the height back: rows adding up to more
+than the grid would grow it every frame, and a flexible row would hold it
+at its largest, so it never shrank. Such a grid reports the sum alone, in
+which a pixel row counts at least its whole height. It follows its
+content both ways. Rows that add up to more than the grid (a `FILL` row
+beside any other row, or percentages over 100 %) then draw past it, as
+they do in a fixed slot. A `WLX_DEBUG` build reports them once, as it
+reports rows that resolve past a grid's height in any slot.
+
+A grid with a flexible row (`AUTO` or `FLEX`) beside a fixed one (pixels,
+or a share: a percentage or `FILL`) counts its fixed rows by their own
+heights in that sum, since the flexible row takes whatever height the
+grid is given:
+
+- A cell taller than its fixed row counts only the row; it would
+  otherwise grow the grid by its overflow on every frame. The taller cell
+  draws past its row instead, as it does in a grid with only fixed rows,
+  and a `WLX_DEBUG` build reports the row once.
+- A pixel row whose cells are shorter still counts its whole height,
+  which it draws, so the flexible row gets all of its own content.
+- A percentage or `FILL` row whose cells are shorter counts only its
+  cells. Its height is a share of the grid's, so counting it would grow
+  the grid toward it frame after frame. The flexible row then comes up
+  short by the row's spare height, so beside a flexible row in a CONTENT
+  slot, size the row in pixels. A `FILL` row leaves a flexible row beside
+  it nothing at all.
 
 ### Widget Contribution Rule
 
-A widget contributes to its parent's CONTENT measurement as follows:
+A widget contributes to its parent's CONTENT measurement as follows.
+`pad_x` and `pad_y` are its slot padding (`.padding` and the per-side
+fields), left plus right and top plus bottom; the cell is the slot inset
+by that padding.
 
-- **Explicit `.height`:** contributes that value directly.
-- **No explicit `.height`:** contributes `max(min_h, cell.h)`, where
-  `min_h` is the widget's declared minimum height and `cell.h` is the
-  space allocated by the parent.
+- **Explicit `.height`:** contributes `max(.height, min_h) + pad_y`, so
+  the slot holds the widget at its height inside its padding.
+- **No explicit `.height`:** contributes `max(min_h + pad_y, cell.h)`,
+  where `min_h` is the widget's declared minimum height and `cell.h` is
+  the space the parent gave it last frame. The cell is already inside
+  the padding, and the slot is never offered back whole, so a widget
+  whose height is removed shrinks to its padded minimum.
+- **Width:** an explicit `.width`, else the intrinsic width, at least
+  `min_w`, plus `pad_x`. A widget with neither offers no width, its
+  padding included.
+- **Only CONTENT tracks take the padding.** A widget in a fixed or
+  flexible slot, or in a fixed grid row, contributes its height without
+  padding (`.height`, else `max(min_h, cell.h)`): the slot sets that
+  height, and the parent's content total, by which an auto-height scroll
+  panel scrolls, stays the sum of its slots.
+- **A fixed slot of a vertical layout counts whole.** What a child
+  counts toward a VERT layout's content height depends on what sizes its
+  slot:
+
+  | The slot | Kinds | A widget or scroll panel counts | A nested layout counts |
+  |---|---|---|---|
+  | fixed | `PX`; `FILL` (it takes the visible height, not the layout's); an auto slot sized in pixels, by its CONTENT value or by the layout's slot size | the slot | the slot |
+  | CONTENT | `CONTENT` | its own height (that is the slot's measure) | the slot |
+  | a share | `PERCENT`, `FLEX`, `AUTO`, equal slots, a `PERCENT` or `FLEX` auto slot | its own height | its own height |
+  | a span | more than one slot | its own height | its own height |
+
+  A shorter child in a fixed slot leaves the rest of the slot, which the
+  layout still draws; a taller one draws past it, which adds nothing. So
+  in a layout sized by its content (a CONTENT slot, an auto-height scroll
+  panel), a `FLEX` slot beside it gets all of its content, the layout does
+  not grow by the overflow, and every row of an auto layout or after a
+  `FILL` slot can be scrolled to. A share counts the child's own height:
+  the slot follows the layout's height, and counting it would feed that
+  height back.
+- **A layout's own gaps:** a VERT layout adds one gap between each two
+  children it placed, and a nested layout adds its gaps and padding to
+  its height before it reports it. A child over several slots is one
+  placement; the gaps inside its span are in its slot already.
+- **Rounding:** a measured CONTENT size is rounded up to the device-pixel
+  grid before the slot or track takes it, so a slot is never narrower or
+  shorter than its content, however the boundaries around it snap. A
+  measure of 36.25 px gives a 37 px slot at content scale 1 and 36.5 px
+  at scale 2; a whole measure is kept.
 - **A span of several slots:** in a linear layout, a widget, nested layout
   or scroll panel with `.span > 1` contributes to the first slot of its
-  span.
+  span, and counts its own height toward the layout's content height,
+  even over `PX` slots.
 - **In a grid:** a cell's height counts toward its row when the cell
   spans one row: toward a CONTENT row's height, and toward the content
   height the grid reports to its own parent. Its width counts toward its
@@ -652,14 +736,17 @@ If no value is supplied it starts at 0 and then follows the normal dynamic-slot
 1px floor. No persistent measurement loop exists here - the caller must supply
 the value.
 
+In a grid, FILL resolves against the grid itself: a `FILL` row is the grid's
+height and a `FILL` column its width, gaps included.
+
 ### Restrictions
 
 | Layout | Restrictions |
 |---|---|
-| `wlx_layout_begin` | Slot count must be known at begin time. Max 32 slots when using CONTENT (`WLX_CONTENT_SLOTS_MAX`). CONTENT measures the main axis: child heights in VERT layouts, children's intrinsic or explicit widths in HORZ layouts (see WIDGETS.md § Intrinsic widths). Measured extents settle one frame after content changes; on the measuring frame the deferred replay shifts recorded commands to the corrected offsets on both axes (dy in VERT, dx in HORZ), scissors included, so drawn positions land correct within the frame. Nested layouts contribute no intrinsic width — give the slot an explicit size or MIN clamp, or place the width-defining widget directly in the slot. |
+| `wlx_layout_begin` | Slot count must be known at begin time. Max 32 slots when using CONTENT (`WLX_CONTENT_SLOTS_MAX`). CONTENT measures the main axis: child heights in VERT layouts, children's intrinsic or explicit widths in HORZ layouts (see WIDGETS.md § Intrinsic widths). Measured extents settle one frame after content changes; on the measuring frame the deferred replay shifts recorded commands to the corrected offsets on both axes (dy in VERT, dx in HORZ), scissors included, so drawn positions land correct within the frame. In a VERT layout, a child in one fixed slot (`PX`, `FILL`, an auto slot) counts the slot's height toward the layout's content height, whatever its own, and the layout adds one gap between each two children it placed. Nested layouts contribute no intrinsic width — give the slot an explicit size or MIN clamp, or place the width-defining widget directly in the slot. |
 | `wlx_layout_begin_s` | Same as `wlx_layout_begin`; count derived from `WLX_SIZES()` macro. |
 | `wlx_layout_begin_auto` | Sequential access only (no `pos`). Any layout nests inside the body, dynamic ones (`wlx_layout_begin_auto`, `wlx_grid_begin_auto`, a list clipper) included. When `slot_px=0`, every child must call `wlx_layout_auto_slot` before use. CONTENT via `auto_slot` is not auto-measured (caller-supplied value, or 1px after the floor). |
-| `wlx_grid_begin` | Row and column count fixed at begin time. CONTENT supported in `row_sizes` (per-row max height) and in `col_sizes` (per-column max intrinsic or explicit width), both with a one-frame delay and no same-frame correction. A cell that spans several tracks on an axis sizes no CONTENT track on that axis. With a CONTENT row, at most 32 rows; with a CONTENT column, at most 32 columns (`WLX_CONTENT_SLOTS_MAX`). Max `WLX_MAX_SLOT_COUNT` rows/cols. |
+| `wlx_grid_begin` | Row and column count fixed at begin time. CONTENT supported in `row_sizes` (per-row max height) and in `col_sizes` (per-column max intrinsic or explicit width), both with a one-frame delay and no same-frame correction. A cell that spans several tracks on an axis sizes no CONTENT track on that axis. Beside a flexible row, a pixel row counts exactly its own height toward the grid's content height and a percentage or `FILL` row at most its own height: a taller cell draws past its row rather than growing the grid. `FILL` resolves against the grid, not the viewport. A grid that gets its height from its own content report counts its rows' content, never their total; rows over the grid's height draw past it, and `WLX_DEBUG` reports them. With a CONTENT row, at most 32 rows; with a CONTENT column, at most 32 columns (`WLX_CONTENT_SLOTS_MAX`). Max `WLX_MAX_SLOT_COUNT` rows/cols. |
 | `wlx_grid_begin_auto` | Column count fixed; rows grow dynamically, also to a row a `wlx_grid_cell` placement names. Requires `row_px > 0` (no zero or content-sized rows). Per-row override via `wlx_grid_auto_row_px` consumed once. CONTENT supported in `col_sizes` (the widest cell among the rows laid out in the frame, one-frame delay; at most 32 columns). |
 | `wlx_grid_begin_auto_tile` | Same as `wlx_grid_begin_auto`. Column count derived from `floor(width / tile_w)`, minimum 1. `col_sizes` in opt is accepted but column count is computed from tile width. CONTENT in `col_sizes` is not measured (it takes its minimum). |
 | All layouts | CONTENT sizing uses one-frame delay (0px first frame, measured on second). Use `WLX_SLOT_CONTENT_MIN()` to avoid visual pop. |
@@ -696,7 +783,8 @@ wlx_button(ctx, "Centered", .slot_align = WLX_CENTER, .content_align = WLX_CENTE
 ```
 
 If the widget is larger than its slot, it is clamped to the slot bounds
-(unless `overflow = true`).
+unless the widget sets `overflow = true` (a sizing field: widgets only, a
+layout or grid always stays inside its slot).
 
 ---
 
@@ -733,7 +821,6 @@ Widget option structs share these field groups, depending on widget type:
 |-------|---------|-------------|
 | `pos` | `WLX_UNSET` | Slot index |
 | `span` | `1` | Slot span |
-| `overflow` | `false` | Allow exceeding slot bounds |
 | `padding` | `0` | Slot inset |
 | `padding_top/right/bottom/left` | `WLX_UNSET` | Per-side slot inset; values `>= 0` override `padding` |
 
@@ -741,6 +828,7 @@ Widget option structs share these field groups, depending on widget type:
 
 | Field | Default | Description |
 |-------|---------|-------------|
+| `overflow` | `false` | Allow exceeding slot bounds |
 | `slot_align` | `WLX_LEFT` | Position within slot |
 | `width` | `WLX_UNSET` | Widget width (unset = fill slot; `0` = zero width) |
 | `height` | `WLX_UNSET` | Widget height (unset = fill slot; `0` = zero height) |
@@ -1344,18 +1432,17 @@ every signature and what each callback does. This section covers how the
 core uses the table.
 
 - **Version and `user`.** `contract_version` must equal
-  `WLX_BACKEND_CONTRACT_VERSION`, which is 2 since v0.9. Every callback
-  takes a trailing `void *user`, which is the table's own `user` member.
+  `WLX_BACKEND_CONTRACT_VERSION`, which is 3. Every callback takes a
+  trailing `void *user`, which is the table's own `user`
+  member.
   The core passes it on every call and never reads it, so an adapter can
   reach per-instance state without file-scope globals.
-- **Required callbacks.** A table is ready (`wlx_backend_is_ready`) when
-  nine callbacks are set: the four rectangle callbacks, `draw_line`,
-  `draw_texture`, `begin_scissor`, `end_scissor` and `get_frame_time`. It
-  also needs one form of each text direction: `draw_text_slice` or
-  `draw_text`, and `measure_text_slice` or `measure_text`. The slice
-  forms take a byte span and are the preferred contract. The
-  NUL-terminated forms are the compatibility floor, and the core reaches
-  them through a temporary copy.
+- **Required callbacks.** The table lists them first. A table is ready
+  (`wlx_backend_is_ready`) when all eleven are set: the four rectangle
+  callbacks, `draw_line`, the text pair `draw_text` and `measure_text`,
+  `draw_texture`, `begin_scissor`, `end_scissor` and `get_frame_time`.
+  The text pair takes byte spans `(text, len)` that are not
+  NUL-terminated at `len`.
 - **Optional callbacks.** Every other callback may be `NULL`, and each
   has a fallback:
   - `draw_circle` and `draw_ring` go through the rounded-rectangle
@@ -1372,8 +1459,12 @@ core uses the table.
   other contract version stops the program in every build, release
   included, before any callback runs. Calling a table of the wrong shape
   through these signatures is memory-unsafe.
-- **A v0.8 table** (no `user`, no version) migrates by appending
-  `void *user` to every callback and setting `contract_version`.
+- **A version 2 table** migrates by renaming `draw_text_slice` /
+  `measure_text_slice` to `draw_text` / `measure_text` (a table with only
+  the NUL-terminated pair wraps it, copying each span into a
+  NUL-terminated buffer first) and setting `contract_version`. A v0.8
+  table (no `user`, no version) also appends `void *user` to every
+  callback.
 
 Draw and measure must agree for the same text and style on each backend,
 and native whole-run text rendering must keep working. The public text
@@ -1461,21 +1552,6 @@ parent slot is finalized. Deferral lets `wlx_layout_end` compute the
 delta between provisional and resolved positions and write it into a
 range table. The replay pass in `wlx_end` then shifts every command by
 the correct offset.
-
-### Immediate mode opt-out
-
-For debugging, profiling, or backwards compatibility, call
-`wlx_begin_immediate` instead of `wlx_begin`:
-
-```c
-wlx_begin_immediate(&ctx, root_rect, input_handler);
-    // draws dispatch directly to the backend (no deferral)
-wlx_end(&ctx);
-```
-
-In immediate mode, `wlx_end` skips the replay pass. CONTENT slots
-still work but may show a one-frame positional lag on the first frame
-they appear or change shape.
 
 ### Demo ordering
 

@@ -11,17 +11,6 @@
 // font_size 10 -> text band {9, 4, 383, 52}, line_h 10. A 10-hard-line
 // buffer is 100px of content -> max_scroll 48.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
 // Fixture
 // ============================================================================
@@ -32,7 +21,7 @@ static bool sc_inputbox(WLX_Context *ctx, char *buf, size_t buf_size) {
     bool focused = false;
     (void)wlx_inputbox_impl(ctx, NULL, buf, buf_size,
         wlx_default_inputbox_opt(.content_padding = 4, .font_size = 10,
-            .border_width = 0, .multiline = true,
+            .border_width = 0, .multiline = true, .wrap = true,   // as a textarea
             .out_focused = &focused),
         __FILE__, __LINE__);
     return focused;
@@ -52,7 +41,7 @@ static bool sc_frame_key(WLX_Context *ctx, char *buf, size_t buf_size,
                          WLX_Key_Code key, uint32_t mods) {
     bool keys_pressed[WLX_KEY_COUNT] = {0};
     keys_pressed[key] = true;
-    test_frame_begin_full(ctx, 200, 30, false, false, false, 0.0f,
+    test_frame_begin_full(ctx, 200, 30, false, false, 0.0f,
                           NULL, keys_pressed, NULL, mods, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     bool focused = sc_inputbox(ctx, buf, buf_size);
@@ -63,7 +52,7 @@ static bool sc_frame_key(WLX_Context *ctx, char *buf, size_t buf_size,
 
 static void sc_frame_wheel(WLX_Context *ctx, char *buf, size_t buf_size,
                            int mx, int my, float wheel_delta) {
-    test_frame_begin_ex(ctx, mx, my, false, false, false, wheel_delta,
+    test_frame_begin_ex(ctx, mx, my, false, false, wheel_delta,
                         NULL, NULL, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     sc_inputbox(ctx, buf, buf_size);
@@ -262,11 +251,11 @@ TEST(scroll_thumb_drag_maps_to_offset) {
     // Press the thumb (at scroll 0 it spans y 4..31) and drag far past the
     // bottom: the position clamps to the track end -> max_scroll.
     sc_frame_mouse(&ctx, buf, sizeof(buf), 390, 10, true, true);
-    ASSERT_TRUE(st->caret.dragging_scrollbar);
+    ASSERT_TRUE(st->caret.vbar.active);
     sc_frame_mouse(&ctx, buf, sizeof(buf), 390, 100, true, false);
     ASSERT_EQ_INT(48, (int)st->scroll_y);
     sc_frame_mouse(&ctx, buf, sizeof(buf), 390, 100, false, false);
-    ASSERT_FALSE(st->caret.dragging_scrollbar);
+    ASSERT_FALSE(st->caret.vbar.active);
 
     // Press the thumb at its new position (y 28.96..56) and drag past the
     // top: clamps to 0.
@@ -293,7 +282,7 @@ TEST(scroll_thumb_press_keeps_caret_and_focus) {
     // caret, start a selection, or blur the field.
     bool focused = sc_frame_mouse(&ctx, buf, sizeof(buf), 390, 10, true, true);
     ASSERT_TRUE(focused);
-    ASSERT_TRUE(st->caret.dragging_scrollbar);
+    ASSERT_TRUE(st->caret.vbar.active);
     ASSERT_EQ_INT(8, (int)st->caret.cursor_pos);
     ASSERT_EQ_INT(8, (int)st->caret.selection_anchor);
     ASSERT_FALSE(st->caret.mouse_selecting);
@@ -326,7 +315,7 @@ static bool sc_frame_mouse_nobar(WLX_Context *ctx, char *buf, size_t buf_size,
 
 static void sc_frame_wheel_nobar(WLX_Context *ctx, char *buf, size_t buf_size,
                                  int mx, int my, float wheel_delta) {
-    test_frame_begin_ex(ctx, mx, my, false, false, false, wheel_delta,
+    test_frame_begin_ex(ctx, mx, my, false, false, wheel_delta,
                         NULL, NULL, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     sc_inputbox_nobar(ctx, buf, buf_size);
@@ -345,7 +334,7 @@ TEST(scroll_hidden_scrollbar_keeps_wheel) {
     WLX_Inputbox_State *st = sc_state(&ctx);
     ASSERT_TRUE(st != NULL);
     ASSERT_EQ_INT(2, (int)st->caret.cursor_pos);
-    ASSERT_FALSE(st->caret.dragging_scrollbar);
+    ASSERT_FALSE(st->caret.vbar.active);
     sc_frame_mouse_nobar(&ctx, buf, sizeof(buf), 390, 6, false, false);
 
     // Wheel scrolling is unaffected by the hidden bar.
@@ -381,6 +370,56 @@ TEST(scroll_drag_select_autoscrolls) {
     ASSERT_EQ_INT(8, (int)st->caret.selection_anchor);
     sc_frame_mouse(&ctx, buf, sizeof(buf), 200, 100, false, false);
     wlx_context_destroy(&ctx);
+}
+
+// Hold the pointer `overshoot` px past the band (y 4 to 56) of a multi-line
+// field holding 300 lines, for 30 stepping frames at frame time `dt`, and
+// return how far scroll_y moved. Upward starts from Ctrl+End.
+static float _sc_dt = 1.0f / 60.0f;
+static float _sc_frame_time(void *user) { (void)user; return _sc_dt; }
+
+static float sc_drag_px(bool down, int overshoot, float dt) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 60);
+    ctx.backend.get_frame_time = _sc_frame_time;
+    _sc_dt = 1.0f / 60.0f;
+    static char buf[2048];
+    size_t len = 0;
+    for (int i = 0; i < 300; i++) {
+        buf[len++] = 'l';
+        buf[len++] = (char)('0' + (i / 10) % 10);
+        buf[len++] = (char)('0' + i % 10);
+        buf[len++] = '\n';
+    }
+    buf[len] = '\0';
+    sc_frame_mouse(&ctx, buf, sizeof(buf), 200, 30, true, true);
+    sc_frame_mouse(&ctx, buf, sizeof(buf), 200, 30, false, false);
+    if (!down) sc_frame_key(&ctx, buf, sizeof(buf), WLX_KEY_END, test_command_mod());
+    WLX_Inputbox_State *st = sc_state(&ctx);
+    sc_frame_mouse(&ctx, buf, sizeof(buf), 20, 30, true, true);
+    float start = st->scroll_y;
+    _sc_dt = dt;
+    int hold_y = down ? 56 + overshoot : 4 - overshoot;
+    for (int i = 0; i < 31; i++) sc_frame_mouse(&ctx, buf, sizeof(buf), 20, hold_y, true, false);
+    float moved = st->scroll_y - start;
+    wlx_context_destroy(&ctx);
+    return moved < 0.0f ? -moved : moved;
+}
+
+// A drag held past the top or bottom edge scrolls at 15 px a second per px
+// past the edge: 7.5, 30 and 150 px in 30 frames of 1/60 s for 1, 4 and
+// 20 px, and nothing when no time passes. Revealing the caret's partly
+// visible edge line on every drag frame moved the view a line a frame
+// instead, whatever the overshoot and the frame time.
+TEST(scroll_drag_speed_follows_the_overshoot) {
+    const int over[] = { 1, 4, 20 };
+    const float want[] = { 7.5f, 30.0f, 150.0f };
+    for (int down = 0; down < 2; down++) {
+        for (int i = 0; i < 3; i++) {
+            ASSERT_EQ_F(want[i], sc_drag_px(down != 0, over[i], 1.0f / 60.0f), 0.01f);
+        }
+        ASSERT_EQ_F(0.0f, sc_drag_px(down != 0, 20, 0.0f), 0.0f);
+    }
 }
 
 // ============================================================================
@@ -525,7 +564,7 @@ TEST(scroll_wrap_hysteresis_keeps_scrollbar) {
 
 static void sc_frame_nowrap(WLX_Context *ctx, char *buf, size_t buf_size,
                             float wheel_delta) {
-    test_frame_begin_ex(ctx, 200, 30, false, false, false, wheel_delta,
+    test_frame_begin_ex(ctx, 200, 30, false, false, wheel_delta,
                         NULL, NULL, NULL);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     (void)wlx_inputbox_impl(ctx, NULL, buf, buf_size,
@@ -607,6 +646,7 @@ SUITE(input_scroll) {
     RUN_TEST(scroll_thumb_press_keeps_caret_and_focus);
     RUN_TEST(scroll_hidden_scrollbar_keeps_wheel);
     RUN_TEST(scroll_drag_select_autoscrolls);
+    RUN_TEST(scroll_drag_speed_follows_the_overshoot);
     RUN_TEST(scroll_content_fits_never_scrolls);
     RUN_TEST(scroll_geometry_past_old_unit_cap);
     RUN_TEST(scroll_freeze_at_multiline_cap_is_bounded);

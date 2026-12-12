@@ -152,13 +152,13 @@ TEST(slot_overrun_reports_and_collapses) {
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin(&ctx, 2, WLX_VERT); int lb = __LINE__;
     WLX_Layout *top = es_top_mut(&ctx);
-    WLX_Rect a = wlx_get_slot_rect(&ctx, top, -1, 1);
-    WLX_Rect b = wlx_get_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect a = wlx_layout_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect b = wlx_layout_slot_rect(&ctx, top, -1, 1);
     ASSERT_EQ_INT(0, es_count);
     ASSERT_EQ_F(150.0f, a.h, 0.001f);
     ASSERT_EQ_F(150.0f, b.y, 0.001f);
     // The third fetch overruns: reported once, collapsed at the far edge, index unchanged.
-    WLX_Rect c = wlx_get_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect c = wlx_layout_slot_rect(&ctx, top, -1, 1);
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_SLOT_OVERRUN, (int)es_last.code);
     ASSERT_TRUE(es_last.file == NULL);                  // a direct fetch has no caller site
@@ -251,11 +251,11 @@ TEST(dynamic_grid_column_overrun_grows_no_row) {
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_grid_begin_auto(&ctx, 2, 30.0f);
     WLX_Layout *top = es_top_mut(&ctx);
-    (void)wlx_get_slot_rect(&ctx, top, -1, 1);
-    (void)wlx_get_slot_rect(&ctx, top, -1, 1);   // the cursor sits at (1, 0)
+    (void)wlx_layout_slot_rect(&ctx, top, -1, 1);
+    (void)wlx_layout_slot_rect(&ctx, top, -1, 1);   // the cursor sits at (1, 0)
     ASSERT_EQ_INT(0, es_count);
     ASSERT_EQ_INT(1, (int)top->grid.rows);
-    WLX_Rect r = wlx_get_slot_rect(&ctx, top, -1, 3);   // a span wider than the grid
+    WLX_Rect r = wlx_layout_slot_rect(&ctx, top, -1, 3);   // a span wider than the grid
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_GRID_BOUNDS, (int)es_last.code);
     ASSERT_EQ_INT(1, (int)top->grid.rows);              // no phantom row
@@ -264,7 +264,7 @@ TEST(dynamic_grid_column_overrun_grows_no_row) {
     ASSERT_EQ_INT(1, (int)top->grid.cursor_row);
     ASSERT_EQ_INT(0, (int)top->grid.cursor_col);
     // A row that does fit still grows on demand.
-    (void)wlx_get_slot_rect(&ctx, top, -1, 2);
+    (void)wlx_layout_slot_rect(&ctx, top, -1, 2);
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(2, (int)top->grid.rows);
     wlx_grid_end(&ctx);
@@ -327,7 +327,7 @@ TEST(positional_slot_past_count_reports) {
     es_init(&ctx);
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin(&ctx, 2, WLX_VERT);
-    WLX_Rect r = wlx_get_slot_rect(&ctx, es_top_mut(&ctx), 5, 1);
+    WLX_Rect r = wlx_layout_slot_rect(&ctx, es_top_mut(&ctx), 5, 1);
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_SLOT_OVERRUN, (int)es_last.code);
     ASSERT_TRUE(strstr(es_last.message, "position") != NULL);
@@ -347,7 +347,7 @@ TEST(grid_cell_out_of_range_is_ignored) {
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_GRID_BOUNDS, (int)es_last.code);
     ASSERT_FALSE(es_top(&ctx)->grid.cell_set);
-    WLX_Rect r = wlx_get_slot_rect(&ctx, es_top_mut(&ctx), -1, 1);   // the cursor stood at (0, 0)
+    WLX_Rect r = wlx_layout_slot_rect(&ctx, es_top_mut(&ctx), -1, 1);   // the cursor stood at (0, 0)
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 0, 200, 150 }), r, 0.001f);
     wlx_grid_end(&ctx);
@@ -361,10 +361,10 @@ TEST(grid_auto_advance_past_last_row_collapses) {
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_grid_begin(&ctx, 2, 2);
     WLX_Layout *top = es_top_mut(&ctx);
-    for (int i = 0; i < 4; i++) (void)wlx_get_slot_rect(&ctx, top, -1, 1);
+    for (int i = 0; i < 4; i++) (void)wlx_layout_slot_rect(&ctx, top, -1, 1);
     ASSERT_EQ_INT(0, es_count);
     ASSERT_EQ_INT(2, (int)top->grid.cursor_row);
-    WLX_Rect fifth = wlx_get_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect fifth = wlx_layout_slot_rect(&ctx, top, -1, 1);
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_GRID_BOUNDS, (int)es_last.code);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 300, 400, 0 }), fifth, 0.001f);
@@ -471,7 +471,7 @@ TEST(dynamic_positional_access_reports) {
     es_init(&ctx);
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin_auto(&ctx, WLX_VERT, 20.0f);
-    WLX_Rect r = wlx_get_slot_rect(&ctx, es_top_mut(&ctx), 0, 1);
+    WLX_Rect r = wlx_layout_slot_rect(&ctx, es_top_mut(&ctx), 0, 1);
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 0, 400, 20 }), r, 0.001f);   // taken in sequence
@@ -488,13 +488,12 @@ TEST(layout_entries_without_layout_report_and_return) {
     wlx_layout_auto_slot_px(&ctx, 10.0f);
     wlx_grid_cell(&ctx, 0, 0);
     wlx_slot_style(&ctx, .border_width = 1.0f);
-    wlx_grid_cell_style(&ctx, .border_width = 1.0f);
-    ASSERT_EQ_INT(4, es_count);
+    ASSERT_EQ_INT(3, es_count);
     ASSERT_EQ_INT(WLX_ERR_NO_LAYOUT, (int)es_last.code);
     // Inside a linear layout the grid-only entries report a bad argument.
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     wlx_grid_cell(&ctx, 0, 0);
-    ASSERT_EQ_INT(5, es_count);
+    ASSERT_EQ_INT(4, es_count);
     ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
@@ -560,7 +559,7 @@ TEST(non_positive_pixel_sizes_clamp) {
     // Variable-size mode with no size set before the child: 1 px, reported.
     wlx_layout_begin_auto(&ctx, WLX_VERT, 0.0f);
     ASSERT_EQ_INT(5, es_count);
-    WLX_Rect r = wlx_get_slot_rect(&ctx, es_top_mut(&ctx), -1, 1);
+    WLX_Rect r = wlx_layout_slot_rect(&ctx, es_top_mut(&ctx), -1, 1);
     ASSERT_EQ_INT(6, es_count);
     ASSERT_EQ_F(1.0f, r.h, 0.001f);
     wlx_layout_end(&ctx);
@@ -568,36 +567,157 @@ TEST(non_positive_pixel_sizes_clamp) {
     wlx_context_destroy(&ctx);
 }
 
-TEST(required_null_pointers_are_inert) {
+// A required pointer that is NULL is reported, and the widget runs
+// disabled on a stand-in: it draws, keeps its slot, and returns false, so
+// the widgets after it keep their places.
+TEST(required_null_pointers_report_and_keep_the_slot) {
     WLX_Context ctx;
     es_init(&ctx);
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_layout_begin(&ctx, 12, WLX_VERT);
     const char *opts[2] = { "a", "b" };
-    size_t cmds = ctx.arena.commands.count;
-    size_t index_before = es_top(&ctx)->index;
-    ASSERT_FALSE(wlx_inputbox(&ctx, "in", NULL, 16));
-    ASSERT_FALSE(wlx_slider(&ctx, "sl", NULL));
-    ASSERT_FALSE(wlx_toggle(&ctx, "tg", NULL));
-    ASSERT_FALSE(wlx_radio(&ctx, "rd", NULL, 0));
-    ASSERT_FALSE(wlx_dropdown(&ctx, "dd", NULL, opts, 2));
-    ASSERT_FALSE(wlx_menu_begin(&ctx, NULL, 10, 10));
-    ASSERT_FALSE(wlx_menu_button_begin(&ctx, "mb", NULL));
-    ASSERT_FALSE(wlx_submenu_begin(&ctx, NULL));
-    ASSERT_FALSE(wlx_editor(&ctx, "ed", NULL, 0, NULL));
-    ASSERT_EQ_INT(9, es_count);
-    ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
-    ASSERT_TRUE(es_same_file(es_last.file));
-    ASSERT_EQ_INT((int)cmds, (int)ctx.arena.commands.count);        // nothing drawn
-    ASSERT_EQ_INT((int)index_before, (int)es_top(&ctx)->index);     // no slot taken
+    for (int k = 0; k < 7; k++) {
+        size_t cmds = ctx.arena.commands.count;
+        size_t index_before = es_top(&ctx)->index;
+        int reports = es_count;
+        bool r = true;
+        switch (k) {
+        case 0: r = wlx_inputbox(&ctx, "in", NULL, 16); break;
+        case 1: r = wlx_slider(&ctx, "sl", NULL); break;
+        case 2: r = wlx_toggle(&ctx, "tg", NULL); break;
+        case 3: r = wlx_radio(&ctx, "rd", NULL, 0); break;
+        case 4: r = wlx_dropdown(&ctx, "dd", NULL, opts, 2); break;
+        case 5: r = wlx_menu_button_begin(&ctx, "mb", NULL); break;
+        case 6: r = wlx_checkbox(&ctx, "cb", NULL); break;
+        }
+        ASSERT_FALSE(r);
+        ASSERT_EQ_INT(reports + 1, es_count);
+        ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
+        ASSERT_TRUE(es_same_file(es_last.file));
+        ASSERT_TRUE(ctx.arena.commands.count > cmds);                    // drawn
+        ASSERT_EQ_INT((int)index_before + 1, (int)es_top(&ctx)->index);  // one slot
+    }
     // A NULL options array with a nonzero count is reported and shown empty;
     // the widget itself still runs.
     int sel = 0;
+    size_t index_before = es_top(&ctx)->index;
     (void)wlx_dropdown(&ctx, "dd2", &sel, NULL, 3);
-    ASSERT_EQ_INT(10, es_count);
+    ASSERT_EQ_INT(8, es_count);
     ASSERT_EQ_INT((int)index_before + 1, (int)es_top(&ctx)->index);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
+}
+
+// A button after a NULL toggle lands in the slot after the toggle's.
+TEST(button_after_a_null_toggle_keeps_its_slot) {
+    WLX_Context ctx;
+    es_init(&ctx);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 2, WLX_VERT);
+    (void)wlx_toggle(&ctx, "tg", NULL);
+    (void)wlx_button(&ctx, "after");
+    WLX_Rect r = wlx_last_rect(&ctx);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    ASSERT_EQ_INT(1, es_count);
+    ASSERT_EQ_F(150.0f, r.y, 0.01f);   // slot 1 of two in a 300 px column
+    wlx_context_destroy(&ctx);
+}
+
+// The stand-in runs disabled: a click on a NULL toggle or a NULL radio
+// changes nothing and returns false.
+TEST(null_pointer_widgets_do_not_take_a_click) {
+    WLX_Context ctx;
+    es_init(&ctx);
+    bool results[2] = { true, true };
+    for (int target = 0; target < 2; target++) {
+        int y = target == 0 ? 75 : 225;          // the middle of slot 0 or slot 1
+        for (int frame = 0; frame < 2; frame++) { // press, then release
+            test_frame_begin(&ctx, 20, y, frame == 0, frame == 0);
+            wlx_layout_begin(&ctx, 2, WLX_VERT);
+            bool t = wlx_toggle(&ctx, "tg", NULL);
+            bool r = wlx_radio(&ctx, "rd", NULL, 3);
+            wlx_layout_end(&ctx);
+            test_frame_end(&ctx);
+            if (frame == 1) results[target] = target == 0 ? t : r;
+        }
+    }
+    ASSERT_FALSE(results[0]);
+    ASSERT_FALSE(results[1]);
+    wlx_context_destroy(&ctx);
+}
+
+// Entries that hold no slot stay inert on a NULL pointer: a point-anchored
+// menu, a submenu, and the editor (its document cannot be stood in for).
+TEST(null_open_or_editor_buffer_is_inert) {
+    WLX_Context ctx;
+    es_init(&ctx);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 4, WLX_VERT);
+    size_t cmds = ctx.arena.commands.count;
+    size_t index_before = es_top(&ctx)->index;
+    ASSERT_FALSE(wlx_menu_begin(&ctx, NULL, 10, 10));
+    ASSERT_FALSE(wlx_submenu_begin(&ctx, NULL));
+    ASSERT_FALSE(wlx_editor(&ctx, "ed", NULL, 0, NULL));
+    ASSERT_EQ_INT(3, es_count);
+    ASSERT_EQ_INT((int)cmds, (int)ctx.arena.commands.count);
+    ASSERT_EQ_INT((int)index_before, (int)es_top(&ctx)->index);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
+}
+
+// Drives one inputbox over `buf` for two frames: a click that focuses it,
+// then one Backspace at the caret (the end of the text). The widget is
+// called from one line, so both frames address the same widget id.
+static void es_inputbox_focus_then_backspace(WLX_Context *ctx, char *buf, size_t size) {
+    bool keys[WLX_KEY_COUNT] = {0};
+    for (int frame = 0; frame < 2; frame++) {
+        if (frame == 0) {
+            test_frame_begin(ctx, 200, 150, true, true);
+        } else {
+            keys[WLX_KEY_BACKSPACE] = true;
+            test_frame_begin_ex(ctx, 200, 150, false, false, 0.0f, NULL, keys, NULL);
+        }
+        wlx_layout_begin(ctx, 1, WLX_VERT);
+        (void)wlx_inputbox(ctx, "in", buf, size);
+        wlx_layout_end(ctx);
+        test_frame_end(ctx);
+    }
+}
+
+// A buffer with no NUL inside buffer_size is reported once and terminated
+// at its last byte; the edit stays inside it, so the bytes after it (here
+// the struct's next member) are untouched. Without the bound, the length
+// ran into `tail` and the Backspace overwrote tail[6].
+TEST(inputbox_unterminated_buffer_is_reported_and_kept_in_bounds) {
+    WLX_Context ctx;
+    es_init(&ctx);
+    struct { char buf[8]; char tail[8]; } mem;
+    memset(mem.buf, 'A', sizeof mem.buf);
+    memcpy(mem.tail, "TAILTAI", sizeof mem.tail);
+    es_inputbox_focus_then_backspace(&ctx, mem.buf, sizeof mem.buf);
+    ASSERT_EQ_INT(1, es_count);
+    ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_first.code);
+    ASSERT_TRUE(es_same_file(es_first.file));
+    ASSERT_EQ_STR("AAAAAA", mem.buf);
+    ASSERT_TRUE(memcmp(mem.tail, "TAILTAI", sizeof mem.tail) == 0);
+    wlx_context_destroy(&ctx);
+}
+
+// The same misuse on a heap block of exactly buffer_size bytes: under
+// `make test-asan` any read past the block is reported.
+TEST(inputbox_unterminated_heap_buffer_is_read_in_bounds) {
+    WLX_Context ctx;
+    es_init(&ctx);
+    char *buf = (char *)malloc(8);
+    ASSERT_TRUE(buf != NULL);
+    memset(buf, 'B', 8);
+    es_inputbox_focus_then_backspace(&ctx, buf, 8);
+    ASSERT_EQ_INT(1, es_count);
+    ASSERT_TRUE(memcmp(buf, "BBBBBB", 7) == 0);
+    free(buf);
     wlx_context_destroy(&ctx);
 }
 
@@ -636,14 +756,14 @@ TEST(span_wrapped_reports_and_takes_one_slot) {
     // Fixed layout: index stays sequential.
     wlx_layout_begin(&ctx, 3, WLX_VERT);
     WLX_Layout *top = es_top_mut(&ctx);
-    (void)wlx_get_slot_rect(&ctx, top, -1, 1);
-    WLX_Rect b = wlx_get_slot_rect(&ctx, top, -1, (size_t)-1);
+    (void)wlx_layout_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect b = wlx_layout_slot_rect(&ctx, top, -1, (size_t)-1);
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 100, 400, 100 }), b, 0.001f);
     ASSERT_EQ_INT(2, (int)top->index);
     ASSERT_EQ_INT(1, (int)top->fetch_first);
-    WLX_Rect c = wlx_get_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect c = wlx_layout_slot_rect(&ctx, top, -1, 1);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 200, 400, 100 }), c, 0.001f);
     ASSERT_EQ_INT(1, es_count);
     wlx_layout_end(&ctx);
@@ -651,13 +771,13 @@ TEST(span_wrapped_reports_and_takes_one_slot) {
     // Grid auto-advance: the cursor moves one cell on.
     wlx_grid_begin(&ctx, 2, 2);
     top = es_top_mut(&ctx);
-    (void)wlx_get_slot_rect(&ctx, top, -1, 1);
-    WLX_Rect g = wlx_get_slot_rect(&ctx, top, -1, (size_t)WLX_UNSET);
+    (void)wlx_layout_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect g = wlx_layout_slot_rect(&ctx, top, -1, (size_t)WLX_UNSET);
     ASSERT_EQ_INT(2, es_count);
     ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
     ASSERT_EQ_RECT(((WLX_Rect){ 200, 0, 200, 150 }), g, 0.001f);
     ASSERT_EQ_INT(1, (int)top->fetch_first);
-    WLX_Rect h = wlx_get_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect h = wlx_layout_slot_rect(&ctx, top, -1, 1);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 150, 200, 150 }), h, 0.001f);
     ASSERT_EQ_INT(2, es_count);
     wlx_grid_end(&ctx);
@@ -674,7 +794,7 @@ TEST(span_wrapped_reports_and_takes_one_slot) {
     ASSERT_EQ_INT(lw, es_last.line);
     ASSERT_EQ_INT(2, (int)top->count);
     ASSERT_EQ_INT(2, (int)top->index);
-    WLX_Rect d = wlx_get_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect d = wlx_layout_slot_rect(&ctx, top, -1, 1);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 40, 400, 20 }), d, 0.001f);
     ASSERT_EQ_INT(3, es_count);
     wlx_layout_end(&ctx);
@@ -693,13 +813,13 @@ TEST(span_zero_takes_one_slot) {
 
     wlx_layout_begin(&ctx, 2, WLX_VERT);
     WLX_Layout *top = es_top_mut(&ctx);
-    WLX_Rect a = wlx_get_slot_rect(&ctx, top, -1, 0);
+    WLX_Rect a = wlx_layout_slot_rect(&ctx, top, -1, 0);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 0, 400, 150 }), a, 0.001f);
-    WLX_Rect b = wlx_get_slot_rect(&ctx, top, -1, 0);   // the last slot
+    WLX_Rect b = wlx_layout_slot_rect(&ctx, top, -1, 0);   // the last slot
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 150, 400, 150 }), b, 0.001f);
     ASSERT_EQ_INT(2, (int)top->index);
     ASSERT_EQ_INT(0, es_count);
-    WLX_Rect over = wlx_get_slot_rect(&ctx, top, -1, 0);   // the layout is full
+    WLX_Rect over = wlx_layout_slot_rect(&ctx, top, -1, 0);   // the layout is full
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_SLOT_OVERRUN, (int)es_last.code);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 300, 400, 0 }), over, 0.001f);
@@ -707,8 +827,8 @@ TEST(span_zero_takes_one_slot) {
 
     wlx_grid_begin(&ctx, 2, 2);
     top = es_top_mut(&ctx);
-    WLX_Rect g0 = wlx_get_slot_rect(&ctx, top, -1, 0);
-    WLX_Rect g1 = wlx_get_slot_rect(&ctx, top, -1, 0);
+    WLX_Rect g0 = wlx_layout_slot_rect(&ctx, top, -1, 0);
+    WLX_Rect g1 = wlx_layout_slot_rect(&ctx, top, -1, 0);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 0, 200, 150 }), g0, 0.001f);
     ASSERT_EQ_RECT(((WLX_Rect){ 200, 0, 200, 150 }), g1, 0.001f);
     ASSERT_EQ_INT(1, es_count);
@@ -716,8 +836,8 @@ TEST(span_zero_takes_one_slot) {
 
     wlx_layout_begin_auto(&ctx, WLX_VERT, 20);
     top = es_top_mut(&ctx);
-    WLX_Rect d0 = wlx_get_slot_rect(&ctx, top, -1, 0);
-    WLX_Rect d1 = wlx_get_slot_rect(&ctx, top, -1, 0);
+    WLX_Rect d0 = wlx_layout_slot_rect(&ctx, top, -1, 0);
+    WLX_Rect d1 = wlx_layout_slot_rect(&ctx, top, -1, 0);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 0, 400, 20 }), d0, 0.001f);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 20, 400, 20 }), d1, 0.001f);
     ASSERT_EQ_INT(2, (int)top->count);
@@ -744,18 +864,18 @@ TEST(grid_cell_span_wrapped_reports) {
     ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
     ASSERT_TRUE(top->grid.cell_set);
     ASSERT_EQ_INT(1, (int)top->grid.next_col_span);
-    WLX_Rect a = wlx_get_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect a = wlx_layout_slot_rect(&ctx, top, -1, 1);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 0, 200, 150 }), a, 0.001f);
 
     wlx_grid_cell(&ctx, 0, 1, .col_span = (size_t)-1);
     ASSERT_EQ_INT(2, es_count);
     ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
-    WLX_Rect b = wlx_get_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect b = wlx_layout_slot_rect(&ctx, top, -1, 1);
     ASSERT_EQ_RECT(((WLX_Rect){ 200, 0, 200, 150 }), b, 0.001f);
 
     wlx_grid_cell(&ctx, 1, 0, .row_span = (size_t)-1);
     ASSERT_EQ_INT(3, es_count);
-    WLX_Rect c = wlx_get_slot_rect(&ctx, top, -1, 1);
+    WLX_Rect c = wlx_layout_slot_rect(&ctx, top, -1, 1);
     ASSERT_EQ_RECT(((WLX_Rect){ 0, 150, 200, 150 }), c, 0.001f);
     ASSERT_EQ_INT(1, (int)top->grid.cursor_row);
     ASSERT_EQ_INT(1, (int)top->grid.cursor_col);
@@ -975,32 +1095,33 @@ TEST(grid_auto_row_px_wrong_kind_reports_once) {
     wlx_context_destroy(&ctx);
 }
 
-// The slot-style entries and wlx_grid_cell take the call site like every
-// option-taking entry: their reports name the caller's line.
+// wlx_slot_style and wlx_grid_cell take the call site like every
+// option-taking entry: their reports name the caller's line. wlx_slot_style
+// is valid in a grid and in a linear layout alike, so neither reports.
 TEST(slot_style_entries_report_the_call_site) {
     WLX_Context ctx;
     es_init(&ctx);
     test_frame_begin(&ctx, 0, 0, false, false);
     wlx_grid_begin(&ctx, 1, 1);
+    wlx_slot_style(&ctx, .back_color = WLX_RGBA(1, 2, 3, 255));   // a grid: valid
+    ASSERT_EQ_INT(0, es_count);
     int l1 = __LINE__ + 1;
-    wlx_slot_style(&ctx, .back_color = WLX_RGBA(1, 2, 3, 255));   // wrong kind: a grid
-    ASSERT_EQ_INT(1, es_count);
-    ASSERT_TRUE(es_same_file(es_last.file));
-    ASSERT_EQ_INT(l1, es_last.line);
-    int l2 = __LINE__ + 1;
     wlx_grid_cell(&ctx, 5, 0);                                     // outside the grid
-    ASSERT_EQ_INT(2, es_count);
+    ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_GRID_BOUNDS, (int)es_last.code);
     ASSERT_TRUE(es_same_file(es_last.file));
-    ASSERT_EQ_INT(l2, es_last.line);
+    ASSERT_EQ_INT(l1, es_last.line);
     wlx_grid_end(&ctx);
     wlx_layout_begin(&ctx, 1, WLX_VERT);
-    int l3 = __LINE__ + 1;
-    wlx_grid_cell_style(&ctx, .back_color = WLX_RGBA(1, 2, 3, 255));   // wrong kind: linear
-    ASSERT_EQ_INT(3, es_count);
-    ASSERT_TRUE(es_same_file(es_last.file));
-    ASSERT_EQ_INT(l3, es_last.line);
+    wlx_slot_style(&ctx, .back_color = WLX_RGBA(1, 2, 3, 255));   // linear: valid
+    ASSERT_EQ_INT(1, es_count);
     wlx_layout_end(&ctx);
+    int l2 = __LINE__ + 1;
+    wlx_slot_style(&ctx, .back_color = WLX_RGBA(1, 2, 3, 255));   // no layout open
+    ASSERT_EQ_INT(2, es_count);
+    ASSERT_EQ_INT(WLX_ERR_NO_LAYOUT, (int)es_last.code);
+    ASSERT_TRUE(es_same_file(es_last.file));
+    ASSERT_EQ_INT(l2, es_last.line);
     test_frame_end(&ctx);
     wlx_context_destroy(&ctx);
 }
@@ -1040,43 +1161,38 @@ TEST(layout_entry_contracts_pinned) {
     l = __LINE__ + 1;
     wlx_slot_style(&ctx, .border_width = 1.0f);
     ES_EXPECT_REPORT(4, WLX_ERR_NO_LAYOUT, "wlx_slot_style called with no layout open", true, l);
-    l = __LINE__ + 1;
-    wlx_grid_cell_style(&ctx, .border_width = 1.0f);
-    ES_EXPECT_REPORT(5, WLX_ERR_NO_LAYOUT, "wlx_grid_cell_style called with no layout open", true, l);
 
-    // The wrong kind: a fixed linear layout, then a fixed grid.
+    // The wrong kind: a fixed linear layout. wlx_slot_style has no wrong
+    // kind: it styles the next slot of a linear layout or the next cell of
+    // a grid, and reports nothing in either.
     wlx_layout_begin(&ctx, 1, WLX_VERT);
     wlx_layout_auto_slot_px(&ctx, 10.0f);
-    ES_EXPECT_REPORT(6, WLX_ERR_BAD_ARGUMENT,
+    ES_EXPECT_REPORT(5, WLX_ERR_BAD_ARGUMENT,
         "wlx_layout_auto_slot is only valid inside a wlx_layout_begin_auto block", false, 0);
     wlx_grid_auto_row_px(&ctx, 10.0f);
-    ES_EXPECT_REPORT(7, WLX_ERR_BAD_ARGUMENT,
+    ES_EXPECT_REPORT(6, WLX_ERR_BAD_ARGUMENT,
         "wlx_grid_auto_row_px is only valid inside a wlx_grid_begin_auto block", false, 0);
     l = __LINE__ + 1;
     wlx_grid_cell(&ctx, 0, 0);
-    ES_EXPECT_REPORT(8, WLX_ERR_BAD_ARGUMENT,
+    ES_EXPECT_REPORT(7, WLX_ERR_BAD_ARGUMENT,
         "wlx_grid_cell is only valid inside a wlx_grid_begin block", true, l);
-    l = __LINE__ + 1;
-    wlx_grid_cell_style(&ctx, .border_width = 1.0f);
-    ES_EXPECT_REPORT(9, WLX_ERR_BAD_ARGUMENT,
-        "wlx_grid_cell_style is only valid inside a grid layout", true, l);
+    wlx_slot_style(&ctx, .border_width = 1.0f);
+    ASSERT_EQ_INT(7, es_count);
     wlx_layout_end(&ctx);
     wlx_grid_begin(&ctx, 1, 1);
-    l = __LINE__ + 1;
     wlx_slot_style(&ctx, .border_width = 1.0f);
-    ES_EXPECT_REPORT(10, WLX_ERR_BAD_ARGUMENT,
-        "wlx_slot_style is only valid inside a linear layout", true, l);
+    ASSERT_EQ_INT(7, es_count);
     wlx_grid_end(&ctx);
 
     // A negative auto slot size: the constructor reports without a site,
     // the begin form at the caller's line; both take 1 px.
     WLX_Layout made = wlx_create_layout_auto(&ctx, ctx.rect, WLX_VERT, -1.0f);
-    ES_EXPECT_REPORT(11, WLX_ERR_BAD_ARGUMENT,
+    ES_EXPECT_REPORT(8, WLX_ERR_BAD_ARGUMENT,
         "auto layout slot size is negative (0 means variable-size mode); using 1 px", false, 0);
     ASSERT_EQ_F(made.linear.slot_size, 1.0f, 0.0001f);
     l = __LINE__ + 1;
     wlx_layout_begin_auto(&ctx, WLX_VERT, -1.0f);
-    ES_EXPECT_REPORT(12, WLX_ERR_BAD_ARGUMENT,
+    ES_EXPECT_REPORT(9, WLX_ERR_BAD_ARGUMENT,
         "wlx_layout_begin_auto: slot size is negative (0 means variable-size mode); using 1 px",
         true, l);
     ASSERT_EQ_F(es_top(&ctx)->linear.slot_size, 1.0f, 0.0001f);
@@ -1102,6 +1218,34 @@ TEST(list_clipper_outside_scroll_panel_reports) {
     ASSERT_EQ_INT(0, clip.first);
     ASSERT_EQ_INT(15, clip.last);
     wlx_list_clipper_end(&ctx, &clip);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    ASSERT_EQ_INT(1, es_count);
+    wlx_context_destroy(&ctx);
+}
+
+// A negative int count converted to size_t lands past PTRDIFF_MAX. The
+// clipper reports it at the caller's line and builds no rows, where an
+// offsets array would otherwise be read at that index; the height helper
+// returns 0 without reading the array.
+TEST(list_clipper_count_past_ptrdiff_max_reports) {
+    WLX_Context ctx;
+    es_init(&ctx);
+    float offs[3] = { 0.0f, 20.0f, 40.0f };
+    int negative = -1;
+    size_t count = (size_t)negative;
+    ASSERT_EQ_F(wlx_list_clipper_height(count, 20.0f, offs), 0.0f, 0.0f);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0);
+    wlx_scroll_panel_begin(&ctx, 400.0f);
+    int line = __LINE__ + 1;
+    WLX_List_Clipper clip = wlx_list_clipper_begin(&ctx, count, 20.0f, .item_offsets = offs);
+    ASSERT_EQ_INT(1, es_count);
+    ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
+    ASSERT_EQ_INT(line, es_last.line);
+    ASSERT_TRUE(clip.first == 0 && clip.last == 0 && clip.count == 0);
+    wlx_list_clipper_end(&ctx, &clip);
+    wlx_scroll_panel_end(&ctx);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
     ASSERT_EQ_INT(1, es_count);
@@ -1206,10 +1350,10 @@ TEST(null_call_site_reports_and_runs) {
     wlx_context_destroy(&ctx);
 }
 
-// --- The WLX_DEBUG split tracker: pairing mistakes are contract reports,
-// its table stays in bounds at any depth, and it resets every frame ---
+// --- The split tracker, in every build: pairing mistakes are contract
+// reports, its table stays in bounds at any depth, and it resets every
+// frame ---
 
-#ifdef WLX_DEBUG
 TEST(split_next_without_begin_reports) {
     WLX_Context ctx;
     es_init(&ctx);
@@ -1222,7 +1366,7 @@ TEST(split_next_without_begin_reports) {
     ASSERT_TRUE(strstr(es_first.message, "wlx_split_next") != NULL);
     ASSERT_TRUE(es_same_file(es_first.file));
     ASSERT_EQ_INT(line, es_first.line);
-    ASSERT_EQ_INT(0, ctx.dbg->split_depth);
+    ASSERT_EQ_INT(0, ctx.split_depth);
     test_frame_end(&ctx);
     test_frame_begin(&ctx, 0, 0, false, false);   // the next frame's split works
     wlx_layout_begin(&ctx, 1, WLX_VERT);
@@ -1246,7 +1390,7 @@ TEST(split_end_without_next_reports) {
     ASSERT_EQ_INT(1, es_count);
     ASSERT_EQ_INT(WLX_ERR_UNBALANCED_END, (int)es_last.code);
     ASSERT_TRUE(strstr(es_last.message, "wlx_split_next") != NULL);
-    ASSERT_EQ_INT(0, ctx.dbg->split_depth);
+    ASSERT_EQ_INT(0, ctx.split_depth);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
     wlx_context_destroy(&ctx);
@@ -1255,18 +1399,14 @@ TEST(split_end_without_next_reports) {
 TEST(split_missing_end_resets_each_frame) {
     WLX_Context ctx;
     es_init(&ctx);
-    test_frame_begin(&ctx, 0, 0, false, false);
-    void (*cb)(const char *, int, const char *, void *) = ctx.dbg->warn_cb;
-    test_frame_end(&ctx);
     for (int frame = 0; frame < 12; frame++) {
         test_frame_begin(&ctx, 0, 0, false, false);
-        ASSERT_EQ_INT(0, ctx.dbg->split_depth);
+        ASSERT_EQ_INT(0, ctx.split_depth);
         wlx_layout_begin(&ctx, 1, WLX_VERT);
         wlx_split_begin(&ctx);
         wlx_split_next(&ctx);
         test_frame_end(&ctx);                  // no wlx_split_end: the frame end drains
     }
-    ASSERT_TRUE(ctx.dbg->warn_cb == cb);
     wlx_context_destroy(&ctx);
 }
 
@@ -1285,16 +1425,126 @@ TEST(split_nests_past_tracker_depth) {
         wlx_pop_id(&ctx);
     }
     ASSERT_EQ_INT(0, es_count);
-    ASSERT_EQ_INT(0, ctx.dbg->split_depth);
+    ASSERT_EQ_INT(0, ctx.split_depth);
     wlx_layout_end(&ctx);
     test_frame_end(&ctx);
     ASSERT_EQ_INT(0, es_count);
     wlx_context_destroy(&ctx);
 }
-#endif
+
+// --- Menus and images: misuse reports and degrades ---
+
+// An unloaded texture is reported at the widget's site and draws nothing;
+// the widget still takes its slot, so the next one lands where it would.
+TEST(image_unloaded_texture_reports_and_keeps_its_slot) {
+    rec_reset();
+    WLX_Context ctx;
+    es_init(&ctx);
+    ctx.backend = rec_backend();
+    ctx.rect = wlx_rect(0, 0, 200, 200);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 2, WLX_VERT);
+    wlx_image(&ctx, rec_texture(0, 0));
+    ASSERT_EQ_INT(1, es_count);
+    ASSERT_EQ_INT(WLX_ERR_BAD_ARGUMENT, (int)es_last.code);
+    ASSERT_TRUE(es_same_file(es_last.file));
+    wlx_image(&ctx, rec_texture(50, 50));
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    ASSERT_EQ_INT(1, es_count);
+    ASSERT_EQ_INT(1, rec_count(WLX_CMD_TEXTURE));
+    // Slot 1 is the bottom half of the root: y in [100, 200).
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->rect.y, 100.0f, 0.001f);
+    ASSERT_EQ_F(rec_last(WLX_CMD_TEXTURE)->rect.h, 100.0f, 0.001f);
+    wlx_context_destroy(&ctx);
+}
+
+// A wlx_menu_end with no menu open is reported and touches nothing; the
+// frame completes and a menu afterwards opens and closes normally.
+TEST(menu_end_without_begin_reports_and_returns) {
+    WLX_Context ctx;
+    es_init(&ctx);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 1, WLX_VERT);
+    size_t layouts = ctx.arena.layouts.count;
+    wlx_menu_end(&ctx);
+    ASSERT_EQ_INT(1, es_count);
+    ASSERT_EQ_INT(WLX_ERR_UNBALANCED_END, (int)es_last.code);
+    ASSERT_EQ_INT(0, ctx.menu_stack_count);
+    ASSERT_EQ_INT((int)layouts, (int)ctx.arena.layouts.count);
+    bool open = true;
+    if (wlx_menu_begin(&ctx, &open, 10, 10)) {
+        (void)wlx_menu_item(&ctx, "a");
+        wlx_menu_end(&ctx);
+    }
+    ASSERT_EQ_INT(0, ctx.menu_stack_count);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    ASSERT_EQ_INT(1, es_count);
+    wlx_context_destroy(&ctx);
+}
+
+// An item or a submenu outside a menu body is reported at its site and
+// returns false: nothing is drawn, no slot is taken, the submenu's flag
+// is left alone.
+TEST(menu_item_and_submenu_outside_a_menu_report) {
+    WLX_Context ctx;
+    es_init(&ctx);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 2, WLX_VERT);
+    size_t cmds = ctx.arena.commands.count;
+    size_t index_before = es_top(&ctx)->index;
+    ASSERT_FALSE(wlx_menu_item(&ctx, "stray"));
+    ASSERT_EQ_INT(1, es_count);
+    ASSERT_EQ_INT(WLX_ERR_NO_LAYOUT, (int)es_last.code);
+    ASSERT_TRUE(es_same_file(es_last.file));
+    bool sub = true;
+    ASSERT_FALSE(wlx_submenu_begin(&ctx, &sub));
+    ASSERT_EQ_INT(2, es_count);
+    ASSERT_EQ_INT(WLX_ERR_NO_LAYOUT, (int)es_last.code);
+    ASSERT_TRUE(sub);
+    ASSERT_EQ_INT((int)cmds, (int)ctx.arena.commands.count);
+    ASSERT_EQ_INT((int)index_before, (int)es_top(&ctx)->index);
+    ASSERT_EQ_INT(0, ctx.menu_stack_count);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
+}
+
+// A menu nested past WLX_MENU_STACK_MAX is reported and stays closed; the
+// menus outside it stay open and close with their own ends.
+TEST(menu_nesting_past_the_cap_reports_and_stays_closed) {
+    WLX_Context ctx;
+    es_init(&ctx);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_layout_begin(&ctx, 1, WLX_VERT);
+    bool open[WLX_MENU_STACK_MAX + 1];
+    int opened = 0;
+    for (int i = 0; i <= WLX_MENU_STACK_MAX; i++) {
+        open[i] = true;
+        wlx_push_id(&ctx, (size_t)i + 1);
+        if (wlx_menu_begin(&ctx, &open[i], 10.0f + 20.0f * (float)i, 10)) opened++;
+        wlx_pop_id(&ctx);
+    }
+    ASSERT_EQ_INT(WLX_MENU_STACK_MAX, opened);
+    ASSERT_EQ_INT(1, es_count);
+    ASSERT_EQ_INT(WLX_ERR_LIMIT, (int)es_last.code);
+    ASSERT_TRUE(es_same_file(es_last.file));
+    ASSERT_EQ_INT(WLX_MENU_STACK_MAX, ctx.menu_stack_count);
+    for (int i = 0; i < opened; i++) wlx_menu_end(&ctx);
+    ASSERT_EQ_INT(0, ctx.menu_stack_count);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    ASSERT_EQ_INT(1, es_count);
+    wlx_context_destroy(&ctx);
+}
 
 SUITE(error_surface) {
     RUN_TEST(error_handler_receives_record);
+    RUN_TEST(image_unloaded_texture_reports_and_keeps_its_slot);
+    RUN_TEST(menu_end_without_begin_reports_and_returns);
+    RUN_TEST(menu_item_and_submenu_outside_a_menu_report);
+    RUN_TEST(menu_nesting_past_the_cap_reports_and_stays_closed);
     RUN_TEST(error_handler_null_restores_default);
     RUN_TEST(begin_report_names_no_stale_layout);
     RUN_TEST(error_count_is_never_throttled);
@@ -1316,7 +1566,12 @@ SUITE(error_surface) {
     RUN_TEST(layout_entries_without_layout_report_and_return);
     RUN_TEST(zero_and_negative_counts_clamp_to_one);
     RUN_TEST(non_positive_pixel_sizes_clamp);
-    RUN_TEST(required_null_pointers_are_inert);
+    RUN_TEST(required_null_pointers_report_and_keep_the_slot);
+    RUN_TEST(button_after_a_null_toggle_keeps_its_slot);
+    RUN_TEST(null_pointer_widgets_do_not_take_a_click);
+    RUN_TEST(null_open_or_editor_buffer_is_inert);
+    RUN_TEST(inputbox_unterminated_buffer_is_reported_and_kept_in_bounds);
+    RUN_TEST(inputbox_unterminated_heap_buffer_is_read_in_bounds);
     RUN_TEST(content_limit_reports_through_channel);
     RUN_TEST(span_wrapped_reports_and_takes_one_slot);
     RUN_TEST(span_zero_takes_one_slot);
@@ -1335,13 +1590,12 @@ SUITE(error_surface) {
     RUN_TEST(slot_style_entries_report_the_call_site);
     RUN_TEST(layout_entry_contracts_pinned);
     RUN_TEST(list_clipper_outside_scroll_panel_reports);
+    RUN_TEST(list_clipper_count_past_ptrdiff_max_reports);
     RUN_TEST(list_clipper_in_overlay_reports);
     RUN_TEST(auto_grid_cell_grows_rows);
     RUN_TEST(null_call_site_reports_and_runs);
-#ifdef WLX_DEBUG
     RUN_TEST(split_next_without_begin_reports);
     RUN_TEST(split_end_without_next_reports);
     RUN_TEST(split_missing_end_resets_each_frame);
     RUN_TEST(split_nests_past_tracker_depth);
-#endif
 }

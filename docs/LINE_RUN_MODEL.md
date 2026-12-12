@@ -185,9 +185,14 @@ Two invariants worth internalizing:
 - A caret offset maps to **exactly one** line. On a line ended by a
   newline, offsets up to (but not including) `separator_end` belong to
   it; on the last line, the end-of-text offset belongs to it too. A
-  wrapped break offset belongs to the line it ends, not the one it
-  starts — the caret after the last glyph of a wrapped line sits at that
-  line's right edge.
+  wrapped break offset belongs to the line it **starts**: a caret sent to
+  a wrapped line's start is drawn there, and a column-0 caret moving down
+  crosses the break. A wrapped line's last caret position is one text
+  unit before its break; END, a click past its last glyph, and a
+  vertical move past a shorter line's end land there. The record's
+  `cursor_end` still reaches the break; one caret rule
+  (`wlx_text_caret_on_row`) decides which line draws an offset, for the
+  textarea and the editor alike.
 - **Blank lines are real records.** A newline at the start of a scan
   produces an empty-visual record, and text ending in a newline appends a
   trailing empty record, so the caret can sit on the empty last line and
@@ -248,15 +253,33 @@ flowchart TD
     tail --> next
 ```
 
-Two measurement strategies fill those cumulative advances:
+Three measurement strategies fill those cumulative advances:
 
-- **Per-unit prefix measurement** — the universal fallback and the only
-  strategy on ordinary fitted text (labels, buttons, inputbox,
-  textarea): after each unit, measure the whole prefix
-  `[line_start, next_unit_end)` through the backend, one
-  `measure_text_slice` call per unit, of growing length. It works on
-  every backend, is never removed, and is parity-tested against the
-  batched path.
+- **Bisected prefix measurement** — ordinary fitted text (labels,
+  buttons, inputbox, textarea). The flow above is answered without
+  visiting every unit. While the tracking is not negative, a prefix
+  never narrows as units join it, so the units that fit are a prefix
+  of the record. The build therefore measures the whole prefix at the
+  end of a stretch of up to 128 units, and takes the stretch whole when
+  it fits: a record that fits costs one `measure_text` call. The
+  stretch that overflows is bisected for its last fitting unit.
+  - The fit rule then decides from there. Under wrap, the latest
+    fitting whitespace is the break, and a whitespace run that hangs
+    is walked without measuring.
+  - A wrapped row costs about log2 of the stretch plus three
+    measures, against one per unit.
+  - The answer is the per-unit walk's, field for field. Negative
+    tracking, a line with a tab, or a measure that fails leave the
+    record to the per-unit walk.
+- **Per-unit prefix measurement** — the universal fallback: after each
+  unit, measure the whole prefix `[line_start, next_unit_end)` through
+  the backend, one `measure_text` call per unit, of growing length. It
+  works on every backend, is never removed, and is parity-tested
+  against the batched path.
+  - It serves the editor on a backend without advances.
+  - It serves fitted text whose tracking is negative or whose line
+    holds a tab.
+  - It serves any record that bisection declines.
 - **Batched advances** — when the backend provides the optional
   `measure_text_advances` callback (Section 14), the editor's build and
   geometry paths send one run plus the unit-end byte offsets the core
@@ -269,15 +292,16 @@ Two measurement strategies fill those cumulative advances:
   spliced by adding the previous chunk's final advance, so shaping
   context does not carry across a chunk seam — the same documented
   approximation class as a tab stop inside a line. Non-editor paths
-  keep the per-unit walk unconditionally, so the callback's presence
-  cannot change any other widget's geometry.
+  never batch, so the callback's presence cannot change any other
+  widget's geometry.
 
-Internally the two strategies are the two arms of one measuring fetch
-entry (`wlx_text_unit_fetch`), so every measuring walk selects between
-them in one place; see
+Internally the per-unit and batched strategies are the two arms of one
+measuring fetch entry (`wlx_text_unit_fetch`), so every measuring walk
+selects between them in one place. Bisection stands in front of that
+walk for non-editor builds. See
 [TEXT_PIPELINE_MAP.md](TEXT_PIPELINE_MAP.md) for the code-level map.
 
-In both strategies the fit decision uses the same run-level metrics the
+In every strategy the fit decision uses the same run-level metrics the
 final draw will use — whole-prefix measures directly, or an advance
 array from the same shaped pass the backend draws with. Kerning and
 pair spacing inside a line are exact; there is no "sum of glyph widths"
@@ -321,34 +345,34 @@ byte over mixed LF/CRLF/UTF-8 content.
 
 ## 7. Wrap and No-Wrap Modes
 
-The build has one boolean input, `wrap`, and one no-wrap refinement,
-truncate-and-continue. The two flags select four regimes:
+The build takes one mode, `WLX_Text_Build_Mode`, on its inputs. Each mode
+is one regime:
 
-```mermaid
-flowchart TD
-    b["build inputs"] --> w{"wrap?"}
-    w -- "no" --> t1{"truncate_continue?"}
-    w -- "yes" --> t2{"truncate_continue?"}
-    t1 -- "no" --> classic["classic no-wrap: a width-truncated line stops the build - labels, buttons, single-line inputbox"]
-    t1 -- "yes" --> tc["truncate-and-continue: per-record budget, invisible tail skipped unmeasured, build continues - editor no-wrap"]
-    t2 -- "no" --> ws["wrap on the shared build cap: an exhausted budget ends the build - multiline inputbox, textarea"]
-    t2 -- "yes" --> wl["per-hard-line budget: one budget shared by a line's rows, exhausted lines freeze their tail - editor wrap"]
-```
+| Mode | Lines | Whitespace past the width | Unit budget | Used by |
+|---|---|---|---|---|
+| `WLX_TEXT_BUILD_LINE` | width-truncated; the build stops after a truncated line | - | the shared build cap | labels, buttons, single-line inputbox |
+| `WLX_TEXT_BUILD_WRAP` | wrapped | hangs | the shared build cap | labels, buttons, captions |
+| `WLX_TEXT_BUILD_WRAP_STRICT` | wrapped | strict | the shared build cap: an exhausted budget ends the build | multiline inputbox, textarea |
+| `WLX_TEXT_BUILD_EDITOR_LINE` | width-truncated; the invisible tail is skipped unmeasured and the build continues | - | per record | the editor without wrap |
+| `WLX_TEXT_BUILD_EDITOR_WRAP` | wrapped | strict | per hard line, shared by its rows; an exhausted line freezes its tail | the editor's wrap |
 
-**Wrap mode** (`wrap = true`): a line that reaches the rect width breaks
+The widgets reach these through `WLX_Text_Prepare_Opt`'s `wrap` and
+`wrap_strict_ws`, which the prepare core maps to `LINE`, `WRAP` or
+`WRAP_STRICT`; the editor sets its two modes directly.
+
+**Wrap modes** (`WRAP`, `WRAP_STRICT`, `EDITOR_WRAP`): a line that reaches the rect width breaks
 at its latest **break opportunity** — after the last whitespace unit
 (space or tab) that fit — and the next record continues from there, so
 rows end at word boundaries. A word wider than the row breaks inside
 the word, at the last unit that fit. Whitespace that overflows the width
-is placed by the build's whitespace mode (`wrap_strict_ws` on the build
-inputs):
+is placed by the build mode:
 
-- **Display builds** (labels, buttons, captions; the flag off): the
+- **Display builds** (labels, buttons, captions; `WRAP`): the
   whitespace **hangs** — it stays on the row it follows, measured past
   the width, so no row after a wrap break starts with whitespace and a
   word that fit is never moved to the next row.
 - **Editable builds** (multiline inputbox, textarea, the editor's
-  wrapped mode; the flag on): the whitespace is treated like any
+  wrapped mode; `WRAP_STRICT`, `EDITOR_WRAP`): the whitespace is treated like any
   overflowing unit — the row cuts at its latest break opportunity, so
   the word before the whitespace moves down with it, or with no earlier
   opportunity the whitespace opens the next row at column zero. Every
@@ -364,36 +388,35 @@ text end or the unit budget keep `advance_w == measured_w`, trailing
 whitespace included. Opportunities are whitespace only: no ideographic
 break-anywhere class and no hyphenation (Section 16).
 
-**No-wrap mode** (`wrap = false`): a line that reaches the rect width is
-width-truncated. What happens next depends on the flavor:
+**No-wrap modes** (`LINE`, `EDITOR_LINE`): a line that reaches the rect
+width is width-truncated. What happens next depends on the mode:
 
-- *Classic no-wrap* (labels, buttons, single-line inputbox): the build
+- *Classic no-wrap* (`LINE`: labels, buttons, single-line inputbox): the build
   stops after the truncated line (`stop_after_line`). Lines that fit and
   end in newlines still stack normally, so multi-line no-wrap text works
   as long as every line fits.
-- *Truncate-and-continue* (`truncate_continue = true`, editor only): the
+- *Truncate-and-continue* (`EDITOR_LINE`, the editor only): the
   truncated record keeps its full source range, the invisible tail is
   skipped to the next hard line start **without measuring a single
   byte**, and the build proceeds with the next line. The per-record unit
-  budget resets each line (`WLX_EDITOR_MAX_LINE_UNITS`). This is what
+  budget resets each line (`WLX_TEXT_LINE_MAX_UNITS`). This is what
   lets the editor render a file where one line is a megabyte long: the
   visible prefix is measured, the tail costs a byte scan, and every other
   line is unaffected.
 
-Setting `truncate_continue` **together with** `wrap` (the wrapped editor)
-refines the wrap budget instead: the unit budget is **per hard line** —
-one `WLX_EDITOR_MAX_LINE_UNITS` budget shared by a line's wrapped rows,
+`EDITOR_WRAP` (the wrapped editor) refines the wrap budget instead: the
+unit budget is **per hard line** —
+one `WLX_TEXT_LINE_MAX_UNITS` budget shared by a line's wrapped rows,
 refreshed at every hard line start via a build-cursor counter. A line
 that exhausts it freezes: its final row skips the unmeasured tail exactly
 like a truncated record, and the next line starts with a fresh budget.
-Without the flag, wrap keeps the shared build-wide cap (the note-scale
+`WRAP` and `WRAP_STRICT` keep the shared build-wide cap (the note-scale
 inputbox model, where an exhausted budget ends the build).
 
 The tail skip normally costs a newline scan over the skipped bytes. A
 caller that already knows where the line ends — the editor's line index
 does — can pass the next hard line start in `known_line_next` and the
-skip becomes O(1); 0 keeps the scan, and every pre-existing caller is
-unchanged.
+skip becomes O(1); 0 keeps the scan.
 
 Offset math over a truncated line stays well-defined because the record's
 source range covers the skipped tail; a caret inside the invisible tail
@@ -489,7 +512,7 @@ are expressed in text units and visual lines:
 | `WLX_TEXT_RUN_MAX_LINES` | 128 | Line records per build on the same paths. |
 | `WLX_INPUTBOX_MULTILINE_MAX_UNITS` | 4096 | Units per build for multiline inputbox / textarea geometry. |
 | `WLX_INPUTBOX_MULTILINE_MAX_LINES` | 512 | Line records for the same path. |
-| `WLX_EDITOR_MAX_LINE_UNITS` | 1024 | Safety cap on the units any single editor window record measures from its origin (resets every record) — not a horizontal reach limit. |
+| `WLX_TEXT_LINE_MAX_UNITS` | 1024 | Safety cap on the units any single editor window record measures from its origin (resets every record) — not a horizontal reach limit. |
 
 All are overridable before including `wollix.h`.
 
@@ -556,21 +579,21 @@ is documented in [EDITOR_MODEL.md §8](EDITOR_MODEL.md#8-tab-expansion).
 
 ## 14. Backend Contract
 
-The pipeline reaches the platform through two callbacks on `WLX_Backend`:
+The pipeline reaches the platform through two required callbacks on
+`WLX_Backend`, the text pair (each also takes the table's trailing
+`void *user`):
 
 ```c
-void (*measure_text_slice)(const char *text, size_t len,
-                           WLX_Text_Style style, float *out_w, float *out_h);
-void (*draw_text_slice)(const char *text, size_t len,
-                        float x, float y, WLX_Text_Style style);
+void (*measure_text)(const char *text, size_t len,
+                     WLX_Text_Style style, float *out_w, float *out_h, void *user);
+void (*draw_text)(const char *text, size_t len,
+                  float x, float y, WLX_Text_Style style, void *user);
 ```
 
-These are the preferred contract; all in-tree backends (Raylib, SDL3,
-WASM) implement them. The legacy NUL-terminated `draw_text` /
-`measure_text` remain for backwards compatibility — when only they exist,
-the core synthesizes temporary NUL-terminated copies (stack buffer for
-short runs, heap beyond that). New backends should implement the slice
-callbacks first and can treat the legacy pair as a thin adapter.
+Both take byte spans that are not NUL-terminated at `len`, and
+`measure_text` always receives both output pointers. A backend whose
+platform needs NUL-terminated text copies the span itself (Raylib's
+adapter does, through `WLX_CStr_Tmp`).
 
 A third, **optional** text callback batches measurement:
 
@@ -602,9 +625,9 @@ One line's traffic on each measurement path, and the shared emission:
 sequenceDiagram
     participant Core as core (line build)
     participant Backend
-    note over Core,Backend: fallback path - measure_text_slice only
+    note over Core,Backend: fallback path - measure_text only
     loop per accepted unit
-        Core->>Backend: measure_text_slice(growing line prefix)
+        Core->>Backend: measure_text(growing line prefix)
         Backend-->>Core: w, h
     end
     note over Core,Backend: batched path - measure_text_advances present, editor builds
@@ -612,9 +635,8 @@ sequenceDiagram
     Backend-->>Core: cumulative advance at every unit end
     note over Core,Backend: emission, both paths
     loop per visible line
-        Core->>Backend: draw_text_slice(line bytes, x, y)
+        Core->>Backend: draw_text(line bytes, x, y)
     end
-    note over Core,Backend: legacy-only backends: the core synthesizes NUL-terminated copies for measure_text / draw_text
 ```
 
 What the model asks of a backend:
@@ -623,9 +645,11 @@ What the model asks of a backend:
   drawn glyphs all come from measuring the same byte ranges the draw call
   receives. A backend whose measurement diverges from its rendering will
   misplace carets and truncate lines wrongly.
-- **Prefix measurement is hot on the fallback path.** Without the
-  advances callback, the build measures growing prefixes of each line,
-  one call per accepted text unit. Backends on that path are expected
+- **Prefix measurement is hot on the fallback path.** On the per-unit
+  path (the editor without the advances callback, or fitted text that
+  bisection declines), the build measures growing prefixes of each
+  line, one call per accepted text unit. Bisected fitted text asks for
+  a few long prefixes instead. Backends on that path are expected
   to make repeated measurement of recently seen runs cheap (the SDL3
   and Raylib adapters keep text caches; see `WLX_SDL3_TEXT_CACHE_CAP`
   and `WLX_RAYLIB_TEXT_CACHE_CAP` in API_REFERENCE.md). With
@@ -646,10 +670,18 @@ Costs a user of the pipeline should know:
 
 - **Draw commands scale with visible lines, not glyphs.** One deferred
   text command per non-empty visible line.
-- **Build cost is measured in backend measure work.** On the per-unit
-  fallback, accepting `n` units on a line issues `n` prefix-measure
-  calls of growing length, so an uncached backend sees O(n^2) measured
-  bytes per line; backend measure caches flatten the effective cost.
+- **Build cost is measured in backend measure work.** Fitted text
+  outside the editor bisects:
+  - a record that fits costs one call;
+  - a cut record or wrapped row costs about log2 of its 128-unit
+    stretch plus three;
+  - a hit test on a record (a click or drag in an inputbox) costs two
+    prefixes for the stretch and two per bisection step.
+
+  On the per-unit fallback, accepting `n` units on a line issues `n`
+  prefix-measure calls of growing length. An uncached backend then sees
+  O(n^2) measured bytes per line; backend measure caches flatten the
+  effective cost.
   With the advances callback, the same line fills in
   `ceil(n / WLX_TEXT_ADVANCES_CHUNK)` calls per tab segment and O(n)
   measured bytes. The budgets (Section 11) bound `n` either way.
@@ -760,7 +792,7 @@ All caps are compile-time macros, overridable before including
 #define WLX_TEXT_RUN_MAX_LINES          128   // lines per ordinary fitted build
 #define WLX_INPUTBOX_MULTILINE_MAX_UNITS 4096 // multiline inputbox geometry budget
 #define WLX_INPUTBOX_MULTILINE_MAX_LINES 512
-#define WLX_EDITOR_MAX_LINE_UNITS       1024  // units per editor window record (safety cap)
+#define WLX_TEXT_LINE_MAX_UNITS       1024  // units per editor window record (safety cap)
 #define WLX_EDITOR_ORIGIN_BACKSCAN      64    // bytes scanned back for a space-edge origin
 #define WLX_TEXT_ADVANCES_CHUNK         256   // units per measure_text_advances call
 #define WLX_TEXT_UNDO_ENTRIES           512   // undo journal entries per text widget and direction

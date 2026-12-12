@@ -12,7 +12,7 @@
 //                                     left to the next whole second.
 //
 // A request lasts one frame: whatever is still pending asks again on the
-// next one. Time comes from wlx_get_frame_time, which spans a rest, so the
+// next one. Time comes from wlx_frame_time, which spans a rest, so the
 // clock keeps real time although only two frames a second are drawn for it:
 // the tick's own, and one more in which Wollix sees that nothing else
 // changed.
@@ -67,7 +67,7 @@ int main(void) {
 
         // Advance by the time since the frame before. After a rest that is
         // the whole rest, so nothing here needs a frame to keep time.
-        float dt = wlx_get_frame_time(ctx);
+        float dt = wlx_frame_time(ctx);
         app.clock += dt;
         app.frames++;
         if (app.run_left > 0.0f) {

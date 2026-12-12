@@ -10,17 +10,6 @@
 // same per-byte model, so any divergence is a defect in the batching walk
 // (chunk splices, tab stops, unit policy), not in the model.
 
-#ifndef WOLLIX_H_
-#define WOLLIX_IMPLEMENTATION
-#include "wollix.h"
-#endif
-#ifndef TESTS_H_
-#include "tests.h"
-#endif
-#ifndef TEST_MOCK_BACKEND_H_
-#include "test_mock_backend.h"
-#endif
-
 // ============================================================================
 // Fixture: a context pair running identical frames, one per measure path
 // ============================================================================
@@ -54,9 +43,9 @@ typedef struct {
 
 static void ap_pair_init(AP_Pair *p, float w, float h) {
     test_ctx_init(&p->fallback, w, h);
-    p->fallback.backend.measure_text_slice = ap_measure_slice;
+    p->fallback.backend.measure_text = ap_measure_slice;
     test_ctx_init(&p->advances, w, h);
-    p->advances.backend.measure_text_slice = ap_measure_slice;
+    p->advances.backend.measure_text = ap_measure_slice;
     p->advances.backend.measure_text_advances = ap_measure_advances;
     ap_slice_calls = 0;
     ap_adv_calls = 0;
@@ -76,7 +65,7 @@ static void ap_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
     bool wrap, int mx, int my, bool clicked, float wheel, uint32_t mods,
     const bool *keys_pressed, const char *text)
 {
-    test_frame_begin_full(ctx, mx, my, clicked, clicked, clicked, wheel,
+    test_frame_begin_full(ctx, mx, my, clicked, clicked, wheel,
         NULL, keys_pressed, NULL, mods, text);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
     (void)wlx_editor_impl(ctx, NULL, buf, cap, len,
@@ -87,7 +76,7 @@ static void ap_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
     test_frame_end(ctx);
 }
 
-static WLX_Editor_Line_Index *ap_index(WLX_Context *ctx) {
+static WLX_Line_Index *ap_index(WLX_Context *ctx) {
     return ctx->editor_indices.count > 0 ? &ctx->editor_indices.items[0] : NULL;
 }
 
@@ -274,7 +263,7 @@ static void ap_assert_records_equal(const WLX_Text_Line_Record *a,
 
 // Stream one hard line's records (one record unwrapped, all rows wrapped).
 static size_t ap_stream_line(const WLX_Text_Build_Inputs *in_base,
-    const WLX_Editor_Line_Index *idx, size_t line,
+    const WLX_Line_Index *idx, size_t line,
     WLX_Text_Line_Record *recs, size_t cap)
 {
     WLX_Text_Build_Inputs in = *in_base;
@@ -288,7 +277,7 @@ static size_t ap_stream_line(const WLX_Text_Build_Inputs *in_base,
         if (!step.produced) break;
         if (n < cap) recs[n++] = step.line;
         else break;
-        if (!in.wrap) break;
+        if (!wlx_text_mode_wraps(in.mode)) break;
         if (step.line.ended_by_newline || step.next_offset <= off
             || step.next_offset >= in.length) break;
         off = step.next_offset;
@@ -304,19 +293,18 @@ static size_t ap_stream_line(const WLX_Text_Build_Inputs *in_base,
 static void ap_assert_streams_equal(AP_Pair *p, const char *doc_a,
     const char *doc_b, size_t len, bool wrap, float w)
 {
-    WLX_Editor_Line_Index *ia = ap_index(&p->fallback);
-    WLX_Editor_Line_Index *ib = ap_index(&p->advances);
+    WLX_Line_Index *ia = ap_index(&p->fallback);
+    WLX_Line_Index *ib = ap_index(&p->advances);
     ASSERT_TRUE(ia != NULL && ib != NULL);
     ASSERT_EQ_INT((long)ia->count, (long)ib->count);
     WLX_Text_Style ts = { .font = 0, .font_size = 10,
         .color = {255, 255, 255, 255}, .spacing = 0 };
     WLX_Text_Build_Inputs base_a = {
         .ctx = &p->fallback, .text = doc_a, .length = len, .style = ts,
-        .rect = { 0, 0, w, 1000 }, .wrap = wrap,
-        .wrap_strict_ws = wrap, // the editor's rule, so the store and this scan agree
+        .rect = { 0, 0, w, 1000 },
+        .mode = wrap ? WLX_TEXT_BUILD_EDITOR_WRAP : WLX_TEXT_BUILD_EDITOR_LINE,
         .line_h = ia->geom.env.line_h,
-        .text_unit_cap = WLX_EDITOR_MAX_LINE_UNITS,
-        .truncate_continue = true,
+        .text_unit_cap = WLX_TEXT_LINE_MAX_UNITS,
         .tab_advance = ia->geom.env.tab_advance,
     };
     WLX_Text_Build_Inputs base_b = base_a;
@@ -384,7 +372,7 @@ TEST(advances_wrap_rows_match_fallback) {
     ap_step(&p, buf_a, buf_b, sizeof(buf_a), &len_a, &len_b, true,
         0, 0, false, 0.0f, 0, NULL, NULL);
 
-    WLX_Editor_Line_Index *ia = ap_index(&p.fallback);
+    WLX_Line_Index *ia = ap_index(&p.fallback);
     ASSERT_TRUE(ia != NULL);
     ap_assert_streams_equal(&p, buf_a, buf_b, len_a, true, ia->geom.env.band_w);
     ASSERT_TRUE(ap_adv_calls > 0);
@@ -403,8 +391,8 @@ TEST(advances_caret_x_and_hit_tests_match_fallback) {
     ap_step(&p, buf_a, buf_b, sizeof(buf_a), &len_a, &len_b, false,
         0, 0, false, 0.0f, 0, NULL, NULL);
 
-    WLX_Editor_Line_Index *ia = ap_index(&p.fallback);
-    WLX_Editor_Line_Index *ib = ap_index(&p.advances);
+    WLX_Line_Index *ia = ap_index(&p.fallback);
+    WLX_Line_Index *ib = ap_index(&p.advances);
     ASSERT_TRUE(ia != NULL && ib != NULL);
     WLX_Text_Style ts = { .font = 0, .font_size = 10,
         .color = {255, 255, 255, 255}, .spacing = 0 };
@@ -422,23 +410,20 @@ TEST(advances_caret_x_and_hit_tests_match_fallback) {
         // keep resolving - the truth pin therefore applies within the
         // budget window; the two store paths must agree everywhere.
         for (size_t caret = start; caret <= next; caret++) {
-            float xa = wlx_editor_caret_x(&p.fallback, buf_a, len_a, ts,
-                tab_advance, &ia->geom, next, start, caret, true);
-            float xb = wlx_editor_caret_x(&p.advances, buf_b, len_b, ts,
-                tab_advance, &ib->geom, next, start, caret, true);
+            float xa = wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &p.fallback, buf_a, len_a, ts, tab_advance, 0.0f }, &ia->geom, next, start, caret, WLX_TEXT_X_ANCHORED);
+            float xb = wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &p.advances, buf_b, len_b, ts, tab_advance, 0.0f }, &ib->geom, next, start, caret, WLX_TEXT_X_ANCHORED);
             ASSERT_EQ_F(xa, xb, 0.0f);
-            if (caret - start <= (size_t)WLX_EDITOR_MAX_LINE_UNITS) {
-                float xt = wlx_editor_caret_x(&p.fallback, buf_a, len_a, ts,
-                    tab_advance, NULL, next, start, caret, true);
+            if (caret - start <= (size_t)WLX_TEXT_LINE_MAX_UNITS) {
+                float xt = wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &p.fallback, buf_a, len_a, ts, tab_advance, 0.0f }, NULL, next, start, caret, WLX_TEXT_X_ANCHORED);
                 ASSERT_EQ_F(xt, xb, 0.0f);
             }
         }
         // Hit tests across the line's width (plus slack on both sides).
         for (float x = -7.0f; x < 6200.0f; x += 37.0f) {
-            size_t oa = wlx_editor_offset_at_x(&p.fallback, buf_a, len_a, ts,
-                line_h, tab_advance, ia, &ia->geom, line, 8000.0f, 0.0f, x);
-            size_t ob = wlx_editor_offset_at_x(&p.advances, buf_b, len_b, ts,
-                line_h, tab_advance, ib, &ib->geom, line, 8000.0f, 0.0f, x);
+            size_t oa = wlx_editor_offset_at_x(&(WLX_Text_Measure_Args){ &p.fallback, buf_a, len_a, ts, tab_advance, 0.0f },
+                line_h, ia, &ia->geom, line, 8000.0f, 0.0f, x);
+            size_t ob = wlx_editor_offset_at_x(&(WLX_Text_Measure_Args){ &p.advances, buf_b, len_b, ts, tab_advance, 0.0f },
+                line_h, ib, &ib->geom, line, 8000.0f, 0.0f, x);
             ASSERT_EQ_INT((long)oa, (long)ob);
         }
     }
@@ -548,8 +533,8 @@ TEST(advances_cluster_units_never_split_at_chunk) {
     ap_step(&p, buf_a, buf_b, sizeof(buf_a), &len_a, &len_b, true,
         0, 0, false, 0.0f, 0, NULL, NULL);
 
-    WLX_Editor_Line_Index *ia = ap_index(&p.fallback);
-    WLX_Editor_Line_Index *ib = ap_index(&p.advances);
+    WLX_Line_Index *ia = ap_index(&p.fallback);
+    WLX_Line_Index *ib = ap_index(&p.advances);
     ASSERT_TRUE(ia != NULL && ib != NULL);
     ASSERT_EQ_INT(3, (long)ib->count);
     size_t start = ib->offsets[1];
@@ -558,7 +543,7 @@ TEST(advances_cluster_units_never_split_at_chunk) {
     ASSERT_EQ_INT(5 + 5400 + 1, (long)next);
 
     for (int which = 0; which < 2; which++) {
-        WLX_Editor_Line_Index *idx = which == 0 ? ia : ib;
+        WLX_Line_Index *idx = which == 0 ? ia : ib;
         WLX_Text_Geom_Entry *e = NULL;
         for (size_t i = 0; i < idx->geom.count; i++) {
             if (idx->geom.entries[i].used && idx->geom.entries[i].line_start == start)
@@ -588,17 +573,15 @@ TEST(advances_cluster_units_never_split_at_chunk) {
     float tab_advance = ia->geom.env.tab_advance;
     float line_h = ia->geom.env.line_h;
     for (size_t caret = start; caret <= next; caret += 6) {
-        float xa = wlx_editor_caret_x(&p.fallback, buf_a, len_a, ts,
-            tab_advance, &ia->geom, next, start, caret, true);
-        float xb = wlx_editor_caret_x(&p.advances, buf_b, len_b, ts,
-            tab_advance, &ib->geom, next, start, caret, true);
+        float xa = wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &p.fallback, buf_a, len_a, ts, tab_advance, 0.0f }, &ia->geom, next, start, caret, WLX_TEXT_X_ANCHORED);
+        float xb = wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &p.advances, buf_b, len_b, ts, tab_advance, 0.0f }, &ib->geom, next, start, caret, WLX_TEXT_X_ANCHORED);
         ASSERT_EQ_F(xa, xb, 0.0f);
     }
     for (float x = -7.0f; x < 27500.0f; x += 97.0f) {
-        size_t oa = wlx_editor_offset_at_x(&p.fallback, buf_a, len_a, ts,
-            line_h, tab_advance, ia, &ia->geom, 1, 30000.0f, 0.0f, x);
-        size_t ob = wlx_editor_offset_at_x(&p.advances, buf_b, len_b, ts,
-            line_h, tab_advance, ib, &ib->geom, 1, 30000.0f, 0.0f, x);
+        size_t oa = wlx_editor_offset_at_x(&(WLX_Text_Measure_Args){ &p.fallback, buf_a, len_a, ts, tab_advance, 0.0f },
+            line_h, ia, &ia->geom, 1, 30000.0f, 0.0f, x);
+        size_t ob = wlx_editor_offset_at_x(&(WLX_Text_Measure_Args){ &p.advances, buf_b, len_b, ts, tab_advance, 0.0f },
+            line_h, ib, &ib->geom, 1, 30000.0f, 0.0f, x);
         ASSERT_EQ_INT((long)oa, (long)ob);
         ASSERT_TRUE(wlx_text_unit_boundary(buf_a, len_a, oa));
     }
@@ -635,7 +618,7 @@ static size_t ap_measure_advances_decreasing(const char *text, size_t len,
 TEST(advances_decreasing_backend_is_clamped_and_reported) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 100);
-    ctx.backend.measure_text_slice = ap_measure_slice;
+    ctx.backend.measure_text = ap_measure_slice;
     ctx.backend.measure_text_advances = ap_measure_advances_decreasing;
     wlx_set_error_handler(&ctx, ap_err_capture, NULL);
     ap_err_count = 0;
@@ -653,7 +636,7 @@ TEST(advances_decreasing_backend_is_clamped_and_reported) {
     // Clamped: the retained entry holds a non-decreasing array. The mock's
     // 5px units reversed are 30,25,...,5, so the clamp flattens the run to
     // its first value at every unit.
-    WLX_Editor_Line_Index *idx = ap_index(&ctx);
+    WLX_Line_Index *idx = ap_index(&ctx);
     ASSERT_TRUE(idx != NULL);
     WLX_Text_Geom_Entry *e = wlx_text_geom_find(&idx->geom, 0, len);
     ASSERT_TRUE(e != NULL);
@@ -707,7 +690,7 @@ static size_t ap_neg_advances(const char *text, size_t len, WLX_Text_Style style
     return unit_count;
 }
 
-static size_t ap_neg_build(WLX_Context *ctx, const char *text, float w, bool strict,
+static size_t ap_neg_build(WLX_Context *ctx, const char *text, float w, WLX_Text_Build_Mode mode,
     WLX_Text_Line_Record *recs, size_t cap)
 {
     WLX_Text_Style ts = { .font = 0, .font_size = 10,
@@ -715,9 +698,8 @@ static size_t ap_neg_build(WLX_Context *ctx, const char *text, float w, bool str
     test_frame_begin(ctx, 0, 0, false, false);
     WLX_Text_Build_Inputs in = {
         .ctx = ctx, .text = text, .length = strlen(text), .style = ts,
-        .rect = { 0, 0, w, 1000 }, .wrap = true, .wrap_strict_ws = strict,
+        .rect = { 0, 0, w, 1000 }, .mode = mode,
         .line_h = 10.0f, .text_unit_cap = (size_t)WLX_TEXT_RUN_MAX_UNITS,
-        .truncate_continue = true,
     };
     WLX_Text_Build_Cursor cur = { .text_unit_count = 0 };
     size_t n = wlx_text_build_lines(&in, &cur, recs, cap);
@@ -728,13 +710,14 @@ static size_t ap_neg_build(WLX_Context *ctx, const char *text, float w, bool str
 TEST(advances_negative_tracking_arms_agree) {
     AP_Pair p;
     ap_pair_init(&p, 400, 120);
-    p.fallback.backend.measure_text_slice = ap_neg_measure_slice;
-    p.advances.backend.measure_text_slice = ap_neg_measure_slice;
+    p.fallback.backend.measure_text = ap_neg_measure_slice;
+    p.advances.backend.measure_text = ap_neg_measure_slice;
     p.advances.backend.measure_text_advances = ap_neg_advances;
     ap_neg_adv_calls = 0;
 
     // Kernel records from both arms (rows stay inside one advances chunk
-    // and tab-free), at every width and in both whitespace modes.
+    // and tab-free), at every width, unwrapped and wrapped (the editor's
+    // two modes, the ones that batch).
     static const char *texts[] = {
         "aaaa bbbb cccc dddd",
         "mi mi mimi i iii mmmm",
@@ -744,9 +727,10 @@ TEST(advances_negative_tracking_arms_agree) {
     WLX_Text_Line_Record ra[64], rb[64];
     for (size_t t = 0; t < sizeof texts / sizeof texts[0]; t++) {
         for (float w = 8.0f; w <= 60.0f; w += 2.0f) {
-            for (int strict = 0; strict < 2; strict++) {
-                size_t na = ap_neg_build(&p.fallback, texts[t], w, strict == 1, ra, 64);
-                size_t nb = ap_neg_build(&p.advances, texts[t], w, strict == 1, rb, 64);
+            for (int m = 0; m < 2; m++) {
+                WLX_Text_Build_Mode mode = m ? WLX_TEXT_BUILD_EDITOR_WRAP : WLX_TEXT_BUILD_EDITOR_LINE;
+                size_t na = ap_neg_build(&p.fallback, texts[t], w, mode, ra, 64);
+                size_t nb = ap_neg_build(&p.advances, texts[t], w, mode, rb, 64);
                 ASSERT_EQ_INT((long)na, (long)nb);
                 for (size_t r = 0; r < na; r++) {
                     ap_assert_records_equal(&ra[r], &rb[r]);
@@ -874,6 +858,32 @@ TEST(advances_refused_cluster_wrap_rows_are_retained) {
     ap_pair_destroy(&p);
 }
 
+// The unit fetch's per-unit arm never refuses: at every unit start before
+// the text's end it yields exactly one unit, ending at the next unit
+// boundary. The wrapped store relies on it - a refused batch falls to this
+// arm and the row goes on - and asserts it rather than handle a refusal
+// here.
+TEST(advances_per_unit_fetch_always_yields_one_unit) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 800, 600);
+    static const char text[] = "ab\tc \xC3\xA9 \xE2\x82\xAC x\xFFy//z->w e\xCC\x81 end";
+    size_t len = sizeof text - 1;
+    for (int c = 0; c < 4; c++) {
+        WLX_Text_Style st = { .font_size = c % 2 ? 16 : 10, .spacing = c / 2 };
+        WLX_Text_Measure_Args m = { &ctx, text, len, st, c % 2 ? 32.0f : 0.0f, 10.0f };
+        size_t ends[WLX_TEXT_ADVANCES_CHUNK];
+        float advs[WLX_TEXT_ADVANCES_CHUNK], heights[WLX_TEXT_ADVANCES_CHUNK];
+        size_t first_tab = SIZE_MAX;
+        for (size_t pos = 0; pos < len; pos = wlx_text_unit_next(text, len, pos)) {
+            size_t n = wlx_text_unit_fetch(&m, pos, 0, 0.0f, 64, false, ends, advs,
+                heights, &first_tab);
+            ASSERT_EQ_INT(1, (long)n);
+            ASSERT_EQ_INT((long)wlx_text_unit_next(text, len, pos), (long)ends[0]);
+        }
+    }
+    wlx_context_destroy(&ctx);
+}
+
 SUITE(advances_parity) {
     RUN_TEST(advances_cluster_units_never_split_at_chunk);
     RUN_TEST(advances_records_match_fallback_across_widths);
@@ -882,6 +892,7 @@ SUITE(advances_parity) {
     RUN_TEST(advances_scenario_no_wrap_draws_identically);
     RUN_TEST(advances_scenario_wrap_draws_identically);
     RUN_TEST(advances_refused_cluster_wrap_rows_are_retained);
+    RUN_TEST(advances_per_unit_fetch_always_yields_one_unit);
     RUN_TEST(advances_cold_build_batches_measure_traffic);
     RUN_TEST(advances_decreasing_backend_is_clamped_and_reported);
     RUN_TEST(advances_negative_tracking_arms_agree);
