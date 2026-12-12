@@ -1113,21 +1113,6 @@ Ages count frames, not seconds. Both macros, and `WLX_STATE_RECYCLE` (`1`;
 rather than served from a recycled block), are `#ifndef`-overridable before
 the include.
 
-### `WLX_Thumb_Drag`
-
-```c
-typedef struct {
-    bool  active;        // a press on the thumb is held
-    float offset;        // pointer offset from the thumb start at the press
-    float frozen_range;  // content length frozen at the press; 0 = the live range
-} WLX_Thumb_Drag;
-```
-
-One scrollbar thumb's drag gesture (managed internally). The scroll panel
-state, the text widgets' shared caret state (`vbar`) and the editor state
-(`hbar`) embed it. The zero value is idle, and a release returns it to
-zero.
-
 ### `WLX_State_Map`
 
 ```c

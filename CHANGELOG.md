@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (Breaking)
+
+- **The editor's state types are internal.** `WLX_Editor_State`,
+  `WLX_Text_Edit_State` and `WLX_Thumb_Drag` leave the public part of the
+  headers. No public function takes one, so only code that reached into an
+  editor's kept state is affected.
+  - **Migration:** read the caret, the selection and the visible lines
+    through the editor's `.out_view`, and set the selection or scroll to an
+    offset through its `.request` (both under Added).
+
 ### Added
 
 - **The editor reports its caret and what it shows.** `.out_view` on

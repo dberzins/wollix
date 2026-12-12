@@ -3969,68 +3969,6 @@ typedef struct WLX_Cmd_Range {
     int    parent_range_idx;   // WLX_NO_RANGE for root
 } WLX_Cmd_Range;
 
-// One scrollbar thumb's drag gesture, embedded by every thumb owner (the
-// text widgets' vertical bar, the editor's horizontal bar, scroll panels).
-// POD; the zero value is idle, and a release returns it to zero.
-typedef struct {
-    bool active;         // a press on the thumb is held
-    float offset;        // pointer offset from the thumb start at the press
-    // Content length the drag maps through, frozen at the press by an owner
-    // whose live range follows the drag's own output; 0 = the live range.
-    float frozen_range;
-} WLX_Thumb_Drag;
-
-// Shared caret/selection/gesture state for text-editing widgets. POD; the
-// zero value is the default state. Embedded FIRST in each widget state so
-// the zero-fill contract of wlx_get_state_impl covers it unchanged.
-typedef struct {
-    // Selection covers [min(anchor, cursor_pos), max(anchor, cursor_pos));
-    // empty when both are equal. The anchor is the fixed end, the cursor the
-    // moving end. Both are byte offsets into the widget's plain text.
-    size_t cursor_pos;
-    size_t selection_anchor;
-    float cursor_blink_time;
-    // Mouse selection: true while the press that started inside the field is
-    // still held, so dragging keeps extending the selection.
-    bool mouse_selecting;
-    // The previous frame of the drag was past the band edge with room to
-    // scroll: this frame's step follows the frame time. False on the first
-    // such frame, which steps nothing.
-    bool drag_scrolling;
-    // Multi-click detection: seconds accumulated since the previous click,
-    // the text offset it landed on, and the running click count (1 = caret,
-    // 2 = word, 3 = select all).
-    float last_click_time;
-    size_t last_click_pos;
-    int click_count;
-    // Sticky column for UP/DOWN caret motion: the x position the caret aims
-    // for on vertical moves, so traversing a shorter line does not lose the
-    // column. Valid until the next horizontal caret change; the
-    // vertical-motion path is the only setter.
-    float preferred_x;
-    bool preferred_x_valid;
-    // Previous frame's caret offset: caret-follow compares against it to
-    // detect motion and keep the caret inside the view.
-    size_t prev_cursor_pos;
-    // Vertical scrollbar thumb drag gesture.
-    WLX_Thumb_Drag vbar;
-    // Composition: the tentative span the input method's current string
-    // occupies in the buffer. Ordinary bytes to every consumer, never
-    // journaled; dropped and re-applied by the key handler on a frame that
-    // changes the string or commits, kept in place while the string is
-    // held, adopted as typed text by a widget that holds one without focus.
-    // preedit_doc_len is the document length right after the span was
-    // applied and preedit_revision the caller's revision then: a different
-    // length or revision next frame means the buffer changed outside the
-    // widget, and the span is forgotten rather than deleted. preedit_len 0
-    // = no composition; while it is not 0 the keys and the mouse belong to
-    // the input method (wlx_text_edit_composing).
-    size_t preedit_start;
-    size_t preedit_len;
-    size_t preedit_doc_len;
-    uint32_t preedit_revision;
-} WLX_Text_Edit_State;
-
 // Generic persistent state map (open-addressing hashmap, power-of-2 sized)
 #define WLX_STATE_MAP_INIT_CAP  64
 #define WLX_STATE_MAP_MAX_LOAD  0.7f
@@ -5398,6 +5336,68 @@ static inline void *wlx_scratch_alloc_bytes(WLX_Context *ctx, size_t size, size_
 
 // Widget state: the persistent records the widgets keep between frames
 // (wlx_get_state). They are internal: no public signature takes one.
+
+// One scrollbar thumb's drag gesture, embedded by every thumb owner (the
+// text widgets' vertical bar, the editor's horizontal bar, scroll panels).
+// POD; the zero value is idle, and a release returns it to zero.
+typedef struct {
+    bool active;         // a press on the thumb is held
+    float offset;        // pointer offset from the thumb start at the press
+    // Content length the drag maps through, frozen at the press by an owner
+    // whose live range follows the drag's own output; 0 = the live range.
+    float frozen_range;
+} WLX_Thumb_Drag;
+
+// Shared caret/selection/gesture state for text-editing widgets. POD; the
+// zero value is the default state. Embedded FIRST in each widget state so
+// the zero-fill contract of wlx_get_state_impl covers it unchanged.
+typedef struct {
+    // Selection covers [min(anchor, cursor_pos), max(anchor, cursor_pos));
+    // empty when both are equal. The anchor is the fixed end, the cursor the
+    // moving end. Both are byte offsets into the widget's plain text.
+    size_t cursor_pos;
+    size_t selection_anchor;
+    float cursor_blink_time;
+    // Mouse selection: true while the press that started inside the field is
+    // still held, so dragging keeps extending the selection.
+    bool mouse_selecting;
+    // The previous frame of the drag was past the band edge with room to
+    // scroll: this frame's step follows the frame time. False on the first
+    // such frame, which steps nothing.
+    bool drag_scrolling;
+    // Multi-click detection: seconds accumulated since the previous click,
+    // the text offset it landed on, and the running click count (1 = caret,
+    // 2 = word, 3 = select all).
+    float last_click_time;
+    size_t last_click_pos;
+    int click_count;
+    // Sticky column for UP/DOWN caret motion: the x position the caret aims
+    // for on vertical moves, so traversing a shorter line does not lose the
+    // column. Valid until the next horizontal caret change; the
+    // vertical-motion path is the only setter.
+    float preferred_x;
+    bool preferred_x_valid;
+    // Previous frame's caret offset: caret-follow compares against it to
+    // detect motion and keep the caret inside the view.
+    size_t prev_cursor_pos;
+    // Vertical scrollbar thumb drag gesture.
+    WLX_Thumb_Drag vbar;
+    // Composition: the tentative span the input method's current string
+    // occupies in the buffer. Ordinary bytes to every consumer, never
+    // journaled; dropped and re-applied by the key handler on a frame that
+    // changes the string or commits, kept in place while the string is
+    // held, adopted as typed text by a widget that holds one without focus.
+    // preedit_doc_len is the document length right after the span was
+    // applied and preedit_revision the caller's revision then: a different
+    // length or revision next frame means the buffer changed outside the
+    // widget, and the span is forgotten rather than deleted. preedit_len 0
+    // = no composition; while it is not 0 the keys and the mouse belong to
+    // the input method (wlx_text_edit_composing).
+    size_t preedit_start;
+    size_t preedit_len;
+    size_t preedit_doc_len;
+    uint32_t preedit_revision;
+} WLX_Text_Edit_State;
 
 typedef struct {
     WLX_Text_Edit_State caret;

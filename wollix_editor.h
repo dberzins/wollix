@@ -30,72 +30,6 @@
 extern "C" {
 #endif
 
-// Persistent editor widget state. POD; the zero value is the default state.
-typedef struct {
-    WLX_Text_Edit_State caret;
-    // Scroll anchor: index of the first (possibly partially) visible document
-    // line, plus the fraction of that line already scrolled off the top. The
-    // pair is resolution-independent: pixel scroll = (first_line + y_frac) *
-    // line_h at whatever line height the current style measures.
-    size_t first_line;
-    float y_frac;
-    // Horizontal scroll in pixels, and the widest measured line seen so far
-    // (sticky across frames): the horizontal bar range is proportional to
-    // this approximation rather than an exact document-wide maximum, which
-    // would cost O(document) to know. On lines re-entered at a deep measure
-    // origin the width is the origin's estimated-absolute x plus the
-    // measured window - the same documented approximation class.
-    float scroll_x;
-    float max_line_w;
-    // Horizontal scrollbar thumb drag gesture. Its frozen_range is the
-    // content width at drag start: the live range's reach floor follows
-    // scroll_x - the drag's own output - so a held thumb mapped through
-    // the live range re-maps to a new scroll_x every frame and the view
-    // creeps or oscillates near a long line's end.
-    WLX_Thumb_Drag hbar;
-    // True while a visible line was width-truncated by the window build (its
-    // true width is unknown): the horizontal scroll limit stays open one
-    // band past the current reach. Only the limit follows this flag - the
-    // thumb range never does, so the thumb cannot snap when the flag flips.
-    // Budget-capped lines freeze instead.
-    bool h_reach_open;
-    // Right edge of the line-number gutter of the previous frame (0 = no
-    // gutter): shapes the interaction rect so gutter presses never focus.
-    float gutter_end_x;
-    // Line-index guard snapshot: the index rebuilds when the document length
-    // or the caller's revision changes without a widget edit explaining it
-    // (plus a sampled hard-line-start probe as backstop for in-place
-    // mutations); a widget edit patches it from the edit span instead.
-    bool index_seen;
-    size_t guard_length;
-    uint32_t guard_revision;
-    // Wrapped mode: row of the anchor line scrolled to the window top
-    // (0 outside wrap mode), clamped against the line's current row count
-    // on every use - band width and font may change between frames. The
-    // previous frame's mode detects wrap toggles: entering wrap resets
-    // scroll_x, leaving zeroes first_row, both drop the sticky column
-    // (its x is row-relative under wrap, line-relative otherwise).
-    size_t first_row;
-    bool last_wrap;
-    // Wrapped bottom anchor: the (line, row, y_frac) that bottom-aligns
-    // the document's last row against the band, cached across frames.
-    // It ends the vertical thumb's range (its pseudo scroll) and lands
-    // the window build's structural bottom clamp. Stored end-relative so
-    // edits and line-count changes before the anchor line keep it valid
-    // (the start byte shifts with them); an edit reaching the anchor
-    // line, a measurement-environment change (band width, font, line
-    // height), or a change in the band's row need invalidates it, and
-    // the next use walks at most a band of hard lines backward from the
-    // document end.
-    bool bottom_valid;
-    size_t bottom_need;           // band rows the anchor fills: ceil(band.h / line_h)
-    size_t bottom_lines_from_end; // line_count - 1 - anchor line
-    size_t bottom_row;            // anchor row within that line
-    size_t bottom_rows;           // that line's row count
-    float bottom_y_frac;
-    size_t bottom_start_off;      // anchor line's start byte, edit-shifted
-} WLX_Editor_State;
-
 // Where an editor's caret is and what it shows, reported through the
 // out_view option. Offsets are byte offsets into the caller's buffer as the
 // call returns it, this frame's edits included; they lie within *length, on
@@ -328,11 +262,77 @@ WLXDEF WLX_Editor_Opt wlx_editor_opt_defaults(void);
 // ============================================================================
 
 // ----------------------------------------------------------------------------
-// Constants and frame types
+// State, constants and frame types
 //
-// The editor's limits and tolerances, and the band, frame and scroll records
-// the stages pass along.
+// The record an editor keeps between frames, its limits and tolerances, and
+// the band, frame and scroll records the stages pass along.
 // ----------------------------------------------------------------------------
+
+// Persistent editor widget state. POD; the zero value is the default state.
+typedef struct {
+    WLX_Text_Edit_State caret;
+    // Scroll anchor: index of the first (possibly partially) visible document
+    // line, plus the fraction of that line already scrolled off the top. The
+    // pair is resolution-independent: pixel scroll = (first_line + y_frac) *
+    // line_h at whatever line height the current style measures.
+    size_t first_line;
+    float y_frac;
+    // Horizontal scroll in pixels, and the widest measured line seen so far
+    // (sticky across frames): the horizontal bar range is proportional to
+    // this approximation rather than an exact document-wide maximum, which
+    // would cost O(document) to know. On lines re-entered at a deep measure
+    // origin the width is the origin's estimated-absolute x plus the
+    // measured window - the same documented approximation class.
+    float scroll_x;
+    float max_line_w;
+    // Horizontal scrollbar thumb drag gesture. Its frozen_range is the
+    // content width at drag start: the live range's reach floor follows
+    // scroll_x - the drag's own output - so a held thumb mapped through
+    // the live range re-maps to a new scroll_x every frame and the view
+    // creeps or oscillates near a long line's end.
+    WLX_Thumb_Drag hbar;
+    // True while a visible line was width-truncated by the window build (its
+    // true width is unknown): the horizontal scroll limit stays open one
+    // band past the current reach. Only the limit follows this flag - the
+    // thumb range never does, so the thumb cannot snap when the flag flips.
+    // Budget-capped lines freeze instead.
+    bool h_reach_open;
+    // Right edge of the line-number gutter of the previous frame (0 = no
+    // gutter): shapes the interaction rect so gutter presses never focus.
+    float gutter_end_x;
+    // Line-index guard snapshot: the index rebuilds when the document length
+    // or the caller's revision changes without a widget edit explaining it
+    // (plus a sampled hard-line-start probe as backstop for in-place
+    // mutations); a widget edit patches it from the edit span instead.
+    bool index_seen;
+    size_t guard_length;
+    uint32_t guard_revision;
+    // Wrapped mode: row of the anchor line scrolled to the window top
+    // (0 outside wrap mode), clamped against the line's current row count
+    // on every use - band width and font may change between frames. The
+    // previous frame's mode detects wrap toggles: entering wrap resets
+    // scroll_x, leaving zeroes first_row, both drop the sticky column
+    // (its x is row-relative under wrap, line-relative otherwise).
+    size_t first_row;
+    bool last_wrap;
+    // Wrapped bottom anchor: the (line, row, y_frac) that bottom-aligns
+    // the document's last row against the band, cached across frames.
+    // It ends the vertical thumb's range (its pseudo scroll) and lands
+    // the window build's structural bottom clamp. Stored end-relative so
+    // edits and line-count changes before the anchor line keep it valid
+    // (the start byte shifts with them); an edit reaching the anchor
+    // line, a measurement-environment change (band width, font, line
+    // height), or a change in the band's row need invalidates it, and
+    // the next use walks at most a band of hard lines backward from the
+    // document end.
+    bool bottom_valid;
+    size_t bottom_need;           // band rows the anchor fills: ceil(band.h / line_h)
+    size_t bottom_lines_from_end; // line_count - 1 - anchor line
+    size_t bottom_row;            // anchor row within that line
+    size_t bottom_rows;           // that line's row count
+    float bottom_y_frac;
+    size_t bottom_start_off;      // anchor line's start byte, edit-shifted
+} WLX_Editor_State;
 
 // No-wrap reach horizon, in band widths: the editor's scroll limit and
 // build width extend to scroll_x plus this many bands, so measurement
