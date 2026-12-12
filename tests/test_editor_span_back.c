@@ -114,7 +114,8 @@ static void sb_both(void (*body)(WLX_Context *ctx)) {
 typedef struct {
     const size_t *at;   // where each hit starts, in order
     size_t count;
-    size_t length;      // of every hit
+    const char *needle; // what was searched for
+    size_t length;      // of the needle, and so of every hit
     size_t current;     // the one the view is at
 } SB_Hits;
 
@@ -135,6 +136,8 @@ static WLX_Color sb_hit_back(const WLX_Text_Span_Query *q, size_t *span_end, voi
     }
     size_t end = hits->at[lo] + hits->length;
     if (end < q->limit) *span_end = end;
+    // The text may have been edited since the search: mark what still matches.
+    if (end > q->length || memcmp(q->text + hits->at[lo], hits->needle, hits->length) != 0) return (WLX_Color){0};
     return lo == hits->current ? SB_CUR : SB_HIT;
 }
 
@@ -142,7 +145,7 @@ static WLX_Color sb_hit_back(const WLX_Text_Span_Query *q, size_t *span_end, voi
 static size_t sb_at[SB_MAX_HITS];
 
 static SB_Hits sb_find(const char *needle) {
-    SB_Hits hits = { .at = sb_at, .length = strlen(needle), .current = (size_t)-1 };
+    SB_Hits hits = { .at = sb_at, .needle = needle, .length = strlen(needle), .current = (size_t)-1 };
     for (size_t i = 0; i + hits.length <= sb_len && hits.count < SB_MAX_HITS; ) {
         if (memcmp(sb_doc + i, needle, hits.length) == 0) {
             sb_at[hits.count++] = i;
@@ -157,7 +160,7 @@ static SB_Hits sb_find(const char *needle) {
 // One hit of `length` bytes at `at`, the current one.
 static SB_Hits sb_one(size_t at, size_t length) {
     sb_at[0] = at;
-    return (SB_Hits){ .at = sb_at, .count = 1, .length = length, .current = 0 };
+    return (SB_Hits){ .at = sb_at, .count = 1, .needle = sb_doc + at, .length = length, .current = 0 };
 }
 
 // Mark a list, kept here for the callbacks that point at it.
@@ -590,7 +593,7 @@ TEST(span_back_asks_about_the_text_in_view) {
     size_t first = sb_first_asked, last = sb_last_asked;
     sb_at[0] = first - 5;
     sb_at[1] = last - 3;
-    sb_mark((SB_Hits){ .at = sb_at, .count = 2, .length = 8, .current = 0 });
+    sb_mark((SB_Hits){ .at = sb_at, .count = 2, .needle = "xxxxxxxx", .length = 8, .current = 0 });
     sb_idle(&ctx);
     sb_collect();
     ASSERT_EQ_INT(2, sb_paint_count);
@@ -751,20 +754,48 @@ static void span_back_survives_any_answer_case(WLX_Context *ctx) {
 }
 TEST(span_back_survives_any_answer) { sb_both(span_back_survives_any_answer_case); }
 
-// Hits found before the text was cut short lie past its end; the recipe does
-// not answer past the document, so nothing is reported and nothing painted.
+// Hits found before an edit or a composition: the recipe marks the ones whose
+// text is still there and no other, in the frame of the edit too, and never
+// answers past a document that got shorter.
 static void span_back_recipe_takes_stale_hits_case(WLX_Context *ctx) {
-    sb_set("one timeout two timeout");
+    sb_editable = true;
+    sb_set("timeout one timeout two");
     SB_Hits hits = sb_find("timeout");
+    ASSERT_EQ_INT(2, (long)hits.count);
     sb_mark(hits);
-    sb_idle(ctx);
+    sb_click(ctx, 12, 8);
+    sb_select(ctx, 8, 8);
     int reported = test_span_assert_hits;
-    sb_len = 8;   // in the middle of the first hit
+    WLX_Input_State in = { .mouse_x = 900, .mouse_y = 900 };
+    snprintf(in.text_input, sizeof(in.text_input), "xyz");
+    sb_frame_input(ctx, &in);
+    sb_collect();
+    ASSERT_EQ_INT(26, (long)sb_len);
+    ASSERT_EQ_INT(1, sb_paint_count);   // the second one is three bytes further now
+    SB_EXPECT_PAINT(0, sb_x(0), 4.0f, 35.0f);
+    sb_mark(sb_find("timeout"));
     sb_idle(ctx);
     sb_collect();
-    ASSERT_EQ_INT(reported, test_span_assert_hits);
+    ASSERT_EQ_INT(2, sb_paint_count);
+    SB_EXPECT_PAINT(1, sb_x(15), 4.0f, 35.0f);
+    // A composition moves the text after the caret for as long as it lasts.
+    WLX_Input_State composing = { .mouse_x = 900, .mouse_y = 900, .preedit_cursor = -1, .preedit_sel_len = -1 };
+    snprintf(composing.preedit, sizeof(composing.preedit), "abcd");
+    for (int frame = 0; frame < 2; frame++) {
+        sb_frame_input(ctx, &composing);
+        sb_collect();
+        ASSERT_EQ_INT(30, (long)sb_len);
+        ASSERT_EQ_INT(1, sb_paint_count);
+        SB_EXPECT_PAINT(0, sb_x(0), 4.0f, 35.0f);
+    }
+    sb_idle(ctx);   // cancelled
+    sb_collect();
+    ASSERT_EQ_INT(2, sb_paint_count);
+    sb_len = 18;   // in the middle of the second
+    sb_idle(ctx);
+    sb_collect();
     ASSERT_EQ_INT(1, sb_paint_count);
-    SB_EXPECT_PAINT(0, sb_x(4), 4.0f, 20.0f);
+    ASSERT_EQ_INT(reported, test_span_assert_hits);
 }
 TEST(span_back_recipe_takes_stale_hits) { sb_both(span_back_recipe_takes_stale_hits_case); }
 

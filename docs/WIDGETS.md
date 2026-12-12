@@ -1693,6 +1693,13 @@ wlx_editor(ctx, NULL, doc, doc_cap, &doc_len, .request = &go);
 - **The focus is not involved.** A jump works while a search field keeps the
   focus. An unfocused editor does not draw its selection, though: mark the
   hit with a [background](#per-span-background), which shows either way.
+- **Wrapped, a very long line has an end it cannot reach.** With `.wrap` a line
+  is laid out for its first `WLX_TEXT_LINE_MAX_UNITS` characters (1,024 unless
+  the build raises it) and the rest is not drawn. A jump to a place in that rest
+  stops at the last row the line has, the request is used up, and no hit shows.
+  Unwrapped, every place can be reached. For lines that long, turn `.wrap` off
+  for the jump, or raise the limit (see
+  [Performance envelope](#performance-envelope-and-per-line-cap)).
 - **No input, no frame.** A request set by a click or a key is applied by the
   frame that follows it. One set by anything else, such as a search that
   finished in the background, needs `wlx_request_frame` in a loop that rests
@@ -1768,7 +1775,8 @@ shows the current one in another colour:
 typedef struct {
     const size_t *at;   // where each hit starts, in order
     size_t count;
-    size_t length;      // of every hit
+    const char *needle; // what was searched for
+    size_t length;      // of the needle, and so of every hit
     size_t current;     // the one the view is at
 } Hits;
 
@@ -1789,6 +1797,8 @@ static WLX_Color hit_back(const WLX_Text_Span_Query *q, size_t *span_end, void *
     }
     size_t end = hits->at[lo] + hits->length;
     if (end < q->limit) *span_end = end;
+    // The text may have been edited since the search: mark what still matches.
+    if (end > q->length || memcmp(q->text + hits->at[lo], hits->needle, hits->length) != 0) return (WLX_Color){0};
     return lo == hits->current ? (WLX_Color){ 255, 140, 0, 180 } : (WLX_Color){ 255, 214, 0, 110 };
 }
 
@@ -1822,8 +1832,18 @@ What else to know:
   from the left edge of the view. A callback that looks for the needle itself,
   without a list, has to start up to a needle's length before `q->offset`.
 - **Hits go out of date when the text changes.** The callback is handed the text
-  with this frame's edits, while the list is from before them. Search again when
-  `wlx_editor` returns true.
+  with this frame's edits, while the list is from before them, so a hit after
+  the edit is not where the list says. That is why the recipe compares the text
+  first: such a hit is left unmarked, and not painted over other text. Compare
+  as the search did, ignoring case for instance. Search again when `wlx_editor`
+  returns true, and every mark is back on the next frame.
+- **An input method's string moves the text too,** for as long as the composition
+  lasts. An application that waits for its end before it searches (see
+  [Composition input](#composition-input)) shows no marks after the caret until
+  then.
+- **A wrapped line is drawn only up to `WLX_TEXT_LINE_MAX_UNITS`** (1,024
+  characters). A hit further along is not on screen, so it is not marked either:
+  see [Going to a place](#going-to-a-place).
 - **No input, no frame.** When hits change without any input, for example when a
   search finishes in the background, call `wlx_request_frame`.
 
@@ -1930,7 +1950,9 @@ break (after the last word, where the row keeps its space).
   of geometry (the caret pins at the budget edge; with no horizontal
   scroll to enter it, the frozen tail is unreachable by caret until the
   mode is toggled off or the knob is raised). Raise the knob for
-  minified-content workloads that must stay wrapped.
+  minified-content workloads that must stay wrapped. It holds for both modes:
+  once raised, an unwrapped view far along a very long line draws that line
+  from further left, and its frames cost more with the depth.
 - Clipboard: Raylib and SDL3 round-trip multi-MB transfers uncapped
   (measured at 10 MB); paste is bounded by `buffer_cap`, truncating on a
   text-unit (grapheme cluster) boundary.
