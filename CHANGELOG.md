@@ -37,6 +37,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   - Setting the selection never scrolls, and a reveal never moves the
     caret.
 
+### Fixed
+
+- **The caret is brought back into view in a very long line.** With the view
+  scrolled more than about a thousand characters to the right of the caret,
+  in a line of several thousand, an arrow key took an unwrapped `wlx_editor`
+  to column 1024 instead of to the caret.
+
 ## [0.11.0] - 2026-12-12
 
 The cleanup release: a smaller and more regular public API, fonts on the

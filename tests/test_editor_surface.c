@@ -492,7 +492,29 @@ TEST(editor_request_reveals_deep_in_a_long_line) {
     wlx_context_destroy(&ctx);
 }
 
-// Wrapped, the same line has rows only up to the budget: the last of them
+// The caret at column 1542 of a line far longer than the measuring budget, the
+// view scrolled away to the right, then an arrow key: back to the caret.
+TEST(editor_caret_follow_goes_back_in_a_long_line) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 100);
+    vr_reset(false);
+    vr_read_only = true;
+    memset(vr_doc, 'x', 6000);
+    vr_len = 6000;
+    vr_idle(&ctx);
+    vr_click(&ctx, 0, 0);
+    vr_ask_select(1542, 1542);
+    vr_reveal(&ctx, WLX_EDITOR_REVEAL_NEAREST, 5000);
+    vr_idle(&ctx);
+    ASSERT_TRUE(ev_state(&ctx)->scroll_x > 24000.0f);
+    vr_key(&ctx, WLX_KEY_LEFT, 0);
+    ASSERT_EQ_INT(1541, (long)vr_view.cursor);
+    float x = 1541 * 5.0f, left = ev_state(&ctx)->scroll_x;
+    ASSERT_TRUE(left <= x + 0.01f && x + 4.0f <= left + 383.01f);
+    wlx_context_destroy(&ctx);
+}
+
+// Wrapped, a line that long has rows only up to the budget: the last of them
 // stands in for everything past it.
 TEST(editor_request_past_the_wrapped_budget_shows_the_last_row) {
     WLX_Context ctx;
@@ -839,6 +861,7 @@ SUITE(editor_surface) {
     RUN_TEST(editor_request_centers_exactly_in_a_tall_document);
     RUN_TEST(editor_request_survives_an_editor_without_height);
     RUN_TEST(editor_request_reveals_deep_in_a_long_line);
+    RUN_TEST(editor_caret_follow_goes_back_in_a_long_line);
     RUN_TEST(editor_request_past_the_wrapped_budget_shows_the_last_row);
     RUN_TEST(editor_request_select_leaves_the_view_alone);
     RUN_TEST(editor_request_go_to_then_arrow);

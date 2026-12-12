@@ -313,13 +313,15 @@ measured from mid-line origins.
 - **Stitching and the far-jump estimate.** An origin advancing onto
   already-measured units stitches its absolute x exactly from the
   stored advances; a retreat within one budget re-measures the skipped
-  span and subtracts. Only a far jump onto unmeasured content (END on
-  a giant line) sets the origin's x by estimate — the measured average
-  unit advance times the units before the origin. This estimated x is
-  the model's one new approximation, confined to x-space like the
-  scrollbar approximations around it: **byte offsets are exact
-  everywhere, always.** A kern-sensitive eye may notice glyph spacing
-  shift at a re-entry seam on far-scrolled proportional text.
+  span and subtracts. Only a far jump onto unmeasured content (END on a
+  giant line, or a caret further back than one budget reaches) sets the
+  origin's x by estimate — the measured average unit advance times the
+  units before the origin — and then measures up to the offset it was
+  asked for. This estimated x is the model's one new approximation,
+  confined to x-space like the scrollbar approximations around it:
+  **byte offsets are exact everywhere, always.** A kern-sensitive eye may
+  notice glyph spacing shift at a re-entry seam on far-scrolled
+  proportional text.
 
 Spatially, with the view deep inside a giant line:
 

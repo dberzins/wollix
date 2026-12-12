@@ -13044,6 +13044,9 @@ static WLX_EXTENSION_USED void wlx_text_geom_ensure_caret(const WLX_Text_Measure
         wlx_text_geom_set_origin(args, e,
             cand <= line_start ? 0 : cand - line_start, est,
             gap <= budget);
+        // A stitched origin has measured up to the old one, past the offset;
+        // an estimated one has measured nothing yet.
+        wlx_text_geom_ensure_offset(args, e, offset_rel);
     } else if (offset_rel > e->origin_rel) {
         // Bounded distance probe first: measuring a budget of units only
         // to find the offset beyond them would be pure throwaway work.
