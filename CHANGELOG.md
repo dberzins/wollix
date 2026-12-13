@@ -64,6 +64,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   a menu's first item closed the menu without choosing it. While an outline
   shows, the keys now go to the outlined widget alone. Without one they go to the
   button under the pointer, as before.
+- **The wheel scrolls an editor while another field has the focus.** With the
+  focus in a search field, the wheel over an editor or a textarea did nothing, or
+  scrolled the panel around it. It now goes to what is under the pointer, as it
+  did for scroll panels.
 - **A wrapped editor shows lines of any length.** With `.wrap`, `wlx_editor`
   drew only the first 1,024 characters of a line. The rest stayed in the
   document and could be edited, but was not on screen: typing one paragraph of

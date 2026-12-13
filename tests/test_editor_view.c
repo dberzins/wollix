@@ -234,6 +234,126 @@ TEST(editor_wheel_unhovered_left_alone) {
     wlx_context_destroy(&ctx);
 }
 
+// A search field above an editor, or a textarea, in a scroll panel, and an
+// overlay to cover them: the wheel goes to what the pointer is on, whichever
+// field has the focus.
+typedef struct {
+    WLX_Context ctx;
+    char find[16], buf[1024];
+    size_t len;
+    bool wrap, textarea, disabled, covered, find_on;
+} EV_Wheel;
+
+static void ev_wheel_frame(EV_Wheel *w, int mx, int my, bool down, bool clicked,
+                           float wheel, float wheel_x) {
+    WLX_Context *ctx = &w->ctx;
+    WLX_Input_State in = {0};
+    in.mouse_x = mx;
+    in.mouse_y = my;
+    in.mouse_down = down;
+    in.mouse_clicked = clicked;
+    in.wheel_delta = wheel;
+    in.wheel_delta_x = wheel_x;
+    in.preedit_cursor = in.preedit_sel_len = -1;
+    test_frame_begin_input(ctx, &in);
+    wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+    wlx_scroll_panel_begin(ctx, 600.0f);
+    wlx_layout_begin(ctx, 3, WLX_VERT, .padding = 0, .gap = 0,
+        .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(30), WLX_SLOT_PX(200), WLX_SLOT_FLEX(1) });
+    wlx_inputbox(ctx, NULL, w->find, sizeof w->find, .font_size = 10, .out_focused = &w->find_on);
+    if (w->textarea)
+        wlx_textarea(ctx, NULL, w->buf, sizeof w->buf, .font_size = 10, .height = 200, .disabled = w->disabled);
+    else
+        wlx_editor(ctx, NULL, w->buf, sizeof w->buf, &w->len, .font_size = 10, .wrap = w->wrap,
+            .disabled = w->disabled);
+    wlx_label(ctx, "");
+    wlx_layout_end(ctx);
+    wlx_scroll_panel_end(ctx);
+    wlx_layout_end(ctx);
+    if (w->covered) {
+        wlx_overlay_begin(ctx, 1, ((WLX_Rect){ 0, 40, 300, 150 }));
+        wlx_button(ctx, "over", .height = 150);
+        wlx_overlay_end(ctx);
+    }
+    test_frame_end(ctx);
+}
+
+// Rows or pixels the editor or the textarea has scrolled, and the panel.
+static float ev_wheel_scrolled(EV_Wheel *w, float *out_panel) {
+    float field = -1.0f;
+    for (size_t i = 0; i < w->ctx.states.capacity; i++) {
+        WLX_State_Map_Slot *slot = &w->ctx.states.slots[i];
+        if (slot->id == 0) continue;
+        if (slot->data_size == sizeof(WLX_Scroll_Panel_State))
+            *out_panel = ((WLX_Scroll_Panel_State *)slot->data)->scroll_offset;
+        if (w->textarea && slot->data_size == sizeof(WLX_Inputbox_State)
+                && ((WLX_Inputbox_State *)slot->data)->scroll_y > 0.0f)
+            field = ((WLX_Inputbox_State *)slot->data)->scroll_y;
+    }
+    if (!w->textarea) {
+        const WLX_Editor_State *st = ev_state(&w->ctx);
+        field = (float)st->first_line + (float)st->first_row + st->scroll_x;
+    }
+    return field > 0.0f ? field : 0.0f;
+}
+
+static void ev_wheel_init(EV_Wheel *w, bool focus_find) {
+    memset(w, 0, sizeof *w);
+    test_ctx_init(&w->ctx, 400, 300);
+    w->len = ev_fill_lines(w->buf, sizeof w->buf, 60);
+    ev_wheel_frame(w, 100, 15, false, false, 0.0f, 0.0f);
+    if (!focus_find) return;
+    ev_wheel_frame(w, 100, 15, true, true, 0.0f, 0.0f);
+    ev_wheel_frame(w, 100, 15, false, false, 0.0f, 0.0f);
+}
+
+TEST(wheel_reaches_the_field_under_the_pointer_while_another_is_focused) {
+    for (int kind = 0; kind < 4; kind++) {       // editor, wrapped, textarea, sideways
+        for (int focus = 0; focus < 2; focus++) {
+            EV_Wheel w;
+            ev_wheel_init(&w, focus != 0);
+            w.wrap = kind == 1;
+            w.textarea = kind == 2;
+            if (kind == 3) {
+                memset(w.buf, 'x', 900);
+                w.len = 900;
+            }
+            ev_wheel_frame(&w, 100, 100, false, false, 0.0f, 0.0f);
+            ev_wheel_frame(&w, 100, 100, false, false, 0.0f, 0.0f);
+            ASSERT_EQ_INT(focus, w.find_on);
+            ev_wheel_frame(&w, 100, 100, false, false, kind == 3 ? 0.0f : -2.0f, kind == 3 ? -2.0f : 0.0f);
+            float panel = 0.0f;
+            ASSERT_TRUE(ev_wheel_scrolled(&w, &panel) > 0.0f);
+            ASSERT_EQ_F(panel, 0.0f, 0.001f);    // and the panel around it holds still
+            ASSERT_EQ_INT(focus, w.find_on);     // the focus stays where it is
+            wlx_context_destroy(&w.ctx);
+        }
+    }
+}
+
+// Not for it: while a press is held in the focused field (a selection passing
+// over), under an overlay, and when it is disabled. The panel takes the wheel in
+// the first and the last case.
+TEST(wheel_passes_by_a_field_that_is_not_under_the_pointer) {
+    for (int textarea = 0; textarea < 2; textarea++) {
+        for (int why = 0; why < 3; why++) {
+            EV_Wheel w;
+            ev_wheel_init(&w, true);
+            w.textarea = textarea != 0;
+            w.covered = why == 1;
+            w.disabled = why == 2;
+            ev_wheel_frame(&w, 100, 100, false, false, 0.0f, 0.0f);
+            ev_wheel_frame(&w, 100, 100, false, false, 0.0f, 0.0f);
+            if (why == 0) ev_wheel_frame(&w, 100, 15, true, true, 0.0f, 0.0f);
+            ev_wheel_frame(&w, 100, 100, why == 0, false, -2.0f, 0.0f);
+            float panel = 0.0f;
+            ASSERT_EQ_F(ev_wheel_scrolled(&w, &panel), 0.0f, 0.001f);
+            ASSERT_EQ_INT(why != 1, panel > 0.0f);
+            wlx_context_destroy(&w.ctx);
+        }
+    }
+}
+
 // Editor inside a scroll panel: with editor overflow the editor consumes and
 // the panel holds still; with editor content fitting the panel scrolls.
 TEST(editor_inside_scroll_panel_wheel_routing) {
@@ -1144,6 +1264,8 @@ SUITE(editor_view) {
     RUN_TEST(editor_wheel_scrolls_and_consumes_when_overflowing);
     RUN_TEST(editor_wheel_left_alone_when_content_fits);
     RUN_TEST(editor_wheel_unhovered_left_alone);
+    RUN_TEST(wheel_reaches_the_field_under_the_pointer_while_another_is_focused);
+    RUN_TEST(wheel_passes_by_a_field_that_is_not_under_the_pointer);
     RUN_TEST(editor_inside_scroll_panel_wheel_routing);
     RUN_TEST(editor_shift_wheel_scrolls_horizontally);
     RUN_TEST(editor_horizontal_wheel_scrolls_x);

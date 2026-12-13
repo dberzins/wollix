@@ -2163,7 +2163,7 @@ static void wlx_editor_scroll_limits(WLX_Editor_Call *f, WLX_Editor_Scroll *scr)
         *h_content_w = state->scroll_x + band.w;
 }
 
-// The wheel on both axes: an overflowing, hovered editor consumes the
+// The wheel on both axes: an overflowing editor under the pointer consumes the
 // delta (wrapped: in row space through the anchor), and leaves it to the
 // enclosing panel otherwise.
 static void wlx_editor_scroll_wheel(const WLX_Editor_Call *f, WLX_Editor_Scroll *scr)
@@ -2177,11 +2177,11 @@ static void wlx_editor_scroll_wheel(const WLX_Editor_Call *f, WLX_Editor_Scroll 
     float max_scroll_x = scr->max_scroll_x;
     float *scroll_y = &scr->scroll_y;
     size_t *anchor_rows = &scr->anchor_rows;
-    // Wheel: a hovered editor with overflow on the wheel's axis owns the
-    // delta and consumes it (innermost scrollable wins); without overflow
-    // the delta is left to the enclosing panel. Shift redirects the wheel
-    // to the horizontal axis.
-    if (inter.hover && !inter.disabled && ctx->input.wheel_delta != 0.0f
+    // Wheel: the editor under the pointer, with overflow on the wheel's axis,
+    // owns the delta and consumes it (innermost scrollable wins); without
+    // overflow the delta is left to the enclosing panel. Shift redirects the
+    // wheel to the horizontal axis.
+    if (wlx_wheel_on(ctx, inter) && ctx->input.wheel_delta != 0.0f
             && wlx_pointer_on_current_layer(ctx)) {
         if (wlx_mod_down(ctx, WLX_MOD_SHIFT)) {
             wlx_wheel_consume(ctx, &state->scroll_x, max_scroll_x,
@@ -2211,7 +2211,7 @@ static void wlx_editor_scroll_wheel(const WLX_Editor_Call *f, WLX_Editor_Scroll 
     // Horizontal wheel (trackpad tilt/swipe): same ownership rule on the
     // horizontal axis; without horizontal overflow the delta is left to
     // the enclosing panel.
-    if (inter.hover && !inter.disabled && ctx->input.wheel_delta_x != 0.0f) {
+    if (wlx_wheel_on(ctx, inter) && ctx->input.wheel_delta_x != 0.0f) {
         wlx_wheel_consume_x(ctx, &state->scroll_x, max_scroll_x,
             WLX_WHEEL_SCROLL_SPEED);
     }

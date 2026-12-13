@@ -4283,6 +4283,7 @@ typedef struct WLX_Context {
         WLX_Id   press_owner;
         WLX_Id   right_press_owner; // topmost candidate under a fresh right press; read on the press frame (right_clicked), latched until release so a right-drag could own it; never touches focus or hot
         int      pointer_layer;     // layer of the pointer's topmost candidate (0 when none): the wheel belongs to this layer
+        WLX_Id   pointer_owner;     // that candidate, also while another widget is active and hot_id is 0; 0 = none
         bool     press_claimed;     // set when this frame's press owner's own query runs; popups snapshot it around their subtree to detect outside presses
         bool     active_is_focus;   // active_id holder is focus-class (inputbox/editor)
         WLX_Id   focus_released_id; // holder released at frame begin; it still reports just_unfocused
@@ -8037,6 +8038,7 @@ static void wlx_frame_arbitrate(WLX_Context *ctx)
     }
 
     ctx->interaction.pointer_layer = (best_layer >= 0) ? best_layer : 0;
+    ctx->interaction.pointer_owner = owner;
 
     // Cursor shape follows the pointer's topmost candidate; while a
     // press is latched the active widget's shape wins, so a text
@@ -18161,6 +18163,19 @@ static inline bool wlx_pointer_on_current_layer(WLX_Context *ctx) {
         || ctx->current_layer == ctx->interaction.pointer_layer;
 }
 
+// Whether the wheel is for this widget: the pointer is on it. A field that is
+// typed in leaves no other widget hovered, but the wheel still goes where the
+// pointer is, as it does over a scroll panel. A held press is its widget's, and
+// the wheel with it.
+static inline bool wlx_wheel_on(const WLX_Context *ctx, WLX_Interaction inter) {
+    if (inter.disabled) return false;
+    if (inter.hover) return true;
+    return ctx->interaction.arbitrate
+        && ctx->interaction.pointer_owner == inter.id
+        && ctx->interaction.active_is_focus
+        && !ctx->input.mouse_down;
+}
+
 // One scrollbar thumb gesture, either axis: a press on the thumb records
 // the pointer's offset from the thumb start, each held frame maps the
 // pointer over the track left over onto [0, max_scroll], and the end of
@@ -18221,7 +18236,7 @@ static float wlx_thumb_drag_update(WLX_Context *ctx, WLX_Rect track, WLX_Rect th
 // Consume the wheel on one axis when it can move: scroll toward the delta,
 // clamp to [0, max], zero the context delta so enclosing panels do not
 // double-scroll (innermost scrollable wins). The caller gates on
-// hover/disabled; an axis without overflow leaves the delta untouched for
+// wlx_wheel_on; an axis without overflow leaves the delta untouched for
 // the enclosing panel.
 static bool wlx_wheel_consume_axis(WLX_Context *ctx, float *delta,
     float *value, float max, float speed)
@@ -18758,10 +18773,10 @@ static void wlx_inputbox_scroll_y(WLX_Context *ctx, const WLX_Inputbox_Opt *opt,
     if (opt->multiline && r->content_h > r->text_rect.h) r->max_scroll = r->content_h - r->text_rect.h;
     state->scroll_y = wlx_clampf(state->scroll_y, 0.0f, r->max_scroll);
 
-    // Wheel scrolling: a hovered field with scrollable overflow owns the
-    // wheel; the consume helper leaves the delta to the enclosing panel
-    // when nothing can move.
-    if (inter.hover && !inter.disabled) {
+    // Wheel scrolling: the field under the pointer, with scrollable overflow,
+    // owns the wheel; the consume helper leaves the delta to the enclosing
+    // panel when nothing can move.
+    if (wlx_wheel_on(ctx, inter)) {
         wlx_wheel_consume(ctx, &state->scroll_y, r->max_scroll,
             WLX_WHEEL_SCROLL_SPEED);
     }

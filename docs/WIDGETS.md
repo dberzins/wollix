@@ -1476,10 +1476,10 @@ For several rows, use `wlx_textarea` (or set `.multiline = true,
     distance that keeps the caret line fully visible — typing at the bottom,
     Enter auto-repeat, UP/DOWN past the edges, HOME/END jumps, and paste all
     follow.
-  - **Mouse wheel** scrolls a hovered overflowing field and consumes the
-    event, so an enclosing scroll panel does not also scroll (innermost
-    scrollable wins, exactly like nested panels). A field whose content fits
-    leaves the wheel to the panel.
+  - **Mouse wheel** scrolls the overflowing field under the pointer, also while
+    another field has the focus, and consumes the event, so an enclosing scroll
+    panel does not also scroll (innermost scrollable wins, exactly like nested
+    panels). A field whose content fits leaves the wheel to the panel.
   - **Scrollbar**: a draggable thumb appears at the field's right edge while
     content overflows (`.show_scrollbar`, default `true`). Pressing or
     dragging it never moves the caret, starts a selection, or blurs the
@@ -1972,8 +1972,9 @@ break (after the last word, where the row keeps its space).
   On lines longer than the unit budget the tracked width rests on the
   measure window's estimated-absolute position (see the performance
   section below), so the thumb keeps mapping continuously at any depth.
-- Wheel: consumed only when hovered and overflowing on the wheel's axis
-  (innermost scrollable wins; Shift redirects to the horizontal axis, and
+- Wheel: consumed only with the pointer on the editor and overflow on the
+  wheel's axis, also while another field has the focus (innermost
+  scrollable wins; Shift redirects to the horizontal axis, and
   is never consumed under `.wrap` — nothing overflows sideways); otherwise
   the delta is left to enclosing scroll panels. Under `.wrap` the wheel
   moves visual rows, so wrapped regions scroll evenly.

@@ -1406,6 +1406,7 @@ typedef struct {
         WLX_Id press_owner;        // topmost candidate under a fresh left press, latched until release
         WLX_Id right_press_owner;  // same for the right button; never touches focus or hot
         int    pointer_layer;      // layer of the pointer's topmost candidate (wheel routing)
+        WLX_Id pointer_owner;      // that candidate, whichever widget is active (wheel routing)
         bool   active_is_focus;    // active_id holder is a typing-focus widget (inputbox/editor)
         bool   active_consumes_tab;// ... and holds Tab for itself (editor): Tab inserts, no traversal
         WLX_Id focus_released_id;  // typing focus released at frame begin; it still reports just_unfocused
@@ -3180,7 +3181,7 @@ unfocus. With `.multiline = true` Enter instead inserts a newline and keeps
 focus (Escape or click-away leaves), UP/DOWN move the caret by visual line
 with a sticky column, and content taller than the field scrolls internally:
 caret-follow keeps the caret line visible on every caret move or edit, the
-wheel scrolls a hovered overflowing field (consuming the event before any
+wheel scrolls the overflowing field under the pointer (consuming the event before any
 enclosing scroll panel), a draggable scrollbar appears while overflowing
 (`.show_scrollbar`), and drag-selecting past the band edge auto-scrolls.
 The buffer stays one byte buffer, but when `wrap` is enabled the visible

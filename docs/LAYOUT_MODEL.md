@@ -1207,7 +1207,9 @@ back to query-time capture.
 The scroll wheel belongs to the pointer's layer: a scroll panel (or the
 editor) consumes wheel input only while it is being built on the same
 layer as the pointer's topmost candidate, so an open popup keeps the base
-UI still underneath it.
+UI still underneath it. Within the layer it goes to what is under the pointer,
+whichever widget has the focus: a log can be scrolled while a search field is
+typed in.
 
 ### Hot / Active / Focus Model
 
