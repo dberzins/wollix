@@ -63,6 +63,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **The caret's row shows whole in documents of millions of lines.** An
   unwrapped `wlx_editor` of two million lines could cut it by several
   pixels.
+- **A wrapped editor measures less text when it lays text out.** Opening,
+  resizing, jumping and typing measured up to 256 characters for every row,
+  whatever the row held. Each row now asks for about what the row before it
+  took: a third less text in a pane of 800 pixels, half as much in one of 500.
+  This shows most on the web with the browser's default face, where measuring
+  is most of such a frame.
 - **A wrapped editor at rest measures no text.** With the view at the
   document's start and fewer lines than rows, every frame of a `.wrap` editor
   measured the visible text again to decide whether it needs a scrollbar. It

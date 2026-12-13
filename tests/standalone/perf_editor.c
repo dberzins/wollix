@@ -782,13 +782,13 @@ static int traffic_check_advances(const Traffic_Result *nw, const Traffic_Result
     failures += traffic_check(nw->name, "commit", nw->commit, 6, 10);
     failures += traffic_check(nw->name, "hscroll-sweep", nw->hscroll_sweep, 58, 3800); // (50/3241)
     failures += traffic_check(nw->name, "hscroll-steady", nw->hscroll_steady, 2, 2);
-    failures += traffic_check(w->name, "cold", w->cold, 75, 13600);         // 2026-09-06: 65/11813
+    failures += traffic_check(w->name, "cold", w->cold, 76, 9900);          // 2026-12-13: 66/8549
     failures += traffic_check(w->name, "idle", w->idle, 2, 2);
     failures += traffic_check(w->name, "held", w->held, 2, 2);               // the idle bound
     failures += traffic_check(w->name, "vscroll", w->vscroll, 2, 2);
-    failures += traffic_check(w->name, "typing", w->typing, 7, 1100);        // (6/951)
-    failures += traffic_check(w->name, "composing", w->composing, 14, 2200);
-    failures += traffic_check(w->name, "commit", w->commit, 14, 2200);
+    failures += traffic_check(w->name, "typing", w->typing, 7, 780);         // 2026-12-13: 6/675
+    failures += traffic_check(w->name, "composing", w->composing, 14, 1560);
+    failures += traffic_check(w->name, "commit", w->commit, 14, 1560);
     failures += traffic_check(gnw->name, "cold", gnw->cold, 3, 300);           // (2/257)
     failures += traffic_check(gnw->name, "idle", gnw->idle, 2, 2);
     failures += traffic_check(gnw->name, "held", gnw->held, 2, 2);             // the idle bound
@@ -799,13 +799,13 @@ static int traffic_check_advances(const Traffic_Result *nw, const Traffic_Result
     failures += traffic_check(gnw->name, "hscroll-sweep", gnw->hscroll_sweep, 37, 650); // (32/542)
     failures += traffic_check(gnw->name, "end-frame", gnw->end_frame, 5, 600); // (2/257)
     failures += traffic_check(gnw->name, "idle-after-end", gnw->idle_after_end, 2, 2);
-    failures += traffic_check(gw->name, "cold", gw->cold, 27, 5900);          // (23/5057)
+    failures += traffic_check(gw->name, "cold", gw->cold, 29, 4800);          // 2026-12-13: 25/4157
     failures += traffic_check(gw->name, "idle", gw->idle, 2, 2);              // (12/2529)
     failures += traffic_check(gw->name, "held", gw->held, 2, 2);              // the idle bound
     failures += traffic_check(gw->name, "vscroll", gw->vscroll, 2, 2);
-    failures += traffic_check(gw->name, "typing", gw->typing, 27, 5900);      // (23/5057)
-    failures += traffic_check(gw->name, "composing", gw->composing, 54, 11800);
-    failures += traffic_check(gw->name, "commit", gw->commit, 54, 11800);
+    failures += traffic_check(gw->name, "typing", gw->typing, 29, 4800);      // 2026-12-13: 25/4145
+    failures += traffic_check(gw->name, "composing", gw->composing, 58, 9600);
+    failures += traffic_check(gw->name, "commit", gw->commit, 58, 9600);
     return failures;
 }
 
@@ -1162,7 +1162,7 @@ int main(void) {
     failures += traffic_check(tl_w.name, "idle", tl_w.idle, 2, 2);
     failures += traffic_check(tl_w.name, "held", tl_w.held, 2, 2);
     failures += traffic_check(tl_w.name, "vscroll", tl_w.vscroll, 2, 2);
-    failures += traffic_check(tl_w.name, "typing", tl_w.typing, 42, 4000);      // (36/3444)
+    failures += traffic_check(tl_w.name, "typing", tl_w.typing, 42, 3620);      // 2026-12-13: 36/3140
 
     // Giant-line envelope on both measurement paths, plain and with each hook:
     // END reaches the line's true end and parked-depth cost is

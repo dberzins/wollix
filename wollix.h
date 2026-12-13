@@ -11507,6 +11507,8 @@ static inline bool wlx_text_hard_line_start_at(const char *text, size_t length, 
 #define WLX_TEXT_GEOM_FALLBACK_ADVANCE_EM 0.5f // avg-advance fallback, in line heights
 #define WLX_TEXT_GEOM_STORE_SLACK 2            // store sizing: viewports of entries retained
 #define WLX_TEXT_GEOM_STORE_MIN 16             // store sizing floor, in entries
+#define WLX_TEXT_GEOM_ROW_ASK_SPARE 8          // wrapped row: units asked past the last row's length
+#define WLX_TEXT_GEOM_ROW_ASK_EDGE 8           // and units at a fill's end that only a whole fill settles
 
 // One visual line of a build: four byte ranges over the source slice
 // (source / visible / separator / cursor - consecutive records tile
@@ -13255,6 +13257,13 @@ static bool wlx_text_geom_open_row(WLX_Text_Geom_Entry *e)
 // allocation failure (the caller then falls back to the measuring
 // build).
 //
+// A row keeps about as many units as the row before it, and the rest of a
+// fill is measured for nothing. So a row asks for what the last one took and
+// some more, not for a whole chunk. Shaping depends on the text that follows,
+// so the last units of such a fill are not looked at; a row that reaches them
+// starts over with a whole chunk and is measured in one run, as if it had
+// asked for one at first. The rows are the same either way.
+//
 //   per hard line, until its separator or the per-line budget:
 //     row loop      [ row 0 ][ row 1 ][ row 2 ] ...
 //       fetch loop    |batch of units|  (one chunked fill, or one
@@ -13287,6 +13296,7 @@ static bool wlx_text_geom_ensure_wrap(const WLX_Text_Build_Inputs *inputs,
 
     size_t line_units = 0;
     size_t row_start = line_start;
+    size_t row_ask = WLX_TEXT_ADVANCES_CHUNK;   // units the next row asks for at first
     for (;;) {
         if (row_start >= length || line_units >= (size_t)WLX_TEXT_LINE_MAX_UNITS
             || wlx_text_at_line_break(text, length, row_start)) {
@@ -13303,6 +13313,7 @@ static bool wlx_text_geom_ensure_wrap(const WLX_Text_Build_Inputs *inputs,
         // per-unit prefix measures for the rest of this row (sticky),
         // from the row start, so the stored row equals the scanned one.
         bool batch_row = true;
+        size_t ask = row_ask;
         WLX_Text_Wrap_Break wb;
         wlx_text_wrap_break_reset(&wb, inputs);
         while (!row_done) {
@@ -13314,9 +13325,9 @@ static bool wlx_text_geom_ensure_wrap(const WLX_Text_Build_Inputs *inputs,
                 row_start = length; // per-line budget spent; final row freezes
                 break;
             }
+            size_t left = (size_t)WLX_TEXT_LINE_MAX_UNITS - line_units;
             size_t n = wlx_text_unit_fetch(&margs, pos, row_start, row_x,
-                (size_t)WLX_TEXT_LINE_MAX_UNITS - line_units, batch_row, ends,
-                advs, heights, &first_tab);
+                ask < left ? ask : left, batch_row, ends, advs, heights, &first_tab);
             if (n == 0) {
                 // Only a batch refuses: the per-unit arm always yields one
                 // unit, so the row goes on per unit from here.
@@ -13324,7 +13335,9 @@ static bool wlx_text_geom_ensure_wrap(const WLX_Text_Build_Inputs *inputs,
                 batch_row = false;
                 continue;
             }
-            for (size_t i = 0; i < n; i++) {
+            bool short_fill = ask < WLX_TEXT_ADVANCES_CHUNK && n == ask;
+            size_t settled = short_fill ? n - WLX_TEXT_GEOM_ROW_ASK_EDGE : n;
+            for (size_t i = 0; i < settled; i++) {
                 WLX_Text_Fit fit = wlx_text_wrap_fit_step(&wb,
                     wlx_text_wrap_ws_at(text, length, pos), ends[i], advs[i],
                     heights[i], inputs->rect.w, row_units_count);
@@ -13353,7 +13366,22 @@ static bool wlx_text_geom_ensure_wrap(const WLX_Text_Build_Inputs *inputs,
                     break;
                 }
             }
-            if (!row_done) row_x = advs[n - 1];
+            if (row_done) {
+                size_t took = row_units_count + 1;   // up to the unit that ended the row
+                row_ask = took + took / 16 + WLX_TEXT_GEOM_ROW_ASK_SPARE + WLX_TEXT_GEOM_ROW_ASK_EDGE;
+                if (row_ask > WLX_TEXT_ADVANCES_CHUNK) row_ask = WLX_TEXT_ADVANCES_CHUNK;
+            } else if (short_fill) {
+                // A longer row than the last: over again from its start.
+                ask = WLX_TEXT_ADVANCES_CHUNK;
+                line_units -= row_units_count;
+                e->units = row_first_unit;
+                row_units_count = 0;
+                pos = row_start;
+                row_x = 0.0f;
+                wlx_text_wrap_break_reset(&wb, inputs);
+            } else {
+                row_x = advs[n - 1];
+            }
         }
     }
     wlx_text_geom_first_tab_note(e, first_tab);

@@ -106,6 +106,11 @@ cannot progress returns 0 and each caller applies its own fail-over
 (invariant 6 below). Replay (source 1) deliberately stays a separate
 pre-step, not a fetch arm.
 
+How much a batch asks for is the caller's too. The scan and the extension
+ask for a whole `WLX_TEXT_ADVANCES_CHUNK`; the wrap store build asks for
+about what the row before took, and starts a longer row over with a whole
+chunk, so each row is measured in one run either way.
+
 This is the same boundary mature layout stacks name the advance-array
 contract; the core's cluster map is the four-rule grapheme approximation
 of LINE_RUN_MODEL.md section 3, degrading to codepoint units only for the

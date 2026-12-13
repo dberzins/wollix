@@ -925,6 +925,149 @@ TEST(geom_wrap_overflow_answer_follows_typing) {
     wlx_context_destroy(&ctx);
 }
 
+// ============================================================================
+// Wrapped rows asked for a row at a time
+// ============================================================================
+
+// Advances that depend on the text that follows, as a shaped run's do: a 'v'
+// is drawn closer to the unit before it, and "ffi" is one narrower shape. What
+// a fill reports for its last units is thus not what a longer fill reports.
+static unsigned long long gc_units_asked;
+
+static size_t gc_shaped_advances(const char *text, size_t len, WLX_Text_Style style,
+    const size_t *unit_ends, size_t unit_count, float *out_advances, void *user)
+{
+    (void)style; (void)user;
+    gc_calls++;
+    gc_units_asked += unit_count;
+    float x = 0.0f;
+    size_t start = 0;
+    for (size_t k = 0; k < unit_count; k++) {
+        size_t end = unit_ends[k];
+        float w = text[start] == 'i' ? 2.0f : text[start] == 'W' ? 9.0f : 5.0f;
+        for (size_t back = 0; back < 3 && back <= start; back++)
+            if (start - back + 3 <= len && memcmp(text + start - back, "ffi", 3) == 0) w = 3.0f;
+        if (end < len && text[end] == 'v') w -= 1.5f;
+        x += w;
+        out_advances[k] = x;
+        start = end;
+    }
+    return unit_count;
+}
+
+// The stored rows of every line of the document, at the editor's inputs.
+static void gc_assert_rows_as_whole_fills(WLX_Context *ctx, const char *buf, size_t len) {
+    WLX_Line_Index *idx = gc_index(ctx);
+    ASSERT_TRUE(idx != NULL);
+    WLX_Text_Style ts = { .font = 0, .font_size = 10, .color = {255,255,255,255}, .spacing = 0 };
+    WLX_Text_Build_Inputs base = wlx_editor_wrap_build_inputs(ctx, buf, len, ts,
+        idx->geom.env.band_w, idx->geom.env.line_h, idx->geom.env.tab_advance);
+    WLX_Text_Build_Inputs with_geom = base;
+    with_geom.geom = &idx->geom;
+    for (size_t line = 0; line < idx->count; line++) {
+        static WLX_Text_Line_Record ra[600], rb[600];
+        size_t na = gc_stream_line(&with_geom, idx, line, ra, 600);
+        size_t nb = gc_stream_line(&base, idx, line, rb, 600);   // a whole chunk a fill
+        ASSERT_EQ_INT((long)nb, (long)na);
+        for (size_t r = 0; r < na; r++) {
+            gc_assert_records_equal(&ra[r], &rb[r]);
+            if (ra[r].empty_visual) continue;
+            // Every stored advance of the row, not only its last.
+            size_t ends[WLX_TEXT_ADVANCES_CHUNK];
+            float advs[WLX_TEXT_ADVANCES_CHUNK];
+            size_t first_tab = SIZE_MAX;
+            WLX_Text_Measure_Args m = wlx_text_measure_args(&base);
+            size_t n = wlx_text_measure_advances_batch(&m, ra[r].visible_start, 0.0f,
+                WLX_TEXT_ADVANCES_CHUNK, ends, advs, &first_tab);
+            WLX_Text_Geom_Entry *e = wlx_text_geom_of_record(&idx->geom, &ra[r]);
+            ASSERT_TRUE(e != NULL);
+            for (size_t u = 0; u < n && ends[u] <= ra[r].visible_end; u++) {
+                float x = -1.0f;
+                ASSERT_TRUE(wlx_text_geom_advance_at(e, ends[u] - e->line_start, &x));
+                ASSERT_EQ_F(x, advs[u], 0.0f);
+            }
+        }
+    }
+}
+
+// Lines whose rows differ in length from one to the next: words of every
+// width, tabs, runs of spaces, words longer than a row.
+TEST(geom_wrap_rows_asked_for_a_row_at_a_time_match_whole_fills) {
+    static const char *parts[] = { "word ", "i i i ", "ii", "WWW", "offici", "ve ", "\t", "   ",
+        "ffi", "\xC3\xA9", "e\xCC\x81", "iiiiiiiiiiiiiiiiiiii", "WvWvWvWvWv " };
+    static char buf[8192];
+    unsigned seed = 20251213u;
+    for (int doc = 0; doc < 60; doc++) {
+        size_t len = 0;
+        for (int line = 0; line < 4; line++) {
+            size_t start = len, want = 20 + (seed >> 16) % 380;   // within the line's budget
+            while (len - start < want) {
+                seed = seed * 1103515245u + 12345u;
+                const char *part = parts[(seed >> 16) % (sizeof(parts) / sizeof(parts[0]))];
+                // A stretch of one part makes rows of one kind before the next.
+                for (unsigned i = 0; i <= (seed >> 24) % 30; i++) {
+                    memcpy(buf + len, part, strlen(part));
+                    len += strlen(part);
+                }
+            }
+            buf[len++] = '\n';
+        }
+        buf[len] = '\0';
+        WLX_Context ctx;
+        gc_ctx_init(&ctx, 120 + (float)(doc * 5), 600);
+        ctx.backend.measure_text_advances = gc_shaped_advances;
+        gc_frame(&ctx, buf, sizeof(buf), &len, 1, true);
+        gc_assert_rows_as_whole_fills(&ctx, buf, len);
+        wlx_context_destroy(&ctx);
+    }
+}
+
+// Rows that end where the asking does, or just about: after a row of wide units
+// comes one of narrow ones, and the width goes by a pixel at a time, so that the
+// unit that ends the second row falls on every one of the fill's last units.
+TEST(geom_wrap_rows_that_end_at_a_fills_end_match_whole_fills) {
+    static char buf[1024];
+    for (int w = 200; w < 360; w++) {
+        size_t len = 0;
+        while (len < 60) buf[len++] = 'a';
+        while (len < 600) { memcpy(buf + len, "iva", 3); len += 3; }
+        buf[len] = '\0';
+        WLX_Context ctx;
+        gc_ctx_init(&ctx, (float)w, 300);
+        ctx.backend.measure_text_advances = gc_shaped_advances;
+        gc_frame(&ctx, buf, sizeof(buf), &len, 1, true);
+        gc_assert_rows_as_whole_fills(&ctx, buf, len);
+        wlx_context_destroy(&ctx);
+    }
+}
+
+// A long paragraph is measured little more than once: each row asks for what
+// the last one took and some more, where a whole chunk a row is several times
+// the text.
+TEST(geom_wrap_build_measures_a_paragraph_about_once) {
+    WLX_Context ctx;
+    gc_ctx_init(&ctx, 400, 300);
+    ctx.backend.measure_text_advances = gc_shaped_advances;
+    static char buf[2048];
+    size_t len = 0;
+    while (len < 1000) { memcpy(buf + len, "some words of prose ", 20); len += 20; }
+    buf[len] = '\0';
+    gc_frame(&ctx, buf, sizeof(buf), &len, 1, true);
+    WLX_Line_Index *idx = gc_index(&ctx);
+    ASSERT_TRUE(idx != NULL);
+    WLX_Text_Style ts = { .font = 0, .font_size = 10, .color = {255,255,255,255}, .spacing = 0 };
+    WLX_Text_Build_Inputs in = wlx_editor_wrap_build_inputs(&ctx, buf, len, ts,
+        idx->geom.env.band_w, idx->geom.env.line_h, idx->geom.env.tab_advance);
+    in.geom = &idx->geom;
+    wlx_text_geom_clear(&idx->geom);
+    gc_units_asked = 0;
+    static WLX_Text_Line_Record rows[64];
+    size_t n = gc_stream_line(&in, idx, 0, rows, 64);
+    ASSERT_TRUE(n > 10);
+    ASSERT_TRUE(gc_units_asked < len * 17 / 10);
+    wlx_context_destroy(&ctx);
+}
+
 SUITE(editor_geom_cache) {
     RUN_TEST(geom_cluster_units_match_measuring_build_both_modes);
     RUN_TEST(geom_linear_records_match_measuring_build_across_reach);
@@ -948,4 +1091,7 @@ SUITE(editor_geom_cache) {
     RUN_TEST(geom_wrap_overflow_answer_follows_every_change);
     RUN_TEST(geom_wrap_overflow_starts_past_the_last_whole_row);
     RUN_TEST(geom_wrap_overflow_answer_follows_typing);
+    RUN_TEST(geom_wrap_rows_asked_for_a_row_at_a_time_match_whole_fills);
+    RUN_TEST(geom_wrap_rows_that_end_at_a_fills_end_match_whole_fills);
+    RUN_TEST(geom_wrap_build_measures_a_paragraph_about_once);
 }
