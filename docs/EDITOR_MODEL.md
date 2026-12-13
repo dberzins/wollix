@@ -177,7 +177,7 @@ existing document-identity machinery:
   safe default.
 
 The store is LRU-bounded at about twice the window's line count
-(minimum 16 entries; not an exposed knob). Its arrays are bounded too, at
+(minimum 16 entries; not an exposed knob). Under `.wrap` its arrays are bounded too, at
 `WLX_TEXT_LINE_MAX_UNITS` units an entry taken together: a piece of a long
 line can hold several times that, so past the bound the entries unused for
 longest give their arrays back, never one the frame uses. Other allocations

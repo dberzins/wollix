@@ -906,6 +906,40 @@ TEST(pieces_an_edit_measures_nothing_before_it) {
     wlx_context_destroy(&ctx);
 }
 
+// The same in a document that fits, where an edit also asks whether a scrollbar
+// is needed now: that is answered from the stored rows. And when it is needed,
+// or no longer, the frame has it right at once.
+TEST(pieces_an_edit_that_fits_measures_its_text_once) {
+    fixed_editor();
+    doc_len = 0;
+    repeat("words of it ", 125);
+    open_editor(300.0f, 600.0f);
+    WLX_Input_State in = rest();
+    (void)frame(&in);
+    float full_w = text_area.w;
+    in.mouse_x = (int)text_area.x + 1;
+    in.mouse_y = (int)text_area.y + 2;
+    in.mouse_clicked = in.mouse_down = true;
+    (void)frame(&in);
+    in = rest();
+    press(&in, WLX_KEY_END, test_command_mod());
+    (void)frame(&in);
+    bool bar = false;
+    int keys = 0;
+    for (; !bar && keys < 400; keys++) {
+        in = rest();
+        strcpy(in.text_input, "typed ");
+        ASSERT_TRUE(frame(&in));
+        ASSERT_TRUE(screen_right());
+        bar = text_area.w < full_w;
+        if (!bar) ASSERT_TRUE(units_measured <= 2 * (PIECE + BACK));
+        work_rows_out(full_w, tab_px());
+        ASSERT_TRUE(bar == (row_count > (size_t)(text_area.h / (float)font_size)));
+    }
+    ASSERT_TRUE(bar && keys > 100);
+    wlx_context_destroy(&ctx);
+}
+
 // The window lays out the pieces its rows are in and not the next one, however
 // the last row falls; the others stored are those at the document's end.
 TEST(pieces_the_window_lays_out_no_piece_below_it) {
@@ -935,15 +969,16 @@ static size_t stored_units(void) {
     return held;
 }
 
-// The store's room is that of WLX_TEXT_LINE_MAX_UNITS units an entry, and an
-// entry over by itself is the one being built. Lines here fill it by sheer
-// number, since a piece is short; a lowered want shows the rule at work.
+// The store's room is that of WLX_TEXT_LINE_MAX_UNITS units an entry, and what it
+// holds over that is the entry being built. Pieces are short here, so the store
+// is filled by hand with entries of the default length.
 TEST(pieces_stored_rows_keep_to_their_ceiling) {
     WLX_Text_Geom_Store store;
     wlx_zero_struct(store);
     WLX_Text_Geom_Env env;
     wlx_zero_struct(env);
-    enum { WANT = 4, BIG = 3000 };
+    env.wrap = true;
+    enum { WANT = 12, BIG = 3000 };          // an entry takes 4,096, so three fit
     size_t ceiling = WANT * (size_t)WLX_TEXT_LINE_MAX_UNITS;
     size_t seen = 0;
     for (size_t f = 0; f < 40; f++) {
@@ -955,8 +990,13 @@ TEST(pieces_stored_rows_keep_to_their_ceiling) {
         for (size_t i = 0; i < store.count; i++) held += store.entries[i].unit_cap;
         if (held > seen) seen = held;
         ASSERT_TRUE(held <= ceiling + e->unit_cap);
-        // The one before it stays: something has to, for the next frame.
-        if (f > 0) ASSERT_TRUE(ceiling < 2 * BIG || wlx_text_geom_find(&store, (f - 1) * BIG, f * BIG) != NULL);
+        // The oldest gave way: the two before it are there, in their order.
+        if (f > 1) {
+            ASSERT_TRUE(wlx_text_geom_find(&store, (f - 2) * BIG, (f - 1) * BIG) != NULL);
+            ASSERT_TRUE(wlx_text_geom_find(&store, (f - 1) * BIG, f * BIG) != NULL);
+            ASSERT_TRUE(wlx_text_geom_find(&store, f * BIG, (f + 1) * BIG) != NULL);
+        }
+        if (f > 4) ASSERT_TRUE(wlx_text_geom_find(&store, (f - 5) * BIG, (f - 4) * BIG) == NULL);
     }
     ASSERT_TRUE(seen > ceiling);
 
@@ -967,6 +1007,20 @@ TEST(pieces_stored_rows_keep_to_their_ceiling) {
         ASSERT_TRUE(e != NULL);
         for (uint32_t u = (uint32_t)e->units; u < BIG; u++)
             ASSERT_TRUE(wlx_text_geom_push_unit(e, u + 1, 0.0f, 0.0f));
+    }
+    for (size_t k = 0; k < WANT; k++)
+        ASSERT_TRUE(wlx_text_geom_find(&store, k * BIG, (k + 1) * BIG) != NULL);
+    wlx_text_geom_store_free(&store);
+
+    // Unwrapped there is no ceiling to hold: an entry has no more than its share
+    // and what it takes is as it always was.
+    wlx_zero_struct(store);
+    env.wrap = false;
+    wlx_text_geom_env_check(&store, &env, WANT);
+    for (size_t k = 0; k < WANT; k++) {
+        WLX_Text_Geom_Entry *e = wlx_text_geom_acquire(&store, k * BIG, (k + 1) * BIG);
+        for (uint32_t u = 0; u < BIG; u++) ASSERT_TRUE(wlx_text_geom_push_unit(e, u + 1, 0.0f, 0.0f));
+        wlx_text_geom_env_check(&store, &env, WANT);
     }
     for (size_t k = 0; k < WANT; k++)
         ASSERT_TRUE(wlx_text_geom_find(&store, k * BIG, (k + 1) * BIG) != NULL);
@@ -1227,6 +1281,7 @@ SUITE(wrap_pieces) {
     RUN_TEST(pieces_random_use_draws_the_right_rows);
     RUN_TEST(pieces_an_edit_leaves_no_stored_row_behind);
     RUN_TEST(pieces_an_edit_measures_nothing_before_it);
+    RUN_TEST(pieces_an_edit_that_fits_measures_its_text_once);
     RUN_TEST(pieces_the_window_lays_out_no_piece_below_it);
     RUN_TEST(pieces_stored_rows_keep_to_their_ceiling);
     RUN_TEST(pieces_paging_through_a_line_stays_bounded);

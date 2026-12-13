@@ -283,6 +283,8 @@ wrap inputs to one through `wlx_editor_piece_inputs`.
     its top overflows takes laying out the visible text
     (`wlx_editor_wrap_overflows`), so the state keeps the answer until
     the document, the text's environment or the band's height changes.
+    While there is no bar it reads and fills the retained store, whose
+    width is then the one the question is about.
 11. Retained-geometry environment check and store sizing
     (`wlx_editor_geom_env_sync`); an environment change also drops the
     cached bottom anchor.

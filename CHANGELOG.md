@@ -83,7 +83,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **A wrapped editor at rest measures no text.** With the view at the
   document's start and fewer lines than rows, every frame of a `.wrap` editor
   measured the visible text again to decide whether it needs a scrollbar. It
-  now keeps the answer until something changes it.
+  now keeps the answer until something changes it, and a keystroke in a
+  document that fits the editor no longer measures all of the text for it.
 
 ## [0.11.0] - 2026-12-12
 

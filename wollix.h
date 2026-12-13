@@ -12559,10 +12559,15 @@ static WLX_EXTENSION_USED bool wlx_text_geom_offset_at_x(const WLX_Text_Geom_Ent
 // holds a piece of a long line takes several times that room. Past the ceiling
 // entries give theirs back, dropped ones first, then the one unused for
 // longest. One the frame uses stays, or the next frame would measure it again.
+// An unwrapped entry holds no more than its share, so only the wrapped ones
+// are counted.
 static void wlx_text_geom_hold_ceiling(WLX_Text_Geom_Store *s) {
+    if (!s->env.wrap) return;
+    size_t ceiling = s->want_cap <= SIZE_MAX / (size_t)WLX_TEXT_LINE_MAX_UNITS
+        ? s->want_cap * (size_t)WLX_TEXT_LINE_MAX_UNITS : SIZE_MAX;
     size_t held = 0;
     for (size_t i = 0; i < s->count; i++) held += s->entries[i].unit_cap;
-    while (held > s->want_cap * (size_t)WLX_TEXT_LINE_MAX_UNITS) {
+    while (held > ceiling) {
         WLX_Text_Geom_Entry *old = NULL;
         for (size_t i = 0; i < s->count; i++) {
             WLX_Text_Geom_Entry *e = &s->entries[i];

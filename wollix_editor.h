@@ -375,7 +375,7 @@ typedef struct {
     size_t bottom_start_off;      // anchor line's start byte, edit-shifted
     // Whether the rows of a wrapped document at its top overflow the band: the
     // vertical bar's question, kept across frames because answering it lays
-    // the visible text out at the width without the bar, outside the store. It
+    // the visible text out at the width without the bar. It
     // holds for the document, the measurement environment at that width, and
     // the band's height it was worked out for.
     bool overflow_valid;
@@ -1944,7 +1944,7 @@ static WLX_Text_Geom_Env wlx_editor_geom_env(const WLX_Context *ctx, WLX_Text_St
 // only adds rows, so the decision cannot oscillate. The last case lays the
 // text out, at most one row past the band, and its answer is kept in the state.
 static bool wlx_editor_wrap_overflows(WLX_Context *ctx, WLX_Editor_State *state,
-    const WLX_Line_Index *idx, const char *doc, size_t doc_len, WLX_Text_Style ts,
+    WLX_Line_Index *idx, const char *doc, size_t doc_len, WLX_Text_Style ts,
     float line_h, float tab_advance, float band_w, float band_h)
 {
     size_t band_rows = (size_t)(band_h / line_h);
@@ -1956,10 +1956,13 @@ static bool wlx_editor_wrap_overflows(WLX_Context *ctx, WLX_Editor_State *state,
     if (state->overflow_valid && state->overflow_band_h == band_h
         && wlx_text_geom_env_equal(&state->overflow_env, &env)) return state->overflow;
 
-    // The store holds geometry of the final width and the row memo counts at
-    // it, so this build goes without both.
+    // The row memo counts at the final width, so this build goes without it.
+    // The store holds the last frame's width: without a bar that is this one,
+    // and an edit then measures its own text alone, once.
     WLX_Text_Build_Inputs inputs = wlx_editor_wrap_build_inputs(ctx, doc, doc_len,
         ts, band_w, line_h, tab_advance);
+    if (idx->geom.env_seen && wlx_text_geom_env_equal(&idx->geom.env, &env))
+        inputs.geom = &idx->geom;
     WLX_Editor_Piece p = wlx_editor_piece_at(&inputs, idx, 0, 0);
     size_t rows = 0;
     do rows += wlx_editor_wrap_piece_rows(&inputs, &p);
@@ -1978,7 +1981,7 @@ static bool wlx_editor_wrap_overflows(WLX_Context *ctx, WLX_Editor_State *state,
 // documented feedback failure (bar blink, probe feedback); see
 // WLX_Editor_Band above and docs/EDITOR_MODEL.md section 5.
 static WLX_Editor_Band wlx_editor_resolve_band(WLX_Context *ctx, const WLX_Editor_Opt *opt,
-    WLX_Editor_State *state, const WLX_Line_Index *idx, const char *doc, size_t doc_len,
+    WLX_Editor_State *state, WLX_Line_Index *idx, const char *doc, size_t doc_len,
     WLX_Text_Style ts, float line_h, float tab_advance, WLX_Rect input_rect,
     float border_inset, size_t line_count, float content_h, WLX_Editor_Mode mode)
 {
