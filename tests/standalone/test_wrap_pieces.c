@@ -26,7 +26,7 @@
 #error "build with -DWLX_EDITOR_WRAP_PIECE_BYTES=200"
 #endif
 
-enum { PIECE = 200, BACK = 128, DOC_CAP = 40000, MAX_ROWS = 24000 };
+enum { PIECE = 200, BACK = 128, DOC_CAP = 100000, MAX_ROWS = 24000 };
 
 // ============================================================================
 // The backend: whole-pixel widths, so that sums are exact; every call counted
@@ -46,6 +46,7 @@ static int selected_count;
 static Drawn_Bar caret;       // x1 unused
 static int caret_count;
 static WLX_Rect text_area;    // the frame's first clip: the band
+static WLX_Rect thumb;        // the last rectangle drawn at the right edge
 static bool text_area_seen;
 static long measures;
 static long units_measured;
@@ -107,6 +108,7 @@ static bool same_color(WLX_Color a, WLX_Color b) {
 
 static void keep_rect(WLX_Rect r, WLX_Color color, void *user) {
     (void)user;
+    if (r.x >= text_area.x + text_area.w && r.w < 20.0f) thumb = r;
     if (!same_color(color, SELECTION_COLOR)) return;
     if (selected_count == (int)(sizeof(selected) / sizeof(selected[0]))) return;
     selected[selected_count++] = (Drawn_Bar){ r.x, r.x + r.w, r.y };
@@ -150,6 +152,7 @@ static void open_editor(float w, float h) {
 static bool frame(const WLX_Input_State *in) {
     text_count = selected_count = caret_count = 0;
     text_area_seen = false;
+    wlx_zero_struct(thumb);
     measures = units_measured = 0;
     test_frame_begin_input(&ctx, in);
     wlx_layout_begin(&ctx, 2, WLX_VERT, .padding = 0, .gap = 0,
@@ -1100,6 +1103,119 @@ TEST(pieces_the_scrollbar_goes_through_one_long_line) {
     wlx_context_destroy(&ctx);
 }
 
+// A press in the text, held past an edge, scrolls the view to the document's end
+// and the selection with it, or to its start. The long line is the document, or
+// its last or first line; the scrollbar counts it as one line either way.
+TEST(pieces_a_text_drag_reaches_both_ends) {
+    for (int kind = 0; kind < 3; kind++) for (int up = 0; up < 2; up++) {
+        fixed_editor();
+        doc_len = 0;
+        if (kind == 1) repeat("short\n", 30);
+        repeat("words of a long line ", 450);
+        if (kind == 2) repeat("\nshort", 30);
+        open_editor(220.0f, 150.0f);
+        WLX_Input_State in = rest();
+        (void)frame(&in);
+        request = (WLX_Editor_Request){ .reveal = WLX_EDITOR_REVEAL_CENTER, .offset = doc_len / 2 };
+        (void)frame(&in);
+        ASSERT_TRUE(screen_right());
+        in.mouse_x = (int)text_area.x + 60;
+        in.mouse_y = (int)text_area.y + 75;
+        in.mouse_clicked = in.mouse_down = true;
+        (void)frame(&in);
+        size_t pressed_at = view.cursor;
+        in.mouse_clicked = false;
+        in.mouse_y = up ? -60 : 260;
+        int frames = 0;
+        for (bool scrolling = true; scrolling && frames < 2000; frames++) {
+            float was = position();
+            (void)frame(&in);
+            ASSERT_TRUE(screen_right());
+            scrolling = wlx_frame_delay(&ctx) == 0.0f || position() != was;
+        }
+        ASSERT_TRUE(frames > 20 && frames < 2000);   // it scrolled, and came to rest
+        ASSERT_EQ_INT((long)pressed_at, (long)view.anchor);
+        ASSERT_EQ_INT(up ? 0 : (long)row_count - 1, (long)row_of(view.cursor));
+        ASSERT_TRUE(shows(up ? 0 : row_count - 1));
+        wlx_context_destroy(&ctx);
+    }
+}
+
+// A press on the thumb moves nothing. The thumb's place is one number for a line
+// and the fraction of it, and the row it stands for cannot be read back from it;
+// the pointer has to move first, and then the view goes with it.
+TEST(pieces_a_press_on_the_thumb_moves_nothing) {
+    for (int lines = 0; lines <= 3000; lines += 1500) {
+        fixed_editor();
+        doc_len = 0;
+        repeat("short\n", (size_t)lines);
+        size_t long_start = doc_len;
+        repeat("words of a long line ", 900);
+        repeat("\nshort", (size_t)lines / 5);
+        ASSERT_TRUE(doc_len > long_start + 18000);
+        open_editor(220.0f, 150.0f);
+        WLX_Input_State in = rest();
+        (void)frame(&in);
+        for (int k = 1; k < 8; k++) {
+            request = (WLX_Editor_Request){ .reveal = WLX_EDITOR_REVEAL_CENTER,
+                .offset = long_start + (size_t)k * 2300 };
+            in = rest();
+            (void)frame(&in);
+            (void)frame(&in);
+            ASSERT_TRUE(screen_right());
+            float before = position();
+            ASSERT_TRUE(thumb.h > 0.0f);
+            in.mouse_x = (int)(thumb.x + thumb.w / 2.0f);
+            in.mouse_y = (int)(thumb.y + thumb.h / 2.0f);
+            in.mouse_clicked = in.mouse_down = true;
+            (void)frame(&in);
+            ASSERT_TRUE(editor_state()->caret.vbar.active);
+            in.mouse_clicked = false;
+            for (int held = 0; held < 3; held++) (void)frame(&in);
+            ASSERT_EQ_F(before, position(), 0.0f);
+            in.mouse_y += 4;
+            (void)frame(&in);
+            ASSERT_TRUE(screen_right());
+            ASSERT_TRUE(position() > before);
+            // Back where the press was: the thumb was moved, so the view follows.
+            in.mouse_y -= 4;
+            (void)frame(&in);
+            ASSERT_TRUE(position() < before + 400.0f);
+        }
+        wlx_context_destroy(&ctx);
+    }
+}
+
+// A thumb dragged a pixel at a time gets to the track's ends and the view to the
+// document's, though its last step there is shorter than half a pixel in some
+// heights: once it has moved, every place of it counts.
+TEST(pieces_a_slow_thumb_reaches_both_ends) {
+    for (int h = 140; h < 180; h++) for (int up = 0; up < 2; up++) {
+        fixed_editor();
+        doc_len = 0;
+        repeat("words of a long line ", 180);
+        open_editor(220.0f, (float)h);
+        WLX_Input_State in = rest();
+        (void)frame(&in);
+        request = (WLX_Editor_Request){ .reveal = WLX_EDITOR_REVEAL_CENTER, .offset = doc_len / 2 };
+        (void)frame(&in);
+        (void)frame(&in);
+        in.mouse_x = (int)(thumb.x + thumb.w / 2.0f);
+        in.mouse_y = (int)(thumb.y + thumb.h / 2.0f);
+        in.mouse_clicked = in.mouse_down = true;
+        (void)frame(&in);
+        in.mouse_clicked = false;
+        for (int step = 0; step < 30; step++) {
+            in.mouse_y += up ? -1 : 1;
+            (void)frame(&in);
+        }
+        ASSERT_TRUE(screen_right());
+        if (up) ASSERT_EQ_F(0.0f, position(), 0.0f);
+        else ASSERT_TRUE(whole_last + 1 == row_count);
+        wlx_context_destroy(&ctx);
+    }
+}
+
 SUITE(wrap_pieces) {
     RUN_TEST(pieces_start_after_a_space_near_their_distance);
     RUN_TEST(pieces_without_a_space_start_at_their_distance);
@@ -1118,6 +1234,9 @@ SUITE(wrap_pieces) {
     RUN_TEST(pieces_a_position_past_the_line_is_put_right);
     RUN_TEST(pieces_a_position_past_a_line_among_others);
     RUN_TEST(pieces_the_scrollbar_goes_through_one_long_line);
+    RUN_TEST(pieces_a_text_drag_reaches_both_ends);
+    RUN_TEST(pieces_a_press_on_the_thumb_moves_nothing);
+    RUN_TEST(pieces_a_slow_thumb_reaches_both_ends);
 }
 
 int main(void) {

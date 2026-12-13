@@ -5355,6 +5355,8 @@ static inline void *wlx_scratch_alloc_bytes(WLX_Context *ctx, size_t size, size_
 typedef struct {
     bool active;         // a press on the thumb is held
     float offset;        // pointer offset from the thumb start at the press
+    float from;          // where the pointer was at the press, along the track
+    bool moved;          // it has been elsewhere since
     // Content length the drag maps through, frozen at the press by an owner
     // whose live range follows the drag's own output; 0 = the live range.
     float frozen_range;
@@ -18059,7 +18061,10 @@ static float wlx_thumb_drag_step(WLX_Context *ctx, WLX_Rect track, WLX_Rect thum
     if (press) {
         drag->active = true;
         drag->offset = mouse_p - (vertical ? thumb.y : thumb.x);
+        drag->from = mouse_p;
+        drag->moved = false;
     }
+    if (mouse_p != drag->from) drag->moved = true;
     if (drag->active && held) {
         if (track_l > 0.0f) {
             float pos = wlx_clampf(mouse_p - track_p - drag->offset, 0.0f, track_l);

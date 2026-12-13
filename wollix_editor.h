@@ -2240,7 +2240,12 @@ static void wlx_editor_scroll_resolve(const WLX_Editor_Call *f, WLX_Editor_Scrol
         float drag_pos = -1.0f;
         *scroll_y = wlx_thumb_drag_update(ctx, eb->sb_track, sb_rect, true,
             max_scroll_y, *scroll_y, &state->caret.vbar, &drag_pos);
-        if (drag_pos >= 0.0f) {
+        // A wrapped view stays where it is under a thumb that is only pressed:
+        // the thumb's place is too coarse a number to read the anchor back
+        // from, once one line holds thousands of rows.
+        bool pressed_only = mode == WLX_EDITOR_MODE_WRAPPED && !state->caret.vbar.moved
+            && fabsf(drag_pos - (sb_rect.y - eb->sb_track.y)) < WLX_EDITOR_ROW_EPSILON;
+        if (drag_pos >= 0.0f && !pressed_only) {
             if (mode == WLX_EDITOR_MODE_WRAPPED
                 && drag_pos >= (eb->sb_track.h - sb_rect.h) - WLX_EDITOR_ROW_EPSILON) {
                 // Track end always means the document end: anchor past
@@ -2324,6 +2329,27 @@ static void wlx_editor_mouse_word_bounds(void *user, size_t hit, size_t *start, 
     wlx_text_word_bounds(u->f->doc, u->f->doc_len, hit, start, end);
 }
 
+// Whether the wrapped view can still move toward an overshoot, asked of the
+// anchor: it is past the document's start, or short of the bottom anchor, by
+// more than half a pixel of a row. The scroll position would not do: it gives a
+// line one line height however many rows the line has, and half a pixel of it
+// can be hundreds of rows.
+static bool wlx_editor_wrap_scroll_room(const WLX_Editor_Call *f, float over_y)
+{
+    const WLX_Editor_State *state = f->state;
+    float slack = WLX_EDITOR_ROW_EPSILON / f->line_h;
+    if (over_y < 0.0f) {
+        return state->first_line > 0 || state->first_piece > 0 || state->first_row > 0
+            || state->y_frac > slack;
+    }
+    size_t end_row = 0;
+    float end_frac = 0.0f;
+    WLX_Editor_Piece end = wlx_editor_wrap_bottom_anchor(f, &end_row, &end_frac, NULL);
+    WLX_Editor_Piece at = wlx_editor_anchor_piece(f);
+    if (at.start != end.start) return at.start < end.start;
+    return (float)state->first_row + state->y_frac < (float)end_row + end_frac - slack;
+}
+
 static bool wlx_editor_mouse_auto_scroll(void *user, float over_x, float over_y, float dt) {
     WLX_Editor_Mouse_User *u = (WLX_Editor_Mouse_User *)user;
     const WLX_Editor_Call *f = u->f;
@@ -2332,10 +2358,9 @@ static bool wlx_editor_mouse_auto_scroll(void *user, float over_x, float over_y,
     if (f->mode == WLX_EDITOR_MODE_WRAPPED) {
         // Row-space auto-scroll: the overshoot accumulates through the
         // anchor fraction exactly like the wheel; overshoot past the end
-        // is left for the bottom clamp. Room is judged on the pseudo
-        // scroll, whose range ends exactly at the bottom anchor.
+        // is left for the bottom clamp.
         if (over_y != 0.0f && f->eb.wrap_overflow) {
-            room = wlx_text_drag_scroll_room(u->scr->scroll_y, u->scr->max_scroll_y, over_y);
+            room = wlx_editor_wrap_scroll_room(f, over_y);
             wlx_editor_anchor_scroll_rows(f, over_y * WLX_TEXT_DRAG_SCROLL_GAIN * dt);
         }
     } else if (over_y != 0.0f && u->scr->max_scroll_y > 0.0f) {

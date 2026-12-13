@@ -368,6 +368,37 @@ TEST(editor_long_line_switch_to_wrapped) {
     wlx_context_destroy(&ll.ctx);
 }
 
+// A selection dragged past the bottom edge and held there goes to the document's
+// end, and past the top edge to its start.
+TEST(editor_long_line_drag_selects_to_the_ends) {
+    for (int up = 0; up < 2; up++) {
+        ll_reset();
+        ll_fill_words(10000);
+        ll_open(true);
+        ll_go(5000);
+        WLX_Input_State in = ll_rest();
+        in.mouse_clicked = in.mouse_down = true;
+        (void)ll_frame(&in);
+        size_t pressed_at = ll.view.anchor;
+        in.mouse_clicked = false;
+        in.mouse_y = up ? -50 : 150;
+        for (int f = 0; f < 400; f++) (void)ll_frame(&in);
+        size_t from = 0, to = 0;
+        ASSERT_TRUE(ll_shown(&from, &to));
+        ASSERT_EQ_INT((long)pressed_at, (long)ll.view.anchor);
+        if (up) {
+            ASSERT_EQ_INT(0, (long)from);
+            ASSERT_TRUE(ll.view.cursor < LL_ROW);
+        } else {
+            ASSERT_EQ_INT((long)ll.len, (long)to);
+            ASSERT_TRUE(ll.view.cursor + LL_ROW > ll.len);
+        }
+        // At the end nothing is left to do: no further frame is asked for.
+        ASSERT_TRUE(wlx_frame_delay(&ll.ctx) != 0.0f);
+        wlx_context_destroy(&ll.ctx);
+    }
+}
+
 // ============================================================================
 // Jumps and compositions
 // ============================================================================
@@ -594,6 +625,7 @@ SUITE(editor_long_lines) {
     RUN_TEST(editor_long_line_caret_at_the_end_of_a_piece);
     RUN_TEST(editor_long_line_keys_and_clicks_reach_the_end);
     RUN_TEST(editor_long_line_switch_to_wrapped);
+    RUN_TEST(editor_long_line_drag_selects_to_the_ends);
     RUN_TEST(editor_long_line_jumps_show_their_place);
     RUN_TEST(editor_long_line_composition_shows);
     RUN_TEST(editor_long_line_marks_show_past_the_limits);
