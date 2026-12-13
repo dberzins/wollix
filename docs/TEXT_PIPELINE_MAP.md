@@ -28,7 +28,7 @@ groups their names by role. One name lives outside wollix.h:
 | T1 UTF-8, T2 units and line grammar | `wlx_utf8_*` (the raw tier: decode/encode, counts, the word byte class; codepoint-level on purpose), `wlx_text_codepoint_next` / `_prev` and `wlx_text_utf8_sequence_at` / `_boundary` (the validating tier: malformed bytes one byte), `wlx_text_extend_ranges` + `wlx_text_unit_boundary` (the one boundary predicate: the four-rule grapheme cluster), `wlx_text_unit_next` / `wlx_text_unit_prev` (the two stepping entries derived from it, exact inverses), `wlx_text_word_prev` / `_next` (word steps; the backward one walks units by their first byte's class), `wlx_text_newline_at` + `wlx_text_at_line_break` (forward grammar), `wlx_text_separator_before` (the one backward reading), `wlx_text_hard_line_start_at`, `wlx_text_normalize_cursor_offset` | Text-unit stepping by grapheme cluster, separator grammar (LF / CRLF / lone CR) with exactly one encoding per direction, boundary snapping |
 | T3 Records and build types | `WLX_TEXT_RUN_MAX_*`, `WLX_TEXT_LINE_MAX_UNITS`, `WLX_TEXT_GEOM_*` constants, `WLX_Text_Line_Record`, `WLX_Text_Build_Inputs` / `_Cursor` / `_Step`, `WLX_Text_Build_Mode` (the build's regime: line, wrap or strict wrap, and the editor's two), `WLX_Text_Scan` (one record's fit outcome, written whole by each producer), `WLX_Wrap_Row_Memo` | The record type every geometry consumer reads ("layout lines"), the build configuration struct, the work caps |
 | T4 Measurement | `WLX_Text_Measure_Args` (the measurement environment, passed by const pointer), `wlx_measure_text_range`, `wlx_text_measure_prefix_tabs` / `_known`, `wlx_text_pen_has_tab` (the canonical first-tab precheck), `WLX_Text_Tab_Seg` / `wlx_text_tab_seg_next` (the shared tab-segment iterator for measure and segmented draw), `wlx_text_fit_step`, `wlx_text_wrap_ws_at` + `WLX_Text_Wrap_Break` + `wlx_text_wrap_fit_step` (the wrapped rows' word-boundary rule over the row's break state, adding the `CUT` verdict; overflowing whitespace hangs in display builds and cuts or rejects in editable builds, `wrap_strict_ws`), `wlx_text_measure_advances_batch`, `wlx_text_unit_fetch` (the one measuring fetch entry: batch or per-unit arm) | Tab-aware prefix measurement, the shared fit decision and its wrap-mode layer, the batched cumulative-advance fill over the optional backend callback |
-| T5 Retained geometry | `wlx_text_geom_*` family in four bannered tiers — pure store (`clear`, `env_check`, `edit_shift`, `find`, `of_record`, `acquire`, `push_unit`, `drop`, `store_free`, the `origin_abs`/`advance_at`/`first_tab_*` reads; never touches ctx), measurement driver over the unit fetch (`extend`, `ensure_width`, `ensure_offset`, `ensure_wrap`), origin policy (`snap_origin`, `set_origin`, `window_linear`, `ensure_caret`, `avg_advance`; the sole view reader), and consumer queries (`x_at` carrying the anchored/passive policy and the far-gap bound, `offset_at_x`, `covering`, `rows_of`) plus replay (`replay_linear`, `wrap_step`); in the pure tier, the two record walks that measure: `wlx_text_record_x_at` (the one record-x rule: stored unit end, else tab-aware prefix) and `wlx_text_record_offset_at_x` (the measuring midpoint rule: `wlx_text_record_offset_bisect` while prefixes grow, else `wlx_text_record_offset_walk`) | The editor's per-hard-line cache of cumulative unit advances (plus row tables under wrap) — the "shaped-line cache"; consumers read the queries, never entry fields |
+| T5 Retained geometry | `wlx_text_geom_*` family in four bannered tiers — pure store (`clear`, `env_check`, `edit_shift`, `drop_range`, `find`, `of_record`, `hold_ceiling`, `acquire`, `push_unit`, `drop`, `store_free`, the `origin_abs`/`advance_at`/`first_tab_*` reads; never touches ctx), measurement driver over the unit fetch (`extend`, `ensure_width`, `ensure_offset`, `ensure_wrap`), origin policy (`snap_origin`, `set_origin`, `window_linear`, `ensure_caret`, `avg_advance`; the sole view reader), and consumer queries (`x_at` carrying the anchored/passive policy and the far-gap bound, `offset_at_x`, `covering`, `rows_of`) plus replay (`replay_linear`, `wrap_step`); in the pure tier, the two record walks that measure: `wlx_text_record_x_at` (the one record-x rule: stored unit end, else tab-aware prefix) and `wlx_text_record_offset_at_x` (the measuring midpoint rule: `wlx_text_record_offset_bisect` while prefixes grow, else `wlx_text_record_offset_walk`) | The editor's per-hard-line cache of cumulative unit advances (under wrap per piece, plus row tables) — the "shaped-line cache"; consumers read the queries, never entry fields |
 | T6 Build kernel | `wlx_text_build_step` (the sequencer), `wlx_text_scan_measure` (the measuring producer: `wlx_text_scan_probe`, the display-text bisection, in front of `wlx_text_scan_walk`, the unit walk), `wlx_text_record_tail` (separator and tail skip), `wlx_text_empty_record`, `wlx_text_build_lines_from`, `wlx_text_build_lines` | The resumable greedy fitter: one step = one line record, fitting cumulative advances from one of three sources (below) |
 | T7 Record consumers | `wlx_text_caret_on_row`, `wlx_text_row_last_caret`, `wlx_text_row_caret_clamp`, `wlx_text_resolve_cursor_from_lines`, `wlx_text_offset_at_point_from_lines`, `wlx_text_word_bounds`, `wlx_line_index_line_of` and `wlx_line_index_next`, `wlx_text_range_extents` | Every geometry answer (caret, hit test, selection, word bounds), all reading the same record arrays |
 | T8 Emission | `wlx_text_align_lines`, `wlx_text_emit_lines`, `wlx_text_lines_need_scissor`, the entry surface: `WLX_Text_Prepare_Opt` (options struct, zero-init = defaults), `wlx_text_prepare_lines_slice` (the one prepare core), `WLX_Text_Prepared` / `wlx_text_prepare` (stack aggregate for prepare-then-consume sites), `wlx_text_offset_at_point` (the test seam that prepares its own records), `wlx_draw_text_fitted_slice` + the NUL adapter `wlx_draw_text_fitted`, `wlx_text_line_scratch`; and in `wollix_editor.h`, `wlx_text_draw_record_spans` (the record piece drawer: tab boundaries plus the span-colour callback's edges, pieces from the stored advances of the caller's covering entry) and `wlx_text_span_rect` (the rectangle behind a span, for the span backgrounds) | Every draw of built records |
@@ -150,7 +150,7 @@ always written in their qualified forms.
   edge; distinct from the editor's **viewport window** (the visible
   lines plus overscan the frame builds records for).
 - **scroll anchor** — the authoritative scroll state
-  `(first_line, first_row, y_frac)`; distinct from an **anchored
+  `(first_line, first_piece, first_row, y_frac)`; distinct from an **anchored
   consumer**, a caller allowed to move a settled measure origin to
   reach its target, vs a **passive consumer**, which only reads
   existing coverage and never moves an origin.
@@ -176,10 +176,12 @@ always written in their qualified forms.
   unit, carried in the record's `advance_w` on rows another row
   follows; alignment and the scissor test read it, `measured_w` keeps
   the full extent.
-- **budget** — an explicit cap on units measured per record, build, or
-  hard line (`WLX_TEXT_RUN_MAX_UNITS`, `WLX_TEXT_LINE_MAX_UNITS`).
-- **frozen tail** — the unmeasured remainder of a line that exhausted
-  its budget; still byte-addressable, out of geometry until revisited.
+- **budget** — an explicit cap on units measured per record or build
+  (`WLX_TEXT_RUN_MAX_UNITS`, `WLX_TEXT_LINE_MAX_UNITS`).
+- **piece** — what the wrapped editor lays out from one start: a hard
+  line, or a stretch of one longer than `WLX_EDITOR_WRAP_PIECE_BYTES`
+  (`WLX_Editor_Piece`; EDITOR_MODEL.md section 7). Rows are counted and
+  stored per piece.
 - **seam** — a point where shaping context does not carry across
   (tab stop, advances-chunk splice, origin re-entry); x-space only.
 - **band** — the text rectangle after the gutter and scrollbar
@@ -240,8 +242,10 @@ frame so writer sets stay visible in signatures. The pointer-driver callbacks cl
 `wlx_editor_pseudo_scroll_y` applies it to the state's anchor),
 `wlx_editor_anchor_set_scroll_y` (its inverse, the one scroll-to-anchor
 decompose), and `WLX_Editor_Row_Iter` (the one streaming row walk over
-a hard line, used by row counting, caret-row lookup, and row
-hit-testing).
+a piece, used by row counting, caret-row lookup, and row
+hit-testing). The wrapped steps find their pieces through
+`wlx_editor_piece_at`, `_of`, `_next` and `_prev`, and narrow the frame's
+wrap inputs to one through `wlx_editor_piece_inputs`.
 
 1. Asserts, option resolve, padding, min-height clamp.
 2. The widget call opens; persistent `WLX_Editor_State` fetch.
@@ -268,7 +272,8 @@ hit-testing).
    index alone. On an edit-only frame, where this frame's widget edit is
    the one change, the index is patched from the edit span
    (`wlx_editor_index_patch`), with a full rescan only if the patch
-   refuses, and the retained geometry shifts (`edit_shift`). Every other
+   refuses, and the retained geometry shifts (`edit_shift`), the edited
+   line's later pieces dropping (`drop_range`). Every other
    cause (first sight, an external length or revision change, a failed
    probe) rescans, clears the retained geometry and drops the journal
    (`wlx_text_undo_clear_if_present`). The cached wrapped bottom anchor
@@ -282,7 +287,7 @@ hit-testing).
     (`wlx_editor_geom_env_sync`); an environment change also drops the
     cached bottom anchor.
 12. Wrap inputs at the final band width; anchor clamp against the
-    current index; anchor row count.
+    current index and the line's pieces; anchor row count.
 13. Scroll limits (`wlx_editor_scroll_limits`): derives the
     frame-local `scroll_y` from the anchor, the max scrolls (wrapped:
     the range ends at the bottom anchor's pseudo scroll,
@@ -385,7 +390,11 @@ deserves extra review care.
    caret/hit round-trip suites.
 3. **Re-entrancy at hard line starts.** A build entered at any hard
    line start reproduces the tail of a full build byte-for-byte.
-   Locked by record `memcmp` parity in the editor pipeline suite.
+   Locked by record `memcmp` parity in the editor pipeline suite. Under
+   the editor's wrap the same holds at a piece's start, and every byte of a
+   line belongs to one piece: locked by
+   `tests/standalone/test_wrap_pieces.c`, which works the rows out by
+   itself and compares them with what is drawn.
 4. **The semantic batch gate.** Batched advances are used only under
    truncate-and-continue with a live context (`wlx_text_build_step`'s
    `batch_rec` gate feeding `wlx_text_unit_fetch`); non-editor widgets

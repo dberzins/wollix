@@ -3,15 +3,16 @@
 // O(document) work (index rebuild counter stays put), and the cost of a
 // scroll, and of a jump to an offset anywhere in the document, is
 // O(viewport). Both modes are gated: no-wrap and wrapped, plus a wrapped
-// pathological single-hard-line document whose per-line budget bounds the
-// frame. Build: make perf-editor. Prints per-phase frame averages and
+// pathological single-hard-line document, laid out a piece at a time.
+// Build: make perf-editor. Prints per-phase frame averages and
 // exits non-zero when a structural bound is violated.
 //
 // A second, deterministic gate counts backend measure traffic (calls and
 // bytes per frame) over prose-shaped and giant-single-line documents in
 // both modes, per frame class (cold, idle, vertical scroll, horizontal
 // scroll, typing, END on the giant line, and the giant-line envelope:
-// wheel and steady cost at ~6,000 px vs ~600,000 px of horizontal depth).
+// wheel and steady cost at ~6,000 px vs ~600,000 px of horizontal depth),
+// and compares a wrapped giant line with one a tenth as long.
 // Traffic counts are exact and machine-independent, so their bounds are
 // tight where the wall-clock bounds must stay generous. Each traffic
 // workload also runs with every word a colour span through the editor's
@@ -721,9 +722,11 @@ static int traffic_check_draws(const Traffic_Result *plain, const Traffic_Result
 // the entering lines. Cold frames still measure everything once; a
 // wrapped cold frame also counts the rows of the band of lines at the
 // document end (the bottom anchor behind the thumb's range end), retained
-// from then on. A giant-wrap frame that edits also works out anew whether
-// the rows overflow, at the width without the bar and outside the store;
-// the answer is kept, so no other frame does. The highlighted and background
+// from then on. The giant line shows whole when wrapped, so a cold frame lays
+// out the pieces in view and those at its end. An edit drops the line's stored
+// pieces, and those are measured again; it also works out anew whether
+// the rows overflow, at the width without the bar and outside the store (the
+// answer is kept, so no other frame does). The highlighted and background
 // twins of each workload are checked against the same bounds: their edges
 // are placed from the stored advances, so they cost no measure.
 static int traffic_check_fallback(const Traffic_Result *nw, const Traffic_Result *w,
@@ -754,13 +757,13 @@ static int traffic_check_fallback(const Traffic_Result *nw, const Traffic_Result
     failures += traffic_check(gnw->name, "hscroll-steady", gnw->hscroll_steady, 2, 2); // (570/161603)
     failures += traffic_check(gnw->name, "end-frame", gnw->end_frame, 600, 156000);    // (1027/526849)
     failures += traffic_check(gnw->name, "idle-after-end", gnw->idle_after_end, 2, 2); // (1026/525825)
-    failures += traffic_check(gw->name, "cold", gw->cold, 2380, 114200);
+    failures += traffic_check(gw->name, "cold", gw->cold, 22690, 1100500);    // 2026-12-13: 19723/956906
     failures += traffic_check(gw->name, "idle", gw->idle, 2, 2);                 // (3103/148831)
     failures += traffic_check(gw->name, "held", gw->held, 2, 2);                 // the idle bound
     failures += traffic_check(gw->name, "vscroll", gw->vscroll, 2, 2);           // (3103/148831)
-    failures += traffic_check(gw->name, "typing", gw->typing, 2380, 114200);     // (3298/158343)
-    failures += traffic_check(gw->name, "composing", gw->composing, 4760, 228400);
-    failures += traffic_check(gw->name, "commit", gw->commit, 4760, 228400);
+    failures += traffic_check(gw->name, "typing", gw->typing, 15070, 728000); // 2026-12-13: 13101/633031
+    failures += traffic_check(gw->name, "composing", gw->composing, 15080, 728600);
+    failures += traffic_check(gw->name, "commit", gw->commit, 15080, 728600);
     failures += traffic_check(nw->name, "hscroll-sweep", nw->hscroll_sweep, 5300, 1589000);
     failures += traffic_check(gnw->name, "hscroll-sweep", gnw->hscroll_sweep, 466, 165000);
     return failures;
@@ -799,13 +802,31 @@ static int traffic_check_advances(const Traffic_Result *nw, const Traffic_Result
     failures += traffic_check(gnw->name, "hscroll-sweep", gnw->hscroll_sweep, 37, 650); // (32/542)
     failures += traffic_check(gnw->name, "end-frame", gnw->end_frame, 5, 600); // (2/257)
     failures += traffic_check(gnw->name, "idle-after-end", gnw->idle_after_end, 2, 2);
-    failures += traffic_check(gw->name, "cold", gw->cold, 29, 4800);          // 2026-12-13: 25/4157
+    failures += traffic_check(gw->name, "cold", gw->cold, 243, 38600);        // 2026-12-13: 211/33573
     failures += traffic_check(gw->name, "idle", gw->idle, 2, 2);              // (12/2529)
     failures += traffic_check(gw->name, "held", gw->held, 2, 2);              // the idle bound
     failures += traffic_check(gw->name, "vscroll", gw->vscroll, 2, 2);
-    failures += traffic_check(gw->name, "typing", gw->typing, 29, 4800);      // 2026-12-13: 25/4145
-    failures += traffic_check(gw->name, "composing", gw->composing, 58, 9600);
-    failures += traffic_check(gw->name, "commit", gw->commit, 58, 9600);
+    failures += traffic_check(gw->name, "typing", gw->typing, 163, 19070);    // 2026-12-13: 141/16579
+    failures += traffic_check(gw->name, "composing", gw->composing, 164, 19070);
+    failures += traffic_check(gw->name, "commit", gw->commit, 164, 19070);
+    return failures;
+}
+
+// A wrapped line ten times as long costs the same: what is laid out is the
+// pieces around the view and at the document's end, whatever lies between.
+static int length_check(const Traffic_Result *tenth, const Traffic_Result *whole) {
+    const struct { const char *phase; Traffic a, b; } rows[] = {
+        { "cold", tenth->cold, whole->cold }, { "idle", tenth->idle, whole->idle },
+        { "vscroll", tenth->vscroll, whole->vscroll }, { "typing", tenth->typing, whole->typing },
+    };
+    int failures = 0;
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        if (rows[i].b.calls <= rows[i].a.calls * 115 / 100 + 2
+            && rows[i].b.bytes <= rows[i].a.bytes * 115 / 100 + 2) continue;
+        fprintf(stderr, "FAIL: %s %s traffic grows with the line: %llu/%llu at 30 KB, %llu/%llu at 300 KB\n",
+            whole->name, rows[i].phase, rows[i].a.calls, rows[i].a.bytes, rows[i].b.calls, rows[i].b.bytes);
+        failures++;
+    }
     return failures;
 }
 
@@ -831,8 +852,8 @@ int main(void) {
     Perf_Result rl = run_case(large, large_cap, &large_len, frames, false, false);
 
     // Wrapped mode over the same documents, then a pathological document
-    // that is one multi-megabyte hard line: the per-line unit budget must
-    // bound its frame cost.
+    // that is one multi-megabyte hard line: laid out a piece at a time, its
+    // frames must cost what a view of text costs.
     small_len = gen_doc(small, small_cap, small_lines);
     large_len = gen_doc(large, large_cap, large_lines);
     Perf_Result ws = run_case(small, small_cap, &small_len, frames, true, false);
@@ -974,9 +995,9 @@ int main(void) {
         fprintf(stderr, "FAIL: wrapped scroll frame cost grows with document size\n");
         failures++;
     }
-    // The single-line document has no size peer; its bound is absolute:
-    // the per-line budget keeps wrapped steady-state frames sub-frame-
-    // budget even when the whole document is one hard line.
+    // The single-line document has no size peer here; its bound is absolute:
+    // wrapped frames stay far below a frame's time even when the whole
+    // document is one hard line. (The traffic gate compares two lengths.)
     if (wm.idle_avg_ms > 2.0 || wm.scroll_avg_ms > 2.0 || wm.reveal_avg_ms > 2.0) {
         fprintf(stderr, "FAIL: wrapped mega-line frame cost exceeds budget bound\n");
         failures++;
@@ -1060,10 +1081,14 @@ int main(void) {
     giant_len = gen_giant(giant, giant_cap);
     Traffic_Result ta_gw = run_traffic_case("giant wr +adv", giant, giant_cap, &giant_len, true, false, true, false);
 
+    size_t tenth_len = gen_giant(giant, giant_cap / 10);
+    Traffic_Result ta_tw = run_traffic_case("tenth wr +adv", giant, giant_cap, &tenth_len, true, false, true, false);
+
     traffic_print(&ta_nw);
     traffic_print(&ta_w);
     traffic_print(&ta_gnw);
     traffic_print(&ta_gw);
+    traffic_print(&ta_tw);
 
     // Third and fourth passes: every word a colour span, on both
     // measurement paths. The bounds are the unhighlighted twins' - pieces
@@ -1173,6 +1198,7 @@ int main(void) {
     failures += envelope_check("giant nw +adv hl", &tha_gnw);
     failures += envelope_check("giant nw bg", &tb_gnw);
     failures += envelope_check("giant nw +adv bg", &tba_gnw);
+    failures += length_check(&ta_tw, &ta_gw);
 
     // Reach extension through the callback must beat per-unit whole-prefix
     // measuring by an order of magnitude in bytes, not merely dent it.

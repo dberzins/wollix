@@ -554,24 +554,6 @@ TEST(editor_caret_follow_goes_back_in_a_long_line) {
     wlx_context_destroy(&ctx);
 }
 
-// Wrapped, a line that long has rows only up to the budget: the last of them
-// stands in for everything past it.
-TEST(editor_request_past_the_wrapped_budget_shows_the_last_row) {
-    WLX_Context ctx;
-    test_ctx_init(&ctx, 400, 100);
-    vr_reset(true);
-    memset(vr_doc, 'x', 300000);
-    vr_len = 300000;
-    vr_reveal(&ctx, WLX_EDITOR_REVEAL_NEAREST, 250000);
-    WLX_Editor_State *st = ev_state(&ctx);
-    size_t first_row = st->first_row;
-    ASSERT_TRUE(first_row > 0);
-    vr_reveal(&ctx, WLX_EDITOR_REVEAL_NEAREST, 0);
-    ASSERT_EQ_INT(0, (long)st->first_row);
-    vr_reveal(&ctx, WLX_EDITOR_REVEAL_NEAREST, WLX_TEXT_LINE_MAX_UNITS - 1);
-    ASSERT_EQ_INT((long)first_row, (long)st->first_row);
-    wlx_context_destroy(&ctx);
-}
 
 // ============================================================================
 // Where the hit itself lands
@@ -754,6 +736,34 @@ TEST(editor_request_shows_both_rows_of_a_broken_hit) {
     ASSERT_EQ_INT(19, (long)ev_state(&ctx)->first_line);   // three rows above the two
     ASSERT_EQ_INT(0, (long)ev_state(&ctx)->first_row);
     wlx_context_destroy(&ctx);
+}
+
+// Wrapped, at any place of a line that long: the hit is drawn, and the view goes
+// back to the line's start.
+TEST(editor_request_shows_a_hit_deep_in_a_wrapped_line) {
+    static const size_t places[] = { WLX_TEXT_LINE_MAX_UNITS + 10, 100000, 250000, 299990 };
+    for (size_t p = 0; p < sizeof(places) / sizeof(places[0]); p++) {
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 400, 100);
+        ctx.backend.draw_text = vr_draw_text;
+        ctx.backend.begin_scissor = vr_clip;
+        vr_reset(true);
+        memset(vr_doc, 'x', 300000);
+        vr_len = 300000;
+        memcpy(vr_doc + places[p], "[hit]", 5);
+        for (int turn = 0; turn < 2; turn++) {
+            vr_hit.drawn = false;
+            vr_reveal(&ctx, turn ? WLX_EDITOR_REVEAL_CENTER : WLX_EDITOR_REVEAL_NEAREST, places[p]);
+            ASSERT_TRUE(vr_hit.drawn);
+            ASSERT_TRUE(vr_hit.y >= vr_hit.area.y && vr_hit.y + 10.0f <= vr_hit.area.y + vr_hit.area.h + 0.5f);
+            vr_hit.drawn = false;
+            vr_reveal(&ctx, WLX_EDITOR_REVEAL_NEAREST, 0);
+            ASSERT_FALSE(vr_hit.drawn);
+            const WLX_Editor_State *st = ev_state(&ctx);
+            ASSERT_TRUE(st->first_piece == 0 && st->first_row == 0);
+        }
+        wlx_context_destroy(&ctx);
+    }
 }
 
 // Back and forth in one line far longer than the measuring budget: 900
@@ -1392,7 +1402,7 @@ SUITE(editor_surface) {
     RUN_TEST(editor_request_survives_an_editor_without_height);
     RUN_TEST(editor_request_reveals_deep_in_a_long_line);
     RUN_TEST(editor_caret_follow_goes_back_in_a_long_line);
-    RUN_TEST(editor_request_past_the_wrapped_budget_shows_the_last_row);
+    RUN_TEST(editor_request_shows_a_hit_deep_in_a_wrapped_line);
     RUN_TEST(editor_request_shows_the_hit_from_either_side);
     RUN_TEST(editor_request_places_a_range_sideways);
     RUN_TEST(editor_request_shows_the_lines_of_a_range);

@@ -341,6 +341,11 @@ static void *test_realloc(void *ptr, size_t size) {
 // otherwise the one without it.
 #include "test_editor_span_back.c"
 
+// wlx_editor wrapped, lines far longer than the unwrapped limit and than one
+// piece: typing, keys, clicks, jumps, compositions, marks and selections,
+// judged by what is drawn.
+#include "test_editor_long_lines.c"
+
 // Composition input on the text widgets: the no-composition identity
 // pins on the inputbox, textarea and editor (linear and wrapped), then the
 // tentative span, its journal exclusion, the commit, the adopt-on-blur
@@ -453,6 +458,7 @@ int main(int argc, char **argv) {
     RUN_SUITE(editor_span_color);
     RUN_SUITE(editor_surface);
     RUN_SUITE(editor_span_back);
+    RUN_SUITE(editor_long_lines);
     RUN_SUITE(ime);
     RUN_SUITE(fuzz_text);
     RUN_SUITE(frame_time);

@@ -76,8 +76,8 @@ static void generate_document(size_t target_lines) {
     printf("generated %zu lines, %zu bytes\n", target_lines, doc_len);
 }
 
-// One hard line of several megabytes: the wrapped mode's per-line budget
-// freezes its tail, the no-wrap mode scrolls into it horizontally.
+// One hard line of several megabytes: the wrapped mode lays it out a piece at a
+// time, the no-wrap mode scrolls into it horizontally.
 static void generate_mega_line(size_t target_bytes) {
     size_t cap = target_bytes + DOC_HEADROOM;
     char *buf = (char *)realloc(doc_buf, cap);

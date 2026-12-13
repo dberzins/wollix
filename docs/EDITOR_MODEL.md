@@ -146,7 +146,8 @@ guarantees these records match what a full-document build would produce.
 Windowing bounds how much text a frame measures; retention makes the
 next frame stop measuring it again. Next to the line index, the same
 per-id cache holds a **retained geometry store**: one entry per hard
-line the window has touched, holding the line's cumulative unit-advance
+line the window has touched (per piece of a long wrapped line,
+[Section 7](#7-wrapped-mode)), holding the line's cumulative unit-advance
 array in logical byte order ([LINE_RUN_MODEL.md §5](LINE_RUN_MODEL.md#5-the-line-build-pipeline);
 text geometry is logical-order and left to right,
 [LINE_RUN_MODEL.md §16](LINE_RUN_MODEL.md#16-guarantees-and-limitations)),
@@ -168,14 +169,20 @@ existing document-identity machinery:
 - **Widget-applied edits** know their byte span and delta: entries
   touching the edited range drop, entries past it shift their byte
   keys by the delta. This is what makes a typing frame re-measure only
-  the edited line.
+  the edited line. In a line of several pieces the edited piece drops and
+  the later ones with it: they start at distances from the line's start, so
+  an edit moves the text under them.
 - **External mutation** (the length/boundary guard or a `.revision`
   bump) and any other index rebuild clear the store outright — the
   safe default.
 
 The store is LRU-bounded at about twice the window's line count
-(minimum 16 entries; not an exposed knob), its allocations grow and are
-reused but never freed per frame, and they are counted under `WLX_PERF`.
+(minimum 16 entries; not an exposed knob). Its arrays are bounded too, at
+`WLX_TEXT_LINE_MAX_UNITS` units an entry taken together: a piece of a long
+line can hold several times that, so past the bound the entries unused for
+longest give their arrays back, never one the frame uses. Other allocations
+grow and are reused; an unchanged frame neither allocates nor frees, and
+all of it is counted under `WLX_PERF`.
 The measured consequences, asserted by the `make perf-editor` traffic
 gate: an idle or post-scroll steady frame issues zero line measures
 (one reference measure for the frame's line height is all that
@@ -365,16 +372,45 @@ scroll depth is identical to the cost at 6,000 px.
 ## 7. Wrapped Mode
 
 `.wrap` reuses the same windowed machinery with rows instead of
-truncated lines: the window build enters at the anchor line's start with
-`wrap = true` and the per-line budget
-([LINE_RUN_MODEL.md §7](LINE_RUN_MODEL.md#7-wrap-and-no-wrap-modes)),
-discards the rows
+truncated lines: the window build enters at the start of the anchor's
+piece, discards the rows
 above the anchor's row component, and fills the band plus overscan. Hard
 lines stay the only global coordinate system — the index is unchanged —
 and rows are a strictly window-relative notion. Everything expensive is
-bounded by two quantities: the viewport, and the per-line budget on any
-single line's wrap cost. A retained entry (Section 4) keeps one advance
-array plus a row table per hard line, so the row count, anchor
+bounded by two quantities: the viewport, and the length of a piece.
+
+Where a row breaks depends on every row before it, so a place in a line is
+found by laying the line out from a start. A **piece** is what is laid out
+from one start: a whole hard line, as long as it is no longer than
+`WLX_EDITOR_WRAP_PIECE_BYTES`, and a stretch of it otherwise.
+
+```
+   one hard line of 8,000 bytes, WLX_EDITOR_WRAP_PIECE_BYTES 3,072
+
+   0                     3,072                  6,144           8,000
+   |                       |                      |               |
+   [ piece 0             ][ piece 1             ][ piece 2        ]
+                         ^
+                         just after the last space or tab in the 128
+                         bytes before that distance; with none there,
+                         at the start of the character at the distance
+```
+
+- **A piece's start depends on the text alone,** not on a width, a font or
+  another piece. It is worked out when needed, from a look at 128 bytes at
+  most, and stored nowhere, so a resize leaves nothing to correct and a jump
+  lays out the pieces around its target only.
+- **Each piece starts a row.** Its last row ends where it does, so that row can
+  be short. The break is a soft one like any other: the caret at it belongs to
+  the row it starts, and HOME, END, UP, DOWN, clicks and selections pass over
+  it as they pass over the others.
+- **Two distances inside one long character** (a letter with a thousand marks)
+  have the same start, and are one piece.
+- **Nothing outside the editor sees pieces.** The gutter numbers a line once, and
+  the view report and the span queries give the line of the document.
+
+A retained entry (Section 4) keeps one advance
+array plus a row table per piece, so the row count, anchor
 stepping/backfill, and window fill all replay the same stored geometry
 instead of re-walking the line within a frame. No document-wide row
 count is ever stored — the retained row tables clear with the
@@ -402,11 +438,15 @@ The anchor, the rows, and the band:
    +------------------------------+    overscan) from the anchor down
 ```
 
-- The anchor grows a row component: `(first_line, first_row, y_frac)`.
+- The anchor grows a row component: `(first_line, first_row, y_frac)`, and
+  in a line of several pieces `first_piece`, the one `first_row` counts in.
+  It is the piece's number, not its place in the text: an edit further up
+  in the line moves a piece's start by a word, and a stored place would then
+  lie in the piece before. Both are checked against the text on every use.
 - The wheel, drag auto-scroll, and caret-follow move the anchor in row
   space (heavily wrapped regions scroll evenly); far caret jumps
   re-anchor by filling a viewport of rows *backward* from the caret,
-  which touches at most a viewport of lines because every line is at
+  which touches at most a viewport of pieces because every piece is at
   least one row.
 - Caret-follow shows the caret's row whole. The anchor row counts as
   above the band while `y_frac` hides part of it, so a key that lands
@@ -431,9 +471,9 @@ The anchor, the rows, and the band:
   caret change is followed again.
 - The bottom clamp is structural, not arithmetic: when the window shows
   the document tail ending above the band's bottom edge, the anchor
-  moves to the **bottom anchor** — the `(line, row, y_frac)` that
+  moves to the **bottom anchor** — the `(line, piece, row, y_frac)` that
   bottom-aligns the last row, filled backward from it over at most a
-  band of lines — and the window rebuilds once; there is no exact
+  band of pieces — and the window rebuilds once; there is no exact
   wrapped content height to clamp against. The bottom anchor is cached
   in the editor state end-relative (its distance from the last line),
   so an edit before its line only shifts its start byte; an edit
@@ -448,7 +488,10 @@ The anchor, the rows, and the band:
   wrapped sibling of the horizontal bar's max-seen-width approximation.
   A range ending at `line_count * line_h - band.h` under wrap would sit
   lines above the real end, parking the thumb at the track end while
-  the view scrolled back up through them.
+  the view scrolled back up through them. In a line of several pieces the
+  fraction follows the bytes, since only the rows of the pieces around the
+  view are known; a document that is one such line has a thumb that moves
+  little.
 - Rows end at word boundaries
   ([LINE_RUN_MODEL.md §7](LINE_RUN_MODEL.md#7-wrap-and-no-wrap-modes)):
   a row cuts after the latest space or tab that fit, and a word wider
@@ -462,7 +505,7 @@ The anchor, the rows, and the band:
 - Vertical caret motion and hit-tests resolve through on-demand wrapped
   row records of the specific lines involved. A caret offset exactly at
   a wrap break belongs to the row it **starts** (rows that end their
-  hard line keep separator and frozen-tail coverage) — with the opposite
+  hard line keep the separator) — with the opposite
   affinity, DOWN aiming at column zero could never cross a break. So the
   caret after a row's trailing space sits at column zero of the next
   row, and a click right of a row's last glyph lands there too; a caret
@@ -513,8 +556,8 @@ documented in
   the thumb's range end (the bottom anchor), and keeps the result. These
   are asserted bounds in `make perf-editor`, not tendencies.
 - **The editor is O(viewport).** Window build, caret follow, and
-  scrollbars are independent of document size, scroll depth, and caret
-  offset; an edit pays the buffer memmove (O(bytes after the caret)) plus
+  scrollbars are independent of document size, line length, scroll depth, and
+  caret offset; an edit pays the buffer memmove (O(bytes after the caret)) plus
   the index shift (O(lines after the caret)), and only the first frame
   and a guard-detected external change pay a document-length scan.
 
@@ -530,11 +573,12 @@ the `WLX_PERF` counters are covered in
 
 ## 10. Configuration
 
-One knob is defined by the editor header itself, overridable before
+Two knobs are defined by the editor header itself, overridable before
 including `wollix_editor.h`:
 
 ```c
-#define WLX_EDITOR_OVERSCAN_LINES 2   // extra lines built past the editor viewport
+#define WLX_EDITOR_OVERSCAN_LINES 2         // extra lines built past the editor viewport
+#define WLX_EDITOR_WRAP_PIECE_BYTES 3072    // a longer wrapped line is laid out in pieces of this length; more than 128
 #include "wollix.h"
 #include "wollix_editor.h"
 ```

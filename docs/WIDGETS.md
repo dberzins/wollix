@@ -1693,13 +1693,6 @@ wlx_editor(ctx, NULL, doc, doc_cap, &doc_len, .request = &go);
 - **The focus is not involved.** A jump works while a search field keeps the
   focus. An unfocused editor does not draw its selection, though: mark the
   hit with a [background](#per-span-background), which shows either way.
-- **Wrapped, a very long line has an end it cannot reach.** With `.wrap` a line
-  is laid out for its first `WLX_TEXT_LINE_MAX_UNITS` characters (1,024 unless
-  the build raises it) and the rest is not drawn. A jump to a place in that rest
-  stops at the last row the line has, the request is used up, and no hit shows.
-  Unwrapped, every place can be reached. For lines that long, turn `.wrap` off
-  for the jump, or raise the limit (see
-  [Performance envelope](#performance-envelope-and-per-line-cap)).
 - **No input, no frame.** A request set by a click or a key is applied by the
   frame that follows it. One set by anything else, such as a search that
   finished in the background, needs `wlx_request_frame` in a loop that rests
@@ -1841,9 +1834,6 @@ What else to know:
   lasts. An application that waits for its end before it searches (see
   [Composition input](#composition-input)) shows no marks after the caret until
   then.
-- **A wrapped line is drawn only up to `WLX_TEXT_LINE_MAX_UNITS`** (1,024
-  characters). A hit further along is not on screen, so it is not marked either:
-  see [Going to a place](#going-to-a-place).
 - **No input, no frame.** When hits change without any input, for example when a
   search finishes in the background, call `wlx_request_frame`.
 
@@ -1881,8 +1871,8 @@ break (after the last word, where the row keeps its space).
 
 - The scroll anchor is `(first_line, y_frac)` — resolution-independent, so
   the position survives font or size changes. Under `.wrap` it gains a row
-  component (`first_row`), clamped against the line's current row count, so
-  band or font changes cost nothing.
+  component (`first_row`, and `first_piece` in a very long line), clamped
+  against the line's current rows, so band or font changes cost nothing.
 - The vertical scrollbar is exact when unwrapped: content height is
   `line_count * line_h` from the line index.
 - Caret-follow scrolls the least distance that shows the caret's line
@@ -1900,7 +1890,9 @@ break (after the last word, where the row keeps its space).
   continuous, never snaps, degenerates to exact when nothing wraps, and
   the track end always means the document end (the view bottom-aligns the
   last row exactly). Exact wrapped height would cost an O(document)
-  measure and is deliberately not attempted.
+  measure and is deliberately not attempted. A document that is mostly one
+  very long line has few lines to map, so its thumb is long and moves little;
+  within that line it follows the text.
 - The horizontal range (unwrapped only) is an **approximation**: it tracks
   the widest line measured so far (sticky) and stays open one band past
   the current reach while a visible line is still width-truncated, so long
@@ -1945,14 +1937,20 @@ break (after the last word, where the row keeps its space).
   (caret, selection, edits) stay exact everywhere; a kern-sensitive eye
   may notice glyph spacing shift where the measure window re-enters the
   line.
-- Under `.wrap` the same budget is shared by a line's rows: the line
-  wraps until the budget is spent and the remaining tail is frozen out
-  of geometry (the caret pins at the budget edge; with no horizontal
-  scroll to enter it, the frozen tail is unreachable by caret until the
-  mode is toggled off or the knob is raised). Raise the knob for
-  minified-content workloads that must stay wrapped. It holds for both modes:
-  once raised, an unwrapped view far along a very long line draws that line
-  from further left, and its frames cost more with the depth.
+- Under `.wrap` a line of any length shows whole. One longer than
+  `WLX_EDITOR_WRAP_PIECE_BYTES` (`#ifndef`-overridable, default 3072 bytes,
+  some 500 words of English) is laid out in **pieces** of about that length,
+  each from its own start, so opening it, a jump and a keystroke cost the same
+  however long it is. Two things show:
+  - **A row can end early.** A piece ends after a space where there is one
+    nearby, and its last row stops there, as a paragraph's does. In a line of
+    more than one piece that is about one row in 30, at 100 characters a row.
+  - **Typing can move a word** from the end of one piece to the start of the
+    next, with the rows after it.
+
+  A smaller value makes jumps and keystrokes in such lines cheaper and short
+  rows more frequent. It has to be larger than 128.
+  `WLX_TEXT_LINE_MAX_UNITS` has no effect on wrapped lines.
 - Clipboard: Raylib and SDL3 round-trip multi-MB transfers uncapped
   (measured at 10 MB); paste is bounded by `buffer_cap`, truncating on a
   text-unit (grapheme cluster) boundary.

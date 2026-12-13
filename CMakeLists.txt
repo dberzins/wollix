@@ -135,6 +135,8 @@ if(WOLLIX_BUILD_TESTS)
   wollix_add_test(test_config_override SOURCES tests/standalone/test_config_override.c)
   wollix_add_test(test_offset_stack_override SOURCES tests/standalone/test_offset_stack_override.c)
   wollix_add_test(test_undo_disabled SOURCES tests/standalone/test_undo_disabled.c)
+  wollix_add_test(test_wrap_pieces SOURCES tests/standalone/test_wrap_pieces.c
+                  DEFINES WLX_EDITOR_WRAP_PIECE_BYTES=200)
   wollix_add_test(test_frame_check SOURCES tests/standalone/test_frame_check.c)
   # The declarations TU is built with the override warning promoted to an
   # error (every default macro sets each designator once); the implementation

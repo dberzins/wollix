@@ -2,8 +2,8 @@
 // wlx_text_build_lines_from window equivalence (offset-0 identity and
 // tail-of-full-build at every hard line start), the non-wrap
 // truncate-and-continue mode (per-record unit budget, invisible-tail skip,
-// gap-free source tiling), and the wrap-mode per-hard-line budget (rows of
-// one line share one budget, frozen-tail skip, fresh budget per line).
+// gap-free source tiling), and the wrapped editor build, which has no budget
+// (every byte of a line gets a row).
 
 #define EP_MAX_LINES_ 64
 #define EP_UNIT_CAP_ (1u << 20)
@@ -44,7 +44,7 @@ static size_t ep_build_from(WLX_Context *ctx, const char *text, size_t length, f
     return wlx_text_build_lines_from(&inputs, &cursor, start_offset, out, cap);
 }
 
-// Wrapped build in the given mode (EDITOR_WRAP: the per-line budget and
+// Wrapped build in the given mode (EDITOR_WRAP: no unit budget and
 // strict whitespace; WRAP: a display build, whitespace hangs) from an
 // arbitrary hard line start.
 static size_t ep_build_wrap_from_mode(WLX_Context *ctx, const char *text, size_t length,
@@ -424,7 +424,7 @@ TEST(editor_truncate_continue_empty_text_builds_nothing) {
 }
 
 // ============================================================================
-// Wrap-mode window equivalence: with the per-line budget active, building
+// Wrap-mode window equivalence: in both wrapping modes, building
 // from any hard line start reproduces the corresponding tail of a full
 // wrapped build - wrap decisions never cross a hard newline, so the first
 // row of every hard line is a safe re-entry point.
@@ -493,12 +493,12 @@ TEST(editor_wrap_build_from_hard_line_start_yields_tail) {
 }
 
 // ============================================================================
-// Per-hard-line budget under wrap: a line exhausting the budget freezes -
-// its final row skips the unmeasured tail - and the next line starts with
-// a fresh budget.
+// No budget under wrap: a wrapped editor build gives every byte of the text it
+// is handed a row, however long the line. What bounds it is the length of that
+// text, which the editor hands over in pieces.
 // ============================================================================
 
-TEST(editor_wrap_line_budget_freezes_tail_and_continues) {
+TEST(editor_wrap_build_has_no_unit_budget) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 400);
 
@@ -513,38 +513,31 @@ TEST(editor_wrap_line_budget_freezes_tail_and_continues) {
 
     test_frame_begin(&ctx, 0, 0, false, false);
 
-    // Wide rect: only the per-line budget truncates, so the long line is
-    // one frozen row and the build continues to the next line.
+    // Wide rect: the long line is one row, with all of its text.
     WLX_Text_Line_Record lines[EP_MAX_LINES_];
     size_t count = ep_build_wrap_from(&ctx, text, length, 1e9f, true, 0, lines, EP_MAX_LINES_);
     ASSERT_EQ_INT(2, (long)count);
-
-    ASSERT_EQ_INT(WLX_TEXT_LINE_MAX_UNITS,
-        (long)(lines[0].visible_end - lines[0].visible_start));
+    ASSERT_EQ_INT(0, (long)lines[0].visible_start);
+    ASSERT_EQ_INT((long)EP_WLONG_, (long)lines[0].visible_end);
+    ASSERT_EQ_F((float)EP_WLONG_ * 5.0f, lines[0].measured_w, 0.5f);
     ASSERT_EQ_INT((long)EP_WLONG_, (long)lines[0].separator_start);
-    ASSERT_EQ_INT((long)(EP_WLONG_ + 1), (long)lines[0].separator_end);
     ASSERT_EQ_INT((long)(EP_WLONG_ + 1), (long)lines[0].source_end);
     ASSERT_TRUE(lines[0].ended_by_newline);
-
     ASSERT_EQ_INT((long)(EP_WLONG_ + 1), (long)lines[1].source_start);
     ASSERT_EQ_INT((long)length, (long)lines[1].source_end);
-    ASSERT_EQ_INT(2, (long)(lines[1].visible_end - lines[1].visible_start));
 
     test_frame_end(&ctx);
     wlx_context_destroy(&ctx);
 }
 
-TEST(editor_wrap_line_budget_exhausts_across_rows) {
+TEST(editor_wrap_rows_go_on_past_the_unwrapped_limit) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 400);
 
-    // Narrow rect (4 units per row): the long line spends its budget over
-    // WLX_TEXT_LINE_MAX_UNITS / 4 rows, the budget runs out exactly at a
-    // row boundary, so the last in-budget row carries the tail skip and
-    // the next hard line still gets a fresh budget.
-    enum { EP_WROWU_ = 4, EP_WTAIL_ = 30 };
-    enum { EP_WROWS_ = WLX_TEXT_LINE_MAX_UNITS / EP_WROWU_ };
-    enum { EP_WLEN_ = WLX_TEXT_LINE_MAX_UNITS + EP_WTAIL_ };
+    // Narrow rect, 4 units per row: the rows tile the line to its separator,
+    // the last one short, and the next line follows.
+    enum { EP_WROWU_ = 4, EP_WLEN_ = WLX_TEXT_LINE_MAX_UNITS + 30 };
+    enum { EP_WROWS_ = (EP_WLEN_ + EP_WROWU_ - 1) / EP_WROWU_ };
     static char text[EP_WLEN_ + 3 + 1];
     memset(text, 'a', EP_WLEN_);
     text[EP_WLEN_] = '\n';
@@ -559,24 +552,17 @@ TEST(editor_wrap_line_budget_exhausts_across_rows) {
     size_t count = ep_build_wrap_from(&ctx, text, length, 20.0f, true, 0,
         lines, EP_WROWS_ + 8);
     ASSERT_EQ_INT((long)(EP_WROWS_ + 1), (long)count);
-
-    // In-budget rows: 4 units each, tiling forward, no separators.
-    for (size_t i = 0; i + 2 < count; i++) {
-        ASSERT_EQ_INT(EP_WROWU_, (long)(lines[i].visible_end - lines[i].visible_start));
+    for (size_t i = 0; i + 1 < EP_WROWS_; i++) {
+        ASSERT_EQ_INT((long)(i * EP_WROWU_), (long)lines[i].visible_start);
+        ASSERT_EQ_INT((long)((i + 1) * EP_WROWU_), (long)lines[i].visible_end);
         ASSERT_FALSE(lines[i].ended_by_newline);
-        ASSERT_EQ_INT((long)lines[i].source_end, (long)lines[i + 1].source_start);
     }
-
-    // The budget-spending row carries the tail skip and the separator.
     const WLX_Text_Line_Record *last_row = &lines[EP_WROWS_ - 1];
-    ASSERT_EQ_INT(EP_WROWU_, (long)(last_row->visible_end - last_row->visible_start));
-    ASSERT_EQ_INT((long)EP_WLEN_, (long)last_row->separator_start);
+    ASSERT_EQ_INT(EP_WLEN_ % EP_WROWU_, (long)(last_row->visible_end - last_row->visible_start));
+    ASSERT_EQ_INT((long)EP_WLEN_, (long)last_row->visible_end);
     ASSERT_EQ_INT((long)(EP_WLEN_ + 1), (long)last_row->source_end);
     ASSERT_TRUE(last_row->ended_by_newline);
-
-    // The next hard line wraps with a fresh budget.
     ASSERT_EQ_INT((long)(EP_WLEN_ + 1), (long)lines[EP_WROWS_].source_start);
-    ASSERT_EQ_INT(2, (long)(lines[EP_WROWS_].visible_end - lines[EP_WROWS_].visible_start));
     ASSERT_EQ_INT((long)length, (long)lines[EP_WROWS_].source_end);
 
     test_frame_end(&ctx);
@@ -723,8 +709,8 @@ SUITE(editor_pipeline) {
     RUN_TEST(editor_default_mode_keeps_shared_unit_cap);
     RUN_TEST(editor_truncate_continue_empty_text_builds_nothing);
     RUN_TEST(editor_wrap_build_from_hard_line_start_yields_tail);
-    RUN_TEST(editor_wrap_line_budget_freezes_tail_and_continues);
-    RUN_TEST(editor_wrap_line_budget_exhausts_across_rows);
+    RUN_TEST(editor_wrap_build_has_no_unit_budget);
+    RUN_TEST(editor_wrap_rows_go_on_past_the_unwrapped_limit);
     RUN_TEST(editor_wrap_without_truncate_keeps_shared_cap);
     RUN_TEST(editor_hard_line_start_predicate);
     RUN_TEST(editor_batch_heights_line_h_per_unit_heights_measured);

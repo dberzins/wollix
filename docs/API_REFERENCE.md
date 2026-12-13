@@ -3289,7 +3289,8 @@ with unchanged geometry. The icon is texture-based, matching the image content o
 The editor lives in the companion header `wollix_editor.h`, included
 after `wollix.h` (and any backend adapter) in every translation unit
 that uses it; exactly one TU defines `WOLLIX_IMPLEMENTATION` and
-includes both, as with the core alone. The compile-time knobs
+includes both, as with the core alone. It defines two compile-time knobs,
+`WLX_EDITOR_OVERSCAN_LINES` and `WLX_EDITOR_WRAP_PIECE_BYTES`; the others
 (`WLX_TEXT_LINE_MAX_UNITS`, `WLX_EDITOR_ORIGIN_BACKSCAN`) remain
 defined by the core, as do the undo journal caps (`WLX_TEXT_UNDO_ENTRIES`,
 `WLX_TEXT_UNDO_BYTES`). The editor's windowed-text model — line index,
@@ -3333,20 +3334,23 @@ view scrolls on both axes (Shift+wheel scrolls horizontally; drag-select
 auto-scrolls on both axes; caret-follow keeps the caret visible after every
 caret change or edit). The vertical scrollbar thumb is exact from the line
 count (never drawn shorter than 20px); the horizontal range approximates from the widest line seen so far
-and stays open while a visible line remains width-truncated. Per-line
-geometry is budgeted by `WLX_TEXT_LINE_MAX_UNITS` (default 1024,
-`#ifndef`-overridable): longer lines freeze their measured geometry at the
-cap.
+and stays open while a visible line remains width-truncated. An unwrapped
+line longer than `WLX_TEXT_LINE_MAX_UNITS` (default 1024,
+`#ifndef`-overridable) is measured from a place near the view, so the caret,
+the view and edits reach every byte of it.
 
 Under `.wrap`, vertical motion, hit-tests, and caret-follow work in visual
 rows (row-relative sticky column; HOME/END go to the caret's visual row, as
 in the textarea);
 horizontal scrolling disappears and Shift+wheel is not consumed; the
 vertical thumb becomes a documented approximation that maps hard lines,
-with the track end always meaning the document end; the per-line budget is
-shared by a line's rows and a budget-frozen tail is unreachable by caret
-while wrapped. Caret and selection are byte offsets and survive runtime
-mode toggles.
+with the track end always meaning the document end. A line of any length
+shows whole: one longer than `WLX_EDITOR_WRAP_PIECE_BYTES` (default 3072,
+`#ifndef`-overridable, larger than 128) is laid out in pieces of about that
+length, and the last row of a piece can end early. Pieces stay inside the
+editor: the gutter numbers the line once, and `.out_view` and the span
+callbacks name the line of the document. Caret and selection are byte offsets
+and survive runtime mode toggles.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -3457,9 +3461,7 @@ goes to whichever is called first.
   is 0), `select` applies and `reveal` stays in the request, its offsets
   moved along with the frame's edits.
 
-In a wrapped line longer than `WLX_TEXT_LINE_MAX_UNITS`, an offset past the
-budget has no row; the last row stands in for it. Usage is in
-[WIDGETS.md](WIDGETS.md#going-to-a-place).
+Usage is in [WIDGETS.md](WIDGETS.md#going-to-a-place).
 
 ---
 

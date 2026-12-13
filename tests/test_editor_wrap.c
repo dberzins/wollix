@@ -688,7 +688,7 @@ TEST(editor_wrap_caret_draws_on_its_row) {
 }
 
 // ============================================================================
-// Editing under wrap: reflow, splits, frozen tails, select-all replace,
+// Editing under wrap: reflow, splits, select-all replace,
 // and mode toggles with live state (offsets are mode-independent)
 // ============================================================================
 
@@ -854,42 +854,6 @@ TEST(editor_wrap_enter_splits_wrapped_line) {
     ASSERT_TRUE(buf[at] == '\n');
     ASSERT_EQ_INT((long)(at + 1), (long)state->caret.cursor_pos);
     ASSERT_EQ_INT((long)(lines_before + 1), (long)idx->count);
-
-    wlx_context_destroy(&ctx);
-}
-
-TEST(editor_wrap_frozen_tail_caret_pins_and_appends) {
-    WLX_Context ctx;
-    test_ctx_init(&ctx, 400, 100);
-
-    // One hard line longer than the per-line budget: its tail is frozen
-    // out of geometry, but the caret can still reach the document end and
-    // edits there work.
-    enum { EW_FROZEN_ = WLX_TEXT_LINE_MAX_UNITS + 50 };
-    static char buf[EW_FROZEN_ + 64];
-    memset(buf, 'a', EW_FROZEN_);
-    buf[EW_FROZEN_] = '\0';
-    size_t len = EW_FROZEN_;
-
-    ew_frame(&ctx, buf, sizeof(buf), &len, 0);
-    WLX_Editor_State *state = ev_state(&ctx);
-    ASSERT_TRUE(state != NULL);
-
-    ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 20, 8, true, true, 0.0f);
-    ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 20, 8, false, false, 0.0f);
-    uint32_t command = 0;
-#if defined(__APPLE__)
-    command = WLX_MOD_SUPER;
-#else
-    command = WLX_MOD_CTRL;
-#endif
-    ew_frame_key(&ctx, buf, sizeof(buf), &len, WLX_KEY_END, command);
-    ASSERT_EQ_INT((long)len, (long)state->caret.cursor_pos);
-
-    ew_frame_text(&ctx, buf, sizeof(buf), &len, "Z");
-    ASSERT_EQ_INT((long)(EW_FROZEN_ + 1), (long)len);
-    ASSERT_TRUE(buf[EW_FROZEN_] == 'Z');
-    ASSERT_EQ_INT((long)len, (long)state->caret.cursor_pos);
 
     wlx_context_destroy(&ctx);
 }
@@ -1191,7 +1155,6 @@ SUITE(editor_wrap) {
     RUN_TEST(editor_wrap_caret_draws_on_its_row);
     RUN_TEST(editor_wrap_typing_inserts_at_row_caret);
     RUN_TEST(editor_wrap_enter_splits_wrapped_line);
-    RUN_TEST(editor_wrap_frozen_tail_caret_pins_and_appends);
     RUN_TEST(editor_wrap_select_all_replace_clamps_anchor);
     RUN_TEST(editor_wrap_toggle_preserves_caret_and_selection);
     RUN_TEST(editor_wrap_caret_col0_draws_at_row_start);

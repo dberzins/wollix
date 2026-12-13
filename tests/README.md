@@ -9,7 +9,8 @@ Three kinds of test program live here.
 - **Standalone programs** (`standalone/`). Each builds as its own
   translation unit because it needs flags or overrides the runner cannot
   share: a lowered limit, `NDEBUG`, `WLX_FRAME_CHECK`, a C++ compiler, a
-  backend adapter, `-O2` timing.
+  backend adapter, `-O2` timing. `test_wrap_pieces.c` is the wrapped editor
+  with pieces of 200 bytes, so that a short document has many piece ends.
 - **The web host tests** (`web_host.test.mjs`). The JavaScript host's
   frame scheduler, input writer and advances algorithm under
   `node --test`, without a browser.

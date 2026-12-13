@@ -48,6 +48,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A wrapped editor shows lines of any length.** With `.wrap`, `wlx_editor`
+  drew only the first 1,024 characters of a line. The rest stayed in the
+  document and could be edited, but was not on screen: typing one paragraph of
+  some 200 words ran into it, and a search hit after that point never showed.
+  Every character now shows and can be reached, clicked, marked and jumped to.
+  - A line longer than 3,072 bytes is laid out in pieces of about that length,
+    so a frame costs the same however long the line is. The last row of a piece
+    can end early.
+  - `WLX_EDITOR_WRAP_PIECE_BYTES` sets that length at build time.
+    `WLX_TEXT_LINE_MAX_UNITS` now concerns unwrapped lines only, so a build that
+    raised it for wrapped text can drop that.
 - **The caret is brought back into view in a very long line.** With the view
   scrolled more than about a thousand characters to the right of the caret,
   in a line of several thousand, an arrow key took an unwrapped `wlx_editor`

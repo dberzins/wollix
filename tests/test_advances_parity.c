@@ -525,9 +525,9 @@ TEST(advances_cluster_units_never_split_at_chunk) {
     memcpy(buf_b, buf_a, len);
     size_t len_a = len, len_b = len;
 
-    // Wrapped: the store builds the whole line's rows, so the entry holds
-    // all 300 units across two advances chunks; four families (360 px)
-    // fit the 383 px band per row.
+    // Wrapped: the line is two pieces, each with an entry of its own; their
+    // units are the line's 300 families, and four of them (360 px) fit the
+    // 383 px band per row.
     ap_step(&p, buf_a, buf_b, sizeof(buf_a), &len_a, &len_b, true,
         0, 0, false, 0.0f, 0, NULL, NULL);
     ap_step(&p, buf_a, buf_b, sizeof(buf_a), &len_a, &len_b, true,
@@ -544,19 +544,20 @@ TEST(advances_cluster_units_never_split_at_chunk) {
 
     for (int which = 0; which < 2; which++) {
         WLX_Line_Index *idx = which == 0 ? ia : ib;
-        WLX_Text_Geom_Entry *e = NULL;
+        size_t units = 0, entries = 0;
         for (size_t i = 0; i < idx->geom.count; i++) {
-            if (idx->geom.entries[i].used && idx->geom.entries[i].line_start == start)
-                e = &idx->geom.entries[i];
+            const WLX_Text_Geom_Entry *e = &idx->geom.entries[i];
+            if (!e->used || e->line_start < start || e->line_start >= next) continue;
+            entries++;
+            units += e->units;
+            ASSERT_EQ_INT(0, (long)((e->line_start - start) % 18));
+            for (size_t u = 0; u < e->units; u++)
+                ASSERT_EQ_INT(0, (long)(e->unit_ends[u] % 18));
+            for (size_t r = 0; r + 1 < e->rows; r++)
+                ASSERT_EQ_INT(4, (long)(e->row_units[r + 1] - e->row_units[r]));
         }
-        ASSERT_TRUE(e != NULL);
-        ASSERT_EQ_INT(300, (long)e->units);
-        ASSERT_TRUE(e->units > (size_t)WLX_TEXT_ADVANCES_CHUNK);
-        for (size_t u = 0; u < e->units; u++)
-            ASSERT_EQ_INT(0, (long)(e->unit_ends[u] % 18));
-        ASSERT_EQ_INT(75, (long)e->rows);
-        for (size_t r = 0; r + 1 < e->rows; r++)
-            ASSERT_EQ_INT(4, (long)(e->row_units[r + 1] - e->row_units[r]));
+        ASSERT_EQ_INT(2, (long)entries);
+        ASSERT_EQ_INT(300, (long)units);
     }
 
     // Unwrapped: caret x and hit tests agree between the paths across the
@@ -577,6 +578,11 @@ TEST(advances_cluster_units_never_split_at_chunk) {
         float xb = wlx_editor_caret_x(&(WLX_Text_Measure_Args){ &p.advances, buf_b, len_b, ts, tab_advance, 0.0f }, &ib->geom, next, start, caret, WLX_TEXT_X_ANCHORED);
         ASSERT_EQ_F(xa, xb, 0.0f);
     }
+    // The line's entry holds its units across two advances chunks.
+    WLX_Text_Geom_Entry *whole = wlx_text_geom_find(&ib->geom, start, next);
+    ASSERT_TRUE(whole != NULL && whole->units > (size_t)WLX_TEXT_ADVANCES_CHUNK);
+    for (size_t u = 0; u < whole->units; u++)
+        ASSERT_EQ_INT(0, (long)(whole->unit_ends[u] % 18));
     for (float x = -7.0f; x < 27500.0f; x += 97.0f) {
         size_t oa = wlx_editor_offset_at_x(&(WLX_Text_Measure_Args){ &p.fallback, buf_a, len_a, ts, tab_advance, 0.0f },
             line_h, ia, &ia->geom, 1, 30000.0f, 0.0f, x);

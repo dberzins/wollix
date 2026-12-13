@@ -355,7 +355,7 @@ is one regime:
 | `WLX_TEXT_BUILD_WRAP` | wrapped | hangs | the shared build cap | labels, buttons, captions |
 | `WLX_TEXT_BUILD_WRAP_STRICT` | wrapped | strict | the shared build cap: an exhausted budget ends the build | multiline inputbox, textarea |
 | `WLX_TEXT_BUILD_EDITOR_LINE` | width-truncated; the invisible tail is skipped unmeasured and the build continues | - | per record | the editor without wrap |
-| `WLX_TEXT_BUILD_EDITOR_WRAP` | wrapped | strict | per hard line, shared by its rows; an exhausted line freezes its tail | the editor's wrap |
+| `WLX_TEXT_BUILD_EDITOR_WRAP` | wrapped | strict | none: the caller bounds the text, a piece of a line at a time | the editor's wrap |
 
 The widgets reach these through `WLX_Text_Prepare_Opt`'s `wrap` and
 `wrap_strict_ws`, which the prepare core maps to `LINE`, `WRAP` or
@@ -405,12 +405,12 @@ width is width-truncated. What happens next depends on the mode:
   visible prefix is measured, the tail costs a byte scan, and every other
   line is unaffected.
 
-`EDITOR_WRAP` (the wrapped editor) refines the wrap budget instead: the
-unit budget is **per hard line** —
-one `WLX_TEXT_LINE_MAX_UNITS` budget shared by a line's wrapped rows,
-refreshed at every hard line start via a build-cursor counter. A line
-that exhausts it freezes: its final row skips the unmeasured tail exactly
-like a truncated record, and the next line starts with a fresh budget.
+`EDITOR_WRAP` (the wrapped editor) has no unit budget: every byte of the text
+it is handed gets a row. What bounds a build is the text, a hard line or, for a
+long one, a piece of it at a time
+([EDITOR_MODEL.md §7](EDITOR_MODEL.md#7-wrapped-mode)). A piece that ends inside
+its line is built as a text that ends there: `length` and `known_line_next` are
+both its end.
 `WRAP` and `WRAP_STRICT` keep the shared build-wide cap (the note-scale
 inputbox model, where an exhausted budget ends the build).
 
@@ -513,9 +513,10 @@ are expressed in text units and visual lines:
 | `WLX_TEXT_RUN_MAX_LINES` | 128 | Line records per build on the same paths. |
 | `WLX_INPUTBOX_MULTILINE_MAX_UNITS` | 4096 | Units per build for multiline inputbox / textarea geometry. |
 | `WLX_INPUTBOX_MULTILINE_MAX_LINES` | 512 | Line records for the same path. |
-| `WLX_TEXT_LINE_MAX_UNITS` | 1024 | Safety cap on the units any single editor window record measures from its origin (resets every record) — not a horizontal reach limit. |
+| `WLX_TEXT_LINE_MAX_UNITS` | 1024 | Safety cap on the units any single unwrapped editor record measures from its origin (resets every record) — not a horizontal reach limit. |
+| `WLX_EDITOR_WRAP_PIECE_BYTES` | 3072 | Length in bytes of the pieces a long wrapped editor line is laid out in (defined by `wollix_editor.h`). |
 
-All are overridable before including `wollix.h`.
+All are overridable before including the headers.
 
 Semantics at the cap differ by widget family:
 
@@ -533,11 +534,11 @@ Semantics at the cap differ by widget family:
   ([EDITOR_MODEL.md §6](EDITOR_MODEL.md#6-the-windowed-horizontal-origin)),
   so the caret, the view, and edits reach
   every byte of every line no matter its length.
-- **Per-hard-line cap, freeze past it** (editor, `.wrap`): one budget is
-  shared by a hard line's wrapped rows and refreshed at every hard line
-  start. A line that exhausts it freezes its remaining tail out of
-  geometry (there is no horizontal axis to re-enter on), and the next
-  line starts with a fresh budget.
+- **A piece at a time, never a reach limit** (editor, `.wrap`): a line longer
+  than a piece is laid out from several starts, each found from the text
+  alone, and a frame lays out the pieces around the view
+  ([EDITOR_MODEL.md §7](EDITOR_MODEL.md#7-wrapped-mode)). All of the line
+  shows; the last row of a piece can end early.
 
 The multiline inputbox budgets exist so a tall note field can hold a few
 kilobytes of prose without raising the per-run budget of every label in
@@ -552,7 +553,7 @@ the companion header `wollix_editor.h`. The machinery it rests on stays
 in the core, where the shared pipeline and the selection draw consume
 it: the line index types, the retained geometry store, and the
 build-step extensions this document already covers — re-entrant builds
-(Section 5), truncate-and-continue and the per-line wrap budget
+(Section 5), truncate-and-continue and the unbudgeted wrapped build
 (Sections 7 and 11), and `known_line_next` tail skipping.
 
 The editor-side model — the line index, the windowed build, retained
@@ -793,7 +794,7 @@ All caps are compile-time macros, overridable before including
 #define WLX_TEXT_RUN_MAX_LINES          128   // lines per ordinary fitted build
 #define WLX_INPUTBOX_MULTILINE_MAX_UNITS 4096 // multiline inputbox geometry budget
 #define WLX_INPUTBOX_MULTILINE_MAX_LINES 512
-#define WLX_TEXT_LINE_MAX_UNITS       1024  // units per editor window record (safety cap)
+#define WLX_TEXT_LINE_MAX_UNITS       1024  // units per unwrapped editor record (safety cap)
 #define WLX_EDITOR_ORIGIN_BACKSCAN      64    // bytes scanned back for a space-edge origin
 #define WLX_TEXT_ADVANCES_CHUNK         256   // units per measure_text_advances call
 #define WLX_TEXT_UNDO_ENTRIES           512   // undo journal entries per text widget and direction
@@ -802,9 +803,9 @@ All caps are compile-time macros, overridable before including
 #include "wollix_editor.h"   // when using wlx_editor; all knobs above are core-defined
 ```
 
-The editor's own header defines one further knob
-(`WLX_EDITOR_OVERSCAN_LINES`) and the retained geometry store is sized
-from the viewport, not a knob — both documented in
+The editor's own header defines two further knobs
+(`WLX_EDITOR_OVERSCAN_LINES`, `WLX_EDITOR_WRAP_PIECE_BYTES`) and the retained
+geometry store is sized from the viewport, not a knob — all documented in
 [EDITOR_MODEL.md §10](EDITOR_MODEL.md#10-configuration). The two undo
 caps bound the per-widget undo journal shared by the inputbox, textarea
 and editor (whole oldest steps evicted first, a single oversize step

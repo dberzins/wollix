@@ -167,7 +167,7 @@
  *     horizontal reach limit: the editor's no-wrap geometry re-enters a
  *     line longer than the budget at a measure origin near the view, so
  *     caret, view, and edits reach every byte of every line. Wrapped
- *     lines share one budget across their rows and freeze past it.
+ *     lines have WLX_EDITOR_WRAP_PIECE_BYTES instead.
  *
  * WLX_INPUTBOX_MULTILINE_MAX_UNITS  (default 4096)
  * WLX_INPUTBOX_MULTILINE_MAX_LINES  (default 512)
@@ -182,6 +182,12 @@
  * WLX_EDITOR_OVERSCAN_LINES  (default 2; wollix_editor.h)
  *     Line records the editor builds past the visible band, so a line
  *     partly revealed at the bottom edge is already positioned.
+ *
+ * WLX_EDITOR_WRAP_PIECE_BYTES  (default 3072; wollix_editor.h)
+ *     A wrapped editor line longer than this is laid out in pieces of about
+ *     this length, cut after a space where there is one, so a frame costs
+ *     the same however long the line is. The last row of a piece can end
+ *     early. Larger than 128.
  *
  * WLX_TEXT_UNDO_ENTRIES  (default 512)  /  WLX_TEXT_UNDO_BYTES  (default 262144)
  *     Undo journal bounds per text widget (inputbox, textarea, editor) and
@@ -4005,7 +4011,9 @@ typedef struct {
 // line's absolute byte span; offsets inside the entry are relative to
 // line_start, so a widget edit shifts the key without touching the
 // arrays. A key that no longer matches the live line index is a miss:
-// the entry is dropped and rebuilt, never trusted.
+// the entry is dropped and rebuilt, never trusted. A long wrapped line
+// has an entry for each piece it is laid out in, and "line" here then
+// means the piece.
 typedef struct {
     size_t line_start;      // absolute hard line start (key)
     size_t line_next;       // absolute start of the next hard line, or the
@@ -4059,13 +4067,15 @@ typedef struct {
 } WLX_Text_Geom_Env;
 
 // Per-editor retained geometry store: a bounded, LRU-evicted set of line
-// entries sized from the viewport. Allocations grow and are reused, never
-// freed per frame, so steady-state frames allocate nothing.
+// entries sized from the viewport. Allocations grow and are reused; an entry
+// is freed only to hold the store to its ceiling, and never one the frame
+// uses, so steady-state frames allocate nothing.
 typedef struct {
     WLX_Text_Geom_Entry *entries;
     size_t count;        // allocated slots in entries
     size_t want_cap;     // sizing target from the current viewport
     uint32_t lru_clock;
+    uint32_t frame_clock;  // lru_clock at the frame's start: entries past it are in use
     WLX_Text_Geom_Env env;
     bool env_seen;
     // Last measured average unit advance across all entries (sticky,
@@ -11481,11 +11491,10 @@ static inline bool wlx_text_hard_line_start_at(const char *text, size_t length, 
 
 // Per-record unit budget for truncate-and-continue line builds. Each
 // non-wrap record measures at most this many text units (grapheme
-// clusters; a malformed byte is its own unit); in wrap mode the budget is
-// shared per hard line
-// across its wrapped rows. Geometry past the cap freezes per line and
-// the invisible tail is skipped to the next hard line start without
-// measuring.
+// clusters; a malformed byte is its own unit). Geometry past the cap freezes
+// per line and the invisible tail is skipped to the next hard line start
+// without measuring. The wrapped editor has no such budget: the piece of a
+// line it lays out at a time bounds its builds.
 #ifndef WLX_TEXT_LINE_MAX_UNITS
 #define WLX_TEXT_LINE_MAX_UNITS 1024
 #endif
@@ -11534,7 +11543,8 @@ typedef struct WLX_Text_Line_Record {
     bool ended_by_newline;
     bool empty_visual;
     // The stored entry the record's geometry is kept under, by its key: the
-    // hard line it was built in. entry_next is 0 for a build without a store.
+    // hard line it was built in, or the piece of it. entry_next is 0 for a
+    // build without a store.
     size_t entry_start;
     size_t entry_next;
 } WLX_Text_Line_Record;
@@ -11553,8 +11563,8 @@ typedef struct WLX_Text_Line_Record_Opt {
     bool ended_by_newline;
 } WLX_Text_Line_Record_Opt;
 
-// Frame-local wrap row-count memo, direct-mapped by line index. rows == 0
-// marks an empty slot (a counted line always yields >= 1 row). Valid for
+// Frame-local wrap row-count memo, direct-mapped by line and piece. rows == 0
+// marks an empty slot (a counted piece always yields >= 1 row). Valid for
 // one frame at one band width/style: the editor widget zeroes it each
 // frame after the scrollbar strips fix the band, and edits run before
 // any geometry, so nothing invalidates mid-frame.
@@ -11578,11 +11588,9 @@ typedef struct {
 //                the next hard line start without measuring, and the unit
 //                budget resets per record (capped at
 //                WLX_TEXT_LINE_MAX_UNITS instead of text_unit_cap).
-//   EDITOR_WRAP  the editor wrapped, strict: the unit budget is per hard
-//                line, one WLX_TEXT_LINE_MAX_UNITS budget shared by the
-//                line's rows and refreshed at hard line starts; a line
-//                exhausting it freezes, and its final record skips the
-//                unmeasured tail to the next hard line start.
+//   EDITOR_WRAP  the editor wrapped, strict, without a unit budget: the
+//                caller hands over one piece of text at a time, a hard line
+//                or a stretch of a long one, and every byte of it gets a row.
 // The editor modes batch advances, replay the retained store and skip
 // the display-text probe; the predicates below are the one decode.
 typedef enum {
@@ -11627,7 +11635,8 @@ typedef struct WLX_Text_Build_Inputs {
     // jumps straight to it instead of scanning the tail for the newline -
     // the editor's line index already knows every line end, and the scan
     // is O(line length) per frame on a pathological single-line document.
-    // 0 keeps the scan (a line's next start is never offset 0).
+    // 0 keeps the scan (a line's next start is never offset 0). For a piece
+    // of a long wrapped line it is the piece's end, and length is too.
     size_t known_line_next;
     // Frame-local wrap row-count memo (editor wrap only); NULL disables
     // memoization.
@@ -11648,14 +11657,11 @@ typedef struct WLX_Text_Build_Inputs {
 
 typedef struct WLX_Text_Build_Cursor {
     size_t text_unit_count;
-    // Start of the current hard line, set when a step enters at one: with
-    // known_line_next the key of its stored entry. A stale value from a
-    // mid-line entry only costs the store, never correctness.
+    // Start of the current hard line, set when a step enters at one, or of
+    // the piece of it being built, set by the caller: with known_line_next the
+    // key of its stored entry. A stale value from a mid-line entry only costs
+    // the store, never correctness.
     size_t line_start;
-    // Units consumed by the current hard line across its wrapped rows;
-    // maintained (and reset at hard line starts) only when the per-line
-    // budget mode is active (wrap + truncate_continue).
-    size_t line_unit_count;
     // First '\t' at/after the current hard line's start; SIZE_MAX = none
     // seen yet. Discovered as the scan walks the bytes and reset at hard
     // line starts, so the growing-prefix measures answer their
@@ -12245,16 +12251,19 @@ static void wlx_text_geom_clear(WLX_Text_Geom_Store *s) {
     for (size_t i = 0; i < s->count; i++) s->entries[i].used = false;
 }
 
+// Free one entry's arrays; its slot stays, empty.
+static void wlx_text_geom_entry_free(WLX_Text_Geom_Entry *e) {
+    wlx_free(e->unit_ends);
+    wlx_free(e->advances);
+    wlx_free(e->heights);
+    wlx_free(e->row_units);
+    wlx_zero_struct(*e);
+}
+
 // Free every allocation the store owns: the terminal lifecycle exit,
 // called from context destruction.
 static void wlx_text_geom_store_free(WLX_Text_Geom_Store *s) {
-    for (size_t i = 0; i < s->count; i++) {
-        WLX_Text_Geom_Entry *e = &s->entries[i];
-        wlx_free(e->unit_ends);
-        wlx_free(e->advances);
-        wlx_free(e->heights);
-        wlx_free(e->row_units);
-    }
+    for (size_t i = 0; i < s->count; i++) wlx_text_geom_entry_free(&s->entries[i]);
     wlx_free(s->entries);
 }
 
@@ -12269,7 +12278,8 @@ static bool wlx_text_geom_env_equal(const WLX_Text_Geom_Env *a,
 }
 
 // Compare the measurement environment and clear the store when any part of
-// it changed; also raise the sizing target to the current viewport need.
+// it changed; also raise the sizing target to the current viewport need. Once
+// a frame, before anything reads the store: what is read after it is in use.
 static WLX_EXTENSION_USED void wlx_text_geom_env_check(WLX_Text_Geom_Store *s,
     const WLX_Text_Geom_Env *env, size_t want_cap)
 {
@@ -12280,6 +12290,7 @@ static WLX_EXTENSION_USED void wlx_text_geom_env_check(WLX_Text_Geom_Store *s,
         s->avg_advance = 0.0f;
     }
     if (want_cap > s->want_cap) s->want_cap = want_cap;
+    s->frame_clock = s->lru_clock;
 }
 
 // Invalidate the store precisely for one widget-applied edit: the
@@ -12312,6 +12323,19 @@ static WLX_EXTENSION_USED void wlx_text_geom_edit_shift(WLX_Text_Geom_Store *s,
         } else if (e->line_next >= start) {
             e->used = false;
         }
+    }
+}
+
+// Drop the entries that start in [lo, hi): the pieces of an edited line past the
+// edit. They kept their bytes, but pieces start at distances from the line's
+// start, so each begins elsewhere in the text now. Those before the edit stay;
+// where one ends can move too, and it is then not found by its old end.
+static WLX_EXTENSION_USED void wlx_text_geom_drop_range(WLX_Text_Geom_Store *s,
+    size_t lo, size_t hi)
+{
+    for (size_t i = 0; i < s->count; i++) {
+        WLX_Text_Geom_Entry *e = &s->entries[i];
+        if (e->line_start >= lo && e->line_start < hi) e->used = false;
     }
 }
 
@@ -12528,6 +12552,27 @@ static WLX_EXTENSION_USED bool wlx_text_geom_offset_at_x(const WLX_Text_Geom_Ent
     return true;
 }
 
+// Hold the store to a ceiling of WLX_TEXT_LINE_MAX_UNITS units an entry, all
+// entries taken together: their number follows the rows in view, and one that
+// holds a piece of a long line takes several times that room. Past the ceiling
+// entries give theirs back, dropped ones first, then the one unused for
+// longest. One the frame uses stays, or the next frame would measure it again.
+static void wlx_text_geom_hold_ceiling(WLX_Text_Geom_Store *s) {
+    size_t held = 0;
+    for (size_t i = 0; i < s->count; i++) held += s->entries[i].unit_cap;
+    while (held > s->want_cap * (size_t)WLX_TEXT_LINE_MAX_UNITS) {
+        WLX_Text_Geom_Entry *old = NULL;
+        for (size_t i = 0; i < s->count; i++) {
+            WLX_Text_Geom_Entry *e = &s->entries[i];
+            if (e->unit_cap == 0 || (e->used && e->lru > s->frame_clock)) continue;
+            if (old == NULL || (e->used == old->used ? e->lru < old->lru : old->used)) old = e;
+        }
+        if (old == NULL) return;
+        held -= old->unit_cap;
+        wlx_text_geom_entry_free(old);
+    }
+}
+
 // Find-or-create the entry for one hard line, reusing a free slot's
 // arrays, growing toward the sizing target, or evicting the least
 // recently used entry. A found entry returns with its measurements
@@ -12539,6 +12584,7 @@ static WLX_Text_Geom_Entry *wlx_text_geom_acquire(WLX_Text_Geom_Store *s,
 {
     WLX_Text_Geom_Entry *e = wlx_text_geom_find(s, line_start, line_next);
     if (e != NULL) return e;
+    wlx_text_geom_hold_ceiling(s);
 
     WLX_Text_Geom_Entry *slot = NULL;
     for (size_t i = 0; i < s->count; i++) {
@@ -13214,10 +13260,9 @@ static bool wlx_text_geom_replay_linear(const WLX_Text_Build_Inputs *inputs,
 // past the memo are dropped and the next row opens at the memo, where they
 // are re-measured. Returns the next row's start.
 static size_t wlx_text_geom_cut_row(WLX_Text_Geom_Entry *e, const WLX_Text_Wrap_Break *wb,
-    size_t row_first_unit, size_t line_start, size_t *line_units)
+    size_t row_first_unit, size_t line_start)
 {
     size_t keep = row_first_unit + wb->memo_units;
-    *line_units -= e->units - keep;
     e->units = keep;
     size_t row_start = line_start + e->unit_ends[keep - 1];
 #ifdef WLX_DEBUG
@@ -13243,9 +13288,9 @@ static bool wlx_text_geom_open_row(WLX_Text_Geom_Entry *e)
     return true;
 }
 
-// Build a wrapped line's full retained geometry in one pass: the same
+// Build a wrapped piece's full retained geometry in one pass: the same
 // per-row growing-prefix scan the wrapped build runs, for every row of
-// the hard line up to the per-line unit budget. Units arrive through
+// the hard line or of the piece of it the entry is for. Units arrive through
 // wlx_text_unit_fetch (chunked advances batch or per-unit prefix
 // measure, per backend capability, row-start measure base); a candidate
 // that fits (or starts its row) is stored with its row-relative advance,
@@ -13264,7 +13309,7 @@ static bool wlx_text_geom_open_row(WLX_Text_Geom_Entry *e)
 // starts over with a whole chunk and is measured in one run, as if it had
 // asked for one at first. The rows are the same either way.
 //
-//   per hard line, until its separator or the per-line budget:
+//   per piece, until its line's separator or its end:
 //     row loop      [ row 0 ][ row 1 ][ row 2 ] ...
 //       fetch loop    |batch of units|  (one chunked fill, or one
 //                                       per-unit-measured unit)
@@ -13294,14 +13339,10 @@ static bool wlx_text_geom_ensure_wrap(const WLX_Text_Build_Inputs *inputs,
     float heights[WLX_TEXT_ADVANCES_CHUNK];
     size_t first_tab = SIZE_MAX;
 
-    size_t line_units = 0;
     size_t row_start = line_start;
     size_t row_ask = WLX_TEXT_ADVANCES_CHUNK;   // units the next row asks for at first
     for (;;) {
-        if (row_start >= length || line_units >= (size_t)WLX_TEXT_LINE_MAX_UNITS
-            || wlx_text_at_line_break(text, length, row_start)) {
-            break;
-        }
+        if (row_start >= length || wlx_text_at_line_break(text, length, row_start)) break;
         if (!wlx_text_geom_open_row(e)) return false;
 
         size_t pos = row_start;
@@ -13321,13 +13362,8 @@ static bool wlx_text_geom_ensure_wrap(const WLX_Text_Build_Inputs *inputs,
                 row_start = length; // line text exhausted; outer loop ends
                 break;
             }
-            if (line_units >= (size_t)WLX_TEXT_LINE_MAX_UNITS) {
-                row_start = length; // per-line budget spent; final row freezes
-                break;
-            }
-            size_t left = (size_t)WLX_TEXT_LINE_MAX_UNITS - line_units;
-            size_t n = wlx_text_unit_fetch(&margs, pos, row_start, row_x,
-                ask < left ? ask : left, batch_row, ends, advs, heights, &first_tab);
+            size_t n = wlx_text_unit_fetch(&margs, pos, row_start, row_x, ask, batch_row,
+                ends, advs, heights, &first_tab);
             if (n == 0) {
                 // Only a batch refuses: the per-unit arm always yields one
                 // unit, so the row goes on per unit from here.
@@ -13342,8 +13378,7 @@ static bool wlx_text_geom_ensure_wrap(const WLX_Text_Build_Inputs *inputs,
                     wlx_text_wrap_ws_at(text, length, pos), ends[i], advs[i],
                     heights[i], inputs->rect.w, row_units_count);
                 if (fit == WLX_TEXT_FIT_CUT) {
-                    row_start = wlx_text_geom_cut_row(e, &wb, row_first_unit, line_start,
-                        &line_units);
+                    row_start = wlx_text_geom_cut_row(e, &wb, row_first_unit, line_start);
                     row_done = true;
                     break;
                 }
@@ -13359,7 +13394,6 @@ static bool wlx_text_geom_ensure_wrap(const WLX_Text_Build_Inputs *inputs,
                     return false;
                 pos = ends[i];
                 row_units_count++;
-                line_units++;
                 if (fit == WLX_TEXT_FIT_ACCEPT_END) {
                     row_start = pos;
                     row_done = true;
@@ -13373,7 +13407,6 @@ static bool wlx_text_geom_ensure_wrap(const WLX_Text_Build_Inputs *inputs,
             } else if (short_fill) {
                 // A longer row than the last: over again from its start.
                 ask = WLX_TEXT_ADVANCES_CHUNK;
-                line_units -= row_units_count;
                 e->units = row_first_unit;
                 row_units_count = 0;
                 pos = row_start;
@@ -13497,25 +13530,21 @@ static bool wlx_text_scan_walk(const WLX_Text_Build_Inputs *inputs,
     wlx_text_wrap_break_reset(&wb, inputs);
     WLX_Text_Measure_Args margs = wlx_text_measure_args(inputs);
     margs.text = text;
-    // Budget descriptor, resolved once: which cumulative counter (NULL =
-    // record-local only) joins this record's used-unit count, and the
-    // cap. The three regimes keep their locked semantics - whole-text
-    // freeze-at-cap, per-record, per-hard-line - only the accounting
-    // mechanism is shared.
-    bool line_budget = inputs->mode == WLX_TEXT_BUILD_EDITOR_WRAP;
-    bool truncate_continue = inputs->mode == WLX_TEXT_BUILD_EDITOR_LINE;
-    size_t *budget_counter = line_budget ? &cursor->line_unit_count
-        : truncate_continue ? NULL : &cursor->text_unit_count;
-    size_t budget_cap = (truncate_continue || line_budget)
-        ? (size_t)WLX_TEXT_LINE_MAX_UNITS : inputs->text_unit_cap;
-    bool batch_rec = wlx_text_mode_editor(inputs->mode) && inputs->ctx != NULL
+    // Budget descriptor, resolved once: the units that count beside this
+    // record's own, and the cap. Display and field builds share one budget
+    // over the whole text, an unwrapped editor record has its own, and a
+    // wrapped editor piece has none.
+    bool editor = wlx_text_mode_editor(inputs->mode);
+    size_t budget_before = editor ? 0 : cursor->text_unit_count;
+    size_t budget_cap = inputs->mode == WLX_TEXT_BUILD_EDITOR_WRAP ? SIZE_MAX
+        : editor ? (size_t)WLX_TEXT_LINE_MAX_UNITS : inputs->text_unit_cap;
+    bool batch_rec = editor && inputs->ctx != NULL
         && inputs->ctx->backend.measure_text_advances != NULL;
     size_t scan_pos = source_offset;
     size_t sep_end = 0;
     while (scan_pos < length) {
         if (wlx_text_newline_at(text, length, scan_pos, &sep_end)) break;
-        size_t units_used = (budget_counter != NULL ? *budget_counter : 0)
-            + scan->units;
+        size_t units_used = budget_before + scan->units;
         if (units_used >= budget_cap) break;
 
         size_t ends[WLX_TEXT_ADVANCES_CHUNK];
@@ -13894,9 +13923,7 @@ static bool wlx_text_build_scan(const WLX_Text_Build_Inputs *inputs,
 // replay when the inputs carry the editor's store, else the measuring
 // fetch - batched or per-unit arm, gated so non-editor builds never
 // batch; the separator / truncated-tail epilogue is shared by every
-// outcome. A budget descriptor resolved at entry maps the three cap
-// regimes (whole-text, per-record, per-hard-line) onto one
-// counter-plus-cap pair. trailing_empty_line appends the
+// outcome. trailing_empty_line appends the
 // caret-addressable empty record after a final separator. See the
 // build-step diagram in docs/LINE_RUN_MODEL.md section 5.
 static WLX_Text_Build_Step wlx_text_build_step(const WLX_Text_Build_Inputs *inputs,
@@ -13909,13 +13936,9 @@ static WLX_Text_Build_Step wlx_text_build_step(const WLX_Text_Build_Inputs *inpu
     const char *text = inputs->text ? inputs->text : "";
     size_t length = inputs->length;
 
-    // Per-hard-line budget (EDITOR_WRAP): the wrapped rows of one hard
-    // line share one unit budget, refreshed whenever a step enters at a
-    // hard line start. The first-tab fact resets there in every mode - the
-    // growing-prefix measures below test against it.
-    bool line_budget = inputs->mode == WLX_TEXT_BUILD_EDITOR_WRAP;
+    // A hard line starts here: so does its stored entry, and the first-tab
+    // fact the growing-prefix measures below test against is open again.
     if (wlx_text_hard_line_start_at(text, length, source_offset)) {
-        if (line_budget) cursor->line_unit_count = 0;
         cursor->line_first_tab = SIZE_MAX;
         cursor->line_start = source_offset;
     }
@@ -13950,15 +13973,9 @@ static WLX_Text_Build_Step wlx_text_build_step(const WLX_Text_Build_Inputs *inpu
     if (!have_line) return step;
     if (scan.units == 0 && visible_end > source_offset) return step;
 
-    // A hard line that exhausted its per-line budget freezes: its final
-    // wrapped row skips the unmeasured tail like a truncated record.
-    bool line_budget_spent = line_budget
-        && cursor->line_unit_count + scan.units >= (size_t)WLX_TEXT_LINE_MAX_UNITS;
-    WLX_Text_Record_Tail tail = wlx_text_record_tail(inputs, visible_end,
-        truncate_continue || line_budget_spent);
+    WLX_Text_Record_Tail tail = wlx_text_record_tail(inputs, visible_end, truncate_continue);
 
     cursor->text_unit_count += scan.units;
-    if (line_budget) cursor->line_unit_count += scan.units;
 
     wlx_text_line_record_from_range(&step.line, (WLX_Text_Line_Record_Opt){
         .source_start     = source_offset,

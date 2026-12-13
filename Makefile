@@ -244,6 +244,7 @@ HARD_ASSERT_BIN = $(SOLO_DIR)/test_hard_assert
 CONFIG_OVERRIDE_BIN = $(SOLO_DIR)/test_config_override
 OFFSET_STACK_OVERRIDE_BIN = $(SOLO_DIR)/test_offset_stack_override
 UNDO_DISABLED_BIN = $(SOLO_DIR)/test_undo_disabled
+WRAP_PIECES_BIN = $(SOLO_DIR)/test_wrap_pieces
 FRAME_CHECK_BIN = $(SOLO_DIR)/test_frame_check
 DEFAULTS_ONCE_BIN = $(SOLO_DIR)/test_defaults_once
 CPP_PATH_BIN = $(SOLO_DIR)/test_cpp_path
@@ -252,13 +253,14 @@ TEST_RAYLIB_BIN = $(SOLO_DIR)/test_adapter_raylib
 
 # One list, mirrored by the CMake test list in CMakeLists.txt: a binary added
 # here is added there in the same commit, and vice versa.
-test: $(TEST_BIN) $(SINGLE_PASS_BIN) $(HARD_ASSERT_BIN) $(CONFIG_OVERRIDE_BIN) $(OFFSET_STACK_OVERRIDE_BIN) $(UNDO_DISABLED_BIN) $(FRAME_CHECK_BIN) $(DEFAULTS_ONCE_BIN) $(CPP_PATH_BIN)
+test: $(TEST_BIN) $(SINGLE_PASS_BIN) $(HARD_ASSERT_BIN) $(CONFIG_OVERRIDE_BIN) $(OFFSET_STACK_OVERRIDE_BIN) $(UNDO_DISABLED_BIN) $(WRAP_PIECES_BIN) $(FRAME_CHECK_BIN) $(DEFAULTS_ONCE_BIN) $(CPP_PATH_BIN)
 	./$(TEST_BIN)
 	./$(SINGLE_PASS_BIN)
 	./$(HARD_ASSERT_BIN)
 	./$(CONFIG_OVERRIDE_BIN)
 	./$(OFFSET_STACK_OVERRIDE_BIN)
 	./$(UNDO_DISABLED_BIN)
+	./$(WRAP_PIECES_BIN)
 	./$(FRAME_CHECK_BIN)
 	./$(DEFAULTS_ONCE_BIN)
 	./$(CPP_PATH_BIN)
@@ -296,6 +298,11 @@ $(OFFSET_STACK_OVERRIDE_BIN): $(SOLO_DIR)/test_offset_stack_override.c $(TEST_DI
 # own translation unit with the override in the test source itself.
 $(UNDO_DISABLED_BIN): $(SOLO_DIR)/test_undo_disabled.c $(TEST_DIR)/test_mock_backend.h wollix.h wollix_editor.h
 	$(CC) $(BASE_CFLAGS) -I. -I$(TEST_DIR) -o $@ $(SOLO_DIR)/test_undo_disabled.c -lm
+
+# A wrapped editor with pieces of 200 bytes instead of 3,072: random documents
+# then have many piece ends. Built as its own translation unit for the define.
+$(WRAP_PIECES_BIN): $(SOLO_DIR)/test_wrap_pieces.c $(TEST_DIR)/tests.h $(TEST_DIR)/test_mock_backend.h wollix.h wollix_editor.h
+	$(CC) $(BASE_CFLAGS) -DWLX_EDITOR_WRAP_PIECE_BYTES=200 -I. -I$(TEST_DIR) -o $@ $(SOLO_DIR)/test_wrap_pieces.c -lm
 
 # WLX_FRAME_CHECK: the core reports a frame that drew something new although
 # no input arrived and no frame request was due. Built as its own translation
@@ -407,7 +414,7 @@ test-demos: $(DEFAULT_TARGETS) $(DASHBOARD_BIN)
 	@echo "All demos built successfully."
 
 clean:
-	rm -f $(TARGETS) $(PERF_TARGETS) $(DASHBOARD_BIN) $(DASHBOARD_SDL3_BIN) $(DASHBOARD_PERF_BIN) $(TEST_BIN) $(SINGLE_PASS_BIN) $(HARD_ASSERT_BIN) $(CONFIG_OVERRIDE_BIN) $(OFFSET_STACK_OVERRIDE_BIN) $(UNDO_DISABLED_BIN) $(FRAME_CHECK_BIN) $(DEFAULTS_ONCE_BIN) $(CPP_PATH_BIN) $(TEST_SDL3_BIN) $(TEST_RAYLIB_BIN) $(PERF_TEST_BIN) $(TEST_ASAN_BIN) $(PERF_EDITOR_BIN) $(WASM_SRC_DIR)/gallery.wasm $(WASM_SRC_DIR)/index.html
+	rm -f $(TARGETS) $(PERF_TARGETS) $(DASHBOARD_BIN) $(DASHBOARD_SDL3_BIN) $(DASHBOARD_PERF_BIN) $(TEST_BIN) $(SINGLE_PASS_BIN) $(HARD_ASSERT_BIN) $(CONFIG_OVERRIDE_BIN) $(OFFSET_STACK_OVERRIDE_BIN) $(UNDO_DISABLED_BIN) $(WRAP_PIECES_BIN) $(FRAME_CHECK_BIN) $(DEFAULTS_ONCE_BIN) $(CPP_PATH_BIN) $(TEST_SDL3_BIN) $(TEST_RAYLIB_BIN) $(PERF_TEST_BIN) $(TEST_ASAN_BIN) $(PERF_EDITOR_BIN) $(WASM_SRC_DIR)/gallery.wasm $(WASM_SRC_DIR)/index.html
 	rm -rf $(WASM_SITE_DIR) $(GALLERY_WASM_SITE_DIR) $(WEB_CHECK_DIR)
 
 # Help target
