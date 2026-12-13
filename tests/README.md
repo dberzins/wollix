@@ -50,6 +50,8 @@ it above the suite's results.
   wrap) and `tue_` (index parity).
 - `fixtures/text.h`: grapheme clusters by byte length (`GR_*`) and the
   line-separator corpora.
+- `fixtures/example_take_focus.h`: an example of the documentation, word for
+  word, so that a test can run it; `make docs-check` compares the two.
 - `fixtures/wasm_host.h`: a host stand-in for the WASM adapter, off
   wasm, that counts its measuring calls.
 - `option_structs.h`: every option struct, listed once; the defaults and

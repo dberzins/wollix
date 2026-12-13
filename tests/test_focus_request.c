@@ -1100,6 +1100,43 @@ TEST(take_focus_search_and_back) {
     wlx_context_destroy(&a.ctx);
 }
 
+// The documentation's example, as it stands there: a note, a search, more of the
+// note, twice. Each text arrives whole, and only where the focus is.
+#include "fixtures/example_take_focus.h"
+
+static void frq_viewer_frame(WLX_Context *ctx, Viewer *v, WLX_Key_Code key, uint32_t mods,
+                             char text, bool press) {
+    bool keys[WLX_KEY_COUNT] = {0};
+    char typed[2] = { text, '\0' };
+    if (key != WLX_KEY_NONE) keys[key] = true;
+    test_frame_begin_full(ctx, 200, 150, press, press, 0.0f, NULL, keys, NULL, mods, typed);
+    viewer(ctx, v);
+    test_frame_end(ctx);
+}
+
+TEST(take_focus_example_of_the_docs) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    Viewer v;
+    memset(&v, 0, sizeof v);
+    frq_viewer_frame(&ctx, &v, WLX_KEY_NONE, 0, '\0', false);
+    frq_viewer_frame(&ctx, &v, WLX_KEY_NONE, 0, '\0', true);
+    for (const char *t = "note"; *t != '\0'; t++) frq_viewer_frame(&ctx, &v, WLX_KEY_NONE, 0, *t, false);
+    for (int round = 0; round < 2; round++) {
+        frq_viewer_frame(&ctx, &v, WLX_KEY_F, test_command_mod(), '\0', false);
+        ASSERT_TRUE(v.searching);
+        frq_viewer_frame(&ctx, &v, WLX_KEY_NONE, 0, '\0', false);
+        for (const char *t = "find"; *t != '\0'; t++) frq_viewer_frame(&ctx, &v, WLX_KEY_NONE, 0, *t, false);
+        frq_viewer_frame(&ctx, &v, WLX_KEY_ESCAPE, 0, '\0', false);
+        ASSERT_FALSE(v.searching);
+        frq_viewer_frame(&ctx, &v, WLX_KEY_NONE, 0, '\0', false);
+        for (const char *t = "more"; *t != '\0'; t++) frq_viewer_frame(&ctx, &v, WLX_KEY_NONE, 0, *t, false);
+    }
+    ASSERT_EQ_STR("findfind", v.query);
+    ASSERT_EQ_STR("notemoremore", v.text);
+    wlx_context_destroy(&ctx);
+}
+
 // The same by Enter on the button the ring is on, by a click on it, and by a
 // menu's item, whose menu closes over the field.
 TEST(take_focus_from_a_button_and_a_menu) {
@@ -1278,6 +1315,7 @@ SUITE(focus_request) {
     RUN_TEST(take_focus_works_on_every_widget_that_has_it);
     RUN_TEST(take_focus_enter_in_a_menu_and_a_dialog);
     RUN_TEST(take_focus_search_and_back);
+    RUN_TEST(take_focus_example_of_the_docs);
     RUN_TEST(take_focus_from_a_button_and_a_menu);
     RUN_TEST(take_focus_text_of_the_asking_frame);
     RUN_TEST(take_focus_and_a_composition);

@@ -2,7 +2,7 @@
 """docs_check.py - the documentation gate (`make docs-check`).
 
 Run from the repository root with Python 3 and nothing beyond the standard
-library. Eight checks, each reporting a count; the exit status is non-zero
+library. Ten checks, each reporting a count; the exit status is non-zero
 when any check finds a problem.
 
   blocks      Every fenced `c` and `cpp` block of README.md and docs/*.md
@@ -17,9 +17,13 @@ when any check finds a problem.
               WOLLIX_IMPLEMENTATION, since its examples call internals. The reader's own variables
               stay undeclared, so only two kinds of diagnostic fail: the
               API-shape classes (an unknown field or member, an undeclared
-              wlx_ or WLX_ name) and any fatal error, such as a header that
+              wlx_ or WLX_ name, an integer where a pointer belongs or the
+              reverse) and any fatal error, such as a header that
               cannot be found, which would otherwise leave the block
               unchecked.
+  examples    The examples a test runs (RUN_EXAMPLES) are the same text in the
+              doc and in the file the test includes: compiling an example
+              does not show that it works.
   pair        README's "Using from C++" pair compiles and links (Raylib).
   anchors     Every [text](#anchor) and [text](FILE.md#anchor) in README.md,
               CHANGELOG.md and docs/*.md names a heading or an anchor.
@@ -142,6 +146,7 @@ def read(path):
 # pattern that misses its quote fails silently.
 Q = "['\u2018\u2019]"
 API_C = re.compile(r"has no member named|unknown field|"
+                   r"makes pointer from integer|makes integer from pointer|"
                    r"implicit declaration of function " + Q + r"(wlx_|WLX_)|"
                    + Q + r"(wlx_|WLX_)\w*" + Q + r" undeclared|unknown type name " + Q + r"WLX_")
 API_CXX = re.compile(r"has no member named|" + Q + r"(wlx_|WLX_)\w*" + Q + r" was not declared in this scope|"
@@ -266,6 +271,29 @@ def check_blocks():
         n_bad += 1 if bad else 0
     langs = sum(1 for j in jobs if j[1] == "cpp")
     print("blocks: %d (%d C++), %d failing" % (len(jobs), langs, n_bad))
+
+
+# ============================================================================
+# examples
+# ============================================================================
+
+# Examples a test runs. The block under the heading has to be the text of the
+# file the test includes, whose comment at the top does not count.
+RUN_EXAMPLES = [
+    ("docs/WIDGETS.md", "### Focusing a widget from code", "tests/fixtures/example_take_focus.h"),
+]
+
+
+def check_examples():
+    for doc, heading, fixture in RUN_EXAMPLES:
+        sec = read(doc).split("\n" + heading + "\n", 1)
+        m = re.search(r"```c\n(.*?)```", sec[1], re.S) if len(sec) == 2 else None
+        if m is None:
+            report("examples", "%s: no C example under \"%s\"" % (doc, heading))
+        elif read(fixture).split("\n\n", 1)[-1] != m.group(1):
+            report("examples", "%s: the example under \"%s\" is not the one in %s, which a test runs"
+                   % (doc, heading, fixture))
+    print("examples: %d run by a test, %d problems" % (len(RUN_EXAMPLES), len(failures.get("examples", []))))
 
 
 # ============================================================================
@@ -892,7 +920,7 @@ def check_identity():
 # ============================================================================
 
 def main():
-    checks = [("blocks", check_blocks), ("pair", check_pair), ("anchors", check_anchors),
+    checks = [("blocks", check_blocks), ("examples", check_examples), ("pair", check_pair), ("anchors", check_anchors),
               ("names", check_names), ("records", check_records), ("registries", check_registries),
               ("options", check_options), ("rules", check_rules), ("identity", check_identity)]
     only = sys.argv[1:]

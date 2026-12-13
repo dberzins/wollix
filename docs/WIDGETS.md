@@ -481,7 +481,7 @@ void viewer(WLX_Context *ctx, Viewer *v) {
         v->searching = v->search_focused = false;
         v->focus_editor = true;
     }
-    wlx_layout_begin(ctx, 2, WLX_VERT, .sizes = WLX_SIZES(
+    wlx_layout_begin_s(ctx, WLX_VERT, WLX_SIZES(
             WLX_SLOT_PX(v->searching ? 32 : 0), WLX_SLOT_FLEX(1)));
         if (v->searching) {
             wlx_inputbox(ctx, NULL, v->query, sizeof v->query,
