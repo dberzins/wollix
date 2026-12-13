@@ -3,12 +3,14 @@
 // 1,000,000 lines, 3 = one multi-megabyte hard line) or loads a file passed
 // as argv[1]; W toggles wrapped mode. Frame cost stays O(viewport) whatever
 // the document size. The status line reads the caret, the selection and the
-// visible lines from the editor (.out_view), and F3 goes to the next long
-// line, selected and centred (.request), and marks it (.span_back_color): an
-// editor without the focus does not draw its selection, but it does draw the
-// mark. The loop waits between frames (wlx_raylib_wait_frame), so an
-// untouched window costs nothing; F2 asks for every frame instead
-// (wlx_request_frame) and shows the frame rate.
+// visible lines from the editor (.out_view). Ctrl+F opens a find field and puts
+// the focus in it, Escape closes it and gives the focus back to the editor
+// (.take_focus). F3 goes to the next match, or to the next long line when there
+// is nothing to find, selected and centred (.request), and marks it
+// (.span_back_color): an editor without the focus does not draw its selection,
+// but it does draw the mark. The loop waits between frames
+// (wlx_raylib_wait_frame), so an untouched window costs nothing; F2 asks for
+// every frame instead (wlx_request_frame) and shows the frame rate.
 
 #include <stddef.h>
 #include <stdint.h>
@@ -37,7 +39,10 @@ static uint32_t doc_revision = 0;
 static bool wrap_mode = false;
 static WLX_Editor_View view;    // where the caret is and what shows, from the last frame
 static WLX_Editor_Request go;   // where F3 asks to go; the editor zeroes it once there
-static size_t mark_start, mark_end;  // the line F3 found; equal: none
+static size_t mark_start, mark_end;  // what F3 found; equal: none
+static char find_text[64];
+static bool finding, find_focused;      // the find field shows, and is typed in
+static bool focus_find, focus_editor;   // which of the two gets the focus next
 static bool wait_mode = true;   // false: ask for every frame, as an animation would
 static double rate_from = 0.0;  // when the loop last switched between waiting and not
 
@@ -122,7 +127,21 @@ static bool find_long_line(size_t *start, size_t *end) {
     }
 }
 
-// The editor's background callback: the marked line, and nothing around it.
+// The next match for the find field's text after the caret, going round at the
+// document's end.
+static bool find_match(size_t *start, size_t *end) {
+    size_t n = strlen(find_text), at = view.cursor;
+    for (size_t left = doc_len; n > 0 && left > 0; left--) {
+        at = at + 1 < doc_len ? at + 1 : 0;
+        if (doc_len - at < n || memcmp(doc_buf + at, find_text, n) != 0) continue;
+        *start = at;
+        *end = at + n;
+        return true;
+    }
+    return false;
+}
+
+// The editor's background callback: the marked text, and nothing around it.
 static WLX_Color mark_back(const WLX_Text_Span_Query *q, size_t *span_end, void *user) {
     (void)user;
     if (mark_start >= q->limit || mark_end <= q->offset) return (WLX_Color){0};
@@ -172,18 +191,22 @@ int main(int argc, char **argv) {
     while (!WindowShouldClose()) {
         // Document switches (outside the widget = external mutation, so the
         // revision bump tells the editor to rebuild its line index).
-        if (IsKeyPressed(KEY_ONE)) generate_document(10000);     // ~100 KB
-        if (IsKeyPressed(KEY_TWO)) generate_document(1000000);   // ~10 MB / 1M lines
-        if (IsKeyPressed(KEY_THREE)) generate_mega_line(4u << 20); // one ~4 MB line
-        if (IsKeyPressed(KEY_W)) wrap_mode = !wrap_mode;
-        size_t long_start, long_end;
-        if (IsKeyPressed(KEY_F3) && find_long_line(&long_start, &long_end)) {
-            mark_start = long_start;
-            mark_end = long_end;
+        // In the find field these keys are text.
+        if (!find_focused) {
+            if (IsKeyPressed(KEY_ONE)) generate_document(10000);     // ~100 KB
+            if (IsKeyPressed(KEY_TWO)) generate_document(1000000);   // ~10 MB / 1M lines
+            if (IsKeyPressed(KEY_THREE)) generate_mega_line(4u << 20); // one ~4 MB line
+            if (IsKeyPressed(KEY_W)) wrap_mode = !wrap_mode;
+        }
+        size_t start, end;
+        if (IsKeyPressed(KEY_F3) && (finding && find_text[0] != '\0'
+                ? find_match(&start, &end) : find_long_line(&start, &end))) {
+            mark_start = start;
+            mark_end = end;
             go = (WLX_Editor_Request){
-                .select = true, .anchor = long_end, .cursor = long_start,
+                .select = true, .anchor = end, .cursor = start,
                 .reveal = WLX_EDITOR_REVEAL_CENTER,
-                .offset = long_start, .offset_end = long_end,
+                .offset = start, .offset_end = end,
             };
         }
         if (IsKeyPressed(KEY_F2)) {
@@ -198,11 +221,21 @@ int main(int argc, char **argv) {
         WLX_Rect r = { .x = 0, .y = 0, .w = w, .h = h };
 
         wlx_begin(ctx, r, wlx_process_raylib_input);
+            // The focus moves in the frame after the one that asks, so the
+            // Escape that closes the field is not the editor's as well.
+            if (wlx_mod_command_down(ctx) && wlx_is_key_pressed(ctx, WLX_KEY_F)) {
+                finding = focus_find = true;
+            } else if (finding && wlx_is_key_pressed(ctx, WLX_KEY_ESCAPE)) {
+                finding = find_focused = false;
+                focus_editor = true;
+            }
+            SetExitKey(finding ? KEY_NULL : KEY_ESCAPE);  // Escape alone closes the window
+
             BeginDrawing();
                 ClearBackground(ctx->theme->background);
 
                 wlx_layout_begin(ctx, 4, WLX_VERT,
-                    .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(30), WLX_SLOT_PX(26),
+                    .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(30), WLX_SLOT_PX(finding ? 40 : 26),
                                                 WLX_SLOT_FLEX(1), WLX_SLOT_PX(24) });
 
                     // A loop that waits has no frame rate to show; the
@@ -223,23 +256,30 @@ int main(int argc, char **argv) {
                     wlx_label(ctx, header, .font_size = 18,
                         .back_color = ctx->theme->background, .content_align = WLX_LEFT);
 
-                    char hint[200];
-                    snprintf(hint, sizeof(hint), "F3: mark the next long line | %s | %s",
-                        wrap_mode
-                            ? "wrapped rows; the vertical thumb maps hard lines (approximate)"
-                            : "drag the scrollbars; the vertical thumb is exact from the line count",
-                        wait_mode
-                            ? "F2: waiting when idle, so no frame rate"
-                            : "F2: drawing every frame");
-                    wlx_label(ctx, hint,
-                        .font_size = 14, .back_color = ctx->theme->background, .content_align = WLX_LEFT);
+                    if (finding) {
+                        wlx_inputbox(ctx, "Find (F3: next, Escape: close)", find_text, sizeof(find_text),
+                            .font_size = 18, .take_focus = focus_find, .out_focused = &find_focused);
+                        focus_find = false;
+                    } else {
+                        char hint[200];
+                        snprintf(hint, sizeof(hint), "Ctrl+F: find | F3: next long line | %s | %s",
+                            wrap_mode
+                                ? "wrapped rows; the vertical thumb maps hard lines (approximate)"
+                                : "drag the scrollbars; the vertical thumb is exact from the line count",
+                            wait_mode
+                                ? "F2: waiting when idle"
+                                : "F2: drawing every frame");
+                        wlx_label(ctx, hint,
+                            .font_size = 14, .back_color = ctx->theme->background, .content_align = WLX_LEFT);
+                    }
 
                     if (doc_buf != NULL) {
                         bool edited = wlx_editor(ctx, NULL, doc_buf, doc_cap, &doc_len,
                             .font_size = 18, .revision = doc_revision,
                             .wrap = wrap_mode, .line_numbers = wrap_mode,
                             .out_view = &view, .request = &go,
-                            .span_back_color = mark_back);
+                            .span_back_color = mark_back, .take_focus = focus_editor);
+                        focus_editor = false;
                         if (edited) mark_start = mark_end = 0;   // out of date too
                     }
 
