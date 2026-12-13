@@ -13841,9 +13841,8 @@ typedef struct {
     bool   skip_to_eof;   // no separator follows the skipped tail: the record runs to the text end
 } WLX_Text_Record_Tail;
 
-// The record's separator: a newline at visible_end, else - for a record
-// whose tail is skipped (a truncated record, or a wrapped row whose hard
-// line spent its budget) - the newline that ends the invisible tail,
+// The record's separator: a newline at visible_end, else - for a truncated
+// record, whose tail is skipped - the newline that ends the invisible tail,
 // found without measuring; the record keeps the full source range, so
 // offset math over the tail stays well-defined. A caller-supplied
 // next-line-start hint replaces the newline scan; the separator sits
@@ -14647,7 +14646,7 @@ typedef enum {
 // measure through the single-range path for tab-free widgets). A band runs
 // before the text draw so the glyphs render on top. Clipped to the band so
 // wide lines cannot spill over the field chrome. See wlx_text_range_extents
-// for the idx / geom hooks.
+// for the geom hook.
 static void wlx_text_draw_range(WLX_Rect band, const WLX_Text_Measure_Args *m,
     WLX_Text_Geom_Store *geom, const WLX_Text_Line_Record *lines, size_t count,
     size_t lo_byte, size_t hi_byte, WLX_Color color, WLX_Text_Mark mark)

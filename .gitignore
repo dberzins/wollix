@@ -77,6 +77,7 @@ tests/standalone/test_offset_stack_override
 tests/standalone/test_defaults_once
 tests/standalone/test_undo_disabled
 tests/standalone/test_wrap_pieces
+tests/standalone/test_wrap_pieces_asan
 tests/standalone/test_frame_check
 tests/standalone/test_cpp_path
 tests/standalone/test_adapter_sdl3

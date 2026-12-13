@@ -5,10 +5,12 @@
 // mock's widths, and shares only the text units with the editor. Every check
 // compares with what the editor drew, not with its buffer alone:
 //   - where pieces start, for every kind of text;
-//   - random use (typing, deleting, keys, clicks, wheel, drags, jumps, other
-//     sizes and fonts): after every frame each row on screen is the right text
-//     at the right place, the line numbers, the selection and the caret too,
-//     and the frame after it draws the same and measures nothing;
+//   - random use (typing, deleting, undo, cut and paste, keys, clicks, wheel,
+//     drags of the thumb and of a selection, jumps, compositions, edits from
+//     outside, other sizes and fonts): after every frame each row on screen is
+//     the right text at the right place, the line numbers, the selection, the
+//     caret and the scrollbar too, and the frame after it draws the same and
+//     measures nothing;
 //   - the stored rows: none is left from before an edit, and they keep to
 //     their ceiling.
 //
@@ -136,7 +138,7 @@ static bool wrapped, numbers, read_only, batched;
 static uint32_t revision;
 
 static void open_editor(float w, float h) {
-    test_ctx_init(&ctx, w, h);
+    test_ctx_init(&ctx, 1000.0f, 5000.0f);   // room for every size of the editor
     ctx.backend.measure_text = count_measure;
     if (batched) ctx.backend.measure_text_advances = count_advances;
     ctx.backend.draw_text = keep_text;
@@ -310,6 +312,7 @@ static float row_x(const Row *r, size_t at, float tab) {
 // ============================================================================
 
 static char why[300];
+static bool composing;   // the caret is drawn in the input method's string then
 static long rows_checked, carets_checked, clicks_checked, jumps_checked, scrolls_checked;
 
 #define WRONG(...) do { snprintf(why, sizeof(why), __VA_ARGS__); return false; } while (0)
@@ -394,6 +397,8 @@ static bool screen_right(void) {
     for (size_t k = top; k < row_count; k++) {
         float y = text_area.y + (float)(k - top) * lh - hidden;
         if (y >= text_area.y + text_area.h) break;
+        // A row hidden whole: the fraction above the view can round up to one.
+        if (y + lh < text_area.y + 0.01f && (next == text_count || texts[next].y > y + 0.5f)) continue;
         if (!row_drawn_right(&rows[k], y, &next)) return false;
         if (y + lh > text_area.y) {
             if (!selection_drawn_right(&rows[k], y)) return false;
@@ -411,7 +416,7 @@ static bool screen_right(void) {
 
     size_t first = row_of(view.cursor);
     if (view.line != rows[first].line) WRONG("the caret's line reads %zu, not %zu", view.line, rows[first].line);
-    if (caret_count > 0) {
+    if (caret_count > 0 && !composing) {
         float y = text_area.y + ((float)first - (float)top) * lh - hidden;
         if (first < top || fabsf(caret.x0 - text_area.x - row_x(&rows[first], view.cursor, tab_px())) > 1.01f
             || caret.y < y - 0.01f || caret.y > y + lh)
@@ -469,6 +474,137 @@ static float position(void) {
     size_t top = 0;
     (void)anchor_row(&top);
     return (float)top + editor_state()->y_frac;
+}
+
+static long bars_checked, bars_shown;
+
+// At rest the scrollbar is there when the rows do not fit at the width the text
+// has without it. Where they do fit it stays only under a view that is scrolled,
+// which the narrower text can be.
+static bool bar_right(void) {
+    if (numbers || doc_len == 0 || text_area.h < (float)font_size) return true;
+    float full = editor_w - 8.0f - WLX_TEXT_FIELD_INSET - WLX_TEXT_CARET_ROOM, shown = text_area.w;
+    bool bar = shown < full - 1.0f;
+    work_rows_out(full, tab_px());
+    bool needed = row_count > (size_t)(text_area.h / (float)font_size);
+    work_rows_out(shown, tab_px());
+    bars_checked++;
+    if (bar) bars_shown++;
+    if (needed && !bar) WRONG("no scrollbar, and the rows do not fit");
+    if (bar && !needed && position() <= 0.0f) WRONG("a scrollbar, and the rows fit");
+    return true;
+}
+
+// The frame as it stands, and two at rest after it.
+static bool settles_right(void) {
+    if (view.line_count == 0 || doc_len == 0) return true;
+    if (!screen_right()) return false;
+    WLX_Input_State calm = rest();
+    for (int i = 0; i < 2; i++) {
+        (void)frame(&calm);
+        if (!screen_right()) return false;
+    }
+    if (measures > 1 + (numbers ? 1 + text_count : 0)) WRONG("a frame at rest measured %ld times", measures);
+    return bar_right();
+}
+
+static size_t any_place(size_t limit) {
+    return wlx_text_normalize_cursor_offset(doc, doc_len, pick((unsigned)limit + 1));
+}
+
+// The application changes the text: a stretch goes, or a stretch comes.
+static void edit_from_outside(void) {
+    size_t at = any_place(doc_len);
+    if (pick(2)) {
+        size_t end = at + pick(2 * PIECE);
+        end = wlx_text_normalize_cursor_offset(doc, doc_len, end < doc_len ? end : doc_len);
+        memmove(doc + at, doc + end, doc_len - end);
+        doc_len -= end - at;
+    } else if (doc_len < 20000) {
+        size_t n = 1 + pick(600);
+        memmove(doc + at + n, doc + at, doc_len - at);
+        for (size_t i = 0; i < n; i++) doc[at + i] = pick(7) ? 'q' : pick(6) ? ' ' : '\n';
+        doc_len += n;
+    }
+    revision++;
+}
+
+// A selection dragged from the text past the top or bottom edge, some frames long.
+static bool drag_a_selection(void) {
+    if (text_area.h < 3.0f * (float)font_size) return true;
+    WLX_Input_State in = rest();
+    in.mouse_x = (int)text_area.x + 5 + (int)pick(40);
+    in.mouse_y = (int)text_area.y + font_size;
+    in.mouse_clicked = in.mouse_down = true;
+    (void)frame(&in);
+    in.mouse_clicked = false;
+    in.mouse_y = pick(2) ? (int)(text_area.y + text_area.h) + 5 + (int)pick(60)
+        : (int)text_area.y - 5 - (int)pick(60);
+    for (unsigned n = 2 + pick(12); n > 0; n--) {
+        in.mouse_x = (int)text_area.x + (int)pick(200);
+        (void)frame(&in);
+        if (doc_len > 0 && !screen_right()) return false;
+    }
+    return true;
+}
+
+// An input method's string grows at the caret; the frame after commits or drops
+// it.
+static bool compose(void) {
+    static const char *const strings[] = { "k", "ka", "kan", "kanji" };
+    composing = true;
+    bool right = true;
+    for (unsigned n = 1 + pick(4), i = 0; right && i < n; i++) {
+        WLX_Input_State in = rest();
+        strcpy(in.preedit, strings[i]);
+        in.preedit_cursor = in.preedit_sel_len = -1;
+        (void)frame(&in);
+        right = doc_len == 0 || screen_right();
+    }
+    composing = false;
+    return right;
+}
+
+// The uses that act on more than a place: what they do to the text is the
+// editor's affair, and after each the screen has to be right.
+static bool use_more(void) {
+    WLX_Input_State in = rest();
+    uint32_t command = test_command_mod();
+    switch (pick(12)) {
+    case 0: press(&in, WLX_KEY_Z, command); break;
+    case 1: press(&in, WLX_KEY_Z, command | WLX_MOD_SHIFT); break;
+    case 2: {
+        size_t from = any_place(doc_len), to = from + pick(3 * PIECE);
+        request = (WLX_Editor_Request){ .select = true, .anchor = from, .cursor = to };
+        press(&in, pick(2) ? WLX_KEY_X : WLX_KEY_C, command);
+        break;
+    }
+    case 3: case 4: press(&in, WLX_KEY_V, command); break;
+    case 5: press(&in, pick(2) ? WLX_KEY_BACKSPACE : WLX_KEY_DELETE, pick(2) ? WLX_MOD_CTRL : 0); break;
+    case 6: if (!drag_a_selection()) return false; break;
+    case 7:
+        if (!compose()) return false;
+        if (pick(2)) strcpy(in.text_input, "KANJI");
+        break;
+    case 8: edit_from_outside(); break;
+    case 9:
+        press(&in, WLX_KEY_A, command);
+        if (pick(4) == 0) {
+            (void)frame(&in);
+            in = rest();
+            strcpy(in.text_input, "z");
+        }
+        break;
+    case 10: strcpy(in.text_input, "several words at once \n"); break;
+    case 11:
+        wrapped = false;
+        (void)frame(&in);
+        wrapped = true;
+        break;
+    default: break;
+    }
+    (void)frame(&in);
+    return settles_right();
 }
 
 static bool use_once(bool *dragging, int *drag_y) {
@@ -638,17 +774,20 @@ TEST(pieces_random_use_draws_the_right_rows) {
         int drag_y = 0;
         for (int f = 0; ok && f < 45; f++, frames++) {
             if (doc_len > sizeof(doc) / 2) break;
-            ok = use_once(&dragging, &drag_y);
+            ok = !dragging && pick(2) ? use_more()
+                : use_once(&dragging, &drag_y) && (dragging || bar_right());
             if (!ok) fprintf(stderr, "seed %u, frame %d: %s\n", s, f, why);
         }
         wlx_context_destroy(&ctx);
         ASSERT_TRUE(ok);
     }
-    printf("    %ld frames, %ld rows, %ld carets, %ld clicks, %ld jumps, %ld wheel steps\n",
-        frames, rows_checked, carets_checked, clicks_checked, jumps_checked, scrolls_checked);
+    printf("    %ld frames, %ld rows, %ld carets, %ld clicks, %ld jumps, %ld wheel steps, %ld of %ld with a bar\n",
+        frames, rows_checked, carets_checked, clicks_checked, jumps_checked, scrolls_checked,
+        bars_shown, bars_checked);
     ASSERT_TRUE(rows_checked > 30000);
-    ASSERT_TRUE(carets_checked > 2000 && clicks_checked > 50);
-    ASSERT_TRUE(jumps_checked > 100 && scrolls_checked > 100);
+    ASSERT_TRUE(carets_checked > 2000 && clicks_checked > 30);
+    ASSERT_TRUE(jumps_checked > 50 && scrolls_checked > 50);
+    ASSERT_TRUE(bars_shown > 200 && bars_checked - bars_shown > 200);
 }
 
 // ============================================================================

@@ -341,7 +341,7 @@ derive; there is no end-of-frame write-back). As a dataflow:
 
 ```mermaid
 flowchart TD
-    anchor["anchor (first_line, first_row, y_frac) - THE scroll state"] --> derive["scroll limits: derive scroll_y (pseudo-pixels under wrap)"]
+    anchor["anchor (first_line, first_piece, first_row, y_frac) - THE scroll state"] --> derive["scroll limits: derive scroll_y (pseudo-pixels under wrap)"]
     derive --> wheel["wheel"]
     derive --> thumb["vertical thumb drag"]
     derive --> auto["mouse auto-scroll"]
@@ -362,7 +362,7 @@ Summary only — the site-local comments carry the full rationale.
 | Value | Written by (phase) | Read by |
 |---|---|---|
 | `scroll_y` (derived view of the anchor; pseudo-pixels under wrap) | Derived in scroll limits (13); wheel/thumb (14); mouse auto-scroll (15); linear reveal (16, derived from the anchor it placed; again in 18 when the reveal settles); wrapped window build's bottom clamp (18) — every other writer decomposes into the anchor at its site | Caret input (15), caret-follow (16), window builds (18), carets and bars (20) |
-| Anchor `(first_line, first_row, y_frac)` (persistent, THE authoritative scroll state) | Wrap-toggle remap (3); anchor clamp (12); limits clamp normalization (13); gesture-site decomposes (14, 15); both reveals (16; the linear one again in 18 when it settles); wrapped build bottom clamp (18) | Scroll limits (13), wrap hit/auto-scroll (15), wrapped caret-follow (16), window builds (18), gutter (19), linear caret placement (20) |
+| Anchor `(first_line, first_piece, first_row, y_frac)` (persistent, THE authoritative scroll state) | Wrap-toggle remap (3); anchor clamp (12); limits clamp normalization (13); gesture-site decomposes (14, 15); both reveals (16; the linear one again in 18 when it settles); wrapped build bottom clamp (18) | Scroll limits (13), wrap hit/auto-scroll (15), wrapped caret-follow (16), window builds (18), gutter (19), linear caret placement (20) |
 | `h_reach_open` (persistent, cross-frame) | Both window builds (18); rebuilt-document release (17) | Next frame: band resolve (10, bar visibility), scroll limits (13, open reach limit) |
 | `max_line_w` (persistent, monotone per document generation) | Grown by the linear window build (18); zeroed by the rebuilt-document release (17) | Band resolve (10), scroll limits (13), carets and bars (20, thumb range) |
 | Wrapped bottom anchor cache (persistent, end-relative) | Filled on a miss by scroll limits (13) or the wrapped build's bottom clamp (18); shifted or dropped by the index rebuild (9); dropped by the environment check (11) | Scroll limits (13, thumb range end), wrapped build bottom clamp (18) |

@@ -24,7 +24,7 @@ Wollix through `find_package`.
 make test                          # the runner, the standalone programs, the web host tests
 ./tests/test_runner grid text_probe  # only the named suites; an unknown name fails the run
 make perf-test                     # the runner with WLX_PERF: the allocator-counting tests
-make test-asan                     # the runner under ASan and UBSan, leak detection on
+make test-asan                     # the runner and test_wrap_pieces under ASan and UBSan, leak detection on
 make test-sdl3                     # the SDL3 adapter, headless
 make test-raylib                   # the Raylib adapter, against a stand-in for its input calls
 make perf-editor                   # editor frame cost against document size; run it alone

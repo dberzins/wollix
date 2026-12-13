@@ -390,14 +390,21 @@ $(PERF_TEST_BIN): $(TEST_DIR)/test_main.c $(wildcard $(TEST_DIR)/*.c) $(wildcard
 # behaviour halts the run, so a UB defect fails the gate instead of printing
 # a runtime error the run then passes.
 TEST_ASAN_BIN = $(TEST_DIR)/test_runner_asan
+WRAP_PIECES_ASAN_BIN = $(SOLO_DIR)/test_wrap_pieces_asan
 SANITIZE_FLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer
 ASAN_DETECT_LEAKS ?= 1
 
-test-asan: $(TEST_ASAN_BIN)
+test-asan: $(TEST_ASAN_BIN) $(WRAP_PIECES_ASAN_BIN)
 	ASAN_OPTIONS=detect_leaks=$(ASAN_DETECT_LEAKS) UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ./$(TEST_ASAN_BIN)
+	ASAN_OPTIONS=detect_leaks=$(ASAN_DETECT_LEAKS) UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ./$(WRAP_PIECES_ASAN_BIN)
 
 $(TEST_ASAN_BIN): $(TEST_DIR)/test_main.c $(wildcard $(TEST_DIR)/*.c) $(wildcard $(TEST_DIR)/*.h) $(wildcard $(TEST_DIR)/fixtures/*.h) $(DASHBOARD_HEADERS) wollix.h wollix_editor.h wollix_wasm.h
 	$(CC) $(BASE_CFLAGS) $(SANITIZE_FLAGS) -I. -o $@ $(TEST_DIR)/test_main.c $(TEST_DIR)/test_second_tu.c -lm
+
+# The random use of long wrapped lines is the widest walk over offsets there is,
+# so it runs under the sanitizers too.
+$(WRAP_PIECES_ASAN_BIN): $(SOLO_DIR)/test_wrap_pieces.c $(TEST_DIR)/tests.h $(TEST_DIR)/test_mock_backend.h wollix.h wollix_editor.h
+	$(CC) $(BASE_CFLAGS) $(SANITIZE_FLAGS) -DWLX_EDITOR_WRAP_PIECE_BYTES=200 -I. -I$(TEST_DIR) -o $@ $(SOLO_DIR)/test_wrap_pieces.c -lm
 
 # Editor perf gate: frame cost flat with document size (100 KB vs 10 MB),
 # idle frames free of O(document) work. Optimized build, headless (mock
@@ -414,7 +421,7 @@ test-demos: $(DEFAULT_TARGETS) $(DASHBOARD_BIN)
 	@echo "All demos built successfully."
 
 clean:
-	rm -f $(TARGETS) $(PERF_TARGETS) $(DASHBOARD_BIN) $(DASHBOARD_SDL3_BIN) $(DASHBOARD_PERF_BIN) $(TEST_BIN) $(SINGLE_PASS_BIN) $(HARD_ASSERT_BIN) $(CONFIG_OVERRIDE_BIN) $(OFFSET_STACK_OVERRIDE_BIN) $(UNDO_DISABLED_BIN) $(WRAP_PIECES_BIN) $(FRAME_CHECK_BIN) $(DEFAULTS_ONCE_BIN) $(CPP_PATH_BIN) $(TEST_SDL3_BIN) $(TEST_RAYLIB_BIN) $(PERF_TEST_BIN) $(TEST_ASAN_BIN) $(PERF_EDITOR_BIN) $(WASM_SRC_DIR)/gallery.wasm $(WASM_SRC_DIR)/index.html
+	rm -f $(TARGETS) $(PERF_TARGETS) $(DASHBOARD_BIN) $(DASHBOARD_SDL3_BIN) $(DASHBOARD_PERF_BIN) $(TEST_BIN) $(SINGLE_PASS_BIN) $(HARD_ASSERT_BIN) $(CONFIG_OVERRIDE_BIN) $(OFFSET_STACK_OVERRIDE_BIN) $(UNDO_DISABLED_BIN) $(WRAP_PIECES_BIN) $(FRAME_CHECK_BIN) $(DEFAULTS_ONCE_BIN) $(CPP_PATH_BIN) $(TEST_SDL3_BIN) $(TEST_RAYLIB_BIN) $(PERF_TEST_BIN) $(TEST_ASAN_BIN) $(WRAP_PIECES_ASAN_BIN) $(PERF_EDITOR_BIN) $(WASM_SRC_DIR)/gallery.wasm $(WASM_SRC_DIR)/index.html
 	rm -rf $(WASM_SITE_DIR) $(GALLERY_WASM_SITE_DIR) $(WEB_CHECK_DIR)
 
 # Help target

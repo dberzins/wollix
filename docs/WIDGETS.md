@@ -1950,7 +1950,9 @@ break (after the last word, where the row keeps its space).
 
   A smaller value makes jumps and keystrokes in such lines cheaper and short
   rows more frequent. It has to be larger than 128.
-  `WLX_TEXT_LINE_MAX_UNITS` has no effect on wrapped lines.
+  `WLX_TEXT_LINE_MAX_UNITS` does not limit a wrapped line. It only sets how
+  much of the laid-out text is kept for the frames that follow, so a lower
+  value costs measuring when the view moves.
 - Clipboard: Raylib and SDL3 round-trip multi-MB transfers uncapped
   (measured at 10 MB); paste is bounded by `buffer_cap`, truncating on a
   text-unit (grapheme cluster) boundary.

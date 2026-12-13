@@ -397,15 +397,17 @@ from one start: a whole hard line, as long as it is no longer than
 ```
 
 - **A piece's start depends on the text alone,** not on a width, a font or
-  another piece. It is worked out when needed, from a look at 128 bytes at
-  most, and stored nowhere, so a resize leaves nothing to correct and a jump
-  lays out the pieces around its target only.
+  another piece. It is worked out when needed, from the text around that
+  distance, and stored nowhere, so a resize leaves nothing to correct and a
+  jump lays out the pieces around its target only.
 - **Each piece starts a row.** Its last row ends where it does, so that row can
   be short. The break is a soft one like any other: the caret at it belongs to
   the row it starts, and HOME, END, UP, DOWN, clicks and selections pass over
   it as they pass over the others.
 - **Two distances inside one long character** (a letter with a thousand marks)
-  have the same start, and are one piece.
+  have the same start, and are one piece. Such a character is the one thing
+  whose length a frame still pays for, wrapped or not: it is walked whole to
+  find where it ends.
 - **Nothing outside the editor sees pieces.** The gutter numbers a line once, and
   the view report and the span queries give the line of the document.
 
