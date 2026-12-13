@@ -117,7 +117,10 @@ by one boundary predicate (`wlx_text_unit_boundary`):
 2. a pictographic codepoint (U+2600-27BF, U+1F000-1FAFF) joins a ZWJ
    before it, so ZWJ emoji sequences are one unit;
 3. regional indicators (U+1F1E6-1F1FF) pair up, so a flag is one unit
-   and a run of them splits in twos;
+   and a run of them splits in twos. Which of them pair is counted from the
+   run's start, for up to 256 flags in a row; past those each half of a flag
+   is a unit of its own, so that a step costs the same anywhere in a long
+   run;
 4. a control (C0, DEL, C1), a malformed byte, the text start and the text
    end never join on either side.
 

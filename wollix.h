@@ -11224,7 +11224,8 @@ static inline bool wlx_text_range_is_utf8_safe(const char *text, size_t length, 
 //   2. a pictographic codepoint joins a ZWJ before it (GB11, without the
 //      check that the ZWJ itself follows a pictographic - the one
 //      recorded over-join);
-//   3. regional indicators join in pairs (GB12/GB13);
+//   3. regional indicators join in pairs (GB12/GB13), counted back at most
+//      WLX_TEXT_RI_RUN_MAX of them: further into a run each stands alone;
 //   4. a control (C0, DEL, C1), a malformed byte, the text start and the
 //      text end never join on either side (GB4/GB5).
 // Hangul jamo composition, spacing marks, prepends and conjuncts are not
@@ -11288,12 +11289,19 @@ static inline bool wlx_text_unit_lead_may_join(unsigned char lead) {
     }
 }
 
-// Number of consecutive regional indicators ending exactly at pos,
-// matched on the encoded form F0 9F 87 A6..BF without decoding.
+// How far back a run of regional indicators is counted to tell which of them
+// pair up: without a limit every step through a run walks it from its start.
+// Even, so that the pairs up to the limit stay pairs, and those past it all
+// read as an even count, a boundary.
+#define WLX_TEXT_RI_RUN_MAX 512
+
+// Number of consecutive regional indicators ending exactly at pos, at most
+// WLX_TEXT_RI_RUN_MAX, matched on the encoded form F0 9F 87 A6..BF without
+// decoding.
 static inline size_t wlx_text_ri_run_before(const char *text, size_t pos) {
     const unsigned char *b = (const unsigned char *)text;
     size_t n = 0;
-    while (pos >= 4 && b[pos - 4] == 0xF0u && b[pos - 3] == 0x9Fu && b[pos - 2] == 0x87u
+    while (n < WLX_TEXT_RI_RUN_MAX && pos >= 4 && b[pos - 4] == 0xF0u && b[pos - 3] == 0x9Fu && b[pos - 2] == 0x87u
         && b[pos - 1] >= 0xA6u && b[pos - 1] <= 0xBFu) {
         n++;
         pos -= 4;

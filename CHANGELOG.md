@@ -71,6 +71,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the document's end, a height changed by less than a row left the last row
   of a `.wrap` editor cut, or a gap below it, until the height changed by
   more.
+- **A long run of flag emoji no longer slows the text widgets down.** Telling
+  where one flag ends counted back to the first flag of the run, for every one
+  of them: a jump into a line of 40,000 took a third of a second. It now counts
+  256 flags back at most. In a longer run each flag after those is two
+  characters, its halves, to the caret and to Backspace.
 - **The caret's row shows whole in documents of millions of lines.** An
   unwrapped `wlx_editor` of two million lines could cut it by several
   pixels.

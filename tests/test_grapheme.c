@@ -99,6 +99,33 @@ TEST(gr_regional_indicators_pair_by_parity) {
     GR_BOUNDS(GR_RI_L "x" GR_RI_L GR_RI_V, 0, 4, 5, 13);
 }
 
+// A run longer than the count looks back: its first 256 flags are whole, and
+// after them each half stands alone, the same forward, backward and asked
+// directly. What follows the run is not touched by it.
+TEST(gr_regional_indicators_count_back_a_bounded_run) {
+    enum { WHOLE = WLX_TEXT_RI_RUN_MAX / 2, FLAGS = WHOLE + 40 };
+    static char s[FLAGS * 8 + 16];
+    size_t len = 0;
+    for (int i = 0; i < FLAGS; i++) { memcpy(s + len, GR_FLAG, 8); len += 8; }
+    size_t run = len;
+    memcpy(s + len, "x" GR_FLAG, 9);
+    len += 9;
+
+    size_t pos = 0, units = 0;
+    while (pos < run) {
+        size_t next = wlx_text_unit_next(s, len, pos);
+        ASSERT_EQ_INT(units < WHOLE ? 8 : 4, (long)(next - pos));
+        ASSERT_TRUE(wlx_text_unit_boundary(s, len, next));
+        ASSERT_EQ_INT((long)pos, (long)wlx_text_unit_prev(s, len, next));
+        pos = next;
+        units++;
+    }
+    ASSERT_EQ_INT(WHOLE + 2 * (FLAGS - WHOLE), (long)units);
+    ASSERT_EQ_INT((long)run + 1, (long)wlx_text_unit_next(s, len, run));
+    ASSERT_EQ_INT((long)len, (long)wlx_text_unit_next(s, len, run + 1));
+    ASSERT_TRUE(wlx_text_ri_run_before(s, run) == WLX_TEXT_RI_RUN_MAX);
+}
+
 TEST(gr_controls_and_malformed_never_join) {
     GR_BOUNDS("\n" GR_MARK, 0, 1, 3);
     GR_BOUNDS("\r\n" GR_MARK, 0, 1, 2, 4);   // CR LF is the separator grammar's
@@ -375,6 +402,7 @@ SUITE(grapheme) {
     RUN_TEST(gr_zwj_sequences);
     RUN_TEST(gr_variation_selectors_and_modifiers);
     RUN_TEST(gr_regional_indicators_pair_by_parity);
+    RUN_TEST(gr_regional_indicators_count_back_a_bounded_run);
     RUN_TEST(gr_controls_and_malformed_never_join);
     RUN_TEST(gr_stacked_marks_are_one_unit);
     RUN_TEST(gr_steppers_are_exact_inverses_over_corpus);
