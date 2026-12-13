@@ -78,6 +78,7 @@ static void check_defaults(void) {
     WLX_Button_Opt copy = bo;
     copy.content_align = WLX_CENTER;
     CHECK(copy.from_defaults && copy.content_align == WLX_CENTER);
+    CHECK(!copy.disabled && !copy.take_focus);
 
     // Every defaults function, through the registry.
 #define G(group)
@@ -102,6 +103,27 @@ static WLX_Color count_back(const WLX_Text_Span_Query *q, size_t *span_end, void
 static WLX_Text_Style count_transform(WLX_Text_Style style, void *user) {
     (*(int *)user)++;
     return style;
+}
+
+// A field asks for the focus through its assigned option and has it a frame
+// later.
+static void check_take_focus(void) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    char text[16] = "";
+    bool focused = false;
+    for (int frame = 0; frame < 3; frame++) {
+        test_frame_begin(&ctx, 390, 290, false, false);
+        wlx_layout_begin_impl(&ctx, 1, WLX_VERT, wlx_layout_opt_defaults(), __FILE__, __LINE__);
+        WLX_Inputbox_Opt io = wlx_inputbox_opt_defaults();
+        io.take_focus = frame == 1;
+        io.out_focused = &focused;
+        wlx_inputbox_impl(&ctx, NULL, text, sizeof(text), io, __FILE__, __LINE__);
+        wlx_layout_end(&ctx);
+        test_frame_end(&ctx);
+        CHECK(focused == (frame == 2));
+    }
+    wlx_context_destroy(&ctx);
 }
 
 static void check_v09_entries(void) {
@@ -239,6 +261,7 @@ int main(void) {
     check_literals();
     check_defaults();
     check_v09_entries();
+    check_take_focus();
     check_auto_begins();
     check_frame();
     if (g_failures == 0) {

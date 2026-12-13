@@ -4,11 +4,13 @@
 // on asks once; the user comes first (a press drops the request, a press held
 // on a widget makes it wait, its release frame included); both sides report the
 // move once; a field gets its caret without the ring, anything else the ring.
-// Ends with a random run against a small model of those rules.
+// A random run checks the rules against a small model of them.
 // Included from test_main.c (single TU build).
 //
-// Raw wlx_get_interaction queries with fixed rects and stable string ids, one
-// below the other, in the test_tab_traversal.c style.
+// The rules are tested on raw wlx_get_interaction queries with fixed rects and
+// stable string ids, one below the other, in the test_tab_traversal.c style. The
+// second half is the .take_focus option: that every widget passes it on, and a
+// search bar over an editor, where what counts is which field the text reaches.
 
 #define FRQ_FIELD  (WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS)
 #define FRQ_BUTTON (WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD)
@@ -663,6 +665,391 @@ TEST(focus_request_random_run) {
     ASSERT_TRUE(presses > 500);
 }
 
+// ============================================================================
+// The option on the widgets
+// ============================================================================
+
+#include "option_structs.h"
+
+typedef struct {
+    bool on, open, focused;
+    int radio, sel, hits;
+    float v;
+    char buf[64];
+    size_t len;
+} FRQ_Widget;
+
+// Draw one widget of the named option struct, with .take_focus set or not.
+// False when there is no case for it.
+static bool frq_widget(WLX_Context *ctx, const char *kind, bool take, FRQ_Widget *w) {
+    static const char *rows[] = { "x", "y" };
+    if (strcmp(kind, "button") == 0)
+        w->hits += wlx_button(ctx, "w", .take_focus = take);
+    else if (strcmp(kind, "checkbox") == 0)
+        wlx_checkbox(ctx, "w", &w->on, .take_focus = take);
+    else if (strcmp(kind, "toggle") == 0)
+        wlx_toggle(ctx, "w", &w->on, .take_focus = take);
+    else if (strcmp(kind, "radio") == 0)
+        wlx_radio(ctx, "w", &w->radio, 1, .take_focus = take);
+    else if (strcmp(kind, "slider") == 0)
+        wlx_slider(ctx, "w", &w->v, .take_focus = take);
+    else if (strcmp(kind, "inputbox") == 0)
+        wlx_inputbox(ctx, NULL, w->buf, sizeof w->buf, .font_size = 10, .take_focus = take);
+    else if (strcmp(kind, "textarea") == 0)
+        wlx_textarea(ctx, NULL, w->buf, sizeof w->buf, .font_size = 10, .take_focus = take);
+    else if (strcmp(kind, "editor") == 0)
+        wlx_editor(ctx, NULL, w->buf, sizeof w->buf, &w->len, .font_size = 10, .take_focus = take);
+    else if (strcmp(kind, "dropdown") == 0)
+        wlx_dropdown(ctx, "w", &w->sel, rows, 2, .take_focus = take);
+    else if (strcmp(kind, "menu_button") == 0) {
+        if (wlx_menu_button_begin(ctx, "w", &w->open, .take_focus = take)) wlx_menu_end(ctx);
+    } else if (strcmp(kind, "menu_item") == 0) {
+        bool open = true;
+        if (wlx_menu_begin(ctx, &open, 200, 100, .width = 100)) {
+            wlx_menu_item(ctx, "first");
+            w->hits += wlx_menu_item(ctx, "w", .take_focus = take);
+            wlx_menu_end(ctx);
+        }
+    } else if (strcmp(kind, "container") == 0) {
+        WLX_Interaction it = {0};
+        wlx_layout_begin(ctx, 1, WLX_VERT,
+            .interact = WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD
+                | (take ? (uint32_t)WLX_INTERACT_TAKE_FOCUS : 0u),
+            .interact_out = &it);
+        wlx_layout_end(ctx);
+        w->hits += it.clicked;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+// Whether the widget reacted to a key only its holder gets: text in a field,
+// Space on a button-like one (a list or a menu opens on a layer of its own),
+// Right on a slider. `known` is false when there is no case for the widget.
+static bool frq_widget_reacts(const char *kind, bool take, bool *known) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    FRQ_Widget w = {0};
+    char other[32] = "";
+    bool opened = false;
+    int base_layer = strcmp(kind, "menu_item") == 0 ? 1 : 0;
+    for (int f = 0; f < 8; f++) {
+        WLX_Input_State in = {0};
+        in.preedit_cursor = in.preedit_sel_len = -1;
+        in.mouse_x = 50;
+        in.mouse_y = f < 2 ? 15 : 290;
+        if (f == 1) in.mouse_down = in.mouse_clicked = true;   // the other field has it first
+        if (f == 5) {
+            if (strcmp(kind, "slider") == 0) in.keys_pressed[WLX_KEY_RIGHT] = true;
+            else in.keys_pressed[WLX_KEY_SPACE] = true;
+            strcpy(in.text_input, "k");
+        }
+        test_frame_begin_input(&ctx, &in);
+        wlx_layout_begin(&ctx, 2, WLX_VERT, .padding = 0, .gap = 0,
+            .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(30), WLX_SLOT_PX(100) });
+        wlx_inputbox(&ctx, NULL, other, sizeof other, .font_size = 10);
+        *known = frq_widget(&ctx, kind, take && f == 3, &w);
+        wlx_layout_end(&ctx);
+        test_frame_end(&ctx);
+        const WLX_Candidate_List *c = &ctx.cands[ctx.cand_frame & 1];
+        for (size_t i = 0; i < c->count; i++) opened = opened || c->items[i].layer > base_layer;
+    }
+    wlx_context_destroy(&ctx);
+    bool field = strcmp(other, "k") == 0;        // the key went to one place
+    bool reacted = w.hits > 0 || w.on || w.open || w.radio == 1 || w.v > 0.0f || w.buf[0] != '\0' || opened;
+    return reacted && !field;
+}
+
+// Every option struct with the shared state fields has the option, and it has to
+// do something on each: the registry names them, so a new widget without a case
+// here fails. The textarea shares the inputbox's struct; a container asks with
+// the flag.
+TEST(take_focus_works_on_every_widget_that_has_it) {
+#define G(group) #group " "
+#define X(name, type, groups) { #name, "" groups },
+    static const struct { const char *name, *groups; } all[] = {
+        OPTION_STRUCTS(X)
+        { "textarea", "WIDGET_STATE " }, { "container", "WIDGET_STATE " },
+    };
+#undef X
+#undef G
+    int widgets = 0;
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) {
+        if (strstr(all[i].groups, "WIDGET_STATE ") == NULL) continue;
+        widgets++;
+        bool known = false;
+        bool reacts = frq_widget_reacts(all[i].name, true, &known);
+        if (!known || !reacts) printf("    %s: %s\n", all[i].name, known ? "did not take the focus" : "no case");
+        ASSERT_TRUE(known);
+        ASSERT_TRUE(reacts);
+        ASSERT_FALSE(frq_widget_reacts(all[i].name, false, &known));   // the key alone does nothing
+    }
+    ASSERT_EQ_INT(12, widgets);
+}
+
+// ============================================================================
+// A search bar over an editor
+// ============================================================================
+
+// Ctrl+F (Cmd+F on macOS), a Find button, a menu's Find item and "/" ask for the
+// search field; Escape in it closes the bar and gives the editor the focus.
+// What counts is where the text goes.
+typedef struct {
+    WLX_Context ctx;
+    char query[64], doc[128];
+    size_t len;
+    bool bar, menu, slash;                       // what is shown; "/" is a shortcut
+    bool want_search, want_editor;
+    bool search_on, editor_on;
+    WLX_Editor_View view;
+    WLX_Input_State in;
+} FRQ_App;
+
+static void frq_app_init(FRQ_App *a) {
+    memset(a, 0, sizeof *a);
+    test_ctx_init(&a->ctx, 400, 300);
+    strcpy(a->doc, "abcdefghijklmnopqrstuvwxyz");
+    a->len = strlen(a->doc);
+    a->in.mouse_x = 390;
+    a->in.mouse_y = 15;
+    a->in.preedit_cursor = a->in.preedit_sel_len = -1;
+}
+
+static void frq_app_frame(FRQ_App *a) {
+    WLX_Context *c = &a->ctx;
+    test_frame_begin_input(c, &a->in);
+    bool find = wlx_mod_command_down(c) && wlx_is_key_pressed(c, WLX_KEY_F);
+    if (a->slash && !a->search_on && a->in.text_input[0] == '/') find = true;
+    if (a->search_on && wlx_is_key_pressed(c, WLX_KEY_ESCAPE)) {
+        a->bar = false;
+        a->want_editor = true;
+    }
+    wlx_layout_begin(c, 3, WLX_VERT, .padding = 0, .gap = 0,
+        .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(30), WLX_SLOT_PX(30), WLX_SLOT_FLEX(1) });
+    if (wlx_button(c, "Find", .width = 100)) find = true;
+    if (find) a->bar = a->want_search = true;
+    if (a->bar) {
+        wlx_inputbox(c, NULL, a->query, sizeof a->query, .font_size = 10,
+            .take_focus = a->want_search, .out_focused = &a->search_on);
+        a->want_search = false;
+    } else {
+        a->search_on = false;
+        wlx_label(c, "");
+    }
+    wlx_editor(c, NULL, a->doc, sizeof a->doc, &a->len, .font_size = 10, .read_only = a->slash,
+        .take_focus = a->want_editor, .out_focused = &a->editor_on, .out_view = &a->view);
+    a->want_editor = false;
+    if (a->menu && wlx_menu_begin(c, &a->menu, 200, 100, .width = 100)) {
+        if (wlx_menu_item(c, "Find")) a->bar = a->want_search = true;
+        wlx_menu_end(c);
+    }
+    wlx_layout_end(c);
+    test_frame_end(c);
+    memset(a->in.keys_pressed, 0, sizeof a->in.keys_pressed);
+    memset(a->in.text_input, 0, sizeof a->in.text_input);
+    a->in.modifiers = 0;
+    a->in.mouse_clicked = false;
+}
+
+static void frq_app_frames(FRQ_App *a, int n) { while (n-- > 0) frq_app_frame(a); }
+
+static void frq_app_type(FRQ_App *a, const char *text) {
+    for (; *text != '\0'; text++) {
+        a->in.text_input[0] = *text;
+        frq_app_frame(a);
+    }
+}
+
+static void frq_app_click(FRQ_App *a, int x, int y) {
+    a->in.mouse_x = x;
+    a->in.mouse_y = y;
+    a->in.mouse_down = a->in.mouse_clicked = true;
+    frq_app_frame(a);
+    a->in.mouse_down = false;
+    frq_app_frame(a);
+}
+
+static void frq_app_ctrl_f(FRQ_App *a) {
+    a->in.modifiers = test_command_mod();
+    a->in.keys_pressed[WLX_KEY_F] = true;
+    frq_app_frame(a);
+}
+
+// Ctrl+F, type, Escape, type: each text arrives whole, and only where the focus
+// is. Escape is pressed once and does not take the editor's focus again.
+TEST(take_focus_search_and_back) {
+    FRQ_App a;
+    frq_app_init(&a);
+    frq_app_frame(&a);
+    frq_app_click(&a, 2, 70);
+    ASSERT_TRUE(a.editor_on);
+    for (int round = 0; round < 2; round++) {
+        frq_app_ctrl_f(&a);
+        frq_app_frame(&a);
+        ASSERT_TRUE(a.search_on);
+        ASSERT_FALSE(a.editor_on);
+        frq_app_type(&a, round == 0 ? "one" : "two");
+        ASSERT_EQ_STR(round == 0 ? "one" : "onetwo", a.query);
+        ASSERT_EQ_STR(round == 0 ? "abcdefghijklmnopqrstuvwxyz" : "123abcdefghijklmnopqrstuvwxyz", a.doc);
+        a.in.keys_pressed[WLX_KEY_ESCAPE] = true;
+        frq_app_frames(&a, 2);
+        ASSERT_TRUE(a.editor_on);
+        frq_app_type(&a, round == 0 ? "123" : "45");
+    }
+    ASSERT_EQ_STR("onetwo", a.query);
+    ASSERT_EQ_STR("12345abcdefghijklmnopqrstuvwxyz", a.doc);
+    ASSERT_EQ_ID(0, wlx_focused_id(&a.ctx));     // a mouse and keyboard session, no ring
+    wlx_context_destroy(&a.ctx);
+}
+
+// The same by Enter on the button the ring is on, by a click on it, and by a
+// menu's item, whose menu closes over the field.
+TEST(take_focus_from_a_button_and_a_menu) {
+    for (int how = 0; how < 3; how++) {
+        FRQ_App a;
+        frq_app_init(&a);
+        a.menu = how == 2;
+        frq_app_frames(&a, 2);
+        if (how == 0) {
+            a.in.keys_pressed[WLX_KEY_TAB] = true;
+            frq_app_frame(&a);
+            a.in.keys_pressed[WLX_KEY_ENTER] = true;
+            frq_app_frame(&a);
+        } else if (how == 1) {
+            frq_app_click(&a, 50, 15);
+        } else {
+            frq_app_click(&a, 250, 110);
+            ASSERT_FALSE(a.menu);
+        }
+        frq_app_frames(&a, 2);                   // a menu is drawn after the field, so it asks a frame later
+        ASSERT_TRUE(a.search_on);
+        ASSERT_EQ_INT(how == 0, wlx_focused_id(&a.ctx) != 0);
+        frq_app_type(&a, "hit");
+        ASSERT_EQ_STR("hit", a.query);
+        ASSERT_EQ_STR("abcdefghijklmnopqrstuvwxyz", a.doc);
+        wlx_context_destroy(&a.ctx);
+    }
+}
+
+// A shortcut that is text itself is not typed into the field it opens, and the
+// text of the asking frame is the old holder's.
+TEST(take_focus_text_of_the_asking_frame) {
+    FRQ_App a;
+    frq_app_init(&a);
+    a.slash = true;
+    frq_app_frame(&a);
+    frq_app_click(&a, 2, 70);
+    frq_app_type(&a, "/");
+    frq_app_frame(&a);
+    ASSERT_TRUE(a.search_on);
+    ASSERT_EQ_STR("", a.query);
+    frq_app_type(&a, "a/b");                     // in the field it is text
+    ASSERT_EQ_STR("a/b", a.query);
+    wlx_context_destroy(&a.ctx);
+
+    frq_app_init(&a);
+    frq_app_frame(&a);
+    frq_app_click(&a, 2, 70);
+    a.bar = a.want_search = true;
+    frq_app_type(&a, "123");                     // the first in the asking frame
+    ASSERT_EQ_STR("1abcdefghijklmnopqrstuvwxyz", a.doc);
+    ASSERT_EQ_STR("23", a.query);
+    wlx_context_destroy(&a.ctx);
+}
+
+// A composition ends in the old field as it does when the user clicks elsewhere:
+// its text stays there. The field that composes and asks for itself goes on.
+TEST(take_focus_and_a_composition) {
+    FRQ_App a;
+    frq_app_init(&a);
+    frq_app_frame(&a);
+    frq_app_click(&a, 2, 70);
+    strcpy(a.in.preedit, "ka");
+    frq_app_frame(&a);
+    ASSERT_TRUE(wlx_text_composing(&a.ctx));
+    a.bar = a.want_search = true;
+    frq_app_frame(&a);                           // asks
+    frq_app_frame(&a);                           // the move; the platform still holds the string
+    a.in.preedit[0] = '\0';
+    frq_app_frames(&a, 2);
+    ASSERT_TRUE(a.search_on);
+    ASSERT_FALSE(wlx_text_composing(&a.ctx));
+    ASSERT_EQ_STR("kaabcdefghijklmnopqrstuvwxyz", a.doc);
+    ASSERT_EQ_STR("", a.query);
+
+    strcpy(a.in.preedit, "ni");
+    frq_app_frame(&a);
+    a.want_search = true;
+    for (int f = 0; f < 3; f++) {
+        frq_app_frame(&a);
+        ASSERT_TRUE(a.search_on);
+        ASSERT_TRUE(wlx_text_composing(&a.ctx));
+    }
+    a.in.preedit[0] = '\0';
+    frq_app_type(&a, "N");
+    ASSERT_EQ_STR("N", a.query);
+    wlx_context_destroy(&a.ctx);
+}
+
+// Text being selected with the mouse: the selection grows to where the button is
+// let go, and then the focus moves.
+TEST(take_focus_waits_for_a_text_selection) {
+    FRQ_App a;
+    frq_app_init(&a);
+    frq_app_frame(&a);
+    a.in.mouse_x = 20;
+    a.in.mouse_y = 70;
+    a.in.mouse_down = a.in.mouse_clicked = true;
+    frq_app_frame(&a);
+    size_t half = 0;
+    for (int f = 1; f <= 6; f++) {
+        a.in.mouse_x = 20 + f * 15;
+        if (f == 3) a.bar = a.want_search = true;
+        frq_app_frame(&a);
+        if (f == 3) half = a.view.cursor;
+        ASSERT_TRUE(a.editor_on);
+    }
+    size_t whole = a.view.cursor;
+    ASSERT_TRUE(whole > half);
+    a.in.mouse_down = false;
+    frq_app_frame(&a);
+    ASSERT_TRUE(a.editor_on);
+    frq_app_frame(&a);
+    ASSERT_TRUE(a.search_on);
+    ASSERT_TRUE(a.view.cursor == whole && a.view.anchor < half);
+    wlx_context_destroy(&a.ctx);
+}
+
+// A field scrolled out of its panel takes the focus and the text, and so does one
+// that asks in its very first frame.
+TEST(take_focus_out_of_view_and_in_the_first_frame) {
+    for (int first = 0; first < 2; first++) {
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 400, 300);
+        char buf[16] = "";
+        bool focused = false;
+        for (int f = 0; f < 6; f++) {
+            bool ask = f == (first ? 0 : 2);
+            test_frame_begin_ex(&ctx, 390, 290, false, false, 0.0f, NULL, NULL, f == 4 ? "k" : NULL);
+            wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0);
+            wlx_scroll_panel_begin(&ctx, 1000.0f);
+            wlx_layout_begin(&ctx, 2, WLX_VERT, .padding = 0,
+                .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(600), WLX_SLOT_PX(40) });
+            wlx_label(&ctx, "above");
+            wlx_inputbox(&ctx, NULL, buf, sizeof buf, .font_size = 10, .take_focus = ask,
+                .out_focused = &focused);
+            wlx_layout_end(&ctx);
+            wlx_scroll_panel_end(&ctx);
+            wlx_layout_end(&ctx);
+            test_frame_end(&ctx);
+        }
+        ASSERT_TRUE(focused);
+        ASSERT_EQ_STR("k", buf);
+        wlx_context_destroy(&ctx);
+    }
+}
+
 SUITE(focus_request) {
     RUN_TEST(focus_request_moves_in_the_next_frame);
     RUN_TEST(focus_request_old_holder_reports_the_loss_once);
@@ -686,4 +1073,11 @@ SUITE(focus_request) {
     RUN_TEST(focus_request_reaches_a_widget_out_of_view);
     RUN_TEST(focus_request_reaches_below_an_overlay);
     RUN_TEST(focus_request_random_run);
+    RUN_TEST(take_focus_works_on_every_widget_that_has_it);
+    RUN_TEST(take_focus_search_and_back);
+    RUN_TEST(take_focus_from_a_button_and_a_menu);
+    RUN_TEST(take_focus_text_of_the_asking_frame);
+    RUN_TEST(take_focus_and_a_composition);
+    RUN_TEST(take_focus_waits_for_a_text_selection);
+    RUN_TEST(take_focus_out_of_view_and_in_the_first_frame);
 }

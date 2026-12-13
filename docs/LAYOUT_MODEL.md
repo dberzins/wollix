@@ -843,6 +843,7 @@ Widget option structs share these field groups, depending on widget type:
 | Field | Default | Description |
 |-------|---------|-------------|
 | `disabled` | `false` | Disable click/focus/drag activation while preserving hover arbitration |
+| `take_focus` | `false` | Ask for the keyboard focus, once each time it turns on. See [Focus from code](#focus-from-code) |
 
 **Typography** (text widgets, from `WLX_TEXT_TYPOGRAPHY_FIELDS`; `wrap` is a
 separate opt-in field):
@@ -1252,8 +1253,11 @@ widget that shows its focus with the ring (next section).
 
 ### Focus from code
 
-A widget queried with `WLX_INTERACT_TAKE_FOCUS` asks for the keyboard focus.
-Any widget that can hold the focus can ask; the latest one to ask gets it.
+A widget queried with `WLX_INTERACT_TAKE_FOCUS` asks for the keyboard focus; the
+built-in widgets do so through their `.take_focus` option. Any widget that can
+hold the focus can ask; the latest one to ask gets it.
+[Focusing a widget from code](WIDGETS.md#focusing-a-widget-from-code) shows how
+an application uses it.
 
 **The focus moves at the start of the next frame**, in `wlx_begin`, where Tab
 moves it. The frame that asks still belongs to whatever has the focus then. The

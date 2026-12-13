@@ -50,14 +50,16 @@ Layouts and grids take these placement fields too.
 
 ### State fields (`WLX_WIDGET_STATE_FIELDS`)
 
-Embedded by every interactive widget (`wlx_button`, `wlx_checkbox`,
-`wlx_inputbox`, `wlx_slider`, `wlx_toggle`, `wlx_radio`). Compound and
-non-interactive widgets (`wlx_label`, `wlx_panel`, `wlx_split`,
-`wlx_scroll_panel`) do not currently expose this field.
+Embedded by every widget that can hold the keyboard focus: `wlx_button`,
+`wlx_checkbox`, `wlx_toggle`, `wlx_radio`, `wlx_slider`, `wlx_inputbox` and
+`wlx_textarea`, `wlx_dropdown`, `wlx_menu_button_begin`, `wlx_menu_item`, and
+`wlx_editor`. Containers and non-interactive widgets (`wlx_label`, `wlx_panel`,
+`wlx_split`, `wlx_scroll_panel`) do not have these fields.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `disabled` | `bool` | `false` | When `true`, the widget skips active-state interaction (click/press/focus/drag), suppresses hover tint, shifts its resolved colors by `theme->disabled_brightness`, and multiplies its effective opacity by `theme->disabled_opacity`. Hover is still reported for tooltip anchoring. The same flag is mirrored on `WLX_Interaction.disabled` so widget impls can branch consistently. |
+| `take_focus` | `bool` | `false` | Ask for the keyboard focus. It moves to the widget at the start of the next frame, once each time the option turns on. See [Focusing a widget from code](#focusing-a-widget-from-code). |
 
 ### Typography fields (`WLX_TEXT_TYPOGRAPHY_FIELDS`)
 
@@ -442,9 +444,9 @@ tab-stop expansion. To leave it by keyboard, press Escape (blurs the
 editor, ring stays) and then Tab. The Tab that moves the ring *onto* the
 editor focuses it without inserting.
 
-**Leaving keyboard mode.** Any pointer press drops the ring (so the outline
-never shows in mouse-driven sessions); Escape drops it when no field is
-focused. A Tab in the same frame as a press does not move the ring: the
+**Leaving keyboard mode.** Any pointer press drops the ring, so the outline
+does not show in mouse-driven sessions, unless the application itself focuses a
+button, checkbox or slider; Escape drops it when no field is focused. A Tab in the same frame as a press does not move the ring: the
 press decides which widget is focused, and the Tab is dropped, unless the
 press landed on a focused editor, which types it.
 
@@ -452,8 +454,69 @@ Read the focused widget's id with `wlx_focused_id(ctx)` and compare it with
 `WLX_Interaction.id` (for example to scroll the focused control into view).
 Custom widgets built on `wlx_get_interaction` join the ring automatically
 when they query `WLX_INTERACT_FOCUS` or `WLX_INTERACT_CLICK |
-WLX_INTERACT_KEYBOARD`; add `WLX_INTERACT_TAB_SKIP` to opt out, or
-`WLX_INTERACT_FOCUS_HOLD_TAB` to keep Tab while focused.
+WLX_INTERACT_KEYBOARD`; add `WLX_INTERACT_TAB_SKIP` to opt out,
+`WLX_INTERACT_FOCUS_HOLD_TAB` to keep Tab while focused, or
+`WLX_INTERACT_TAKE_FOCUS` to ask for the focus from code.
+
+### Focusing a widget from code
+
+Set `.take_focus` on the widget that should get the keyboard focus. Here Ctrl+F
+opens a search field and the next key goes into it; Escape gives the focus back
+to the editor:
+
+```c
+typedef struct {
+    char   query[64], text[4096];
+    size_t length;
+    bool   searching, focus_search, focus_editor, search_focused;
+} Viewer;
+
+void viewer(WLX_Context *ctx, Viewer *v) {
+    if (wlx_mod_command_down(ctx) && wlx_is_key_pressed(ctx, WLX_KEY_F)) {
+        v->searching = v->focus_search = true;
+    }
+    if (v->search_focused && wlx_is_key_pressed(ctx, WLX_KEY_ESCAPE)) {
+        v->searching = v->search_focused = false;
+        v->focus_editor = true;
+    }
+    wlx_layout_begin(ctx, 2, WLX_VERT, .sizes = WLX_SIZES(
+            WLX_SLOT_PX(v->searching ? 32 : 0), WLX_SLOT_FLEX(1)));
+        if (v->searching) {
+            wlx_inputbox(ctx, NULL, v->query, sizeof v->query,
+                .take_focus = v->focus_search, .out_focused = &v->search_focused);
+            v->focus_search = false;
+        } else {
+            wlx_label(ctx, "");
+        }
+        wlx_editor(ctx, NULL, v->text, sizeof v->text, &v->length,
+            .take_focus = v->focus_editor);
+        v->focus_editor = false;
+    wlx_layout_end(ctx);
+}
+```
+
+- **Clear your flag right after the widget's call,** and nowhere else. A request
+  made in a frame that does not draw the widget then waits until one does.
+- **The focus moves at the start of the next frame,** and the request asks for
+  that frame. The key that led to the request stays with the old holder: a field
+  opened with "/" is empty. `.out_focused` is true from the next frame on.
+- **An option left on asks once.** It asks again after it was off, or after the
+  widget was disabled or not drawn. `.take_focus = true` therefore means "focus
+  this when it appears", for a form's first field or a name edited in place, and
+  it does not hold the user there.
+- **The user comes first.** A click in the frame where the focus would move wins,
+  and a drag or a text selection finishes before it.
+- **The last one to ask gets it.** A disabled widget does not ask.
+- **A field gets its caret, not the outline,** as with a click, unless the outline
+  is already showing. A button, checkbox or slider shows the outline, since it
+  has no other focus.
+- **A widget scrolled out of view or behind an open popup gets the focus too.**
+  Bring it into view yourself.
+- The caret goes to the end of a field's text; nothing is selected. An editor
+  keeps its caret and its view.
+
+The exact rules are in
+[Layout model - Focus from code](LAYOUT_MODEL.md#focus-from-code).
 
 ## Disabled state
 
@@ -513,10 +576,12 @@ click/focus/active result and an end-user could meaningfully want it
 greyed-out and inert:
 
 1. Embed `WLX_WIDGET_STATE_FIELDS` in the option struct (adds
-   `bool disabled`) and `WLX_WIDGET_STATE_DEFAULTS` in the default-opt
-   macro.
+   `bool disabled` and `bool take_focus`) and `WLX_WIDGET_STATE_DEFAULTS` in
+   the default-opt macro.
 2. Route the interaction call through the library's internal
-   `wlx_get_interaction_for(ctx, rect, flags, opt.disabled, file, line)`.
+   `wlx_get_interaction_for(ctx, rect, flags, opt.disabled, file, line)`, and
+   add `wlx_take_focus_flag(opt.take_focus)` to the flags: without it the
+   `.take_focus` option does nothing.
 3. Use `wlx_color_hover_tint(c, inter.hover, inter.disabled, brightness)`
    for any hover tint; the helper applies the disabled gate.
 4. End the resolver with
@@ -2957,6 +3022,7 @@ if (wlx_menu_begin(ctx, &open, 200, 80)) {
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `disabled` | `bool` | `false` | Disable the item |
+| `take_focus` | `bool` | `false` | Ask for the keyboard focus. See [Focusing a widget from code](#focusing-a-widget-from-code) |
 | `front_color` | `WLX_Color` | `{0}` | Per-item text color. `{0}` = menu `front_color` |
 | `keep_open` | `bool` | `false` | Clicking does not close the menu — for submenu triggers and checkable items |
 

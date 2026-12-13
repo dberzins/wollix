@@ -973,7 +973,8 @@ above, in view or not. Anywhere else the flag does nothing, and a `WLX_DEBUG`
 build warns once. A flag left on is one request; it asks again after it was off,
 or after the widget was disabled or not drawn, for a frame. When and to whom the
 focus moves is described in
-[Layout model - Focus from code](LAYOUT_MODEL.md#focus-from-code).
+[Layout model - Focus from code](LAYOUT_MODEL.md#focus-from-code). The built-in
+widgets ask through their `.take_focus` option.
 
 ### `WLX_Cursor_Shape`
 
@@ -2570,7 +2571,9 @@ WLX_Id wlx_focused_id(WLX_Context *ctx);
 Id of the widget holding the keyboard (Tab) focus ring, or `0`. Compare
 against `WLX_Interaction.id`. Tab / Shift-Tab move it through the previous
 frame's Tab stops in declaration order (topmost layer only, wrapping at both
-ends); any pointer press clears it (a Tab in the same frame does not move it),
+ends), and so does a widget that asks for the focus (`.take_focus`, or
+`WLX_INTERACT_TAKE_FOCUS`), except that a text field takes it only when it is
+already showing; any pointer press clears it (a Tab in the same frame does not move it),
 and so does Escape with nothing active; a widget that stops being declared
 releases it at `wlx_end`. While non-zero, `wlx_end` draws an accent outline
 around the focused widget's rect (`WLX_FOCUS_RING_THICKNESS` /
@@ -4007,6 +4010,7 @@ nothing. Persistent state: `WLX_Menu_State`
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `disabled` | `bool` | `false` | Disable the item |
+| `take_focus` | `bool` | `false` | Ask for the keyboard focus, once each time it turns on |
 | `front_color` | `WLX_Color` | `{0}` | `{0}` = menu `front_color` |
 | `keep_open` | `bool` | `false` | Clicking does not close the menu. Required on submenu trigger items; also for checkable items |
 

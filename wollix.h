@@ -1873,17 +1873,20 @@ typedef enum {
     .max_width = (src).max_width, .max_height = (src).max_height, \
     .opacity = (src).opacity
 
-// Per-widget interaction-state fields. Currently a single `disabled` flag;
-// when true, the widget skips active-state interaction (click/press/focus/drag)
+// Per-widget interaction-state fields.
+// `disabled`: the widget skips active-state interaction (click/press/focus/drag)
 // and the visual treatment is shifted by `theme->disabled_brightness` and
 // `theme->disabled_opacity`. Hover arbitration is preserved (tooltip anchor).
+// `take_focus`: the widget asks for the keyboard focus, once each time the
+// option turns on (see WLX_INTERACT_TAKE_FOCUS, which its query has to carry).
 #define WLX_WIDGET_STATE_FIELDS \
-    bool disabled /* [literal] */
+    bool disabled; /* [literal] */ \
+    bool take_focus /* [literal] */
 
 #define WLX_WIDGET_STATE_DEFAULTS \
-    .disabled = false
+    .disabled = false, .take_focus = false
 #define WLX_WIDGET_STATE_COPY(src) \
-    .disabled = (src).disabled
+    .disabled = (src).disabled, .take_focus = (src).take_focus
 
 #define WLX_TEXT_TYPOGRAPHY_FIELDS \
     WLX_Font font; /* [Z] */ \
@@ -8285,6 +8288,11 @@ static void wlx_focus_request(WLX_Context *ctx, WLX_Id id, bool field) {
     ctx->interaction.focus_request_id = id;
     ctx->interaction.focus_request_field = field;
     wlx_request_frame(ctx);
+}
+
+// The query flag behind a widget's .take_focus option.
+static inline uint32_t wlx_take_focus_flag(bool take_focus) {
+    return take_focus ? (uint32_t)WLX_INTERACT_TAKE_FOCUS : 0u;
 }
 
 // Internal variant of wlx_get_interaction() that adds an explicit `disabled`
@@ -17065,7 +17073,8 @@ static WLX_Interaction wlx_button_face(WLX_Context *ctx,
     WLX_Interaction inter = wlx_get_interaction_for(
         ctx,
         wr,
-        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD,
+        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD
+            | wlx_take_focus_flag(opt->take_focus),
         opt->disabled,
         file, line
     );
@@ -17210,7 +17219,7 @@ static WLX_Glyph_Row wlx_layout_glyph_row(WLX_Context *ctx, WLX_Rect content_rec
 }
 
 // What a glyph widget (checkbox, toggle, radio) hands the shared frame:
-// its typography and alignment, and the row shape it keeps as its own.
+// its typography, alignment and state, and the row shape it keeps as its own.
 typedef struct {
     WLX_Font  font;
     int       font_size;
@@ -17219,18 +17228,19 @@ typedef struct {
     WLX_Align align;
     bool      wrap;
     bool      disabled;
+    bool      take_focus;
     float     glyph_aspect;         // glyph width over its height: 1 for a box or a ring
     bool      reserve_empty_label;  // see wlx_layout_glyph_row
     bool      center_glyph;         // see wlx_layout_glyph_row
     bool      hit_block;            // hit-test the aligned block, not the whole widget
 } WLX_Glyph_Widget_Spec;
 
-// The typography and alignment fields of a glyph widget's options, for a
+// The typography, alignment and state fields of a glyph widget's options, for a
 // WLX_Glyph_Widget_Spec designated initializer.
 #define WLX_GLYPH_WIDGET_TEXT(o) \
     .font = (o).font, .font_size = (o).font_size, .spacing = (o).spacing, \
     .front_color = (o).front_color, .align = (o).content_align, \
-    .wrap = (o).wrap, .disabled = (o).disabled
+    .wrap = (o).wrap, .disabled = (o).disabled, .take_focus = (o).take_focus
 
 // An open glyph widget, between wlx_glyph_widget_begin and _end. The widget
 // draws its glyph in row.glyph and acts on inter.
@@ -17265,7 +17275,8 @@ static WLX_Glyph_Widget wlx_glyph_widget_begin(WLX_Context *ctx, const char *id,
     gw.row = wlx_layout_glyph_row(ctx, gw.content, glyph_h * spec->glyph_aspect, glyph_h,
         label, label_len, gw.ts, spec->align, spec->reserve_empty_label, spec->center_glyph);
     gw.inter = wlx_get_interaction_for(ctx, spec->hit_block ? gw.row.block : wr,
-        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD,
+        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD
+            | wlx_take_focus_flag(spec->take_focus),
         spec->disabled, file, line);
     gw.label = label;
     gw.label_len = label_len;
@@ -17835,7 +17846,8 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
     WLX_Interaction inter = wlx_get_interaction_for(
         ctx,
         hit_rect,
-        WLX_INTERACT_HOVER | WLX_INTERACT_DRAG | WLX_INTERACT_KEYBOARD,
+        WLX_INTERACT_HOVER | WLX_INTERACT_DRAG | WLX_INTERACT_KEYBOARD
+            | wlx_take_focus_flag(opt.take_focus),
         opt.disabled,
         file, line
     );
@@ -19284,7 +19296,8 @@ WLXDEF bool wlx_inputbox_impl(WLX_Context *ctx, const char *label, char *buffer,
         ctx,
         wr,
         WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS | WLX_INTERACT_TEXT_CURSOR
-            | (opt.multiline ? WLX_INTERACT_FOCUS_HOLD_ENTER : 0),
+            | (opt.multiline ? WLX_INTERACT_FOCUS_HOLD_ENTER : 0)
+            | wlx_take_focus_flag(opt.take_focus),
         opt.disabled,
         file, line
     );
@@ -20234,6 +20247,7 @@ WLXDEF bool wlx_menu_item_impl(WLX_Context *ctx, const char *text,
         mf->row_opacity);
     ropt.content_padding_left  = mf->style.item_padding;
     ropt.content_padding_right = mf->style.item_padding;
+    ropt.take_focus            = opt.take_focus;
 
     bool clicked = wlx_button_impl(ctx, text, ropt, file, line);
     if (clicked && !opt.keep_open) {

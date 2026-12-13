@@ -45,6 +45,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     the text itself is drawn.
   - A hit inside a grapheme cluster marks the whole character.
   - The cost follows the text in view, not the document or the number of hits.
+- **An application can focus a widget.** `.take_focus` is an option on every
+  widget that can hold the keyboard focus: a search field on Ctrl+F, the editor
+  again on Escape, a form's first field. Custom widgets and interactive
+  containers ask with `WLX_INTERACT_TAKE_FOCUS`.
+  - The focus moves at the start of the next frame, so the key that led to the
+    request is not read by the new widget.
+  - The option left on asks once. It never takes the focus back from the user.
+  - A click at the same moment wins, and a drag or a text selection finishes
+    first.
 
 ### Fixed
 

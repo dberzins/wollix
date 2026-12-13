@@ -3747,7 +3747,8 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
     WLX_Interaction inter = wlx_get_interaction_for(
         ctx, inter_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS | WLX_INTERACT_FOCUS_HOLD_ENTER
-            | WLX_INTERACT_FOCUS_HOLD_TAB | WLX_INTERACT_TEXT_CURSOR,
+            | WLX_INTERACT_FOCUS_HOLD_TAB | WLX_INTERACT_TEXT_CURSOR
+            | wlx_take_focus_flag(opt.take_focus),
         opt.disabled, file, line);
     // This query holds the keyboard focus ring (focus_id_seen flipped across
     // it): recorded off the gutter-excluded hit zone above, the ring would
