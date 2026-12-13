@@ -183,6 +183,30 @@ TEST(focused_button_activates_on_enter_and_space) {
     wlx_context_destroy(&ctx);
 }
 
+// With the ring on one button the keys are not the hovered one's as well, not one
+// before the holder, nor one after it. Without a ring they are.
+TEST(ring_keeps_enter_and_space_from_the_hovered_button) {
+    static const WLX_Key_Code keys[] = { WLX_KEY_ENTER, WLX_KEY_SPACE };
+    for (int k = 0; k < 2; k++) {
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 400, 300);
+        tt_frame(&ctx, 50, 200, false, false, WLX_KEY_NONE, 0, false);
+        TT_Result r = tt_frame(&ctx, 50, 200, false, false, keys[k], 0, false);
+        ASSERT_TRUE(r.b2.clicked);                   // no ring: the hovered one
+        tt_frame(&ctx, 50, 200, false, false, WLX_KEY_TAB, 0, false);
+        r = tt_frame(&ctx, 50, 200, false, false, keys[k], 0, false);
+        ASSERT_TRUE(r.b2.hover);
+        ASSERT_TRUE(r.b1.clicked);
+        ASSERT_FALSE(r.b2.clicked);
+        tt_frame(&ctx, 50, 20, false, false, WLX_KEY_TAB, WLX_MOD_SHIFT, false);
+        r = tt_frame(&ctx, 50, 20, false, false, keys[k], 0, false);
+        ASSERT_TRUE(r.b1.hover);
+        ASSERT_TRUE(r.b2.clicked);
+        ASSERT_FALSE(r.b1.clicked);
+        wlx_context_destroy(&ctx);
+    }
+}
+
 TEST(enter_that_blurs_field_does_not_activate_next_stop) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
@@ -1021,6 +1045,7 @@ SUITE(tab_traversal) {
     RUN_TEST(held_tab_repeats_walk_the_ring);
     RUN_TEST(tab_continues_from_mouse_focused_field);
     RUN_TEST(focused_button_activates_on_enter_and_space);
+    RUN_TEST(ring_keeps_enter_and_space_from_the_hovered_button);
     RUN_TEST(enter_that_blurs_field_does_not_activate_next_stop);
     RUN_TEST(escape_clears_ring_when_nothing_active);
     RUN_TEST(pointer_press_clears_ring);

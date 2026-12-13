@@ -424,7 +424,9 @@ include).
 
 **Enter / Space** activate the focused button-like widget exactly like a
 click (`wlx_button` returns `true`, a checkbox flips, a dropdown opens).
-Hovering a widget and pressing Enter/Space still works as before.
+The keys go to one widget. With no outline on the screen that is the button
+under the pointer; while an outline shows, it is the outlined widget alone,
+wherever the pointer rests.
 
 **Slider.** While a slider holds the ring, Left/Down move it down by
 `.step` and Right/Up up by `.step`, PageDown/PageUp by ten steps, and
@@ -847,7 +849,8 @@ wlx_label(ctx, "padded heading",
 ## `wlx_button`
 
 Clickable button. Returns `true` on the frame the user clicks (press then
-release while hovering) or activates via keyboard (Space/Enter when hovered).
+release while hovering) or activates via keyboard (Space/Enter while it has the
+focus outline, or is hovered and no outline shows).
 Supports three content modes through the same call: text-only, image-only,
 and image + text.
 

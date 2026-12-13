@@ -15,7 +15,7 @@
 #define FRQ_FIELD  (WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS)
 #define FRQ_BUTTON (WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD)
 #define FRQ_SLIDER (WLX_INTERACT_HOVER | WLX_INTERACT_DRAG | WLX_INTERACT_KEYBOARD)
-#define FRQ_N 4
+#define FRQ_N 5
 
 typedef struct {
     WLX_Context ctx;
@@ -53,7 +53,7 @@ static void frq_init(FRQ *t, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
 }
 
 static void frq_frame(FRQ *t) {
-    static const char *const names[FRQ_N] = { "frq_a", "frq_b", "frq_c", "frq_d" };
+    static const char *const names[FRQ_N] = { "frq_a", "frq_b", "frq_c", "frq_d", "frq_e" };
     test_frame_begin_input(&t->ctx, &t->in);
     for (int i = 0; i < FRQ_N; i++) {
         t->r[i] = (WLX_Interaction){0};
@@ -514,6 +514,59 @@ TEST(focus_request_widget_missing_in_the_frame_of_the_move) {
     }
 }
 
+// One press of Enter or Space presses one widget: the one the focus moved to in
+// this frame, else the one with the ring, else the one under the pointer. The
+// pointer rests on a button above or below, where the user clicked to get here.
+TEST(focus_request_enter_presses_one_widget) {
+    static const WLX_Key_Code keys[] = { WLX_KEY_ENTER, WLX_KEY_SPACE };
+    for (int k = 0; k < 2; k++) {
+        for (int under = 0; under < 3; under += 2) {
+            for (int wait = 1; wait < 4; wait += 2) {      // 1: in the frame of the move
+                FRQ t;
+                frq_init(&t, FRQ_BUTTON, FRQ_BUTTON, FRQ_BUTTON, 0);
+                frq_click(&t, under);
+                ASSERT_EQ_INT(1, t.clicks[under]);
+                t.ask[1] = true;
+                frq_frames(&t, wait);
+                frq_key(&t, keys[k]);
+                frq_frame(&t);
+                ASSERT_EQ_INT(1, t.clicks[1]);
+                ASSERT_EQ_INT(1, t.clicks[under]);
+                frq_press(&t, under);                     // a press drops the ring:
+                frq_frame(&t);
+                frq_release(&t);
+                frq_frame(&t);
+                ASSERT_EQ_INT(2, t.clicks[under]);
+                frq_key(&t, keys[k]);                     // the pointer's button has the keys again
+                frq_frame(&t);
+                ASSERT_EQ_INT(3, t.clicks[under]);
+                ASSERT_EQ_INT(1, t.clicks[1]);
+                wlx_context_destroy(&t.ctx);
+            }
+        }
+    }
+}
+
+// A field that gets the focus has no ring, and the key of the frame of the move
+// is still its own: the button under the pointer is not pressed by it.
+TEST(focus_request_key_of_the_move_is_the_fields) {
+    static const WLX_Key_Code keys[] = { WLX_KEY_ENTER, WLX_KEY_SPACE };
+    for (int k = 0; k < 2; k++) {
+        for (int under = 0; under < 3; under += 2) {
+            FRQ t;
+            frq_init(&t, FRQ_BUTTON, FRQ_FIELD, FRQ_BUTTON, 0);
+            frq_click(&t, under);
+            t.ask[1] = true;
+            frq_frame(&t);
+            frq_key(&t, keys[k]);
+            frq_frame(&t);
+            ASSERT_EQ_INT(1, t.got[1]);
+            ASSERT_EQ_INT(1, t.clicks[under]);
+            wlx_context_destroy(&t.ctx);
+        }
+    }
+}
+
 // ============================================================================
 // What shows, and from where a widget can ask
 // ============================================================================
@@ -583,32 +636,37 @@ static uint32_t frq_rand(uint32_t *s) {
     return *s >> 8;
 }
 
-// Random presses, drags, keys, Tabs and requests over two fields, a button and
+// Random presses, drags, keys, Tabs and requests over two fields, two buttons and
 // a slider; all but the first come, go and are disabled (a frame that queries
 // nothing would leave the next one nobody to give a press to). The model is the request alone: who
 // asked last, and whether a press is held on a widget. From it follows in which
 // frame the focus has to move, and that in any other frame without a press or a
-// Tab no widget may gain it.
+// Tab no widget may gain it. Enter and Space press one widget at most: the one
+// with the ring when it shows, and none when the focus moves to a field.
 TEST(focus_request_random_run) {
-    int moves = 0, waits = 0, presses = 0;
+    int moves = 0, waits = 0, presses = 0, keyed = 0;
     for (uint32_t seed = 1; seed <= 12; seed++) {
         FRQ t;
         frq_init(&t, FRQ_FIELD, FRQ_SLIDER, FRQ_BUTTON, FRQ_FIELD);
+        t.flags[4] = FRQ_BUTTON;
         uint32_t s = seed * 7919u;
         frq_frames(&t, 2);
         int asked = -1;                          // the model: the request, and the press
         bool held = false, was_asking[FRQ_N] = {0}, was_here[FRQ_N], was_typing[FRQ_N] = {0};
         for (int i = 0; i < FRQ_N; i++) was_here[i] = true;
         for (int f = 0; f < 4000; f++) {
-            bool press = !t.in.mouse_down && frq_rand(&s) % 12 == 0;
-            int target = (int)(frq_rand(&s) % 5);  // 4: below them all
+            bool was_down = t.in.mouse_down;
+            bool press = !was_down && frq_rand(&s) % 12 == 0;
+            int target = (int)(frq_rand(&s) % 6);  // 5: below them all
             if (press) frq_press(&t, target);
             else if (t.in.mouse_down && frq_rand(&s) % 5 == 0) frq_release(&t);
+            bool let_go = was_down && !t.in.mouse_down;   // a click in this frame is the pointer's
             uint32_t key = frq_rand(&s) % 40;
-            bool tab = key == 0, blur = key == 1 || key == 2;
+            bool tab = key == 0, blur = key == 1 || key == 2, pushes = key == 2 || key == 3;
             if (tab) frq_key(&t, WLX_KEY_TAB);
             if (key == 1) frq_key(&t, WLX_KEY_ESCAPE);
             if (key == 2) frq_key(&t, WLX_KEY_ENTER);
+            if (key == 3) frq_key(&t, WLX_KEY_SPACE);
             for (int i = 0; i < FRQ_N; i++) {
                 if (i > 0 && frq_rand(&s) % 60 == 0) t.off[i] = !t.off[i];
                 if (i > 0 && frq_rand(&s) % 60 == 0) t.gone[i] = !t.gone[i];
@@ -624,7 +682,8 @@ TEST(focus_request_random_run) {
             if (asked >= 0 && was_held) waits++;
             if (move >= 0) asked = -1;
 
-            int got[FRQ_N], lost[FRQ_N];
+            int got[FRQ_N], lost[FRQ_N], clicks[FRQ_N];
+            memcpy(clicks, t.clicks, sizeof clicks);
             memcpy(got, t.got, sizeof got);
             memcpy(lost, t.lost, sizeof lost);
             WLX_Id ring_before = wlx_focused_id(&t.ctx);
@@ -648,6 +707,17 @@ TEST(focus_request_random_run) {
                 was_typing[i] = t.r[i].focused;
             }
             WLX_Id ring = wlx_focused_id(&t.ctx);
+            int clicked = 0;
+            for (int i = 0; i < FRQ_N; i++) {
+                if (t.clicks[i] == clicks[i]) continue;
+                clicked += t.clicks[i] - clicks[i];
+                if (pushes && !let_go && ring != 0) ASSERT_EQ_ID(ring, t.r[i].id);
+            }
+            if (!let_go) {
+                ASSERT_TRUE(clicked <= (pushes ? 1 : 0));
+                if (move >= 0 && (t.flags[move] & WLX_INTERACT_FOCUS) != 0) ASSERT_EQ_INT(0, clicked);
+                keyed += clicked;
+            }
             if (move < 0 && !tab) ASSERT_TRUE(ring == 0 || ring == ring_before);
             if (press) ASSERT_EQ_ID(0, ring);
 
@@ -663,6 +733,7 @@ TEST(focus_request_random_run) {
     ASSERT_TRUE(moves > 500);
     ASSERT_TRUE(waits > 500);
     ASSERT_TRUE(presses > 500);
+    ASSERT_TRUE(keyed > 100);
 }
 
 // ============================================================================
@@ -876,6 +947,49 @@ static void frq_app_ctrl_f(FRQ_App *a) {
     frq_app_frame(a);
 }
 
+// A button opens a menu, or a dialog in an overlay, whose first button takes the
+// focus; the pointer stays where the user clicked. Enter presses the focused one,
+// and the one under the pointer is not pressed again.
+TEST(take_focus_enter_in_a_menu_and_a_dialog) {
+    for (int dialog = 0; dialog < 2; dialog++) {
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 400, 300);
+        bool open = false, fresh = false;
+        int opened = 0, done = 0;
+        for (int f = 0; f < 8; f++) {
+            bool keys[WLX_KEY_COUNT] = {0};
+            keys[WLX_KEY_ENTER] = f == 6;
+            test_frame_begin_ex(&ctx, 50, 15, f == 1, f == 1, 0.0f, NULL, keys, NULL);
+            wlx_layout_begin(&ctx, 2, WLX_VERT, .padding = 0,
+                .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(30), WLX_SLOT_FLEX(1) });
+            if (!dialog) {
+                bool was = open;
+                if (wlx_menu_button_begin(&ctx, "File", &open, .width = 100)) {
+                    done += wlx_menu_item(&ctx, "New", .take_focus = true);
+                    wlx_menu_item(&ctx, "Open");
+                    wlx_menu_end(&ctx);
+                }
+                opened += open && !was;
+            } else if (wlx_button(&ctx, "Delete...", .width = 100)) {
+                opened++;
+                open = fresh = true;
+            }
+            wlx_label(&ctx, "");
+            wlx_layout_end(&ctx);
+            if (dialog && open) {
+                wlx_overlay_begin(&ctx, 1, ((WLX_Rect){ 150, 100, 200, 60 }));
+                done += wlx_button(&ctx, "OK", .take_focus = fresh);
+                fresh = false;
+                wlx_overlay_end(&ctx);
+            }
+            test_frame_end(&ctx);
+        }
+        ASSERT_EQ_INT(1, done);
+        ASSERT_EQ_INT(1, opened);
+        wlx_context_destroy(&ctx);
+    }
+}
+
 // Ctrl+F, type, Escape, type: each text arrives whole, and only where the focus
 // is. Escape is pressed once and does not take the editor's focus again.
 TEST(take_focus_search_and_back) {
@@ -1069,11 +1183,14 @@ SUITE(focus_request) {
     RUN_TEST(focus_request_waiting_leaves_tab_alone);
     RUN_TEST(focus_request_keys_in_the_frame_of_the_move);
     RUN_TEST(focus_request_widget_missing_in_the_frame_of_the_move);
+    RUN_TEST(focus_request_enter_presses_one_widget);
+    RUN_TEST(focus_request_key_of_the_move_is_the_fields);
     RUN_TEST(focus_request_ring);
     RUN_TEST(focus_request_reaches_a_widget_out_of_view);
     RUN_TEST(focus_request_reaches_below_an_overlay);
     RUN_TEST(focus_request_random_run);
     RUN_TEST(take_focus_works_on_every_widget_that_has_it);
+    RUN_TEST(take_focus_enter_in_a_menu_and_a_dialog);
     RUN_TEST(take_focus_search_and_back);
     RUN_TEST(take_focus_from_a_button_and_a_menu);
     RUN_TEST(take_focus_text_of_the_asking_frame);

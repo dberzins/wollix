@@ -57,6 +57,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Enter and Space press one button, not two.** With the focus outline on one
+  button and the pointer resting on another, one press reached both: Enter on a
+  dialog's "OK" pressed the button that had opened the dialog again, and Enter on
+  a menu's first item closed the menu without choosing it. While an outline
+  shows, the keys now go to the outlined widget alone. Without one they go to the
+  button under the pointer, as before.
 - **A wrapped editor shows lines of any length.** With `.wrap`, `wlx_editor`
   drew only the first 1,024 characters of a line. The rest stayed in the
   document and could be edited, but was not on screen: typing one paragraph of

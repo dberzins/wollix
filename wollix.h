@@ -1295,7 +1295,7 @@ typedef enum {
     WLX_INTERACT_CLICK       = 1 << 1,  // Click-to-activate (button-like: press, release while hovering = clicked)
     WLX_INTERACT_FOCUS       = 1 << 2,  // Click-to-focus (input-like: stays focused until click elsewhere, Escape, or Enter (unless FOCUS_HOLD_ENTER))
     WLX_INTERACT_DRAG        = 1 << 3,  // Click-to-drag (slider-like: active while mouse held after click)
-    WLX_INTERACT_KEYBOARD    = 1 << 4,  // Keyboard operation: Space/Enter while hot or keyboard-focused triggers clicked; with CLICK or DRAG, a Tab stop
+    WLX_INTERACT_KEYBOARD    = 1 << 4,  // Keyboard operation: Space/Enter triggers clicked while the widget has the focus ring, or is hot and no ring shows; with CLICK or DRAG, a Tab stop
     WLX_INTERACT_FOCUS_HOLD_ENTER = 1 << 5,  // Modifies FOCUS: Enter does not blur (multiline input); inert without FOCUS
     WLX_INTERACT_TEXT_CURSOR = 1 << 6,  // Show the I-beam while this rect owns the pointer (text-editing surfaces)
     WLX_INTERACT_FOCUS_HOLD_TAB = 1 << 7,  // Modifies FOCUS: while focused, Tab stays with the widget (editor indent) instead of traversing
@@ -8242,8 +8242,14 @@ static inline void wlx_interaction_handle_drag(WLX_Context *ctx, WLX_Id id, bool
 }
 
 static inline void wlx_interaction_handle_keyboard(WLX_Context *ctx, WLX_Id id, WLX_Interaction *result) {
-    // Hovered or keyboard-focused widgets activate on Space/Enter.
-    if (ctx->interaction.hot_id != id && ctx->interaction.focus_id != id) return;
+    // One press of Space or Enter belongs to one widget: the one the focus
+    // moved to in this frame (a field shows no ring and has not taken active_id
+    // before its own query), else the one with the ring, else the hovered one.
+    // The pointer often rests on the button that led to the focused one.
+    WLX_Id reader = ctx->interaction.hot_id;
+    if (ctx->interaction.focus_id != 0) reader = ctx->interaction.focus_id;
+    if (ctx->interaction.focus_gained_id != 0) reader = ctx->interaction.focus_gained_id;
+    if (reader != id) return;
     // Keyboard activation is only valid when no other widget owns active_id
     // (a focused input field owns the keyboard).
     if (ctx->interaction.active_id != 0 && ctx->interaction.active_id != id) return;
