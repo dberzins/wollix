@@ -269,7 +269,10 @@ hit-testing).
    (`wlx_text_undo_clear_if_present`). The cached wrapped bottom anchor
    shifts with an edit ending before its line and drops otherwise.
 10. Band resolve (`wlx_editor_resolve_band`): gutter, scrollbar
-    strips, pre-strip window band height.
+    strips, pre-strip window band height. Whether a wrapped document at
+    its top overflows takes laying out the visible text
+    (`wlx_editor_wrap_overflows`), so the state keeps the answer until
+    the document, the text's environment or the band's height changes.
 11. Retained-geometry environment check and store sizing
     (`wlx_editor_geom_env_sync`); an environment change also drops the
     cached bottom anchor.
@@ -446,7 +449,7 @@ deserves extra review care.
     and wrap suites' exact anchor assertions.
 15. **Pre-strip sizing.** The set of lines the window considers
     depends only on the scroll position, never on which scrollbars
-    are visible (window band height and the wrap overflow probe use
+    are visible (window band height and the wrap overflow answer use
     pre-strip geometry), preventing bar-visibility feedback. Locked
     by the bar-stability tests in the view suite.
 16. **Colour never touches geometry.** The span callbacks (text colour

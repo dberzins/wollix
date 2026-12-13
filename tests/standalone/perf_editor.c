@@ -721,9 +721,9 @@ static int traffic_check_draws(const Traffic_Result *plain, const Traffic_Result
 // the entering lines. Cold frames still measure everything once; a
 // wrapped cold frame also counts the rows of the band of lines at the
 // document end (the bottom anchor behind the thumb's range end), retained
-// from then on. Giant-wrap steady frames carry the band-resolve overflow
-// row probe, which deliberately measures outside the store at the
-// pre-strip width - the recorded residual. The highlighted and background
+// from then on. A giant-wrap frame that edits also works out anew whether
+// the rows overflow, at the width without the bar and outside the store;
+// the answer is kept, so no other frame does. The highlighted and background
 // twins of each workload are checked against the same bounds: their edges
 // are placed from the stored advances, so they cost no measure.
 static int traffic_check_fallback(const Traffic_Result *nw, const Traffic_Result *w,
@@ -755,9 +755,9 @@ static int traffic_check_fallback(const Traffic_Result *nw, const Traffic_Result
     failures += traffic_check(gnw->name, "end-frame", gnw->end_frame, 600, 156000);    // (1027/526849)
     failures += traffic_check(gnw->name, "idle-after-end", gnw->idle_after_end, 2, 2); // (1026/525825)
     failures += traffic_check(gw->name, "cold", gw->cold, 2380, 114200);
-    failures += traffic_check(gw->name, "idle", gw->idle, 1195, 57100);          // (3103/148831)
-    failures += traffic_check(gw->name, "held", gw->held, 1195, 57100);          // the idle bound
-    failures += traffic_check(gw->name, "vscroll", gw->vscroll, 1195, 57100);    // (3103/148831)
+    failures += traffic_check(gw->name, "idle", gw->idle, 2, 2);                 // (3103/148831)
+    failures += traffic_check(gw->name, "held", gw->held, 2, 2);                 // the idle bound
+    failures += traffic_check(gw->name, "vscroll", gw->vscroll, 2, 2);           // (3103/148831)
     failures += traffic_check(gw->name, "typing", gw->typing, 2380, 114200);     // (3298/158343)
     failures += traffic_check(gw->name, "composing", gw->composing, 4760, 228400);
     failures += traffic_check(gw->name, "commit", gw->commit, 4760, 228400);
@@ -769,8 +769,7 @@ static int traffic_check_fallback(const Traffic_Result *nw, const Traffic_Result
 // Advances-pass bounds: the 2026-07-13 batched capture plus ~15%. Cold
 // builds fill whole chunks per line (one call per tab-segment chunk plus
 // the reference measure); steady frames match the fallback pass; typing
-// and reach extension collapse to chunk counts; the giant-wrap
-// band-resolve row probe walks O(rows) batched calls.
+// and reach extension collapse to chunk counts.
 static int traffic_check_advances(const Traffic_Result *nw, const Traffic_Result *w,
                                   const Traffic_Result *gnw, const Traffic_Result *gw) {
     int failures = 0;
@@ -801,9 +800,9 @@ static int traffic_check_advances(const Traffic_Result *nw, const Traffic_Result
     failures += traffic_check(gnw->name, "end-frame", gnw->end_frame, 5, 600); // (2/257)
     failures += traffic_check(gnw->name, "idle-after-end", gnw->idle_after_end, 2, 2);
     failures += traffic_check(gw->name, "cold", gw->cold, 27, 5900);          // (23/5057)
-    failures += traffic_check(gw->name, "idle", gw->idle, 14, 2950);          // (12/2529)
-    failures += traffic_check(gw->name, "held", gw->held, 14, 2950);          // the idle bound
-    failures += traffic_check(gw->name, "vscroll", gw->vscroll, 14, 2950);
+    failures += traffic_check(gw->name, "idle", gw->idle, 2, 2);              // (12/2529)
+    failures += traffic_check(gw->name, "held", gw->held, 2, 2);              // the idle bound
+    failures += traffic_check(gw->name, "vscroll", gw->vscroll, 2, 2);
     failures += traffic_check(gw->name, "typing", gw->typing, 27, 5900);      // (23/5057)
     failures += traffic_check(gw->name, "composing", gw->composing, 54, 11800);
     failures += traffic_check(gw->name, "commit", gw->commit, 54, 11800);

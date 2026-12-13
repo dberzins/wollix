@@ -63,6 +63,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **The caret's row shows whole in documents of millions of lines.** An
   unwrapped `wlx_editor` of two million lines could cut it by several
   pixels.
+- **A wrapped editor at rest measures no text.** With the view at the
+  document's start and fewer lines than rows, every frame of a `.wrap` editor
+  measured the visible text again to decide whether it needs a scrollbar. It
+  now keeps the answer until something changes it.
 
 ## [0.11.0] - 2026-12-12
 

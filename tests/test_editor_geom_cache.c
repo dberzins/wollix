@@ -738,6 +738,193 @@ TEST(geom_cluster_units_match_measuring_build_both_modes) {
     wlx_context_destroy(&ctx);
 }
 
+// ============================================================================
+// The kept answer to "do the wrapped rows overflow?"
+// ============================================================================
+
+// What can change that answer, beside the document.
+typedef struct {
+    float w, h;
+    int font_size, tab_columns;
+    uint32_t revision;
+    bool wrap;
+} GC_Overflow_Case;
+
+static WLX_Text_Style gc_scaled_style(WLX_Text_Style style, void *user) {
+    style.font_size = style.font_size * *(const int *)user / 100;
+    return style;
+}
+
+static unsigned long long gc_overflow_frame(WLX_Context *ctx, char *buf, size_t cap,
+    size_t *len, const GC_Overflow_Case *c, bool click, int key, const char *text)
+{
+    bool keys[WLX_KEY_COUNT] = {0};
+    if (key >= 0) keys[key] = true;
+    gc_calls = 0;
+    test_frame_begin_full(ctx, 20, 8, click, click, 0.0f, NULL, keys, NULL, 0, text);
+    wlx_layout_begin(ctx, 2, WLX_VERT, .padding = 0, .gap = 0,
+        .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(c->h), WLX_SLOT_FLEX(1) });
+    (void)wlx_editor_impl(ctx, NULL, buf, cap, len,
+        wlx_default_editor_opt(.content_padding = 4, .font_size = c->font_size,
+            .border_width = 0, .width = c->w, .tab_columns = c->tab_columns,
+            .revision = c->revision, .wrap = c->wrap), "gc_overflow", 1);
+    wlx_layout_end(ctx);
+    test_frame_end(ctx);
+    return gc_calls;
+}
+
+// The editor has the bar a new editor gives the same document, in the frame of
+// the change already, and the frame after it measures only the reference. The
+// bar is read off the width the rows were laid out at: *bar says whether it is
+// less than full_w.
+static void gc_overflow_expect_fresh(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
+    const GC_Overflow_Case *c, const int *scale, float full_w, bool *bar)
+{
+    float got = gc_index(ctx)->geom.env.band_w;
+
+    WLX_Context fresh;
+    gc_ctx_init(&fresh, 600, 400);
+    if (scale != NULL) wlx_set_style_transform(&fresh, gc_scaled_style, (void *)scale);
+    (void)gc_overflow_frame(&fresh, buf, cap, len, c, false, -1, NULL);
+    float want = gc_index(&fresh)->geom.env.band_w;
+    wlx_context_destroy(&fresh);
+    *bar = want < full_w;
+    ASSERT_EQ_F(want, got, 0.0f);
+
+    unsigned long long idle = gc_overflow_frame(ctx, buf, cap, len, c, false, -1, NULL);
+    ASSERT_TRUE(idle <= 1);
+    ASSERT_EQ_F(want, gc_index(ctx)->geom.env.band_w, 0.0f);
+}
+
+// A document of one line fits a 300 by 100 editor at first: nine rows of about
+// 50 characters. Each change below turns the answer, or could.
+TEST(geom_wrap_overflow_answer_follows_every_change) {
+    WLX_Context ctx;
+    gc_ctx_init(&ctx, 600, 400);
+    static char buf[2048];
+    size_t len = 0;
+    while (len < 380) { memcpy(buf + len, "word\tand ", 9); len += 9; }
+    buf[len] = '\0';
+    GC_Overflow_Case c = { .w = 300, .h = 100, .font_size = 10, .tab_columns = 2,
+        .revision = 1, .wrap = true };
+    const GC_Overflow_Case start = c;
+    bool bar = true;
+
+    (void)gc_overflow_frame(&ctx, buf, sizeof(buf), &len, &c, false, -1, NULL);
+    float full_w = gc_index(&ctx)->geom.env.band_w;
+    gc_overflow_expect_fresh(&ctx, buf, sizeof(buf), &len, &c, NULL, full_w, &bar);
+    ASSERT_FALSE(bar);
+
+#define GC_OVERFLOW_STEP(expect_bar) do {                                              \
+        (void)gc_overflow_frame(&ctx, buf, sizeof(buf), &len, &c, false, -1, NULL);     \
+        gc_overflow_expect_fresh(&ctx, buf, sizeof(buf), &len, &c, NULL, full_w, &bar); \
+        ASSERT_TRUE(bar == (expect_bar));                                               \
+    } while (0)
+
+    // The size, the font and the tab width, each and back.
+    c.h = 70;              GC_OVERFLOW_STEP(true);
+    c = start;             GC_OVERFLOW_STEP(false);
+    c.font_size = 13;      GC_OVERFLOW_STEP(true);
+    c = start;             GC_OVERFLOW_STEP(false);
+    c.tab_columns = 16;    GC_OVERFLOW_STEP(true);
+    c = start;             GC_OVERFLOW_STEP(false);
+    c.w = 200;
+    (void)gc_overflow_frame(&ctx, buf, sizeof(buf), &len, &c, false, -1, NULL);
+    gc_overflow_expect_fresh(&ctx, buf, sizeof(buf), &len, &c, NULL, full_w - 100.0f, &bar);
+    ASSERT_TRUE(bar);
+    c = start;             GC_OVERFLOW_STEP(false);
+
+    // What the backend measures, with every option as it was.
+    static const int wide = 140;
+    wlx_set_style_transform(&ctx, gc_scaled_style, (void *)&wide);
+    (void)gc_overflow_frame(&ctx, buf, sizeof(buf), &len, &c, false, -1, NULL);
+    gc_overflow_expect_fresh(&ctx, buf, sizeof(buf), &len, &c, &wide, full_w, &bar);
+    ASSERT_TRUE(bar);
+    wlx_set_style_transform(&ctx, NULL, NULL);
+    GC_OVERFLOW_STEP(false);
+
+    // The application's own edits: the same length under a new revision, and
+    // another length under the old one.
+    for (size_t i = 0; i < len; i += 9) buf[i + 8] = '\n';
+    c.revision = 2;        GC_OVERFLOW_STEP(true);
+    for (size_t i = 0; i < len; i += 9) buf[i + 8] = ' ';
+    c.revision = 3;        GC_OVERFLOW_STEP(false);
+    size_t was = len;
+    while (len < 700) { memcpy(buf + len, "word\tand ", 9); len += 9; }
+    GC_OVERFLOW_STEP(true);
+    len = was;
+    GC_OVERFLOW_STEP(false);
+
+    // An edit while the answer is not asked for, unwrapped, and back.
+    c.wrap = false;
+    (void)gc_overflow_frame(&ctx, buf, sizeof(buf), &len, &c, false, -1, NULL);
+    while (len < 700) { memcpy(buf + len, "word\tand ", 9); len += 9; }
+    (void)gc_overflow_frame(&ctx, buf, sizeof(buf), &len, &c, false, -1, NULL);
+    c.wrap = true;
+    GC_OVERFLOW_STEP(true);
+#undef GC_OVERFLOW_STEP
+    wlx_context_destroy(&ctx);
+}
+
+// Nine whole rows fit the editor below, 92 px of text area: one line that fills
+// them has no bar, and a character more has one.
+TEST(geom_wrap_overflow_starts_past_the_last_whole_row) {
+    static char buf[2048];
+    memset(buf, 'm', sizeof(buf) - 1);
+    GC_Overflow_Case c = { .w = 300, .h = 100, .font_size = 10, .tab_columns = 4,
+        .revision = 1, .wrap = true };
+    float full_w = 0.0f;
+    for (int extra = -1; extra < 2; extra++) {
+        WLX_Context ctx;
+        gc_ctx_init(&ctx, 600, 400);
+        size_t len = 1;
+        if (extra < 0) {
+            (void)gc_overflow_frame(&ctx, buf, sizeof(buf), &len, &c, false, -1, NULL);
+            full_w = gc_index(&ctx)->geom.env.band_w;
+        } else {
+            len = (size_t)(full_w / 5.0f) * 9 + (size_t)extra;
+            (void)gc_overflow_frame(&ctx, buf, sizeof(buf), &len, &c, false, -1, NULL);
+            ASSERT_TRUE((gc_index(&ctx)->geom.env.band_w < full_w) == (extra == 1));
+        }
+        wlx_context_destroy(&ctx);
+    }
+}
+
+// The widget's own edits: typing at the start until the rows overflow, then
+// deleting until they fit. The bar comes and goes with the rows, and the caret
+// at the start keeps the view there.
+TEST(geom_wrap_overflow_answer_follows_typing) {
+    WLX_Context ctx;
+    gc_ctx_init(&ctx, 600, 400);
+    static char buf[2048];
+    size_t len = 0;
+    while (len < 340) { memcpy(buf + len, "some words ", 11); len += 11; }
+    buf[len] = '\0';
+    GC_Overflow_Case c = { .w = 300, .h = 100, .font_size = 10, .tab_columns = 4,
+        .revision = 1, .wrap = true };
+    (void)gc_overflow_frame(&ctx, buf, sizeof(buf), &len, &c, false, -1, NULL);
+    float full_w = gc_index(&ctx)->geom.env.band_w;
+    (void)gc_overflow_frame(&ctx, buf, sizeof(buf), &len, &c, true, -1, NULL);
+    (void)gc_overflow_frame(&ctx, buf, sizeof(buf), &len, &c, false, WLX_KEY_HOME, NULL);
+
+    int typed = 0;
+    bool bar = false;
+    while (!bar && typed < 60) {
+        (void)gc_overflow_frame(&ctx, buf, sizeof(buf), &len, &c, false, -1, "typed ");
+        typed++;
+        gc_overflow_expect_fresh(&ctx, buf, sizeof(buf), &len, &c, NULL, full_w, &bar);
+    }
+    ASSERT_TRUE(bar && typed > 2);
+    size_t over = len;
+    while (bar && len > 0) {
+        (void)gc_overflow_frame(&ctx, buf, sizeof(buf), &len, &c, false, WLX_KEY_BACKSPACE, NULL);
+        gc_overflow_expect_fresh(&ctx, buf, sizeof(buf), &len, &c, NULL, full_w, &bar);
+    }
+    ASSERT_FALSE(bar);
+    ASSERT_TRUE(over - len <= 6);
+    wlx_context_destroy(&ctx);
+}
+
 SUITE(editor_geom_cache) {
     RUN_TEST(geom_cluster_units_match_measuring_build_both_modes);
     RUN_TEST(geom_linear_records_match_measuring_build_across_reach);
@@ -758,4 +945,7 @@ SUITE(editor_geom_cache) {
     RUN_TEST(geom_wrap_typing_touches_only_edited_line);
     RUN_TEST(geom_caret_roundtrip_warm_matches_analytic);
     RUN_TEST(geom_store_stays_bounded_under_full_document_scroll);
+    RUN_TEST(geom_wrap_overflow_answer_follows_every_change);
+    RUN_TEST(geom_wrap_overflow_starts_past_the_last_whole_row);
+    RUN_TEST(geom_wrap_overflow_answer_follows_typing);
 }

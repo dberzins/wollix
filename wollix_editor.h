@@ -364,6 +364,15 @@ typedef struct {
     size_t bottom_rows;           // that line's row count
     float bottom_y_frac;
     size_t bottom_start_off;      // anchor line's start byte, edit-shifted
+    // Whether the rows of a wrapped document at its top overflow the band: the
+    // vertical bar's question, kept across frames because answering it lays
+    // the visible text out at the width without the bar, outside the store. It
+    // holds for the document, the measurement environment at that width, and
+    // the band's height it was worked out for.
+    bool overflow_valid;
+    bool overflow;
+    float overflow_band_h;
+    WLX_Text_Geom_Env overflow_env;
 } WLX_Editor_State;
 
 // No-wrap reach horizon, in band widths: the editor's scroll limit and
@@ -1686,6 +1695,7 @@ static bool wlx_editor_index_sync(WLX_Context *ctx, WLX_Id id, WLX_Editor_State 
         || state->guard_revision != ed->revision
         || !wlx_editor_index_probe_ok(idx, doc, doc_len);
     if (!stale) return false;
+    state->overflow_valid = false;
     // A widget edit with a known span patches the index in place; every
     // other signal, and a patch that refuses, takes the full newline scan.
     bool indexed = edit_only
@@ -1778,9 +1788,61 @@ static void wlx_editor_band_take_hbar(WLX_Editor_Band *eb, const WLX_Editor_Opt 
     eb->gutter_rect.h = eb->band.h;
 }
 
+// The environment text is measured under: the text style, tab advance, band
+// width, line height and layout mode. The retained geometry holds for one, and
+// so does the kept overflow answer.
+static WLX_Text_Geom_Env wlx_editor_geom_env(const WLX_Context *ctx, WLX_Text_Style ts,
+    float tab_advance, float band_w, float line_h, WLX_Editor_Mode mode)
+{
+    WLX_Text_Geom_Env genv;
+    memset(&genv, 0, sizeof(genv));
+    genv.font = ts.font;
+    genv.font_size = ts.font_size;
+    genv.spacing = ts.spacing;
+    genv.tab_advance = tab_advance;
+    genv.band_w = band_w;
+    genv.line_h = line_h;
+    genv.wrap = mode != WLX_EDITOR_MODE_LINEAR;
+    genv.env_generation = ctx->text_env_generation;
+    return genv;
+}
+
+// Whether a wrapped document overflows a band of band_w by band_h, the width
+// without the bar: it has more hard lines than the band has rows (every line
+// is at least one row), the view is already scrolled, or the visible lines
+// alone wrap past the band. Measured at that width because stripping the bar
+// only adds rows, so the decision cannot oscillate. The last case lays the
+// text out, at most one row past the band, and its answer is kept in the state.
+static bool wlx_editor_wrap_overflows(WLX_Context *ctx, WLX_Editor_State *state,
+    const WLX_Line_Index *idx, const char *doc, size_t doc_len, WLX_Text_Style ts,
+    float line_h, float tab_advance, float band_w, float band_h)
+{
+    size_t band_rows = (size_t)(band_h / line_h);
+    if (idx->count > band_rows
+        || state->first_line > 0 || state->first_row > 0 || state->y_frac > 0.0f) return true;
+    WLX_Text_Geom_Env env = wlx_editor_geom_env(ctx, ts, tab_advance, band_w, line_h,
+        WLX_EDITOR_MODE_WRAPPED);
+    if (state->overflow_valid && state->overflow_band_h == band_h
+        && wlx_text_geom_env_equal(&state->overflow_env, &env)) return state->overflow;
+
+    // The store holds geometry of the final width and the row memo counts at
+    // it, so this build goes without both.
+    WLX_Text_Build_Inputs inputs = wlx_editor_wrap_build_inputs(ctx, doc, doc_len,
+        ts, band_w, line_h, tab_advance);
+    WLX_Editor_Piece p = wlx_editor_piece_at(&inputs, idx, 0);
+    size_t rows = 0;
+    do rows += wlx_editor_wrap_piece_rows(&inputs, &p);
+    while (rows <= band_rows && wlx_editor_piece_next(&inputs, idx, &p));
+    state->overflow_valid = true;
+    state->overflow = rows > band_rows;
+    state->overflow_band_h = band_h;
+    state->overflow_env = env;
+    return state->overflow;
+}
+
 // Resolve the frame's band geometry from the field interior: the
 // line-number gutter strip, both scrollbar strips and their tracks,
-// the wrapped-overflow probe, and the pre-strip window band height,
+// the wrapped-overflow answer, and the pre-strip window band height,
 // in one deterministic pass. The visibility rules each encode a
 // documented feedback failure (bar blink, probe feedback); see
 // WLX_Editor_Band above and docs/EDITOR_MODEL.md section 5.
@@ -1819,31 +1881,9 @@ static WLX_Editor_Band wlx_editor_resolve_band(WLX_Context *ctx, const WLX_Edito
     // horizontal bar shortens the band, which can newly overflow it
     // vertically - resolved in one deterministic pass, no oscillation.
     float sb_w = wlx_theme_scrollbar_width(ctx->theme);
-    // Wrapped content overflows when the document has more hard lines
-    // than the band has rows (every line is at least one row), when
-    // the view is already scrolled, or when the few visible lines
-    // alone wrap past the band. Probed at the pre-strip width:
-    // stripping the bar only adds rows, so the decision cannot
-    // oscillate.
-    bool wrap_overflow = false;
-    if (mode == WLX_EDITOR_MODE_WRAPPED && band.w > 0.0f) {
-        size_t band_rows = (size_t)(band.h / line_h);
-        if (line_count > band_rows
-            || state->first_line > 0 || state->first_row > 0 || state->y_frac > 0.0f) {
-            wrap_overflow = true;
-        } else {
-            // The probe runs at the pre-strip band width, so it keeps
-            // row_memo NULL: its counts must not seed (or read) the
-            // final-width memo below. Already bounded to band_rows.
-            WLX_Text_Build_Inputs probe = wlx_editor_wrap_build_inputs(ctx, doc, doc_len,
-                ts, band.w, line_h, tab_advance);
-            size_t rows = 0;
-            WLX_Editor_Piece p = wlx_editor_piece_at(&probe, idx, 0);
-            do rows += wlx_editor_wrap_piece_rows(&probe, &p);
-            while (rows <= band_rows && wlx_editor_piece_next(&probe, idx, &p));
-            wrap_overflow = rows > band_rows;
-        }
-    }
+    bool wrap_overflow = mode == WLX_EDITOR_MODE_WRAPPED && band.w > 0.0f
+        && wlx_editor_wrap_overflows(ctx, state, idx, doc, doc_len, ts, line_h,
+            tab_advance, band.w, band.h);
     bool sb_visible = opt->show_scrollbar
         && (mode != WLX_EDITOR_MODE_LINEAR ? wrap_overflow : content_h > band.h);
     if (sb_visible) {
@@ -3201,24 +3241,6 @@ static void wlx_editor_draw_carets_and_bars(const WLX_Editor_Call *f,
 //
 // wlx_editor_impl, which runs the stages above, and the defaults function.
 // ----------------------------------------------------------------------------
-
-// The retained geometry's environment: the text style, tab advance, band
-// width, line height and layout mode the stored geometry was measured under.
-static WLX_Text_Geom_Env wlx_editor_geom_env(const WLX_Context *ctx, WLX_Text_Style ts,
-    float tab_advance, float band_w, float line_h, WLX_Editor_Mode mode)
-{
-    WLX_Text_Geom_Env genv;
-    memset(&genv, 0, sizeof(genv));
-    genv.font = ts.font;
-    genv.font_size = ts.font_size;
-    genv.spacing = ts.spacing;
-    genv.tab_advance = tab_advance;
-    genv.band_w = band_w;
-    genv.line_h = line_h;
-    genv.wrap = mode != WLX_EDITOR_MODE_LINEAR;
-    genv.env_generation = ctx->text_env_generation;
-    return genv;
-}
 
 // Caret input, then what the frame brings into view: the pointer and the keys
 // move the caret, and a caret change drags the view after it, unless a
