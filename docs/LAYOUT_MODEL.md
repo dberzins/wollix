@@ -1139,6 +1139,7 @@ FOCUS, or DRAG) optionally combined with HOVER and KEYBOARD:
 | `WLX_INTERACT_FOCUS` | Input-like: click to focus, click away or press Enter to unfocus |
 | `WLX_INTERACT_DRAG` | Slider-like: activate on mouse-down, stay active while held |
 | `WLX_INTERACT_KEYBOARD` | Space/Enter while hot triggers `clicked` |
+| `WLX_INTERACT_TAKE_FOCUS` | Ask for the keyboard focus. See [Focus from code](#focus-from-code) |
 
 ### Result Fields
 
@@ -1246,7 +1247,45 @@ leaves it with Escape, then Tab; the Tab that *enters* such a widget never
 also inserts. Traversal is also skipped in a frame that follows one in
 which a text widget held a composition: that Tab is the input method's.
 The ring is keyboard-modal: any pointer press drops it, so mouse-driven
-sessions never see the focus ring.
+sessions do not see the focus ring, unless the application itself focuses a
+widget that shows its focus with the ring (next section).
+
+### Focus from code
+
+A widget queried with `WLX_INTERACT_TAKE_FOCUS` asks for the keyboard focus.
+Any widget that can hold the focus can ask; the latest one to ask gets it.
+
+**The focus moves at the start of the next frame**, in `wlx_begin`, where Tab
+moves it. The frame that asks still belongs to whatever has the focus then. The
+key that made the application ask is therefore never read by the new widget: a
+field opened with "/" is empty, and Escape can hand the focus back to an editor
+without taking it away again. The old field reports `just_unfocused` and the new
+one `just_focused` in the same frame.
+
+**A flag left on asks once.** It asks again after it was off, or after the widget
+was disabled or not drawn, for a frame. A flag that is always on thus means
+"focus this when it appears".
+
+**The user comes first:**
+
+- A mouse press in the frame where the focus would move decides the focus by
+  itself, and the request is dropped.
+- A press that is held on a widget (a slider, a text selection, a button going
+  down) finishes first. The focus moves in the frame after the release. A widget
+  that is disabled or not drawn meanwhile loses its request.
+- Keys pressed in the frame where the focus moves go to the new widget. A Tab is
+  dropped instead.
+
+A field gets its caret and no ring, as with a click, unless the ring is showing:
+then the ring moves along. A button, checkbox or slider always gets the ring,
+since it has no other focus. A widget that is scrolled out of view or covered by
+an open overlay gets the focus too. Tab skips those; here the application chose
+the widget, and bringing it into view is its part.
+
+If the widget is missing or disabled in the very frame where the focus moves,
+nobody has the focus afterwards.
+
+### The focus ring
 
 At `wlx_end`, while `focus_id` is non-zero, the core draws one accent
 outline around the focused widget's recorded rect, on top of every layer

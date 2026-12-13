@@ -1300,6 +1300,7 @@ typedef enum {
     WLX_INTERACT_TEXT_CURSOR = 1 << 6,  // Show the I-beam while this rect owns the pointer (text-editing surfaces)
     WLX_INTERACT_FOCUS_HOLD_TAB = 1 << 7,  // Modifies FOCUS: while focused, Tab stays with the widget (editor indent) instead of traversing
     WLX_INTERACT_TAB_SKIP = 1 << 8,  // Never a Tab stop (decoration widgets that query interaction but are not operable)
+    WLX_INTERACT_TAKE_FOCUS = 1 << 9,  // Ask for the keyboard focus, once each time the flag turns on; it moves here at the start of the next frame
 } WLX_Interact_Flags;
 
 typedef struct {
@@ -4200,6 +4201,7 @@ typedef struct {
     int      layer;
     uint8_t  cursor;    // WLX_Cursor_Shape the widget wants while it owns the pointer
     bool     focusable; // a Tab stop: FOCUS-class, CLICK+KEYBOARD or DRAG+KEYBOARD, and not TAB_SKIP
+    bool     asks_focus; // queried with TAKE_FOCUS by a widget that can hold the focus
 } WLX_Interaction_Candidate;
 
 typedef struct {
@@ -4284,12 +4286,15 @@ typedef struct WLX_Context {
         // Keyboard (Tab) focus - a third identity beside hot and active.
         // Traversal runs at frame begin over the previous frame's focusable
         // candidates; FOCUS-class targets bridge into active_id through
-        // focus_gained_id so Tab into a field focuses it for typing.
+        // focus_gained_id so Tab into a field focuses it for typing. A
+        // widget's own request (TAKE_FOCUS) moves the focus the same way.
         WLX_Id   focus_id;            // keyboard-focused widget; 0 = none
-        WLX_Id   focus_gained_id;     // one-shot: traversal landed here this frame
+        WLX_Id   focus_gained_id;     // one-shot: traversal or a request landed here this frame
+        WLX_Id   focus_request_id;    // the widget that asked for the focus last and has not got it yet; 0 = none
+        bool     focus_request_field; // that widget is FOCUS-class
         bool     focus_id_seen;       // focus_id holder was queried this frame (GC mirror of active_id_seen)
         bool     active_consumes_tab; // active_id holder was queried with FOCUS_HOLD_TAB (editor): Tab inserts, no traversal
-        bool     tab_consumed;        // one-shot: traversal ate this frame's Tab; text edit must not also insert
+        bool     tab_consumed;        // one-shot: traversal, a press or a request ate this frame's Tab; text edit must not also insert
         WLX_Rect focus_rect;          // clipped rect recorded at the focused widget's query (focus ring geometry)
         WLX_Rect focus_clip;          // container clip at that query; the ring is clamped to it
         bool     focus_clip_active;   // focus_clip holds a clip (false when no container clips the widget)
@@ -7884,6 +7889,41 @@ static inline void wlx_interaction_blur(WLX_Context *ctx, WLX_Interaction *resul
     result->just_unfocused = true;
 }
 
+// Whether the widget that asked for the focus gets it in this frame. A fresh
+// press decides the focus by itself and drops the request, and so does a
+// widget that was not queried, or was disabled, in the frame before. A press
+// held on a widget (a drag, a text selection, a button going down) finishes
+// first, the frame of its release included, and the request waits.
+static bool wlx_focus_request_due(WLX_Context *ctx, const WLX_Candidate_List *prev, bool press_held) {
+    if (ctx->interaction.focus_request_id == 0) return false;
+    bool declared = false;
+    for (size_t i = 0; i < prev->count && !declared; i++) {
+        declared = prev->items[i].id == ctx->interaction.focus_request_id;
+    }
+    if (!declared || ctx->input.mouse_clicked) {
+        ctx->interaction.focus_request_id = 0;
+        return false;
+    }
+    return !press_held
+        && (ctx->interaction.active_id == 0 || ctx->interaction.active_is_focus);
+}
+
+// Move the focus to the widget that asked for it. A field shows its caret and
+// takes the ring only if the ring is showing, as after a click; any other
+// widget has nothing but the ring. One that already has the focus keeps it
+// untouched.
+static void wlx_focus_request_land(WLX_Context *ctx) {
+    WLX_Id id = ctx->interaction.focus_request_id;
+    ctx->interaction.focus_request_id = 0;
+    if (ctx->interaction.active_id != 0 && ctx->interaction.active_id != id) {
+        wlx_interaction_release_focus_holder(ctx);
+    }
+    if (!ctx->interaction.focus_request_field || ctx->interaction.focus_id != 0) {
+        ctx->interaction.focus_id = id;
+    }
+    ctx->interaction.focus_gained_id = id;
+}
+
 // Keyboard focus traversal. The ring is keyboard-modal: a pointer
 // press drops it, and Escape drops it when no widget is active (a
 // focused field's own Escape blur runs in its handler). Tab walks
@@ -7892,8 +7932,8 @@ static inline void wlx_interaction_blur(WLX_Context *ctx, WLX_Interaction *resul
 // wrap), unless the active widget holds Tab for itself (editor), a
 // composition was held last frame (the frame is the input method's;
 // wlx_begin has rolled that owner into text_entry.composing_prev_id),
-// or the frame has a fresh press.
-static void wlx_arbitrate_focus_ring(WLX_Context *ctx, const WLX_Candidate_List *prev) {
+// the frame has a fresh press, or a widget's request moves the focus.
+static void wlx_arbitrate_focus_ring(WLX_Context *ctx, const WLX_Candidate_List *prev, bool press_held) {
     if (ctx->input.mouse_clicked) {
         ctx->interaction.focus_id = 0;
     }
@@ -7904,6 +7944,16 @@ static void wlx_arbitrate_focus_ring(WLX_Context *ctx, const WLX_Candidate_List 
     // takes focus by this frame's press must not insert it.
     if (ctx->text_entry.composing_prev_id != 0 && wlx_is_key_actuated(ctx, WLX_KEY_TAB)) {
         ctx->interaction.tab_consumed = true;
+    }
+    // A request from an earlier frame moves the focus in the walk's place,
+    // and a Tab in this frame goes with the walk. A request that only waits
+    // leaves both alone.
+    if (wlx_focus_request_due(ctx, prev, press_held)) {
+        wlx_focus_request_land(ctx);
+        if (wlx_is_key_actuated(ctx, WLX_KEY_TAB)) {
+            ctx->interaction.tab_consumed = true;
+        }
+        return;
     }
     bool tab_walks = ctx->interaction.arbitrate
             && wlx_is_key_actuated(ctx, WLX_KEY_TAB)
@@ -7945,9 +7995,10 @@ static void wlx_arbitrate_focus_ring(WLX_Context *ctx, const WLX_Candidate_List 
 // list: the topmost candidate under the pointer (highest layer, then latest
 // query) owns hover and the cursor shape, a fresh left or right press
 // latches its owner at the press point until release, a press or a
-// bare Escape drops the keyboard focus ring, and Tab walks the ring. A
-// frame with no previous candidates (first frame of a context) has nothing
-// to arbitrate with and falls back to query-time capture.
+// bare Escape drops the keyboard focus ring, and Tab walks the ring unless a
+// widget's request for the focus is due. A frame with no previous candidates
+// (first frame of a context) has nothing to arbitrate with and falls back to
+// query-time capture.
 static void wlx_frame_arbitrate(WLX_Context *ctx)
 {
     ctx->cand_frame ^= 1;
@@ -8005,6 +8056,8 @@ static void wlx_frame_arbitrate(WLX_Context *ctx)
 
     ctx->interaction.focus_released_id = 0;
     ctx->interaction.press_claimed = false;
+    // Read before the latch below lets go: true through the release frame.
+    bool press_held = ctx->interaction.press_owner != 0;
     if (ctx->input.mouse_clicked) {
         ctx->interaction.press_owner = owner;
         // A fresh press owned by anyone but the focused widget releases
@@ -8030,7 +8083,7 @@ static void wlx_frame_arbitrate(WLX_Context *ctx)
         ctx->interaction.right_press_owner = 0;
     }
 
-    wlx_arbitrate_focus_ring(ctx, prev);
+    wlx_arbitrate_focus_ring(ctx, prev, press_held);
 }
 
 static inline WLX_Id wlx_interaction_make_id(WLX_Context *ctx, const char *file, int line) {
@@ -8113,8 +8166,8 @@ static inline void wlx_interaction_handle_focus(WLX_Context *ctx, WLX_Id id, boo
         ctx->interaction.focus_released_id = 0;
     }
 
-    // Keyboard traversal landed here this frame: acquire exactly as a
-    // click would, so Tab into a field focuses it for typing. One-shot, so
+    // Keyboard traversal or the widget's own request landed here this frame:
+    // acquire exactly as a click would, so the field takes typing. One-shot, so
     // an Escape blur later is not re-acquired next frame.
     if (ctx->interaction.focus_gained_id == id) {
         ctx->interaction.focus_gained_id = 0;
@@ -8202,7 +8255,8 @@ static inline void wlx_interaction_handle_keyboard(WLX_Context *ctx, WLX_Id id, 
 // grow drops the candidate and arbitration degrades gracefully.
 static inline void wlx_candidates_push(WLX_Context *ctx, WLX_Id id,
                                        WLX_Rect rect, int layer,
-                                       WLX_Cursor_Shape cursor, bool focusable) {
+                                       WLX_Cursor_Shape cursor, bool focusable,
+                                       bool asks_focus) {
     WLX_Candidate_List *cur = &ctx->cands[ctx->cand_frame & 1];
     if (cur->count == cur->capacity) {
         size_t new_cap = cur->capacity == 0 ? WLX_GROW_INIT_CAP : cur->capacity * 2;
@@ -8216,7 +8270,21 @@ static inline void wlx_candidates_push(WLX_Context *ctx, WLX_Id id,
     }
     cur->items[cur->count++] = (WLX_Interaction_Candidate){
         .id = id, .rect = rect, .layer = layer, .cursor = (uint8_t)cursor,
-        .focusable = focusable };
+        .focusable = focusable, .asks_focus = asks_focus };
+}
+
+// A widget that can hold the focus asks for it. The flag left on is one
+// request, not one a frame: a widget that asked in the frame before has asked
+// already. One that was disabled or not queried then left no candidate, so it
+// asks anew. The latest request replaces one that is still waiting.
+static void wlx_focus_request(WLX_Context *ctx, WLX_Id id, bool field) {
+    const WLX_Candidate_List *prev = &ctx->cands[(ctx->cand_frame ^ 1) & 1];
+    for (size_t i = 0; i < prev->count; i++) {
+        if (prev->items[i].id == id && prev->items[i].asks_focus) return;
+    }
+    ctx->interaction.focus_request_id = id;
+    ctx->interaction.focus_request_field = field;
+    wlx_request_frame(ctx);
 }
 
 // Internal variant of wlx_get_interaction() that adds an explicit `disabled`
@@ -8249,16 +8317,27 @@ static inline WLX_Interaction wlx_get_interaction_for(WLX_Context *ctx, WLX_Rect
     // same clipped zone the mouse-over test used, so scrolled-away or
     // clipped-away widgets cannot own the pointer.
     {
+        bool holds_focus = !(flags & WLX_INTERACT_TAB_SKIP)
+            && ((flags & WLX_INTERACT_FOCUS)
+                || ((flags & (WLX_INTERACT_CLICK | WLX_INTERACT_DRAG)) && (flags & WLX_INTERACT_KEYBOARD)));
         // A Tab stop must also be visible somewhere: a widget scrolled out of
         // its panel or cropped away by a .clip layout has an empty hit zone
-        // and is skipped, or keystrokes would reach an invisible widget.
-        bool focusable = !(flags & WLX_INTERACT_TAB_SKIP)
-            && ((flags & WLX_INTERACT_FOCUS)
-                || ((flags & (WLX_INTERACT_CLICK | WLX_INTERACT_DRAG)) && (flags & WLX_INTERACT_KEYBOARD)))
-            && crect.w > 0.0f && crect.h > 0.0f;
+        // and is skipped, or keystrokes would reach an invisible widget. A
+        // request may come from out there: the application chose the widget
+        // and brings it into view.
+        bool focusable = holds_focus && crect.w > 0.0f && crect.h > 0.0f;
+        bool asks_focus = holds_focus && (flags & WLX_INTERACT_TAKE_FOCUS) != 0;
+#ifdef WLX_DEBUG
+        if ((flags & WLX_INTERACT_TAKE_FOCUS) && !holds_focus) {
+            wlx_dbg_warn_once(ctx, file, line,
+                "wollix: WLX_INTERACT_TAKE_FOCUS is ignored here: a widget can hold the focus "
+                "with FOCUS, or with CLICK or DRAG together with KEYBOARD, and without TAB_SKIP");
+        }
+#endif
         wlx_candidates_push(ctx, id, crect, ctx->current_layer,
             (flags & WLX_INTERACT_TEXT_CURSOR) ? WLX_CURSOR_IBEAM : WLX_CURSOR_ARROW,
-            focusable);
+            focusable, asks_focus);
+        if (asks_focus) wlx_focus_request(ctx, id, (flags & WLX_INTERACT_FOCUS) != 0);
         // The keyboard-focused widget records its rect for the focus ring
         // and proves it is still declared (GC otherwise drops the focus).
         if (ctx->interaction.focus_id != 0 && ctx->interaction.focus_id == id) {

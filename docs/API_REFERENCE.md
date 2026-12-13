@@ -945,6 +945,7 @@ typedef enum {
     WLX_INTERACT_TEXT_CURSOR = 1 << 6,  // Show the I-beam while this rect owns the pointer
     WLX_INTERACT_FOCUS_HOLD_TAB = 1 << 7,  // Modifies FOCUS: while focused, Tab stays with the widget (editor indent)
     WLX_INTERACT_TAB_SKIP = 1 << 8,  // Never a Tab stop (decoration widgets that query interaction)
+    WLX_INTERACT_TAKE_FOCUS = 1 << 9,  // Ask for the keyboard focus, once each time the flag turns on
 } WLX_Interact_Flags;
 ```
 
@@ -964,6 +965,15 @@ keyboard focus** — a Tab-focused button clicks without the pointer near it.
 inserts `\t`); the user leaves it with Escape, then Tab. A Tab-focused
 `FOCUS` widget also acquires typing focus (`focused = true`), exactly as a
 click would.
+
+**Taking the focus from code.** `TAKE_FOCUS` asks for the keyboard focus. It
+moves to the widget at the start of the next frame, and the request asks for
+that frame. Only a query that can hold the focus can ask: the kinds listed
+above, in view or not. Anywhere else the flag does nothing, and a `WLX_DEBUG`
+build warns once. A flag left on is one request; it asks again after it was off,
+or after the widget was disabled or not drawn, for a frame. When and to whom the
+focus moves is described in
+[Layout model - Focus from code](LAYOUT_MODEL.md#focus-from-code).
 
 ### `WLX_Cursor_Shape`
 
