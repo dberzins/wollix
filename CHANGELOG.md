@@ -64,6 +64,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   a menu's first item closed the menu without choosing it. While an outline
   shows, the keys now go to the outlined widget alone. Without one they go to the
   button under the pointer, as before.
+- **Tab no longer cuts off a press.** Pressing Tab while the mouse held a widget
+  ended that press when the next stop was a text field: a slider or a scrollbar
+  stopped following the pointer, and a button or a checkbox missed its click. Such
+  a Tab is now dropped, and the press goes on. Tab to any other widget moves the
+  outline during a press, as before.
 - **The wheel scrolls an editor while another field has the focus.** With the
   focus in a search field, the wheel over an editor or a textarea did nothing, or
   scrolled the panel around it. It now goes to what is under the pointer, as it

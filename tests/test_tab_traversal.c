@@ -5,7 +5,8 @@
 // it while it holds the ring; Tab continues from a mouse-focused field and hands it the blur
 // edge; a Tab-focused button activates on Enter / Space; Escape and a
 // pointer press clear the ring, and a Tab in the same frame as a press
-// leaves focus to the press; a focused widget that disappears is GC'd;
+// leaves focus to the press, as a Tab to a text field does while a press is
+// held; a focused widget that disappears is GC'd;
 // the focus ring is one accent outline at frame end around the focused
 // rect, on top of every layer, and absent whenever nothing holds the ring.
 //
@@ -929,6 +930,148 @@ TEST(press_on_the_focused_editor_with_tab_inserts_it) {
 }
 
 // ============================================================================
+// A Tab while the mouse holds a widget
+// ============================================================================
+
+// Two widgets in two 40 px slots: the one the mouse holds and the one the Tab
+// goes to, in either order. One source line per widget and kind, so each keeps
+// its id whichever slot it is in.
+enum { TH_BUTTON, TH_CHECKBOX, TH_SLIDER, TH_THUMB, TH_FIELD, TH_EDITOR };
+typedef struct {
+    int held, other;
+    bool other_first, checked, field_focused;
+    int clicks, other_got, other_lost;
+    float value, thumb_y;
+    char text[32];
+    size_t len;
+} TH_State;
+
+static float th_thumb_y;        // the panel's thumb as drawn: narrow, at the right edge
+static void th_draw_rect(WLX_Rect r, WLX_Color c, void *user) {
+    (void)c; (void)user;
+    if (r.x > 370 && r.w < 30 && r.h < 39) th_thumb_y = r.y;
+}
+static void th_draw_rect_rounded(WLX_Rect r, float roundness, int segments, WLX_Color c, void *user) {
+    (void)roundness; (void)segments;
+    th_draw_rect(r, c, user);
+}
+
+static void th_widget(WLX_Context *ctx, TH_State *t, int kind, bool held) {
+    static float other_value;
+    bool was = t->field_focused;
+    switch (kind) {
+    case TH_BUTTON:
+        if (held) t->clicks += wlx_button(ctx, "held");
+        else (void)wlx_button(ctx, "other");
+        break;
+    case TH_CHECKBOX:
+        t->clicks += wlx_checkbox(ctx, "held", &t->checked);
+        break;
+    case TH_SLIDER:
+        (void)wlx_slider(ctx, NULL, held ? &t->value : &other_value,
+            .min_value = 0.0f, .max_value = 100.0f, .show_value = false);
+        break;
+    case TH_THUMB:
+        wlx_scroll_panel_begin(ctx, 400);
+        wlx_label(ctx, "x", .height = 400);
+        wlx_scroll_panel_end(ctx);
+        t->thumb_y = th_thumb_y;
+        break;
+    case TH_FIELD:
+        (void)wlx_inputbox(ctx, NULL, t->text, sizeof(t->text), .font_size = 10, .height = 40,
+            .out_focused = &t->field_focused);
+        break;
+    case TH_EDITOR:
+        (void)wlx_editor(ctx, NULL, t->text, sizeof(t->text), &t->len, .font_size = 10, .height = 40,
+            .out_focused = &t->field_focused);
+        break;
+    }
+    t->other_got  += !was && t->field_focused;
+    t->other_lost += was && !t->field_focused;
+}
+
+static void th_frame(WLX_Context *ctx, TH_State *t, int x, int y, bool down, bool clicked,
+                     bool tab, bool shift) {
+    bool keys[WLX_KEY_COUNT] = {0};
+    keys[WLX_KEY_TAB] = tab;
+    test_frame_begin_full(ctx, x, y, down, clicked, 0.0f, tab ? keys : NULL,
+        tab ? keys : NULL, NULL, shift ? (uint32_t)WLX_MOD_SHIFT : 0u, NULL);
+    wlx_layout_begin(ctx, 2, WLX_VERT, .padding = 0, .gap = 0);
+    th_widget(ctx, t, t->other_first ? t->other : t->held, !t->other_first);
+    th_widget(ctx, t, t->other_first ? t->held : t->other, t->other_first);
+    wlx_layout_end(ctx);
+    test_frame_end(ctx);
+}
+
+// The mouse holds a widget and Tab, or Shift+Tab, would go to a text field: the
+// press goes on and does its work, and the field hears nothing. Both orders of
+// declaration, in the middle of the hold and in the frame of the release. The
+// Tab after the release moves the focus as always.
+TEST(tab_to_a_field_leaves_a_held_press_alone) {
+    for (int held = TH_BUTTON; held <= TH_THUMB; held++)
+    for (int other = TH_FIELD; other <= TH_EDITOR; other++)
+    for (int shape = 0; shape < 8; shape++) {
+        bool shift = (shape & 2) != 0, on_release = (shape & 4) != 0;
+        TH_State t = { .held = held, .other = other, .other_first = (shape & 1) != 0 };
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 400, 80);
+        ctx.backend.draw_rect = th_draw_rect;
+        ctx.backend.draw_rect_rounded = th_draw_rect_rounded;
+        int x = held == TH_THUMB ? 396 : 60;
+        int y = (t.other_first ? 40 : 0) + (held == TH_THUMB ? 4 : 20);
+
+        th_frame(&ctx, &t, x, y, false, false, false, false);
+        th_frame(&ctx, &t, x, y, true, true, false, false);
+        th_frame(&ctx, &t, x, y, true, false, !on_release, shift);
+        ASSERT_EQ_ID(0, wlx_focused_id(&ctx));
+        float value = t.value, thumb_y = t.thumb_y;
+        if (held == TH_THUMB) y += 8; else x += 40;
+        th_frame(&ctx, &t, x, y, true, false, false, false);
+        th_frame(&ctx, &t, x, y, true, false, false, false);
+        if (held == TH_SLIDER) ASSERT_TRUE(t.value > value);
+        if (held == TH_THUMB) ASSERT_TRUE(t.thumb_y > thumb_y);
+        ASSERT_EQ_INT(0, t.clicks);
+        th_frame(&ctx, &t, x, y, false, false, on_release, shift);
+        ASSERT_EQ_INT(held <= TH_CHECKBOX ? 1 : 0, t.clicks);
+        th_frame(&ctx, &t, x, y, false, false, false, false);
+        ASSERT_EQ_INT(0, t.other_got);
+        ASSERT_EQ_ID(0, wlx_focused_id(&ctx));
+
+        // Nothing is held any more: Tab reaches the field, at the second press
+        // when the other widget is a stop too and is declared first.
+        th_frame(&ctx, &t, x, y, false, false, true, false);
+        if (!t.field_focused) th_frame(&ctx, &t, x, y, false, false, true, false);
+        ASSERT_TRUE(t.field_focused);
+        ASSERT_EQ_INT(1, t.other_got);
+        ASSERT_EQ_INT(0, t.other_lost);
+        ASSERT_EQ_STR("", t.text);      // neither Tab was typed
+        wlx_context_destroy(&ctx);
+    }
+}
+
+// A stop that is not a text field takes nothing from the press: the outline
+// moves while the drag goes on.
+TEST(tab_to_a_button_moves_the_ring_during_a_drag) {
+    for (int shape = 0; shape < 4; shape++) {
+        TH_State t = { .held = TH_SLIDER, .other = TH_BUTTON, .other_first = (shape & 1) != 0 };
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 400, 80);
+        int y = t.other_first ? 60 : 20;
+        th_frame(&ctx, &t, 60, y, false, false, false, false);
+        th_frame(&ctx, &t, 60, y, true, true, false, false);
+        float value = t.value;
+        th_frame(&ctx, &t, 60, y, true, false, true, (shape & 2) != 0);
+        WLX_Id first = wlx_focused_id(&ctx);
+        ASSERT_TRUE(first != 0);
+        th_frame(&ctx, &t, 60, y, true, false, true, (shape & 2) != 0);
+        ASSERT_TRUE(wlx_focused_id(&ctx) != 0 && wlx_focused_id(&ctx) != first);
+        th_frame(&ctx, &t, 100, y, true, false, false, false);
+        ASSERT_TRUE(t.value > value);
+        wlx_context_destroy(&ctx);
+    }
+}
+
+// ============================================================================
 // The slider: a Tab stop whose keys move it while it holds the ring
 // ============================================================================
 
@@ -1072,6 +1215,8 @@ SUITE(tab_traversal) {
     RUN_TEST(press_on_a_field_with_shift_tab_leaves_no_ring_elsewhere);
     RUN_TEST(press_on_an_unfocused_editor_with_tab_consumes_it);
     RUN_TEST(press_on_the_focused_editor_with_tab_inserts_it);
+    RUN_TEST(tab_to_a_field_leaves_a_held_press_alone);
+    RUN_TEST(tab_to_a_button_moves_the_ring_during_a_drag);
     RUN_TEST(tab_reaches_slider_and_its_keys_move_it);
     RUN_TEST(hovered_slider_ignores_keys);
     RUN_TEST(tab_skips_disabled_slider);

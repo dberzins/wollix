@@ -4205,6 +4205,7 @@ typedef struct {
     uint8_t  cursor;    // WLX_Cursor_Shape the widget wants while it owns the pointer
     bool     focusable; // a Tab stop: FOCUS-class, CLICK+KEYBOARD or DRAG+KEYBOARD, and not TAB_SKIP
     bool     asks_focus; // queried with TAKE_FOCUS by a widget that can hold the focus
+    bool     field;      // FOCUS-class (inputbox, editor): the focus landing here takes active_id
 } WLX_Interaction_Candidate;
 
 typedef struct {
@@ -7876,6 +7877,14 @@ static WLX_Id wlx_focus_next_stop(const WLX_Candidate_List *prev,
     return prev->items[target].id;
 }
 
+// Whether a widget of the frame before is a text field.
+static bool wlx_candidate_is_field(const WLX_Candidate_List *prev, WLX_Id id) {
+    for (size_t i = 0; i < prev->count; i++) {
+        if (prev->items[i].id == id) return prev->items[i].field;
+    }
+    return false;
+}
+
 // Release the typing-focus holder (inputbox / editor) at frame begin: it
 // reports just_unfocused when queried this frame (focus_released_id), and
 // its successor may take active_id the same frame. Clears the holder's Tab
@@ -7945,7 +7954,8 @@ static void wlx_focus_request_land(WLX_Context *ctx) {
 // wrap), unless the active widget holds Tab for itself (editor), a
 // composition was held last frame (the frame is the input method's;
 // wlx_begin has rolled that owner into text_entry.composing_prev_id),
-// the frame has a fresh press, or a widget's request moves the focus.
+// the frame has a fresh press, a press is held and the next stop is a text
+// field, or a widget's request moves the focus.
 static void wlx_arbitrate_focus_ring(WLX_Context *ctx, const WLX_Candidate_List *prev, bool press_held) {
     if (ctx->input.mouse_clicked) {
         ctx->interaction.focus_id = 0;
@@ -7988,6 +7998,12 @@ static void wlx_arbitrate_focus_ring(WLX_Context *ctx, const WLX_Candidate_List 
         WLX_Id start_id = ctx->interaction.focus_id != 0
             ? ctx->interaction.focus_id : ctx->interaction.active_id;
         WLX_Id next_id = wlx_focus_next_stop(prev, start_id, wlx_mod_down(ctx, WLX_MOD_SHIFT));
+        // A press held on a widget (a drag, a button going down) owns
+        // active_id until its release, that frame included. A field would take
+        // it and cut the press off, so this Tab goes nowhere. Any other stop
+        // takes the ring alone, and the press goes on beside it.
+        bool press_owns = ctx->interaction.active_id != 0 && !ctx->interaction.active_is_focus;
+        if (press_owns && wlx_candidate_is_field(prev, next_id)) next_id = 0;
         if (next_id != 0) {
             ctx->interaction.focus_id = next_id;
             ctx->interaction.focus_gained_id = next_id;
@@ -8279,7 +8295,7 @@ static inline void wlx_interaction_handle_keyboard(WLX_Context *ctx, WLX_Id id, 
 static inline void wlx_candidates_push(WLX_Context *ctx, WLX_Id id,
                                        WLX_Rect rect, int layer,
                                        WLX_Cursor_Shape cursor, bool focusable,
-                                       bool asks_focus) {
+                                       bool asks_focus, bool field) {
     WLX_Candidate_List *cur = &ctx->cands[ctx->cand_frame & 1];
     if (cur->count == cur->capacity) {
         size_t new_cap = cur->capacity == 0 ? WLX_GROW_INIT_CAP : cur->capacity * 2;
@@ -8293,7 +8309,7 @@ static inline void wlx_candidates_push(WLX_Context *ctx, WLX_Id id,
     }
     cur->items[cur->count++] = (WLX_Interaction_Candidate){
         .id = id, .rect = rect, .layer = layer, .cursor = (uint8_t)cursor,
-        .focusable = focusable, .asks_focus = asks_focus };
+        .focusable = focusable, .asks_focus = asks_focus, .field = field };
 }
 
 // A widget that can hold the focus asks for it. The flag left on is one
@@ -8356,6 +8372,7 @@ static inline WLX_Interaction wlx_get_interaction_for(WLX_Context *ctx, WLX_Rect
         // and brings it into view.
         bool focusable = holds_focus && crect.w > 0.0f && crect.h > 0.0f;
         bool asks_focus = holds_focus && (flags & WLX_INTERACT_TAKE_FOCUS) != 0;
+        bool field = (flags & WLX_INTERACT_FOCUS) != 0;
 #ifdef WLX_DEBUG
         if ((flags & WLX_INTERACT_TAKE_FOCUS) && !holds_focus) {
             wlx_dbg_warn_once(ctx, file, line,
@@ -8365,8 +8382,8 @@ static inline WLX_Interaction wlx_get_interaction_for(WLX_Context *ctx, WLX_Rect
 #endif
         wlx_candidates_push(ctx, id, crect, ctx->current_layer,
             (flags & WLX_INTERACT_TEXT_CURSOR) ? WLX_CURSOR_IBEAM : WLX_CURSOR_ARROW,
-            focusable, asks_focus);
-        if (asks_focus) wlx_focus_request(ctx, id, (flags & WLX_INTERACT_FOCUS) != 0);
+            focusable, asks_focus, field);
+        if (asks_focus) wlx_focus_request(ctx, id, field);
         // The keyboard-focused widget records its rect for the focus ring
         // and proves it is still declared (GC otherwise drops the focus).
         if (ctx->interaction.focus_id != 0 && ctx->interaction.focus_id == id) {

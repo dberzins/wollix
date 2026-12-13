@@ -448,9 +448,14 @@ editor focuses it without inserting.
 
 **Leaving keyboard mode.** Any pointer press drops the ring, so the outline
 does not show in mouse-driven sessions, unless the application itself focuses a
-button, checkbox or slider; Escape drops it when no field is focused. A Tab in the same frame as a press does not move the ring: the
-press decides which widget is focused, and the Tab is dropped, unless the
-press landed on a focused editor, which types it.
+button, checkbox or slider; Escape drops it when no field is focused.
+
+**Tab and the mouse.** A Tab in the same frame as a press does not move the
+ring: the press decides which widget is focused, and the Tab is dropped, unless
+the press landed on a focused editor, which types it. While the mouse holds a
+button, a checkbox, a slider or a scrollbar, Tab still moves the ring between
+widgets of that kind, but a Tab that would go to a text field is dropped, so the
+press can finish.
 
 Read the focused widget's id with `wlx_focused_id(ctx)` and compare it with
 `WLX_Interaction.id` (for example to scroll the focused control into view).
