@@ -51,7 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   containers ask with `WLX_INTERACT_TAKE_FOCUS`.
   - The focus moves at the start of the next frame, so the key that led to the
     request is not read by the new widget.
-  - The option left on asks once. It never takes the focus back from the user.
+  - The option left on asks once, so the user can go elsewhere. It asks again when
+    the widget was disabled or not drawn in between.
   - A click at the same moment wins, and a drag or a text selection finishes
     first.
 

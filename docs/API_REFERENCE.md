@@ -1409,8 +1409,9 @@ typedef struct {
         bool   active_is_focus;    // active_id holder is a typing-focus widget (inputbox/editor)
         bool   active_consumes_tab;// ... and holds Tab for itself (editor): Tab inserts, no traversal
         WLX_Id focus_released_id;  // typing focus released at frame begin; it still reports just_unfocused
-        WLX_Id focus_gained_id;    // one-shot: Tab traversal landed here; the widget acquires typing focus on its query
-        bool   tab_consumed;       // one-shot: traversal used this frame's Tab; text edit must not insert it
+        WLX_Id focus_gained_id;    // one-shot: Tab traversal or a request landed here; the widget acquires typing focus on its query
+        WLX_Id focus_request_id;   // the widget that asked for the focus and has not got it yet (WLX_INTERACT_TAKE_FOCUS)
+        bool   tab_consumed;       // one-shot: traversal, a press or a request used this frame's Tab; text edit must not insert it
         WLX_Rect focus_rect;       // clipped rect of the focus_id holder (focus ring geometry)
         bool   press_claimed;      // the press owner's own query ran (popups detect outside presses)
     } interaction;

@@ -505,7 +505,9 @@ void viewer(WLX_Context *ctx, Viewer *v) {
 - **An option left on asks once.** It asks again after it was off, or after the
   widget was disabled or not drawn. `.take_focus = true` therefore means "focus
   this when it appears", for a form's first field or a name edited in place, and
-  it does not hold the user there.
+  it does not hold the user there. Beware of a row in a list that draws only what
+  is in view: scrolled away and back, it appears again and takes the focus from
+  wherever the user is by then. Turn the option off once the row has the focus.
 - **The user comes first.** A click in the frame where the focus would move wins,
   and a drag or a text selection finishes before it.
 - **The last one to ask gets it.** A disabled widget does not ask.
@@ -513,7 +515,8 @@ void viewer(WLX_Context *ctx, Viewer *v) {
   is already showing. A button, checkbox or slider shows the outline, since it
   has no other focus.
 - **A widget scrolled out of view or behind an open popup gets the focus too.**
-  Bring it into view yourself.
+  Bring it into view yourself. Until then it is not in Tab's round, and the next
+  Tab starts at the first widget.
 - The caret goes to the end of a field's text; nothing is selected. An editor
   keeps its caret and its view.
 

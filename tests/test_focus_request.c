@@ -387,20 +387,77 @@ TEST(focus_request_waits_for_a_held_press) {
     }
 }
 
-// A drag that began in a context's first frame, when no press owner can be told
-// yet, is waited for like any other.
-TEST(focus_request_waits_for_a_drag_from_the_first_frame) {
+// A press that began in a context's first frame, when no press owner can be told
+// yet, is waited for like any other: a drag, a button, a selection. So is one in
+// the frame after a frame that queried nothing.
+TEST(focus_request_waits_for_a_press_from_the_first_frame) {
+    static const uint32_t kinds[] = { FRQ_SLIDER, FRQ_BUTTON, FRQ_FIELD };
+    for (int later = 0; later < 2; later++) {
+        for (int k = 0; k < 3; k++) {
+            FRQ t;
+            frq_init(&t, kinds[k], FRQ_FIELD, 0, 0);
+            if (later) {
+                frq_frame(&t);
+                t.gone[0] = t.gone[1] = true;
+                frq_frame(&t);
+                t.gone[0] = t.gone[1] = false;
+            }
+            frq_press(&t, 0);
+            frq_frame(&t);
+            t.ask[1] = true;
+            frq_frames(&t, 3);
+            ASSERT_TRUE(t.r[0].active);
+            ASSERT_FALSE(t.r[1].focused);
+            frq_release(&t);
+            frq_frame(&t);
+            ASSERT_FALSE(t.r[1].focused);
+            frq_frame(&t);
+            ASSERT_EQ_INT(1, frq_typing(&t));
+            wlx_context_destroy(&t.ctx);
+        }
+    }
+}
+
+// An input handler may report a press and its release in one frame: clicked, not
+// down. The button is pressed and asks, and the next frame still counts the press
+// as held. The loop must not rest with the request left behind.
+TEST(focus_request_after_a_click_within_one_frame) {
+    for (int by_button = 0; by_button < 2; by_button++) {
+        FRQ t;
+        frq_init(&t, FRQ_BUTTON, FRQ_FIELD, 0, 0);
+        frq_frames(&t, 3);
+        frq_press(&t, 0);
+        frq_release(&t);
+        t.ask[1] = !by_button;
+        frq_frame(&t);
+        ASSERT_EQ_INT(1, t.clicks[0]);
+        if (by_button) {                         // the application sets its flag after the field's call
+            t.ask[1] = true;
+            frq_frame(&t);
+        }
+        int frames = 0;
+        while (wlx_frame_delay(&t.ctx) == 0.0f && frames++ < 10) frq_frame(&t);
+        ASSERT_EQ_INT(1, frq_typing(&t));
+        ASSERT_TRUE(frames < 10);
+        wlx_context_destroy(&t.ctx);
+    }
+}
+
+// The right button does not take part in the focus: pressed in the frame of the
+// move, or held, it leaves the request alone.
+TEST(focus_request_ignores_the_right_button) {
     FRQ t;
-    frq_init(&t, FRQ_SLIDER, FRQ_FIELD, 0, 0);
-    frq_press(&t, 0);
-    frq_frame(&t);
+    frq_init(&t, FRQ_FIELD, FRQ_FIELD, 0, 0);
+    frq_click(&t, 0);
     t.ask[1] = true;
-    frq_frames(&t, 3);
-    ASSERT_TRUE(t.r[0].active);
-    ASSERT_FALSE(t.r[1].focused);
-    frq_release(&t);
-    frq_frames(&t, 2);
+    frq_frame(&t);
+    t.in.mouse_right_down = t.in.mouse_right_clicked = true;
+    frq_frame(&t);
     ASSERT_EQ_INT(1, frq_typing(&t));
+    t.in.mouse_right_clicked = false;
+    t.ask[0] = true;
+    frq_frames(&t, 2);
+    ASSERT_EQ_INT(0, frq_typing(&t));
     wlx_context_destroy(&t.ctx);
 }
 
@@ -592,6 +649,32 @@ TEST(focus_request_ring) {
     frq_frame(&t);
     ASSERT_EQ_INT(2, frq_ring(&t));
     wlx_context_destroy(&t.ctx);
+}
+
+// The ring's holder may leave in the frame that asks: Escape closes the search
+// field and asks for the editor. A ring that was showing then shows there again;
+// after a press it does not.
+TEST(focus_request_ring_survives_its_holder) {
+    for (int mouse = 0; mouse < 2; mouse++) {
+        FRQ t;
+        frq_init(&t, FRQ_BUTTON, FRQ_FIELD, FRQ_FIELD, 0);
+        frq_frame(&t);
+        if (mouse) {
+            frq_click(&t, 1);
+        } else {
+            frq_key(&t, WLX_KEY_TAB);
+            frq_frame(&t);
+            t.ask[1] = true;
+            frq_frames(&t, 2);
+            ASSERT_EQ_INT(1, frq_ring(&t));
+        }
+        t.gone[1] = true;
+        t.ask[2] = true;
+        frq_frames(&t, 3);
+        ASSERT_EQ_INT(2, frq_typing(&t));
+        ASSERT_EQ_INT(mouse ? -1 : 2, frq_ring(&t));
+        wlx_context_destroy(&t.ctx);
+    }
 }
 
 // Tab skips a widget with an empty hit zone; a request reaches it.
@@ -1177,7 +1260,9 @@ SUITE(focus_request) {
     RUN_TEST(focus_request_latest_wins);
     RUN_TEST(focus_request_is_dropped_by_a_press);
     RUN_TEST(focus_request_waits_for_a_held_press);
-    RUN_TEST(focus_request_waits_for_a_drag_from_the_first_frame);
+    RUN_TEST(focus_request_waits_for_a_press_from_the_first_frame);
+    RUN_TEST(focus_request_after_a_click_within_one_frame);
+    RUN_TEST(focus_request_ignores_the_right_button);
     RUN_TEST(focus_request_waiting_is_replaced_by_a_later_one);
     RUN_TEST(focus_request_waiting_is_dropped_with_its_widget);
     RUN_TEST(focus_request_waiting_leaves_tab_alone);
@@ -1186,6 +1271,7 @@ SUITE(focus_request) {
     RUN_TEST(focus_request_enter_presses_one_widget);
     RUN_TEST(focus_request_key_of_the_move_is_the_fields);
     RUN_TEST(focus_request_ring);
+    RUN_TEST(focus_request_ring_survives_its_holder);
     RUN_TEST(focus_request_reaches_a_widget_out_of_view);
     RUN_TEST(focus_request_reaches_below_an_overlay);
     RUN_TEST(focus_request_random_run);

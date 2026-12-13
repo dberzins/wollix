@@ -4295,6 +4295,7 @@ typedef struct WLX_Context {
         WLX_Id   focus_gained_id;     // one-shot: traversal or a request landed here this frame
         WLX_Id   focus_request_id;    // the widget that asked for the focus last and has not got it yet; 0 = none
         bool     focus_request_field; // that widget is FOCUS-class
+        bool     focus_request_ring;  // the ring was showing when it asked
         bool     focus_id_seen;       // focus_id holder was queried this frame (GC mirror of active_id_seen)
         bool     active_consumes_tab; // active_id holder was queried with FOCUS_HOLD_TAB (editor): Tab inserts, no traversal
         bool     tab_consumed;        // one-shot: traversal, a press or a request ate this frame's Tab; text edit must not also insert
@@ -7896,7 +7897,10 @@ static inline void wlx_interaction_blur(WLX_Context *ctx, WLX_Interaction *resul
 // press decides the focus by itself and drops the request, and so does a
 // widget that was not queried, or was disabled, in the frame before. A press
 // held on a widget (a drag, a text selection, a button going down) finishes
-// first, the frame of its release included, and the request waits.
+// first, the frame of its release included, and the request waits. It asks for
+// no frames meanwhile, since the release brings one; only when the button is up
+// already (an input handler reported the press and the release in one frame)
+// would nothing bring the next.
 static bool wlx_focus_request_due(WLX_Context *ctx, const WLX_Candidate_List *prev, bool press_held) {
     if (ctx->interaction.focus_request_id == 0) return false;
     bool declared = false;
@@ -7907,13 +7911,17 @@ static bool wlx_focus_request_due(WLX_Context *ctx, const WLX_Candidate_List *pr
         ctx->interaction.focus_request_id = 0;
         return false;
     }
-    return !press_held
-        && (ctx->interaction.active_id == 0 || ctx->interaction.active_is_focus);
+    if (press_held || (ctx->interaction.active_id != 0 && !ctx->interaction.active_is_focus)) {
+        if (!ctx->input.mouse_down) wlx_request_frame(ctx);
+        return false;
+    }
+    return true;
 }
 
 // Move the focus to the widget that asked for it. A field shows its caret and
-// takes the ring only if the ring is showing, as after a click; any other
-// widget has nothing but the ring. One that already has the focus keeps it
+// takes the ring only if the ring is showing, as after a click, or was showing
+// when it asked: its holder may be gone since, a search field closed by Escape.
+// Any other widget has nothing but the ring. One that already has the focus keeps it
 // untouched.
 static void wlx_focus_request_land(WLX_Context *ctx) {
     WLX_Id id = ctx->interaction.focus_request_id;
@@ -7921,7 +7929,8 @@ static void wlx_focus_request_land(WLX_Context *ctx) {
     if (ctx->interaction.active_id != 0 && ctx->interaction.active_id != id) {
         wlx_interaction_release_focus_holder(ctx);
     }
-    if (!ctx->interaction.focus_request_field || ctx->interaction.focus_id != 0) {
+    if (!ctx->interaction.focus_request_field || ctx->interaction.focus_request_ring
+            || ctx->interaction.focus_id != 0) {
         ctx->interaction.focus_id = id;
     }
     ctx->interaction.focus_gained_id = id;
@@ -8188,6 +8197,9 @@ static inline void wlx_interaction_handle_focus(WLX_Context *ctx, WLX_Id id, boo
             : mouse_over;
         if (acquire) {
             ctx->interaction.active_id = id;
+            // Latched already when the frame is arbitrated; without it the
+            // selection that begins here would not count as a held press.
+            ctx->interaction.press_owner = id;
             result->focused = true;
             if (!was_focused) {
                 result->just_focused = true;
@@ -8293,6 +8305,7 @@ static void wlx_focus_request(WLX_Context *ctx, WLX_Id id, bool field) {
     }
     ctx->interaction.focus_request_id = id;
     ctx->interaction.focus_request_field = field;
+    ctx->interaction.focus_request_ring = ctx->interaction.focus_id != 0;
     wlx_request_frame(ctx);
 }
 
@@ -10606,10 +10619,10 @@ static inline void wlx_replay_dispatch_cmd(WLX_Context *ctx, const WLX_Cmd *rec,
     WLX_PERF_HOOK(backend_callback_end, ctx, c->type);
 }
 
-// Keyboard focus ring: one accent outline around the Tab-focused widget's
-// recorded rect, pushed straight to the backend on top of everything else.
-// Drawn only while a widget holds the ring (a pointer press drops it), so
-// mouse-driven sessions never see it.
+// Keyboard focus ring: one accent outline around the recorded rect of the
+// widget that holds it, pushed straight to the backend on top of everything
+// else. A pointer press drops the ring, so mouse-driven sessions do not see
+// it, unless the application focuses a button, checkbox or slider itself.
 static void wlx_focus_ring_draw(WLX_Context *ctx) {
     if (ctx->interaction.focus_id == 0 || ctx->backend.draw_rect_lines == NULL) return;
     WLX_Rect r = ctx->interaction.focus_rect;

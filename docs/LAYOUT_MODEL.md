@@ -1272,16 +1272,17 @@ was disabled or not drawn, for a frame. A flag that is always on thus means
 
 **The user comes first:**
 
-- A mouse press in the frame where the focus would move decides the focus by
-  itself, and the request is dropped.
+- A press of the left button in the frame where the focus would move decides the
+  focus by itself, and the request is dropped. The right button never touches the
+  focus.
 - A press that is held on a widget (a slider, a text selection, a button going
   down) finishes first. The focus moves in the frame after the release. A widget
   that is disabled or not drawn meanwhile loses its request.
 - Keys pressed in the frame where the focus moves go to the new widget. A Tab is
   dropped instead.
 
-A field gets its caret and no ring, as with a click, unless the ring is showing:
-then the ring moves along. A button, checkbox or slider always gets the ring,
+A field gets its caret and no ring, as with a click, unless the ring is showing,
+or was when the field asked: then the ring moves along. A button, checkbox or slider always gets the ring,
 since it has no other focus. A widget that is scrolled out of view or covered by
 an open overlay gets the focus too. Tab skips those; here the application chose
 the widget, and bringing it into view is its part.
