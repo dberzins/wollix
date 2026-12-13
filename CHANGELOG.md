@@ -64,6 +64,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   a menu's first item closed the menu without choosing it. While an outline
   shows, the keys now go to the outlined widget alone. Without one they go to the
   button under the pointer, as before.
+- **Web: a shortcut works more than once.** When a key moved the keyboard out of
+  the page, to another window or to the browser's find bar, its release never
+  came back. The key counted as held from then on, and the application was not
+  told about its next press: Ctrl+F or F3 worked once. All keys are now let go
+  when the page loses the keyboard.
+- **Web: punctuation typed with no field focused stays with the application.**
+  Firefox took `/` and `'` for its quick find, which then took the letters typed
+  next. Letters and digits were kept already. Shortcuts with Ctrl or Cmd, and the F
+  keys, still go to both the application and the browser.
 - **Tab no longer cuts off a press.** Pressing Tab while the mouse held a widget
   ended that press when the next stop was a text field: a slider or a scrollbar
   stopped following the pointer, and a button or a checkbox missed its click. Such

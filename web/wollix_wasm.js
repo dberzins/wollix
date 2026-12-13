@@ -1618,7 +1618,20 @@ async function main() {
         }
     }
 
+    // The page lost the browser's focus (another window, the address bar, the
+    // browser's find bar) with a key down: its release goes elsewhere, so the
+    // key would count as down for good and its next press would not be
+    // reported. All keys are let go, but only once a frame has read the press
+    // that may have moved the focus, or Ctrl would be gone from its Ctrl+F.
+    let letGoOfKeys = false;
+    function releaseKeys() {
+        letGoOfKeys = false;
+        input.keysDown.fill(0);
+        input.modifiers = 0;
+    }
+
     listen(document, "keydown", (e) => {
+        if (letGoOfKeys) releaseKeys();
         input.modifiers = readModifiers(e);
         // A key the input method consumed (confirming, editing or cancelling
         // a composition) belongs to the composition, not to the widget: the
@@ -1654,12 +1667,17 @@ async function main() {
         }
         // Collect text input from printable keys - unless the proxy has
         // focus, in which case the browser delivers the text through it.
+        // Collected here, the key is the application's alone, punctuation
+        // that KEY_MAP does not name included: Firefox opens its quick find
+        // on / and ', and that bar takes what is typed next.
         if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !proxyFocused) {
+            e.preventDefault();
             input.textInput += e.key;
         }
     });
 
     listen(document, "keyup", (e) => {
+        if (letGoOfKeys) releaseKeys();
         input.modifiers = readModifiers(e);
         const wlxKey = KEY_MAP[e.code];
         if (wlxKey !== undefined) {
@@ -1701,6 +1719,10 @@ async function main() {
         if (!proxyComposing && proxy.value !== "") proxy.value = "";
 
         writeInputState(memory.buffer, inputPtr, input);
+        if (letGoOfKeys) {
+            releaseKeys();
+            wake();     // the next frame reports them up
+        }
     }
 
     // ========================================================================
@@ -1775,7 +1797,10 @@ async function main() {
     // pixel ratio. The running loop used to notice the last two by looking
     // every frame.
     window.addEventListener("focus", wake);
-    window.addEventListener("blur", wake);
+    window.addEventListener("blur", () => {
+        letGoOfKeys = input.modifiers !== 0 || input.keysDown.includes(1);
+        wake();
+    });
     window.addEventListener("pageshow", wake);
     window.addEventListener("resize", wake);
     document.addEventListener("visibilitychange", () => {

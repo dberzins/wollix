@@ -43,6 +43,12 @@ Scenarios:
                again, then rest
   failed-load  a missing font file: one console report, the default face's
                widths, no frames afterwards
+  keys         keys sent to the page, read back from the input state each frame
+               hands the module: a key whose release the page never sees (the
+               browser's focus went elsewhere) is let go, after the frame that
+               reads it with its modifier, and is reported again at its next
+               press; text typed with no field focused is kept from the browser,
+               punctuation included, and Ctrl chords and F keys are not
   imports      the published modules (--published) import no font import;
                the check module, which loads fonts, does
   first-frame  the editor's first frame, and the measuring inside it
@@ -147,6 +153,7 @@ HOOK = r"""
     const wrapped = Object.assign({}, ex);   // the exports object is frozen
     wrapped.wlx_wasm_frame = (...a) => {
       counts = {}; measureMs = 0;
+      if (W.keys) W.keys.read(ex);
       const t = performance.now();
       const v = ex.wlx_wasm_frame(...a);
       W.frames.push({ d: performance.now() - t, m: measureMs, c: counts });
@@ -688,6 +695,90 @@ def zoom_scenario(report, chrome, base_url):
         report.line("zoom", "chrome", detail, abs(after - ratio))
 
 
+# The keys scenario's page side. A synthetic event reaches the host's listeners
+# as a real one does, and tells whether they kept it from the browser.
+KEYS_JS = r"""
+(() => {
+  const O = %s, K = %s;
+  const log = [];
+  window.__wc.keys = {
+    log,
+    read(ex) {
+      let p = ex.wlx_wasm_input_state;
+      if (p instanceof WebAssembly.Global) p = p.value;
+      const u8 = new Uint8Array(ex.memory.buffer);
+      const on = (at) => Object.keys(K).filter((k) => u8[p + O[at] + K[k]]);
+      let text = "";
+      for (let i = p + O.text_input; u8[i]; i++) text += String.fromCharCode(u8[i]);
+      log.push({ pressed: on("keys_pressed"), down: on("keys_down"),
+                 mods: new Uint32Array(ex.memory.buffer)[(p + O.modifiers) >> 2], text });
+    },
+    // Sends a key press and no release; true: the host kept it from the browser.
+    press: (code, key, ctrlKey) => !document.dispatchEvent(new KeyboardEvent("keydown",
+      { code, key, ctrlKey, bubbles: true, cancelable: true })),
+    release: (code, key) => document.dispatchEvent(new KeyboardEvent("keyup",
+      { code, key, bubbles: true, cancelable: true })),
+  };
+  return true;
+})()
+"""
+
+
+def keys_scenario(report, chrome, base_url):
+    c = chrome.cdp
+    chrome.open("%s?scenario=editor" % base_url)
+    js = open(os.path.join(ROOT, "web", "wollix_wasm.js"), encoding="utf-8").read()
+    keys = {k: v for k, v in _host_object(js, "WLX_KEY").items() if k in ("F", "F3", "A")}
+    c.js(KEYS_JS % (json.dumps(_host_object(js, "INPUT_OFFSETS")), json.dumps(keys)))
+
+    def frames(expr):
+        """Runs expr in the page within one task, then the frames it led to."""
+        c.js("window.__wc.keys.log.length = 0")
+        value = c.js("((k) => (%s))(window.__wc.keys)" % expr)
+        c.wait(0.3)
+        return value, c.js("window.__wc.keys.log")
+
+    CTRL = 2
+    chord = 'k.press("KeyF", "f", true)'
+    blur = 'window.dispatchEvent(new Event("blur"))'
+
+    def presses(log):
+        return [(f["pressed"], f["mods"]) for f in log if f["pressed"]]
+
+    _, first = frames("[%s, %s]" % (chord, blur))
+    _, again = frames(chord)
+    # The loop rests with the key held; the focus goes then.
+    _, resting = frames(blur)
+    # A press after the focus went and before any frame.
+    frames(chord)
+    _, at_once = frames("[%s, %s]" % (blur, chord))
+    frames('k.release("KeyF", "f")')
+
+    def let_go(log):
+        return bool(log) and log[-1]["down"] == [] and log[-1]["mods"] == 0
+
+    ok = (presses(first) == presses(again) == presses(at_once) == [(["F"], CTRL)]
+          and let_go(first) and let_go(resting))
+    detail = ("Ctrl+F whose release went elsewhere: read as %s, let go %s, after a rest %s; "
+              "the next presses read as %s and %s"
+              % (presses(first), let_go(first), let_go(resting), presses(again), presses(at_once)))
+    (report.line if ok else report.failure)("keys", "chrome", detail)
+
+    # No field has the focus. (code, key, Ctrl): whether the browser may act.
+    want = [("Slash", "/", False, True), ("Quote", "'", False, True), ("KeyA", "a", False, True),
+            ("Slash", "/", True, False), ("KeyF", "f", True, False), ("F3", "F3", False, False)]
+    got, typed = [], ""
+    for code, key, ctrl, _ in want:
+        kept, seen = frames("k.press(%s, %s, %s)" % (json.dumps(code), json.dumps(key), json.dumps(ctrl)))
+        frames("k.release(%s, %s)" % (json.dumps(code), json.dumps(key)))
+        got.append(kept)
+        typed += "".join(f["text"] for f in seen)
+    ok = got == [w[3] for w in want] and typed == "/'a"
+    detail = ("no field focused: kept from the browser %s; typed %r"
+              % (" ".join("%s%s" % ("Ctrl+" if w[2] else "", w[1]) for w, g in zip(want, got) if g), typed))
+    (report.line if ok else report.failure)("keys", "chrome", detail)
+
+
 def module_imports(path):
     node = shutil.which("node")
     if node is None:
@@ -893,6 +984,7 @@ def main():
         startup_variant(report, chrome, base_url, "fonts-copy",
                         "Ctrl+C during the hold", True)
         zoom_scenario(report, chrome, base_url)
+        keys_scenario(report, chrome, base_url)
         if nocache:
             chrome.open("%s?module=text_check_nocache.wasm&scenario=accuracy&faces=%s"
                         % (base_url, ",".join(map(str, FACES))))
