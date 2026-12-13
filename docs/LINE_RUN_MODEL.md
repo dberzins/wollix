@@ -179,6 +179,7 @@ record 1:  source  [0, 12)   the line owns its separator bytes
 | Metrics | `measured_w`, `measured_h`, `advance_w`, `line_h` | Backend-measured width/height of the visible range and the uniform line advance. |
 | Placement | `origin_x`, `origin_y` | Filled by the alignment pass; where the run is drawn. |
 | Flags | `ended_by_newline`, `empty_visual` | Why the line ended; whether it has zero visible bytes (blank line). |
+| Stored entry | `entry_start`, `entry_next` | Under which key the editor's store keeps the advances the line was built from. `entry_next` is 0 in a build without a store. |
 
 Two invariants worth internalizing:
 

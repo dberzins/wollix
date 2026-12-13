@@ -11531,6 +11531,10 @@ typedef struct WLX_Text_Line_Record {
     float line_h;
     bool ended_by_newline;
     bool empty_visual;
+    // The stored entry the record's geometry is kept under, by its key: the
+    // hard line it was built in. entry_next is 0 for a build without a store.
+    size_t entry_start;
+    size_t entry_next;
 } WLX_Text_Line_Record;
 
 // A record's ranges and its scan's measurement; an empty visible range
@@ -11554,7 +11558,7 @@ typedef struct WLX_Text_Line_Record_Opt {
 // any geometry, so nothing invalidates mid-frame.
 #define WLX_WRAP_ROW_MEMO_SLOTS 8   // power of two; anchor + caret lines dominate
 typedef struct {
-    size_t line[WLX_WRAP_ROW_MEMO_SLOTS];
+    size_t start[WLX_WRAP_ROW_MEMO_SLOTS];   // the counted text's first byte
     size_t rows[WLX_WRAP_ROW_MEMO_SLOTS];
 } WLX_Wrap_Row_Memo;
 
@@ -11642,6 +11646,10 @@ typedef struct WLX_Text_Build_Inputs {
 
 typedef struct WLX_Text_Build_Cursor {
     size_t text_unit_count;
+    // Start of the current hard line, set when a step enters at one: with
+    // known_line_next the key of its stored entry. A stale value from a
+    // mid-line entry only costs the store, never correctness.
+    size_t line_start;
     // Units consumed by the current hard line across its wrapped rows;
     // maintained (and reset at hard line starts) only when the per-line
     // budget mode is active (wrap + truncate_continue).
@@ -12333,22 +12341,14 @@ static size_t wlx_text_geom_unit_index(const WLX_Text_Geom_Entry *e, size_t rel)
     return SIZE_MAX;
 }
 
-// Find the live entry of the hard line containing offset, keyed by the
-// line's end (line_next), and refresh its LRU stamp; NULL on a miss.
-// Wrapped rows and mid-line records locate their line's entry this way
-// - their own start is not the entry's key.
-static WLX_Text_Geom_Entry *wlx_text_geom_find_containing(
-    WLX_Text_Geom_Store *s, size_t offset, size_t line_next)
+// The entry a record's geometry is kept under; NULL when the record was built
+// without one or the entry is gone. A wrapped row's own start is not the
+// entry's key, so the record carries it.
+static WLX_Text_Geom_Entry *wlx_text_geom_of_record(WLX_Text_Geom_Store *s,
+    const WLX_Text_Line_Record *line)
 {
-    for (size_t i = 0; i < s->count; i++) {
-        WLX_Text_Geom_Entry *e = &s->entries[i];
-        if (e->used && e->line_next == line_next
-            && e->line_start <= offset && offset < e->line_next) {
-            e->lru = ++s->lru_clock;
-            return e;
-        }
-    }
-    return NULL;
+    return line->entry_next > line->entry_start
+        ? wlx_text_geom_find(s, line->entry_start, line->entry_next) : NULL;
 }
 
 // Stored cumulative advance at the unit ending exactly at line-relative
@@ -12469,19 +12469,17 @@ static size_t wlx_text_record_offset_at_x(const WLX_Text_Measure_Args *m,
     return wlx_text_record_offset_walk(m, line, origin_x, x);
 }
 
-// The entry authoritative for a record spanning [start, end) of the
-// line ending at line_next: a containing entry whose measured span
-// [origin_rel, scan_rel) covers the record's bytes. NULL when no entry
+// The record's entry when it is authoritative for the record: its measured
+// span [origin_rel, scan_rel) covers the visible bytes. NULL when no entry
 // answers (the caller measures).
 static WLX_EXTENSION_USED WLX_Text_Geom_Entry *wlx_text_geom_covering(
-    WLX_Text_Geom_Store *s, size_t start, size_t end, size_t line_next)
+    WLX_Text_Geom_Store *s, const WLX_Text_Line_Record *line)
 {
-    if (line_next <= start) return NULL;
-    WLX_Text_Geom_Entry *e = wlx_text_geom_find_containing(s, start, line_next);
+    WLX_Text_Geom_Entry *e = wlx_text_geom_of_record(s, line);
     if (e == NULL) return NULL;
     if (e->units == 0
-        || start - e->line_start < (size_t)e->origin_rel
-        || end - e->line_start > (size_t)e->scan_rel) return NULL;
+        || line->visible_start - e->line_start < (size_t)e->origin_rel
+        || line->visible_end - e->line_start > (size_t)e->scan_rel) return NULL;
     return e;
 }
 
@@ -13378,11 +13376,9 @@ static bool wlx_text_geom_wrap_step(const WLX_Text_Build_Inputs *inputs,
     size_t line_next = inputs->known_line_next;
     if (line_next <= source_offset || line_next > inputs->length) return false;
 
-    WLX_Text_Geom_Entry *e = wlx_text_geom_find_containing(inputs->geom,
-        source_offset, line_next);
+    WLX_Text_Geom_Entry *e = wlx_text_geom_find(inputs->geom, cursor->line_start, line_next);
     if (e == NULL) {
-        if (!wlx_text_hard_line_start_at(inputs->text, inputs->length, source_offset))
-            return false;
+        if (source_offset != cursor->line_start) return false;
         e = wlx_text_geom_acquire(inputs->geom, source_offset, line_next);
         if (e == NULL) return false;
     }
@@ -13893,6 +13889,7 @@ static WLX_Text_Build_Step wlx_text_build_step(const WLX_Text_Build_Inputs *inpu
     if (wlx_text_hard_line_start_at(text, length, source_offset)) {
         if (line_budget) cursor->line_unit_count = 0;
         cursor->line_first_tab = SIZE_MAX;
+        cursor->line_start = source_offset;
     }
 
     if (trailing_empty_line) {
@@ -13946,6 +13943,8 @@ static WLX_Text_Build_Step wlx_text_build_step(const WLX_Text_Build_Inputs *inpu
         .line_h           = inputs->line_h,
         .ended_by_newline = tail.ended_by_newline,
     });
+    step.line.entry_start = cursor->line_start;
+    step.line.entry_next = inputs->known_line_next;
 
     step.next_offset = tail.ended_by_newline ? tail.separator_end : visible_end;
     if (tail.skip_to_eof) {
@@ -14155,7 +14154,7 @@ static void wlx_text_word_bounds(const char *text, size_t length, size_t offset,
 // Document line holding a byte offset: binary search over the hard line
 // starts. An offset inside a separator belongs to the line the separator
 // ends.
-static size_t wlx_line_index_line_of(const WLX_Line_Index *idx, size_t offset) {
+static WLX_EXTENSION_USED size_t wlx_line_index_line_of(const WLX_Line_Index *idx, size_t offset) {
     if (idx->count == 0) return 0;
     size_t lo = 0, hi = idx->count - 1;
     while (lo < hi) {
@@ -14175,24 +14174,19 @@ static inline size_t wlx_line_index_next(const WLX_Line_Index *idx,
 }
 
 // Resolve the byte range [lo, hi) of one visible record to x extents from
-// the record's origin. idx and geom are the editor's retained-geometry
-// hooks: with both present and a covering entry, edges on measured unit
-// boundaries resolve from the stored advances; otherwise (and always for
-// the inputbox, which passes NULL for both) the prefixes measure. Returns
-// false when the range has no width on this record or cannot be measured.
+// the record's origin. geom is the editor's retained-geometry hook: with the
+// record's entry in it, edges on measured unit boundaries resolve from the
+// stored advances; otherwise (and always for the inputbox, which passes
+// NULL) the prefixes measure. Returns false when the range has no width on
+// this record or cannot be measured.
 static bool wlx_text_range_extents(const WLX_Text_Measure_Args *m,
-    const WLX_Line_Index *idx, WLX_Text_Geom_Store *geom,
-    const WLX_Text_Line_Record *line, size_t lo, size_t hi,
+    WLX_Text_Geom_Store *geom, const WLX_Text_Line_Record *line, size_t lo, size_t hi,
     float *out_x0, float *out_x1)
 {
     float lead_w = 0.0f, hi_w = 0.0f;
     bool replayed = false;
-    if (geom != NULL && idx != NULL && idx->count > 0 && !line->empty_visual) {
-        size_t li = wlx_line_index_line_of(idx, line->visible_start);
-        size_t lnext = wlx_line_index_next(idx, li, m->length);
-        WLX_Text_Geom_Entry *e = lnext > line->visible_start
-            ? wlx_text_geom_find_containing(geom, line->visible_start, lnext)
-            : NULL;
+    if (geom != NULL && !line->empty_visual) {
+        WLX_Text_Geom_Entry *e = wlx_text_geom_of_record(geom, line);
         // Both edges from the store, or both measured below.
         replayed = e != NULL && e->units > 0
             && wlx_text_record_x_at(NULL, e, line->visible_start, lo, &lead_w)
@@ -14595,8 +14589,7 @@ typedef enum {
 // wide lines cannot spill over the field chrome. See wlx_text_range_extents
 // for the idx / geom hooks.
 static void wlx_text_draw_range(WLX_Rect band, const WLX_Text_Measure_Args *m,
-    const WLX_Line_Index *idx, WLX_Text_Geom_Store *geom,
-    const WLX_Text_Line_Record *lines, size_t count,
+    WLX_Text_Geom_Store *geom, const WLX_Text_Line_Record *lines, size_t count,
     size_t lo_byte, size_t hi_byte, WLX_Color color, WLX_Text_Mark mark)
 {
     WLX_Context *ctx = m->ctx;
@@ -14610,7 +14603,7 @@ static void wlx_text_draw_range(WLX_Rect band, const WLX_Text_Measure_Args *m,
         size_t hi = hi_byte < line->visible_end ? hi_byte : line->visible_end;
         if (lo >= hi) continue;
         float x0, x1;
-        if (!wlx_text_range_extents(m, idx, geom, line, lo, hi, &x0, &x1))
+        if (!wlx_text_range_extents(m, geom, line, lo, hi, &x0, &x1))
             continue;
         if (mark == WLX_TEXT_MARK_BAND) {
             wlx_draw_rect(ctx, (WLX_Rect){ line->origin_x + x0, line->origin_y, x1 - x0, line->line_h }, color);
@@ -18995,7 +18988,7 @@ static void wlx_inputbox_draw_content(WLX_Context *ctx, const WLX_Inputbox_Opt *
     WLX_Text_Measure_Args m = { ctx, disp_text, disp_len, ts, 0.0f, 0.0f };
     if (inter.focused && wlx_text_edit_has_selection(&state->caret)) {
         wlx_text_draw_range(text_rect, &m,
-            NULL, NULL, il->lines, il->line_count,
+            NULL, il->lines, il->line_count,
             wlx_inputbox_display_offset(buffer, ib->buf_len, wlx_text_edit_selection_min(&state->caret), opt->password),
             wlx_inputbox_display_offset(buffer, ib->buf_len, wlx_text_edit_selection_max(&state->caret), opt->password),
             opt->selection_color, WLX_TEXT_MARK_BAND);
@@ -19008,13 +19001,13 @@ static void wlx_inputbox_draw_content(WLX_Context *ctx, const WLX_Inputbox_Opt *
     if (wlx_text_edit_preedit_ranges(ctx, &state->caret, inter.focused, buffer, ib->buf_len, &pr)) {
         if (pr.clause_end > pr.clause_start) {
             wlx_text_draw_range(text_rect, &m,
-                NULL, NULL, il->lines, il->line_count,
+                NULL, il->lines, il->line_count,
                 wlx_inputbox_display_offset(buffer, ib->buf_len, pr.clause_start, opt->password),
                 wlx_inputbox_display_offset(buffer, ib->buf_len, pr.clause_end, opt->password),
                 opt->selection_color, WLX_TEXT_MARK_BAND);
         }
         wlx_text_draw_range(text_rect, &m,
-            NULL, NULL, il->lines, il->line_count,
+            NULL, il->lines, il->line_count,
             wlx_inputbox_display_offset(buffer, ib->buf_len, pr.span_start, opt->password),
             wlx_inputbox_display_offset(buffer, ib->buf_len, pr.span_end, opt->password),
             ts.color, WLX_TEXT_MARK_UNDERLINE);
