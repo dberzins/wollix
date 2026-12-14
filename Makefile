@@ -220,8 +220,8 @@ $(WEB_CHECK_DIR)/text_check.wasm: $(WASM_SRC_DIR)/checks/text_check.c $(WASM_SRC
 $(WEB_CHECK_DIR)/text_check_nocache.wasm: $(WASM_SRC_DIR)/checks/text_check.c $(WASM_SRC_DIR)/wlx_libc_shim.c $(WASM_SRC_DIR)/wlx_libc_shim.h wollix.h wollix_editor.h wollix_wasm.h | $(WEB_CHECK_DIR)
 	$(WASM_CC) $(WASM_BARE_CFLAGS) -DWLX_WASM_TEXT_CACHE_CAP=0 -o $@ $(WASM_SRC_DIR)/checks/text_check.c $(WASM_SRC_DIR)/wlx_libc_shim.c
 
-# The published modules are checked too: a module that loads no font must
-# import none of the host's font imports.
+# The published modules are checked too: a module that loads no font and names no
+# shortcut must not import the host functions for them.
 web-check: $(WEB_CHECK_DIR)/text_check.wasm $(WEB_CHECK_DIR)/text_check_nocache.wasm $(WASM_SITE_DIR)/dashboard.wasm $(GALLERY_WASM_SITE_DIR)/gallery.wasm
 	node $(WASM_SRC_DIR)/check_wasm_imports.mjs $(WASM_SRC_DIR)/wollix_wasm.js $(WEB_CHECK_DIR)/text_check.wasm $(WEB_CHECK_DIR)/text_check_nocache.wasm
 	python3 tools/web_check.py --module $(WEB_CHECK_DIR)/text_check.wasm --module-nocache $(WEB_CHECK_DIR)/text_check_nocache.wasm \

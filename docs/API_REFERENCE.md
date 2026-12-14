@@ -5162,6 +5162,7 @@ taken only by a module that uses them:
   [`wlx_wasm_schedule_frame`](#wlx_wasm_schedule_frame);
 - `font_load`, `font_unload` and `font_generation`, by
   [`wlx_wasm_font_load`](#wlx_wasm_font_load--wlx_wasm_font_unload);
+- `keep_shortcut`, by [`wlx_wasm_keep_shortcut`](#wlx_wasm_keep_shortcut);
 - `perf_now_ns`, by `WLX_WASM_PERF_TIMESTAMP` (below).
 
 The host provides them all.
@@ -5206,6 +5207,48 @@ the caret line so the browser's input method engages there; composition
 and dead keys reach the widgets through it. The app exports
 `wlx_wasm_init` / `wlx_wasm_frame(width, height)` (see
 `demos/dashboard/dashboard.c`).
+
+### `wlx_wasm_keep_shortcut`
+
+```c
+static inline bool wlx_wasm_keep_shortcut(WLX_Key_Code key);
+```
+
+Keep a key's shortcuts from the browser. Without it Ctrl+F reaches the
+application and opens the browser's find bar too, and the bar takes what is typed
+next. Name each key the application uses, once, in `wlx_wasm_init`:
+
+```c
+wlx_wasm_keep_shortcut(WLX_KEY_F);    // Ctrl+F
+wlx_wasm_keep_shortcut(WLX_KEY_G);    // Ctrl+G
+wlx_wasm_keep_shortcut(WLX_KEY_F3);   // F3
+```
+
+The application reads the keys as before, with `wlx_mod_command_down` and
+`wlx_is_key_pressed`.
+
+| Key | Kept from the browser |
+|-----|-----------------------|
+| A letter, a digit, Space | With the command key |
+| Any other key | Alone and with the command key |
+
+- **Shift makes no difference.** `WLX_KEY_F3` covers Shift+F3, and `WLX_KEY_I`
+  covers Ctrl+Shift+I, the developer tools, as well as Ctrl+I.
+- **Typing is not affected.** A plain F still types an F, and a key pressed with
+  Alt is never kept by its entry: Ctrl+Alt is AltGr on Windows.
+- **C, X and V are refused,** since their shortcuts are the browser's way to the
+  system clipboard. The call then returns `false` and the browser's console says
+  so; a value that is no key is refused too.
+- **An entry stays until the page is closed,** also while the application has no
+  use for the key. Naming a key again changes nothing. A key named later than
+  `wlx_wasm_init` is kept from then on.
+- **Ctrl+N, Ctrl+T and Ctrl+W never reach a page in a browser tab.** Do not build
+  on them.
+- **The command key is Ctrl in every web build,** on a Mac too. Cmd+F stays with
+  the browser there, and `wlx_mod_command_down` does not report it.
+
+Keys that are not named behave as before: shortcuts with Ctrl or Cmd, and the F
+keys, go to both the application and the browser.
 
 ### `wlx_wasm_schedule_frame`
 

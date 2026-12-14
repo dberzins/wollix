@@ -55,6 +55,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     the widget was disabled or not drawn in between.
   - A click at the same moment wins, and a drag or a text selection finishes
     first.
+- **Web: an application can keep its shortcuts from the browser.** Ctrl+F opened
+  the browser's find bar beside the application's own, and the bar took what was
+  typed next. `wlx_wasm_keep_shortcut(WLX_KEY_F)`, once at start, keeps Ctrl+F for
+  the application; `WLX_KEY_F3` keeps F3.
+  - An entry covers the key with Shift too, and never stops it from typing.
+  - C, X and V stay with the browser, which needs them for the clipboard.
+  - Without the call nothing changes.
 
 ### Fixed
 
@@ -71,8 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   when the page loses the keyboard.
 - **Web: punctuation typed with no field focused stays with the application.**
   Firefox took `/` and `'` for its quick find, which then took the letters typed
-  next. Letters and digits were kept already. Shortcuts with Ctrl or Cmd, and the F
-  keys, still go to both the application and the browser.
+  next. Letters and digits were kept already.
 - **Tab no longer cuts off a press.** Pressing Tab while the mouse held a widget
   ended that press when the next stop was a text field: a slider or a scrollbar
   stopped following the pointer, and a button or a checkbox missed its click. Such

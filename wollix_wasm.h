@@ -343,6 +343,11 @@ extern float wlx_wasm_import_content_scale(void);
 WLX_WASM_IMPORT("schedule_frame")
 extern void wlx_wasm_import_schedule_frame(float seconds);
 
+// Keep a key's shortcuts from the browser (wlx_wasm_keep_shortcut). The host
+// answers 1, or 0 for a key it refuses.
+WLX_WASM_IMPORT("keep_shortcut")
+extern uint32_t wlx_wasm_import_keep_shortcut(uint32_t key);
+
 // Clipboard transport. clipboard_get_into copies the host's cached clipboard
 // string into buf (up to cap bytes, UTF-8-boundary safe) and returns the byte
 // count. clipboard_set copies a (text, len) span to the host clipboard cache.
@@ -902,7 +907,7 @@ static inline void wlx_wasm_font_unload(WLX_Font font) {
 // Input and the host's frame
 //
 // The input state the host writes (its layout pinned by static asserts), the
-// frame's input, and frame scheduling.
+// frame's input, the shortcuts kept from the browser, and frame scheduling.
 // ============================================================================
 
 //
@@ -956,6 +961,27 @@ static inline void wlx_process_wasm_input(WLX_Context *ctx) {
         wlx_wasm_text_cache_clear();
     }
 #endif
+}
+
+// Keep the shortcuts of one key from the browser, which would act on them too:
+// on Ctrl+F its find bar opens and takes what is typed next. Name each key the
+// application uses, once, in wlx_wasm_init:
+//
+//     wlx_wasm_keep_shortcut(WLX_KEY_F);     // Ctrl+F
+//     wlx_wasm_keep_shortcut(WLX_KEY_F3);    // F3
+//
+// A letter, a digit or Space is kept with the command key (the one
+// wlx_mod_command_down reads), any other key alone and with the command key.
+// Shift makes no difference. With Alt a key is never kept by its entry: AltGr
+// types characters. The application reads every key as before, and typing is not
+// affected.
+//
+// False, with a line on the browser's console, for a key that cannot be kept:
+// C, X and V, whose shortcuts are the browser's way to the system clipboard, and
+// a value that is no key. An entry stays until the page is closed; naming a key
+// again changes nothing. A tab never passes on Ctrl+N, Ctrl+T and Ctrl+W.
+static inline bool wlx_wasm_keep_shortcut(WLX_Key_Code key) {
+    return wlx_wasm_import_keep_shortcut((uint32_t)key) != 0;
 }
 
 // Tell the host when the next frame is needed. Call it once per frame,

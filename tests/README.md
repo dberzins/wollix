@@ -12,8 +12,8 @@ Three kinds of test program live here.
   backend adapter, `-O2` timing. `test_wrap_pieces.c` is the wrapped editor
   with pieces of 200 bytes, so that a short document has many piece ends.
 - **The web host tests** (`web_host.test.mjs`). The JavaScript host's
-  frame scheduler, input writer and advances algorithm under
-  `node --test`, without a browser.
+  frame scheduler, list of kept shortcuts, input writer and advances
+  algorithm under `node --test`, without a browser.
 
 `cmake_consumer/` is the install check CTest runs: a project that finds
 Wollix through `find_package`.

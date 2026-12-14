@@ -107,8 +107,9 @@ const KEY_MAP = {
     Insert: WLX_KEY.INSERT,
 };
 
-// F-keys are recorded for the widget but never preventDefault'd: F5 reload,
-// F11 fullscreen and F12 devtools keep their browser meaning.
+// F-keys are recorded for the widget but not preventDefault'd: F5 reload, F11
+// fullscreen and F12 devtools keep their browser meaning, unless the
+// application names the key (createShortcutList).
 const BROWSER_OWNED_KEYS = new Set([
     WLX_KEY.F1, WLX_KEY.F2, WLX_KEY.F3, WLX_KEY.F4, WLX_KEY.F5, WLX_KEY.F6,
     WLX_KEY.F7, WLX_KEY.F8, WLX_KEY.F9, WLX_KEY.F10, WLX_KEY.F11, WLX_KEY.F12,
@@ -378,6 +379,35 @@ export function writeInputState(buffer, base, input) {
     input.textInput = "";
 }
 
+// The keys whose shortcuts the application keeps from the browser (the
+// keep_shortcut import). The browser wants its answer inside the key event, and
+// the application reads the key a frame later, so it names them beforehand.
+export function createShortcutList() {
+    const kept = new Set();
+    // The browser reaches the system clipboard only through its own copy, cut
+    // and paste.
+    const CLIPBOARD = new Set([WLX_KEY.C, WLX_KEY.X, WLX_KEY.V]);
+    // The keys that type a character when pressed without the command key.
+    const types = (key) => key === WLX_KEY.SPACE || (key >= WLX_KEY.A && key <= WLX_KEY[9]);
+    return {
+        // False: the key cannot be kept.
+        add(key) {
+            if (key <= WLX_KEY.NONE || key >= WLX_KEY_COUNT || CLIPBOARD.has(key)) return false;
+            kept.add(key);
+            return true;
+        },
+        // Whether the keydown event e for this key is a shortcut the application
+        // keeps. The command key is the one wlx_mod_command_down reads: Ctrl
+        // without Alt (the two are AltGr, which types) in every web build. The
+        // two change together.
+        keeps(e, key) {
+            const command = e.ctrlKey && !e.altKey;
+            const alone = !e.ctrlKey && !e.altKey && !e.metaKey;
+            return kept.has(key) && (command || (alone && !types(key)));
+        },
+    };
+}
+
 // The frame scheduler: when the next animation frame runs. During its frame
 // an application may say when it needs the next one (the schedule_frame
 // import): 0 now, a positive number of seconds later, negative only when
@@ -631,6 +661,7 @@ async function main() {
         clearTimeout: (id) => clearTimeout(id),
         onFrame: (timestamp) => onFrame(timestamp),
     });
+    const shortcuts = createShortcutList();
     const requestFrame = sched.requestFrame;
     const wake = sched.wake;
     let frameCount = 0;           // frames run, for ?wlx_frame_stats=1
@@ -1249,6 +1280,13 @@ async function main() {
             return frameTime;
         },
 
+        // Keep one key's shortcuts from the browser; 0 refuses the key.
+        keep_shortcut(key) {
+            if (shortcuts.add(key)) return 1;
+            console.warn(`[wollix] wlx_wasm_keep_shortcut: key ${key} cannot be kept from the browser`);
+            return 0;
+        },
+
         // When the application needs its next frame, in seconds: 0 now,
         // positive that much later, negative only when input arrives. Made
         // inside the frame export it is read once the frame returns. Made
@@ -1644,13 +1682,15 @@ async function main() {
             const cmd = e.ctrlKey || e.metaKey;
             // Let the browser handle command-modifier shortcuts (copy/cut/paste/
             // select-all) so the native copy/cut/paste events can carry the
-            // system clipboard, and leave F-keys to the browser; still record
-            // the key for the widget. Other mapped keys keep their default
+            // system clipboard, and leave F-keys to the browser, except the
+            // shortcuts the application named; still record the key for the
+            // widget. Other mapped keys keep their default
             // suppressed (e.g. arrows must not scroll the page) - except
             // printable keys while the proxy has focus, which must reach it
             // so the browser turns them (and dead keys) into text.
             const printable = e.key.length === 1;
-            if (!cmd && !BROWSER_OWNED_KEYS.has(wlxKey) && !(proxyFocused && printable)) {
+            if (shortcuts.keeps(e, wlxKey)
+                    || (!cmd && !BROWSER_OWNED_KEYS.has(wlxKey) && !(proxyFocused && printable))) {
                 e.preventDefault();
             }
             if (e.repeat) {

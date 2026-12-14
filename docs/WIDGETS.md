@@ -502,6 +502,9 @@ void viewer(WLX_Context *ctx, Viewer *v) {
 }
 ```
 
+- **In the browser, keep Ctrl+F for yourself.** Otherwise the browser's find bar
+  opens as well and takes what is typed next. Name the key once, with
+  [`wlx_wasm_keep_shortcut`](API_REFERENCE.md#wlx_wasm_keep_shortcut).
 - **Clear your flag right after the widget's call,** and nowhere else. A request
   made in a frame that does not draw the widget then waits until one does.
 - **The focus moves at the start of the next frame,** and the request asks for

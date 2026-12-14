@@ -132,6 +132,9 @@ static void *test_realloc(void *ptr, size_t size) {
 // WASM frame scheduling: the adapter hands wlx_frame_delay to the host
 #include "test_wasm_schedule.c"
 
+// WASM shortcuts: the key an application keeps from the browser reaches the host
+#include "test_wasm_shortcuts.c"
+
 // WASM measurement cache: whole-string measures answered without the host
 #include "fixtures/wasm_host.h"
 #include "test_wasm_text_cache.c"
@@ -410,6 +413,7 @@ int main(int argc, char **argv) {
     RUN_SUITE(wasm_clipboard);
     RUN_SUITE(wasm_pool);
     RUN_SUITE(wasm_schedule);
+    RUN_SUITE(wasm_shortcuts);
     RUN_SUITE(wasm_text_cache);
     RUN_SUITE(cache_index);
     RUN_SUITE(wasm_fonts);

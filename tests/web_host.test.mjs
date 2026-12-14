@@ -1,12 +1,12 @@
 // web_host.test.mjs - the web host's decisions under node --test, without
-// a browser: the frame scheduler on a fake clock and fake timers, the input
-// writer on a plain ArrayBuffer, and the advances algorithm on stub
-// measures. Run by `make test`.
+// a browser: the frame scheduler on a fake clock and fake timers, the list of
+// kept shortcuts on plain event records, the input writer on a plain
+// ArrayBuffer, and the advances algorithm on stub measures. Run by `make test`.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-    createScheduler, writeInputState, fillAdvances, INPUT_OFFSETS,
+    createScheduler, createShortcutList, writeInputState, fillAdvances, INPUT_OFFSETS,
 } from "../web/wollix_wasm.js";
 
 // ----------------------------------------------------------------------------
@@ -228,6 +228,59 @@ test("committed text past its field is cut at a sequence boundary and terminated
     const end = field.indexOf(0);
     assert.equal(end, 126, "63 whole two-byte sequences");
     assert.ok(field.subarray(end).every((b) => b === 0), "the rest is zeroed");
+});
+
+// ----------------------------------------------------------------------------
+// The shortcuts kept from the browser
+// ----------------------------------------------------------------------------
+
+// Key codes of wollix.h (tools/web_check.py holds the host's table to them).
+const KEY = { NONE: 0, ENTER: 2, SPACE: 5, A: 10, C: 12, F: 15, G: 16, V: 31, X: 33, Z: 35,
+              0: 36, 9: 45, DELETE: 46, F3: 53, F5: 55, INSERT: 63, COUNT: 64 };
+
+// The modifiers of a keydown event, held ones named: "ctrl shift".
+function held(names) {
+    const on = names.split(" ");
+    return { ctrlKey: on.includes("ctrl"), shiftKey: on.includes("shift"),
+             altKey: on.includes("alt"), metaKey: on.includes("meta") };
+}
+
+function keptWith(list, key) {
+    return ["", "shift", "ctrl", "ctrl shift", "alt", "ctrl alt", "ctrl alt shift", "meta",
+            "ctrl meta"].filter((m) => list.keeps(held(m), key));
+}
+
+test("a key that types is kept with the command key, with and without Shift", () => {
+    const list = createShortcutList();
+    for (const key of [KEY.A, KEY.F, KEY.Z, KEY[0], KEY[9], KEY.SPACE]) {
+        assert.ok(list.add(key));
+        // Never alone or with AltGr: the key types a character then.
+        assert.deepEqual(keptWith(list, key), ["ctrl", "ctrl shift", "ctrl meta"], `key ${key}`);
+    }
+});
+
+test("any other key is kept alone as well", () => {
+    const list = createShortcutList();
+    for (const key of [KEY.F3, KEY.F5, KEY.ENTER, KEY.DELETE, KEY.INSERT]) {
+        assert.ok(list.add(key));
+        assert.deepEqual(keptWith(list, key), ["", "shift", "ctrl", "ctrl shift", "ctrl meta"], `key ${key}`);
+    }
+});
+
+test("a key that was not named is the browser's", () => {
+    const list = createShortcutList();
+    assert.deepEqual(keptWith(list, KEY.F3), [], "an empty list keeps nothing");
+    list.add(KEY.F);
+    list.add(KEY.F);
+    for (const key of [KEY.G, KEY.A, KEY.F3, KEY.NONE]) assert.deepEqual(keptWith(list, key), [], `key ${key}`);
+});
+
+test("the clipboard's keys and values that are no key are refused", () => {
+    const list = createShortcutList();
+    for (const key of [KEY.C, KEY.X, KEY.V, KEY.NONE, -1, KEY.COUNT, 1000]) {
+        assert.equal(list.add(key), false, `key ${key}`);
+        assert.deepEqual(keptWith(list, key), [], `key ${key}`);
+    }
 });
 
 // ----------------------------------------------------------------------------

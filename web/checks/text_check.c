@@ -28,6 +28,10 @@
 //                   init asks for a frame (wlx_wasm_schedule_frame), or the
 //                   driver presses Ctrl+C while the face is held. The first
 //                   frame must still measure in the init face.
+//   CHECK_SHORTCUTS A find field that Ctrl+F focuses. init keeps the shortcuts
+//                   of F, F3 and A from the browser and tries four keys that
+//                   cannot be kept; the driver presses keys and asks what the
+//                   application read.
 //
 // Faces: 0 is the default face; 1 is JetBrains Mono, loaded in init in
 // every scenario; 2 is JetBrains Mono Bold and 3 a missing file, both only
@@ -53,6 +57,7 @@
 #define CHECK_FONTS    3u
 #define CHECK_FONTS_SCHEDULE 4u
 #define CHECK_FONTS_COPY     5u
+#define CHECK_SHORTCUTS      6u
 #define CHECK_IS_FONTS(s) ((s) >= CHECK_FONTS && (s) <= CHECK_FONTS_COPY)
 
 #define CHECK_LATE_FRAME 10u     // CHECK_FONTS loads face 2 on this frame
@@ -376,6 +381,32 @@ static WLX_Color level_span(const WLX_Text_Span_Query *q, size_t *span_end, void
 
 // ---- Exports ----------------------------------------------------------------
 
+// CHECK_SHORTCUTS: one bit for each key init named that the host kept, the
+// first in the lowest bit; the frames that read Ctrl+F; and the field's text.
+static const WLX_Key_Code SHORTCUT_KEYS[] = {
+    WLX_KEY_F, WLX_KEY_F3, WLX_KEY_A, WLX_KEY_C, WLX_KEY_X, WLX_KEY_V, WLX_KEY_NONE,
+};
+static uint32_t g_kept, g_find_presses;
+static char     g_find[64];
+
+__attribute__((export_name("check_kept")))         uint32_t check_kept(void)         { return g_kept; }
+__attribute__((export_name("check_find_presses"))) uint32_t check_find_presses(void) { return g_find_presses; }
+__attribute__((export_name("check_find_text")))    const char *check_find_text(void) { return g_find; }
+
+// A key named after init.
+__attribute__((export_name("check_keep_shortcut")))
+uint32_t check_keep_shortcut(uint32_t key) {
+    return wlx_wasm_keep_shortcut((WLX_Key_Code)key);
+}
+
+static void shortcuts_frame(void) {
+    bool find = wlx_mod_command_down(&g_ctx) && wlx_is_key_pressed(&g_ctx, WLX_KEY_F);
+    if (find) g_find_presses++;
+    wlx_layout_begin(&g_ctx, 1, WLX_VERT, .padding = 8);
+        wlx_inputbox(&g_ctx, "Find", g_find, sizeof g_find, .height = 32, .take_focus = find);
+    wlx_layout_end(&g_ctx);
+}
+
 // Called by the driver's page before the host calls wlx_wasm_init.
 __attribute__((export_name("check_configure")))
 void check_configure(uint32_t scenario, uint32_t face) {
@@ -404,6 +435,10 @@ void wlx_wasm_init(void) {
         g_faces[3] = wlx_wasm_font_load("missing-font.ttf");
     } else {
         g_faces[1] = wlx_wasm_font_load("JetBrainsMono-Regular.ttf");
+    }
+    if (g_scenario == CHECK_SHORTCUTS) {
+        for (uint32_t i = 0; i < CHECK_COUNT(SHORTCUT_KEYS); i++)
+            if (wlx_wasm_keep_shortcut(SHORTCUT_KEYS[i])) g_kept |= 1u << i;
     }
     if (g_scenario == CHECK_EDITOR) gen_doc(CHECK_DOC_BYTES, (size_t)-1);
     else gen_doc(CHECK_DOC_BYTES, CHECK_LOG_LINES);
@@ -471,6 +506,8 @@ void wlx_wasm_frame(float width, float height) {
         wlx_layout_end(&g_ctx);
     } else if (CHECK_IS_FONTS(g_scenario)) {
         fonts_frame();
+    } else if (g_scenario == CHECK_SHORTCUTS) {
+        shortcuts_frame();
     }
 
     wlx_end(&g_ctx);

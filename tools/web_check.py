@@ -49,8 +49,13 @@ Scenarios:
                reads it with its modifier, and is reported again at its next
                press; text typed with no field focused is kept from the browser,
                punctuation included, and Ctrl chords and F keys are not
-  imports      the published modules (--published) import no font import;
-               the check module, which loads fonts, does
+  shortcuts    the same for a module that names keys (wlx_wasm_keep_shortcut):
+               those are kept from the browser and no others, in every
+               combination of modifiers that wlx_mod_command_down takes for the
+               command key; C, X and V are refused and copying works; what is
+               typed after Ctrl+F reaches the field
+  imports      the published modules (--published) import no font import and not
+               keep_shortcut; the check module, which uses both, does
   first-frame  the editor's first frame, and the measuring inside it
                (reported, never bounded)
 
@@ -111,7 +116,8 @@ LATE_DELAY = 2.0
 LATE_FRAME = 10
 MONO_CELL = 8.4                    # px, a JetBrains Mono cell at 14 px
 SOCKET_TIMEOUT = 120.0             # s, one DevTools read or write
-FONT_IMPORTS = ("font_load", "font_unload", "font_generation")
+# Imports a module takes only when it uses the call behind them.
+OPT_IN_IMPORTS = ("font_load", "font_unload", "font_generation", "keep_shortcut")
 
 # name: (bound, enforced)
 BOUNDS = {
@@ -134,7 +140,8 @@ HOOK = r"""
   const W = window.__wc = { frames: [], ready: false, result: null, error: null,
                             scenario: q.get("scenario") || "editor",
                             face: Number(q.get("face") || 0) };
-  const SCENARIOS = { accuracy: 1, editor: 2, fonts: 3, "fonts-schedule": 4, "fonts-copy": 5 };
+  const SCENARIOS = { accuracy: 1, editor: 2, fonts: 3, "fonts-schedule": 4, "fonts-copy": 5,
+                      shortcuts: 6 };
   const orig = WebAssembly.instantiateStreaming;
   WebAssembly.instantiateStreaming = async (src, imports) => {
     let counts = {}, measureMs = 0;
@@ -714,8 +721,8 @@ KEYS_JS = r"""
                  mods: new Uint32Array(ex.memory.buffer)[(p + O.modifiers) >> 2], text });
     },
     // Sends a key press and no release; true: the host kept it from the browser.
-    press: (code, key, ctrlKey) => !document.dispatchEvent(new KeyboardEvent("keydown",
-      { code, key, ctrlKey, bubbles: true, cancelable: true })),
+    press: (code, key, ctrlKey, more) => !document.dispatchEvent(new KeyboardEvent("keydown",
+      { code, key, ctrlKey, bubbles: true, cancelable: true, ...more })),
     release: (code, key) => document.dispatchEvent(new KeyboardEvent("keyup",
       { code, key, bubbles: true, cancelable: true })),
   };
@@ -779,6 +786,92 @@ def keys_scenario(report, chrome, base_url):
     (report.line if ok else report.failure)("keys", "chrome", detail)
 
 
+def shortcuts_scenario(report, chrome, base_url):
+    """A module that names F, F3 and A in init. The page's events are synthetic,
+    as in the keys scenario, except the text typed into the field: headless
+    Chrome has no find bar, so what a bar would take cannot be seen here."""
+    c = chrome.cdp
+    chrome.open("%s?scenario=shortcuts" % base_url)
+    js = open(os.path.join(ROOT, "web", "wollix_wasm.js"), encoding="utf-8").read()
+    c.js(KEYS_JS % (json.dumps(_host_object(js, "INPUT_OFFSETS")), "{}"))
+    ex = "window.__wc.ex"
+
+    def press(code, key, mods="", repeat=False):
+        """Whether the host kept this press from the browser."""
+        more = {m + "Key": m in mods.split() for m in ("ctrl", "shift", "alt", "meta")}
+        more["repeat"] = repeat
+        kept = c.js("window.__wc.keys.press(%s, %s, false, %s)"
+                    % (json.dumps(code), json.dumps(key), json.dumps(more)))
+        c.wait(0.1)
+        return kept
+
+    def tap(code, key, mods=""):
+        kept = press(code, key, mods)
+        c.js("window.__wc.keys.release(%s, %s)" % (json.dumps(code), json.dumps(key)))
+        c.wait(0.1)
+        return kept
+
+    def field():
+        return c.js("(() => { const u8 = new Uint8Array(%s.memory.buffer); let s = '';"
+                    " for (let p = %s.check_find_text(); u8[p]; p++) s += String.fromCharCode(u8[p]);"
+                    " return s; })()" % (ex, ex))
+
+    def check(ok, detail):
+        (report.line if ok else report.failure)("shortcuts", "chrome", detail)
+
+    answers = c.js("%s.check_kept()" % ex)
+    warned = len([t for t in c.console if "cannot be kept" in t])
+    check(answers == 0b0000111 and warned == 4,
+          "init named F F3 A, then C X V and no key: the host's answers %s, %d lines on the console"
+          % (format(answers, "07b")[::-1], warned))
+
+    # Ctrl+F focuses the field, a held key repeats, and the next keys are typed.
+    first = press("KeyF", "f", "ctrl")
+    repeats = [press("KeyF", "f", "ctrl", repeat=True) for _ in range(3)]
+    c.js("window.__wc.keys.release('KeyF', 'f')")
+    c.wait(0.2)
+    for ch in "fa3":
+        c.call("Input.dispatchKeyEvent", type="keyDown", key=ch, text=ch,
+               code="Digit3" if ch == "3" else "Key" + ch.upper(), windowsVirtualKeyCode=ord(ch.upper()))
+        c.call("Input.dispatchKeyEvent", type="keyUp", key=ch,
+               code="Digit3" if ch == "3" else "Key" + ch.upper(), windowsVirtualKeyCode=ord(ch.upper()))
+    c.wait(0.3)
+    text = field()
+    check(first and all(repeats) and text == "fa3",
+          "Ctrl+F kept %s, its repeats %s; the field then holds %r" % (first, all(repeats), text))
+
+    # With the field focused a letter is kept exactly when the application reads
+    # it as a shortcut.
+    wrong = []
+    for n in range(16):
+        mods = " ".join(m for i, m in enumerate(("ctrl", "shift", "alt", "meta")) if n >> i & 1)
+        before = c.js("%s.check_find_presses()" % ex)
+        kept = tap("KeyF", "f", mods)
+        read = c.js("%s.check_find_presses()" % ex) > before
+        if kept != read:
+            wrong.append("%s+F kept %s, read as Ctrl+F %s" % (mods or "plain", kept, read))
+    check(not wrong, "F with 16 combinations of modifiers: %s"
+          % ("; ".join(wrong) or "kept exactly when wlx_mod_command_down is true"))
+
+    # (code, key, modifiers): whether the host keeps it.
+    want = [("F3", "F3", "", True), ("F3", "F3", "shift", True), ("F3", "F3", "ctrl", True),
+            ("F3", "F3", "alt", False), ("F5", "F5", "", False), ("KeyG", "g", "ctrl", False),
+            ("KeyC", "c", "ctrl", False), ("KeyX", "x", "ctrl", False), ("KeyV", "v", "ctrl", False)]
+    got = [tap(code, key, mods) for code, key, mods, _ in want]
+    late = [c.js("%s.check_keep_shortcut(%d)" % (ex, _host_object(js, "WLX_KEY")["G"])), tap("KeyG", "g", "ctrl")]
+    check(got == [w[3] for w in want] and late == [1, True],
+          "kept: %s; Ctrl+G once it is named: %s"
+          % (" ".join((w[2] + "+" if w[2] else "") + w[1] for w, g in zip(want, got) if g), late[1]))
+
+    # The browser's copy event gets the selection, with A named as well.
+    c.js("window.__wc.keys.press('KeyA', 'a', true)")
+    c.wait(0.1)
+    copied = c.js("(() => { window.__wc.keys.press('KeyC', 'c', true); const d = new DataTransfer();"
+                  " document.dispatchEvent(new ClipboardEvent('copy', { clipboardData: d, cancelable: true }));"
+                  " return d.getData('text'); })()")
+    check(copied == field() != "", "Ctrl+A, Ctrl+C: the browser's copy event is given %r" % copied)
+
+
 def module_imports(path):
     node = shutil.which("node")
     if node is None:
@@ -792,14 +885,15 @@ def module_imports(path):
 
 
 def imports_scenario(report, module, published):
-    own = [n for n in module_imports(module) if n in FONT_IMPORTS]
-    if not own:
-        report.failure("imports", "-", "%s imports no font import, though it loads fonts"
-                       % os.path.relpath(module, ROOT))
+    own = module_imports(module)
+    missing = [n for n in OPT_IN_IMPORTS if n not in own and n != "font_unload"]
+    if missing:
+        report.failure("imports", "-", "%s does not import %s, though it uses the calls"
+                       % (os.path.relpath(module, ROOT), ", ".join(missing)))
     for path in published:
-        found = [n for n in module_imports(path) if n in FONT_IMPORTS]
+        found = [n for n in module_imports(path) if n in OPT_IN_IMPORTS]
         detail = "%s: %s" % (os.path.relpath(path, ROOT),
-                             "imports %s" % ", ".join(found) if found else "no font import")
+                             "imports %s" % ", ".join(found) if found else "none of the opt-in imports")
         if found:
             report.failure("imports", "-", detail)
         else:
@@ -985,6 +1079,7 @@ def main():
                         "Ctrl+C during the hold", True)
         zoom_scenario(report, chrome, base_url)
         keys_scenario(report, chrome, base_url)
+        shortcuts_scenario(report, chrome, base_url)
         if nocache:
             chrome.open("%s?module=text_check_nocache.wasm&scenario=accuracy&faces=%s"
                         % (base_url, ",".join(map(str, FACES))))
