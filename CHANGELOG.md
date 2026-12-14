@@ -90,6 +90,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the release of a key let go while Cmd is down. The key counted as held, and its
   next press was lost: the first Left after Cmd+Left did nothing. Keys are now let
   go when Cmd comes up, and every press while Cmd is down counts.
+- **Web: Ctrl+C with nothing to copy leaves the clipboard alone.** Once a page had
+  copied or pasted a text, every later Ctrl+C or Ctrl+X that copied nothing put
+  that old text on the system's clipboard, over what the user had copied in another
+  application. It happened with nothing selected, with a password selected and
+  with no field focused. Text of the page selected beside the canvas could not be
+  copied at all. The browser is now given only what the key just copied. Update
+  `wollix_wasm.js`; the headers have not changed for this.
 - **Web: punctuation typed with no field focused stays with the application.**
   Firefox took `/` and `'` for its quick find, which then took the letters typed
   next. Letters and digits were kept already.

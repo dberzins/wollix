@@ -32,6 +32,9 @@
 //                   of F, F3 and A from the browser and tries four keys that
 //                   cannot be kept; the driver presses keys and asks what the
 //                   application read.
+//   CHECK_CLIPBOARD A field, a password field and a button that copies a text of
+//                   its own, in rows of 40 px. The driver presses Ctrl+C and
+//                   its relatives and asks what the browser's copy event gets.
 //
 // Faces: 0 is the default face; 1 is JetBrains Mono, loaded in init in
 // every scenario; 2 is JetBrains Mono Bold and 3 a missing file, both only
@@ -58,6 +61,7 @@
 #define CHECK_FONTS_SCHEDULE 4u
 #define CHECK_FONTS_COPY     5u
 #define CHECK_SHORTCUTS      6u
+#define CHECK_CLIPBOARD      7u
 #define CHECK_IS_FONTS(s) ((s) >= CHECK_FONTS && (s) <= CHECK_FONTS_COPY)
 
 #define CHECK_LATE_FRAME 10u     // CHECK_FONTS loads face 2 on this frame
@@ -407,6 +411,20 @@ static void shortcuts_frame(void) {
     wlx_layout_end(&g_ctx);
 }
 
+static char g_clip[64] = "field text", g_password[64] = "secret";
+
+__attribute__((export_name("check_clip_text")))     const char *check_clip_text(void)     { return g_clip; }
+__attribute__((export_name("check_clip_password"))) const char *check_clip_password(void) { return g_password; }
+
+static void clipboard_frame(void) {
+    wlx_layout_begin(&g_ctx, 3, WLX_VERT, .padding = 0, .gap = 0,
+        .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(40), WLX_SLOT_PX(40), WLX_SLOT_PX(40) });
+        wlx_inputbox(&g_ctx, "Field", g_clip, sizeof g_clip);
+        wlx_inputbox(&g_ctx, "Password", g_password, sizeof g_password, .password = true);
+        if (wlx_button(&g_ctx, "Copy")) wlx_clipboard_set_text(&g_ctx, "from the button", 15);
+    wlx_layout_end(&g_ctx);
+}
+
 // Called by the driver's page before the host calls wlx_wasm_init.
 __attribute__((export_name("check_configure")))
 void check_configure(uint32_t scenario, uint32_t face) {
@@ -508,6 +526,8 @@ void wlx_wasm_frame(float width, float height) {
         fonts_frame();
     } else if (g_scenario == CHECK_SHORTCUTS) {
         shortcuts_frame();
+    } else if (g_scenario == CHECK_CLIPBOARD) {
+        clipboard_frame();
     }
 
     wlx_end(&g_ctx);

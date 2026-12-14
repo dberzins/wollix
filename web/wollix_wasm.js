@@ -653,7 +653,13 @@ async function main() {
     // Best-effort clipboard cache. The async Clipboard API cannot be read
     // synchronously mid-frame, so in-app copies populate this cache directly and
     // a DOM paste event refreshes it from the system clipboard when available.
+    // It is what the application pastes, however old it is.
     let clipboardCache = "";
+    // What the application copied in the frame a copy or cut key ran; null when
+    // it copied nothing. Only this answers the browser's copy event: the cache
+    // may hold an older text.
+    let copiedByKey = null;
+    let inClipboardFrame = false;
 
     let memory = null;    // WebAssembly.Memory, set after instantiation
     let inputPtr = 0;     // pointer into wasm memory for WLX_Input_State
@@ -1341,13 +1347,15 @@ async function main() {
         },
 
         // clipboard_set updates the cache and fires the async Clipboard API
-        // write fire-and-forget (it cannot be awaited mid-frame).
+        // write fire-and-forget (it cannot be awaited mid-frame). In the frame
+        // of a copy or cut key the browser's copy event gets the text too.
         clipboard_set(textPtr, len) {
             if (textPtr === 0) { clipboardCache = ""; }
             else {
                 const mem = new Uint8Array(memory.buffer);
                 clipboardCache = decoder.decode(mem.subarray(textPtr, textPtr + len));
             }
+            if (inClipboardFrame) copiedByKey = clipboardCache;
             if (navigator.clipboard && navigator.clipboard.writeText) {
                 navigator.clipboard.writeText(clipboardCache).catch(() => {});
             }
@@ -1642,9 +1650,9 @@ async function main() {
     }
 
     // Render one synchronous frame outside the rAF cadence. The copy/cut path
-    // uses this so the widget writes the current selection into clipboardCache
+    // uses this so the widget copies the current selection into copiedByKey
     // (and fires the async clipboard write) while the browser is still inside
-    // the user gesture, before the native copy/cut event below reads the cache.
+    // the user gesture, before the native copy/cut event below asks for it.
     function pumpClipboardFrame() {
         // No frame runs before the start-up hold ends, this one included:
         // it would draw and measure in a face still loading.
@@ -1658,9 +1666,11 @@ async function main() {
         // Its schedule is not acted on: the copy or cut event that follows
         // wakes the loop.
         sched.state.inFrame = true;
+        inClipboardFrame = true;
         try {
             wasmFrame(displayW, displayH);
         } finally {
+            inClipboardFrame = false;
             sched.state.inFrame = false;
             frameTime = savedFrameTime;
         }
@@ -1690,6 +1700,7 @@ async function main() {
     }
 
     listen(document, "keydown", (e) => {
+        copiedByKey = null;
         takeModifiers(e);
         // A key the input method consumed (confirming, editing or cancelling
         // a composition) belongs to the composition, not to the widget: the
@@ -1721,7 +1732,7 @@ async function main() {
                 input.keysPressed[wlxKey] = 1;
             }
             input.keysDown[wlxKey] = 1;
-            // Copy/cut: run the widget now so clipboardCache holds the current
+            // Copy/cut: run the widget now so copiedByKey holds the current
             // selection before the browser's native copy/cut event fires below.
             if (cmd && (wlxKey === WLX_KEY.C || wlxKey === WLX_KEY.X)) {
                 pumpClipboardFrame();
@@ -1752,16 +1763,20 @@ async function main() {
         if (e.clipboardData) clipboardCache = e.clipboardData.getData("text");
     });
 
-    // Serve the browser's native copy/cut from our cache. The keydown above
-    // pumped a frame, so clipboardCache already holds the widget's current
-    // selection; writing it here happens synchronously inside the user gesture,
-    // so it reaches the system clipboard even where the async Clipboard API is
-    // gated (e.g. Firefox) or unavailable (non-secure context). This is the
-    // authoritative path; clipboard_set's writeText remains a best-effort
-    // fallback.
+    // Serve the browser's native copy/cut. The keydown above pumped a frame, so
+    // copiedByKey already holds the widget's current selection; writing it here
+    // happens synchronously inside the user gesture, so it reaches the system
+    // clipboard even where the async Clipboard API is gated (e.g. Firefox) or
+    // unavailable (non-secure context). This is the authoritative path;
+    // clipboard_set's writeText remains a best-effort fallback.
+    //
+    // When the application copied nothing (no selection, a password, text of
+    // the page beside the canvas) the event is the browser's: it copies what
+    // the page has selected, or leaves the system clipboard as it is.
     function serveClipboardCopy(e) {
-        if (!clipboardCache || !e.clipboardData) return;
-        e.clipboardData.setData("text/plain", clipboardCache);
+        if (copiedByKey === null || !e.clipboardData) return;
+        e.clipboardData.setData("text/plain", copiedByKey);
+        copiedByKey = null;
         e.preventDefault();
     }
     listen(document, "copy", serveClipboardCopy);

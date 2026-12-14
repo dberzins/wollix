@@ -1301,7 +1301,9 @@ them `NULL`, copy/cut/paste degrade to safe no-ops. On the bare-WASM backend
 the clipboard is a **best-effort cached string**: copy/cut update the browser
 clipboard asynchronously via the async Clipboard API, and content copied in
 *other* applications only becomes pasteable after a browser paste gesture
-(command+V) refreshes the cache.
+(command+V) refreshes the cache. A copy or cut key that copies nothing leaves the
+system clipboard as it is, and text of the page selected beside the canvas is
+copied as on any page.
 
 ### Undo and redo
 

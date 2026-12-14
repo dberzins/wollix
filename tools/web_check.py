@@ -59,6 +59,11 @@ Scenarios:
                says it runs on a Mac, where the command key is Cmd: the host and
                the core learn it in two places, and a fix in one of them alone
                shows nowhere else
+  clipboard    what the browser's copy and cut events are given: a selection
+               copied or cut by the key just pressed, and nothing else. Not the
+               text of an earlier copy, of a paste or of the application's own
+               button when nothing is selected, when a password is or when no
+               field has the focus, and not without a key; pasting still gets it
   imports      the published modules (--published) import no font import and not
                keep_shortcut; the check module, which uses both, does
   first-frame  the editor's first frame, and the measuring inside it
@@ -146,7 +151,7 @@ HOOK = r"""
                             scenario: q.get("scenario") || "editor",
                             face: Number(q.get("face") || 0) };
   const SCENARIOS = { accuracy: 1, editor: 2, fonts: 3, "fonts-schedule": 4, "fonts-copy": 5,
-                      shortcuts: 6 };
+                      shortcuts: 6, clipboard: 7 };
   const orig = WebAssembly.instantiateStreaming;
   WebAssembly.instantiateStreaming = async (src, imports) => {
     let counts = {}, measureMs = 0;
@@ -736,6 +741,13 @@ KEYS_JS = r"""
 """
 
 
+def wasm_text(c, export):
+    """The C string this export of the check module points at."""
+    return c.js("(() => { const ex = window.__wc.ex, u8 = new Uint8Array(ex.memory.buffer); let s = '';"
+                " for (let p = ex.%s(); u8[p]; p++) s += String.fromCharCode(u8[p]);"
+                " return s; })()" % export)
+
+
 def keys_scenario(report, chrome, base_url):
     c = chrome.cdp
     chrome.open("%s?scenario=editor" % base_url)
@@ -852,9 +864,7 @@ def shortcuts_scenario(report, chrome, base_url):
         return kept
 
     def field():
-        return c.js("(() => { const u8 = new Uint8Array(%s.memory.buffer); let s = '';"
-                    " for (let p = %s.check_find_text(); u8[p]; p++) s += String.fromCharCode(u8[p]);"
-                    " return s; })()" % (ex, ex))
+        return wasm_text(c, "check_find_text")
 
     def type_text(text):
         for ch in text:
@@ -944,6 +954,96 @@ def shortcuts_scenario(report, chrome, base_url):
           "on a Mac, F with 16 combinations: %s"
           % ("; ".join(differ) or "kept exactly when wlx_mod_command_down is true (%s)" % ", ".join(kept_with)))
     c.call("Emulation.setUserAgentOverride", userAgent=agent, platform=own_platform)
+
+
+def clipboard_scenario(report, chrome, base_url):
+    """The page's events are synthetic, as in the keys scenario. One that the
+    host does not answer is left to the browser: None here."""
+    c = chrome.cdp
+    chrome.open("%s?scenario=clipboard" % base_url)
+    js = open(os.path.join(ROOT, "web", "wollix_wasm.js"), encoding="utf-8").read()
+    c.js(KEYS_JS % (json.dumps(_host_object(js, "INPUT_OFFSETS")), "{}"))
+    FIELD, PASSWORD, BUTTON = 20, 60, 100       # the rows' middles
+
+    def click(y):
+        c.click(W / 2, y)
+        c.wait(0.2)
+
+    c.js("""window.__wc.keys.clipboard = (kind, text) => {
+               const d = new DataTransfer();
+               if (text) d.setData("text/plain", text);
+               const e = new ClipboardEvent(kind, { clipboardData: d, cancelable: true });
+               return document.dispatchEvent(e) ? null : d.getData("text/plain");
+             }""")
+
+    def event(kind):
+        """What the browser is given for a clipboard event without a key."""
+        return c.js("window.__wc.keys.clipboard(%s)" % json.dumps(kind))
+
+    def chord(key, then=None, text=""):
+        """What the browser is given for Ctrl and a key and the clipboard event
+        it sends with it: one task, so no frame of the loop runs between."""
+        code = "Key" + key.upper() if len(key) == 1 else key
+        given = c.js("((k) => { k.press(%s, %s, true); return %s; })(window.__wc.keys)"
+                     % (json.dumps(code), json.dumps(key),
+                        "k.clipboard(%s, %s)" % (json.dumps(then), json.dumps(text)) if then else "null"))
+        c.wait(0.1)
+        c.js("window.__wc.keys.release(%s, %s)" % (json.dumps(code), json.dumps(key)))
+        c.wait(0.1)
+        return given
+
+    def check(ok, detail):
+        (report.line if ok else report.failure)("clipboard", "chrome", detail)
+
+    # The application's own button, before any key and after one: the host has a
+    # text then.
+    click(BUTTON)
+    button = [event("copy"), chord("c", "copy")]
+    click(BUTTON)
+    button.append(event("copy"))
+    click(FIELD)
+    chord("v")
+    pasted = wasm_text(c, "check_clip_text")
+    check(button == [None] * 3 and "from the button" in pasted,
+          "copied by the application's button: the copy event without a key is given %r, after Ctrl+C with "
+          "no field focused %r, for the button again %r; pasted into the field, which then holds %r"
+          % (*button, pasted))
+
+    chord("a")
+    copied, again = chord("c", "copy"), event("copy")
+    # A copy the browser sent no event for, then another key.
+    chord("c")
+    chord("Insert")
+    later = event("copy")
+    check(copied == pasted and again is None and later is None,
+          "Ctrl+C with a selection: the copy event is given %r, a second one %r, one after another key %r"
+          % (copied, again, later))
+
+    chord("End")
+    nothing = [chord("c", "copy"), chord("x", "cut")]
+    click(PASSWORD)
+    chord("a")
+    password = [chord("c", "copy"), chord("x", "cut")]
+    # It was selected whole if a paste replaces it.
+    chord("v", "paste", "another")
+    replaced = wasm_text(c, "check_clip_password")
+    check(nothing == password == [None, None] and replaced == "another",
+          "Ctrl+C and Ctrl+X after it: with nothing selected given %r and %r, with a password selected %r and %r; "
+          "a paste over that selection leaves %r" % (*nothing, *password, replaced))
+
+    # Text from another application.
+    click(FIELD)
+    chord("a")
+    chord("v", "paste", "pasted here")
+    pasted, after_paste = wasm_text(c, "check_clip_text"), [event("copy"), chord("c", "copy")]
+    chord("a")
+    cut, left = chord("x", "cut"), wasm_text(c, "check_clip_text")
+    chord("v")
+    back = wasm_text(c, "check_clip_text")
+    check(pasted == cut == back == "pasted here" and after_paste == [None, None] and left == "",
+          "a paste puts %r into the field; a copy event without a key is then given %r, Ctrl+C with nothing "
+          "selected %r; Ctrl+X with a selection is given %r and leaves %r, and Ctrl+V brings back %r"
+          % (pasted, *after_paste, cut, left, back))
 
 
 def module_imports(path):
@@ -1154,6 +1254,7 @@ def main():
         zoom_scenario(report, chrome, base_url)
         keys_scenario(report, chrome, base_url)
         shortcuts_scenario(report, chrome, base_url)
+        clipboard_scenario(report, chrome, base_url)
         if nocache:
             chrome.open("%s?module=text_check_nocache.wasm&scenario=accuracy&faces=%s"
                         % (base_url, ",".join(map(str, FACES))))
