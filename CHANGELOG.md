@@ -62,9 +62,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   - An entry covers the key with Shift too, and never stops it from typing.
   - C, X and V stay with the browser, which needs them for the clipboard.
   - Without the call nothing changes.
+- **An application can show the right command key.** `wlx_command_is_super` is true
+  where shortcuts use Cmd, so a menu or a hint can say "Cmd+F" on a Mac and "Ctrl+F"
+  elsewhere, in native and web builds.
 
 ### Fixed
 
+- **Web: shortcuts use Cmd on a Mac,** an iPad and an iPhone: copy, cut, paste, undo,
+  select all, and every shortcut read with `wlx_mod_command_down`. A web build took
+  Ctrl on every system, and Cmd+C did not copy the selection.
+  - Ctrl no longer works for them there, as in any Mac application.
+  - `wlx_wasm_keep_shortcut(WLX_KEY_F)` keeps Cmd+F there.
+  - Update `wollix_wasm.js` together with the headers. The host passes the platform in
+    a new field, `WLX_Input_State.command_is_super`, and no other field moved.
 - **Enter and Space press one button, not two.** With the focus outline on one
   button and the pointer resting on another, one press reached both: Enter on a
   dialog's "OK" pressed the button that had opened the dialog again, and Enter on

@@ -929,6 +929,7 @@ _Static_assert(offsetof(WLX_Input_State, mouse_right_down)     == 10,  "WASM INP
 _Static_assert(offsetof(WLX_Input_State, mouse_right_clicked)  == 11,  "WASM INPUT_OFFSETS.mouse_right_clicked out of sync");
 _Static_assert(offsetof(WLX_Input_State, mouse_middle_down)    == 12,  "WASM INPUT_OFFSETS.mouse_middle_down out of sync");
 _Static_assert(offsetof(WLX_Input_State, mouse_middle_clicked) == 13,  "WASM INPUT_OFFSETS.mouse_middle_clicked out of sync");
+_Static_assert(offsetof(WLX_Input_State, command_is_super)     == 14,  "WASM INPUT_OFFSETS.command_is_super out of sync");
 _Static_assert(offsetof(WLX_Input_State, wheel_delta)          == 16,  "WASM INPUT_OFFSETS.wheel_delta out of sync");
 _Static_assert(offsetof(WLX_Input_State, wheel_delta_x)        == 20,  "WASM INPUT_OFFSETS.wheel_delta_x out of sync");
 _Static_assert(offsetof(WLX_Input_State, keys_down)            == 24,  "WASM INPUT_OFFSETS.keys_down out of sync");
@@ -967,14 +968,14 @@ static inline void wlx_process_wasm_input(WLX_Context *ctx) {
 // on Ctrl+F its find bar opens and takes what is typed next. Name each key the
 // application uses, once, in wlx_wasm_init:
 //
-//     wlx_wasm_keep_shortcut(WLX_KEY_F);     // Ctrl+F
+//     wlx_wasm_keep_shortcut(WLX_KEY_F);     // Ctrl+F, Cmd+F on a Mac
 //     wlx_wasm_keep_shortcut(WLX_KEY_F3);    // F3
 //
 // A letter, a digit or Space is kept with the command key (the one
 // wlx_mod_command_down reads), any other key alone and with the command key.
-// Shift makes no difference. With Alt a key is never kept by its entry: AltGr
-// types characters. The application reads every key as before, and typing is not
-// affected.
+// Shift makes no difference. Alt alone and Ctrl+Alt are never kept by an entry:
+// they type characters. The application reads every key as before, and typing is
+// not affected.
 //
 // False, with a line on the browser's console, for a key that cannot be kept:
 // C, X and V, whose shortcuts are the browser's way to the system clipboard, and

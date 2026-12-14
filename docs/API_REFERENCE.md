@@ -760,8 +760,8 @@ Modifier-key state as an orthogonal bitfield (modifiers qualify other keys,
 they are not `WLX_Key_Code` entries). Backends refresh
 `WLX_Input_State.modifiers` each frame; query with `wlx_mod_down()`. Editing
 shortcuts use `wlx_mod_command_down()`, which resolves to `WLX_MOD_SUPER`
-(Cmd) on Apple platforms and `WLX_MOD_CTRL` with `WLX_MOD_ALT` up
-elsewhere.
+(Cmd) on Apple platforms, in a browser there as well, and to `WLX_MOD_CTRL`
+with `WLX_MOD_ALT` up elsewhere.
 
 ### `WLX_Layout_Kind`
 
@@ -837,6 +837,8 @@ typedef struct {
     bool  mouse_right_clicked;   // True for one frame on right press
     bool  mouse_middle_down;
     bool  mouse_middle_clicked;  // True for one frame on middle press
+    // Platform
+    bool  command_is_super;  // The command key is Cmd; ask wlx_command_is_super()
     // Wheel
     float wheel_delta;       // Vertical wheel detents (positive = up)
     float wheel_delta_x;     // Horizontal wheel detents (same polarity family)
@@ -858,6 +860,11 @@ Populated by the backend's input handler each frame. Access via `ctx->input`.
 The fields are grouped mouse, wheel, keys, committed text, composition. The
 web host writes them at fixed byte offsets, which `wollix_wasm.h` asserts,
 so the struct, the asserts and the host's table change together.
+
+`command_is_super` is for a backend that learns the platform only at run time.
+The web host sets it. A backend that is compiled for its platform leaves it
+`false`, also on a Mac, where the build itself knows the answer.
+
 `keys_repeated` fires on the platform's auto-repeat ticks (in addition to the
 one-shot `keys_pressed` on the initial press); widgets that should react to a
 held key use `wlx_is_key_actuated()` (= pressed or repeated).
@@ -2559,11 +2566,33 @@ bool wlx_mod_command_down(WLX_Context *ctx);
 ```
 
 Returns `true` when the platform's editing command modifier is held:
-`WLX_MOD_SUPER` (Cmd) on Apple platforms, `WLX_MOD_CTRL` with `WLX_MOD_ALT`
-up elsewhere. Ctrl+Alt is AltGr on Windows (browsers, SDL3 and GLFW report
-it that way) and types the layout's character, so it is not an editing
-chord. The clipboard, select-all and undo / redo chords of the text widgets,
+`WLX_MOD_SUPER` (Cmd) where [`wlx_command_is_super`](#wlx_command_is_super),
+`WLX_MOD_CTRL` with `WLX_MOD_ALT` up elsewhere. Ctrl+Alt is AltGr on Windows
+(browsers, SDL3 and GLFW report it that way) and types the layout's character,
+so it is not an editing chord. The clipboard, select-all and undo / redo chords of the text widgets,
 and the command-modified HOME / END, route through this helper.
+
+### `wlx_command_is_super`
+
+```c
+bool wlx_command_is_super(WLX_Context *ctx);
+```
+
+Returns `true` when the command key is Cmd: in an Apple build, and in a web build
+opened in a browser on a Mac, an iPad or an iPhone. Use it to show a shortcut to
+the user:
+
+```c
+char hint[32];
+snprintf(hint, sizeof hint, "%s+F: find", wlx_command_is_super(ctx) ? "Cmd" : "Ctrl");
+wlx_label(ctx, hint);
+```
+
+- **Whether the key is held** is `wlx_mod_command_down`.
+- **Ask during a frame.** A web build does not know the answer before its first
+  frame and returns `false`.
+- **The name of the key is yours.** Keyboards in other languages have other names
+  for Ctrl, and a Mac menu shows a symbol.
 
 ### `wlx_focused_id`
 
@@ -3217,9 +3246,9 @@ no caret, selection edge, delete or truncation ever lands inside one):
   highlight uses `selection_color`. Typing, paste, BACKSPACE, and DELETE
   replace a live selection.
 - **Clipboard** — command+C copy, command+X cut, command+V paste, command+A
-  select all, where the command modifier is Cmd on Apple platforms and Ctrl
-  elsewhere (`wlx_mod_command_down`). Paste is not limited by the
-  per-frame `text_input` stream (`WLX_INPUT_TEXT_BYTES`) and truncates to `buffer_size` on a cluster boundary
+  select all, where the command modifier is Cmd on Apple platforms, in a browser
+  there as well, and Ctrl elsewhere (`wlx_mod_command_down`). Paste is not
+  limited by the per-frame `text_input` stream (`WLX_INPUT_TEXT_BYTES`) and truncates to `buffer_size` on a cluster boundary
   (a partial cluster never lands).
   On the bare-WASM backend the clipboard is a best-effort cached string:
   copy/cut update the browser clipboard asynchronously, and cross-app content
@@ -5192,13 +5221,14 @@ static inline void wlx_process_wasm_input(WLX_Context *ctx);
 The host writes `WLX_Input_State` straight into wasm memory before each
 `wlx_wasm_frame` call (pointer events with pointer capture, touch, raw wheel
 on both axes, three buttons with one-frame press edges, key codes incl.
-F-keys, modifiers, UTF-8 committed text and the composition string with
-its cursor and clause); `wlx_process_wasm_input` copies that block into
-`ctx->input`. The application defines `WLX_Input_State wlx_wasm_input_state`
+F-keys, modifiers, whether the command key is Cmd, UTF-8 committed text and
+the composition string with its cursor and clause); `wlx_process_wasm_input`
+copies that block into `ctx->input`. The application defines `WLX_Input_State wlx_wasm_input_state`
 and the build exports it (`-Wl,--export=wlx_wasm_input_state`); the host
 reads the struct's address from that exported global once, at init. The
 header `_Static_assert`s every field offset the host's `INPUT_OFFSETS` table
-relies on (`mouse_right_down` 10, `wheel_delta` 16, `keys_down` 24,
+relies on (`mouse_right_down` 10, `command_is_super` 14, `wheel_delta` 16,
+`keys_down` 24,
 `keys_repeated` 152, `modifiers` 216, `text_input` 220, `preedit` 348,
 `preedit_sel_len` 480, size 484) and the two text capacities, so a layout
 change fails the build until the JS table is updated. The host's
@@ -5219,8 +5249,8 @@ application and opens the browser's find bar too, and the bar takes what is type
 next. Name each key the application uses, once, in `wlx_wasm_init`:
 
 ```c
-wlx_wasm_keep_shortcut(WLX_KEY_F);    // Ctrl+F
-wlx_wasm_keep_shortcut(WLX_KEY_G);    // Ctrl+G
+wlx_wasm_keep_shortcut(WLX_KEY_F);    // Ctrl+F, Cmd+F on a Mac
+wlx_wasm_keep_shortcut(WLX_KEY_G);    // Ctrl+G, Cmd+G on a Mac
 wlx_wasm_keep_shortcut(WLX_KEY_F3);   // F3
 ```
 
@@ -5234,8 +5264,9 @@ The application reads the keys as before, with `wlx_mod_command_down` and
 
 - **Shift makes no difference.** `WLX_KEY_F3` covers Shift+F3, and `WLX_KEY_I`
   covers Ctrl+Shift+I, the developer tools, as well as Ctrl+I.
-- **Typing is not affected.** A plain F still types an F, and a key pressed with
-  Alt is never kept by its entry: Ctrl+Alt is AltGr on Windows.
+- **Typing is not affected.** A plain F still types an F. Alt alone and Ctrl+Alt
+  are never kept by an entry, since they type characters: Ctrl+Alt is AltGr on
+  Windows.
 - **C, X and V are refused,** since their shortcuts are the browser's way to the
   system clipboard. The call then returns `false` and the browser's console says
   so; a value that is no key is refused too.
@@ -5244,8 +5275,10 @@ The application reads the keys as before, with `wlx_mod_command_down` and
   `wlx_wasm_init` is kept from then on.
 - **Ctrl+N, Ctrl+T and Ctrl+W never reach a page in a browser tab.** Do not build
   on them.
-- **The command key is Ctrl in every web build,** on a Mac too. Cmd+F stays with
-  the browser there, and `wlx_mod_command_down` does not report it.
+- **The command key is the one `wlx_mod_command_down` reads:** Cmd in a browser on
+  a Mac, an iPad or an iPhone, Ctrl elsewhere. The host asks the browser for its
+  platform once, when the page starts. On a Mac, Ctrl+F is then no shortcut of the
+  application, and the browser gets it.
 
 Keys that are not named behave as before: shortcuts with Ctrl or Cmd, and the F
 keys, go to both the application and the browser.

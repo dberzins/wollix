@@ -1959,7 +1959,7 @@ static const char dashboard_editor_sample[] =
     "// the same per frame as this snippet. Try: wheel and Shift+wheel,\n"
     "// PageUp/PageDown, Ctrl+Home/End, double/triple click, drag-select\n"
     "// past the edges, Tab, Ctrl+C/X/V, and Ctrl+Z / Ctrl+Y to undo\n"
-    "// and redo.\n"
+    "// and redo. On a Mac the key is Cmd instead of Ctrl.\n"
     "\n"
     "#define WOLLIX_IMPLEMENTATION\n"
     "#include \"wollix.h\"\n"

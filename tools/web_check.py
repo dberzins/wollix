@@ -55,7 +55,10 @@ Scenarios:
                those are kept from the browser and no others, in every
                combination of modifiers that wlx_mod_command_down takes for the
                command key; C, X and V are refused and copying works; what is
-               typed after Ctrl+F reaches the field
+               typed after Ctrl+F reaches the field. Then again in a browser that
+               says it runs on a Mac, where the command key is Cmd: the host and
+               the core learn it in two places, and a fix in one of them alone
+               shows nowhere else
   imports      the published modules (--published) import no font import and not
                keep_shortcut; the check module, which uses both, does
   first-frame  the editor's first frame, and the measuring inside it
@@ -823,10 +826,15 @@ def shortcuts_scenario(report, chrome, base_url):
     as in the keys scenario, except the text typed into the field: headless
     Chrome has no find bar, so what a bar would take cannot be seen here."""
     c = chrome.cdp
-    chrome.open("%s?scenario=shortcuts" % base_url)
     js = open(os.path.join(ROOT, "web", "wollix_wasm.js"), encoding="utf-8").read()
-    c.js(KEYS_JS % (json.dumps(_host_object(js, "INPUT_OFFSETS")), "{}"))
     ex = "window.__wc.ex"
+    agent, own_platform = c.js("[navigator.userAgent, navigator.platform]")
+
+    def open_on(platform):
+        """The scenario's page in a browser that names this platform."""
+        c.call("Emulation.setUserAgentOverride", userAgent=agent, platform=platform)
+        chrome.open("%s?scenario=shortcuts" % base_url)
+        c.js(KEYS_JS % (json.dumps(_host_object(js, "INPUT_OFFSETS")), "{}"))
 
     def press(code, key, mods="", repeat=False):
         """Whether the host kept this press from the browser."""
@@ -848,9 +856,44 @@ def shortcuts_scenario(report, chrome, base_url):
                     " for (let p = %s.check_find_text(); u8[p]; p++) s += String.fromCharCode(u8[p]);"
                     " return s; })()" % (ex, ex))
 
+    def type_text(text):
+        for ch in text:
+            code = "Digit" + ch if ch.isdigit() else "Key" + ch.upper()
+            c.call("Input.dispatchKeyEvent", type="keyDown", key=ch, text=ch, code=code,
+                   windowsVirtualKeyCode=ord(ch.upper()))
+            c.call("Input.dispatchKeyEvent", type="keyUp", key=ch, code=code,
+                   windowsVirtualKeyCode=ord(ch.upper()))
+        c.wait(0.3)
+
+    def combinations():
+        """F with every combination of modifiers, the field focused: the ones
+        the host keeps, and those where it and the application differ. A letter
+        is kept exactly when the application reads it as a shortcut."""
+        kept_with, differ = [], []
+        for n in range(16):
+            mods = " ".join(m for i, m in enumerate(("ctrl", "shift", "alt", "meta")) if n >> i & 1)
+            before = c.js("%s.check_find_presses()" % ex)
+            kept = tap("KeyF", "f", mods)
+            read = c.js("%s.check_find_presses()" % ex) > before
+            if kept:
+                kept_with.append(mods)
+            if kept != read:
+                differ.append("%s+F kept %s, read as a shortcut %s" % (mods or "plain", kept, read))
+        return kept_with, differ
+
+    def copied_with(mod):
+        """What the browser's copy event is given after select all and copy."""
+        more = json.dumps({mod + "Key": True})
+        c.js("window.__wc.keys.press('KeyA', 'a', false, %s)" % more)
+        c.wait(0.1)
+        return c.js("(() => { window.__wc.keys.press('KeyC', 'c', false, %s); const d = new DataTransfer();"
+                    " document.dispatchEvent(new ClipboardEvent('copy', { clipboardData: d, cancelable: true }));"
+                    " return d.getData('text'); })()" % more)
+
     def check(ok, detail):
         (report.line if ok else report.failure)("shortcuts", "chrome", detail)
 
+    open_on("Linux x86_64")
     answers = c.js("%s.check_kept()" % ex)
     warned = len([t for t in c.console if "cannot be kept" in t])
     check(answers == 0b0000111 and warned == 4,
@@ -862,28 +905,15 @@ def shortcuts_scenario(report, chrome, base_url):
     repeats = [press("KeyF", "f", "ctrl", repeat=True) for _ in range(3)]
     c.js("window.__wc.keys.release('KeyF', 'f')")
     c.wait(0.2)
-    for ch in "fa3":
-        c.call("Input.dispatchKeyEvent", type="keyDown", key=ch, text=ch,
-               code="Digit3" if ch == "3" else "Key" + ch.upper(), windowsVirtualKeyCode=ord(ch.upper()))
-        c.call("Input.dispatchKeyEvent", type="keyUp", key=ch,
-               code="Digit3" if ch == "3" else "Key" + ch.upper(), windowsVirtualKeyCode=ord(ch.upper()))
-    c.wait(0.3)
+    type_text("fa3")
     text = field()
     check(first and all(repeats) and text == "fa3",
           "Ctrl+F kept %s, its repeats %s; the field then holds %r" % (first, all(repeats), text))
 
-    # With the field focused a letter is kept exactly when the application reads
-    # it as a shortcut.
-    wrong = []
-    for n in range(16):
-        mods = " ".join(m for i, m in enumerate(("ctrl", "shift", "alt", "meta")) if n >> i & 1)
-        before = c.js("%s.check_find_presses()" % ex)
-        kept = tap("KeyF", "f", mods)
-        read = c.js("%s.check_find_presses()" % ex) > before
-        if kept != read:
-            wrong.append("%s+F kept %s, read as Ctrl+F %s" % (mods or "plain", kept, read))
-    check(not wrong, "F with 16 combinations of modifiers: %s"
-          % ("; ".join(wrong) or "kept exactly when wlx_mod_command_down is true"))
+    kept_with, differ = combinations()
+    check(not differ and kept_with == ["ctrl", "ctrl shift", "ctrl meta", "ctrl shift meta"],
+          "F with 16 combinations of modifiers: %s"
+          % ("; ".join(differ) or "kept exactly when wlx_mod_command_down is true (%s)" % ", ".join(kept_with)))
 
     # (code, key, modifiers): whether the host keeps it.
     want = [("F3", "F3", "", True), ("F3", "F3", "shift", True), ("F3", "F3", "ctrl", True),
@@ -896,12 +926,24 @@ def shortcuts_scenario(report, chrome, base_url):
           % (" ".join((w[2] + "+" if w[2] else "") + w[1] for w, g in zip(want, got) if g), late[1]))
 
     # The browser's copy event gets the selection, with A named as well.
-    c.js("window.__wc.keys.press('KeyA', 'a', true)")
-    c.wait(0.1)
-    copied = c.js("(() => { window.__wc.keys.press('KeyC', 'c', true); const d = new DataTransfer();"
-                  " document.dispatchEvent(new ClipboardEvent('copy', { clipboardData: d, cancelable: true }));"
-                  " return d.getData('text'); })()")
+    copied = copied_with("ctrl")
     check(copied == field() != "", "Ctrl+A, Ctrl+C: the browser's copy event is given %r" % copied)
+
+    # A Mac. Select all and copy with Ctrl read nothing there.
+    open_on("MacIntel")
+    first = tap("KeyF", "f", "meta")
+    type_text("fa3")
+    text = field()
+    with_ctrl = copied_with("ctrl")
+    kept_with, differ = combinations()
+    copied = copied_with("meta")
+    check(first and text == "fa3" and with_ctrl == "" and copied == "fa3",
+          "on a Mac: Cmd+F kept %s, the field then holds %r; the copy event is given %r after "
+          "Cmd+A, Cmd+C and %r with Ctrl" % (first, text, copied, with_ctrl))
+    check(not differ and len(kept_with) == 8 and all("meta" in m for m in kept_with),
+          "on a Mac, F with 16 combinations: %s"
+          % ("; ".join(differ) or "kept exactly when wlx_mod_command_down is true (%s)" % ", ".join(kept_with)))
+    c.call("Emulation.setUserAgentOverride", userAgent=agent, platform=own_platform)
 
 
 def module_imports(path):

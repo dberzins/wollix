@@ -262,7 +262,8 @@ int main(int argc, char **argv) {
                         focus_find = false;
                     } else {
                         char hint[200];
-                        snprintf(hint, sizeof(hint), "Ctrl+F: find | F3: next long line | %s | %s",
+                        snprintf(hint, sizeof(hint), "%s+F: find | F3: next long line | %s | %s",
+                            wlx_command_is_super(ctx) ? "Cmd" : "Ctrl",
                             wrap_mode
                                 ? "wrapped rows; the vertical thumb maps hard lines (approximate)"
                                 : "drag the scrollbars; the vertical thumb is exact from the line count",

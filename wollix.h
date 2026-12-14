@@ -974,7 +974,8 @@ typedef enum {
 // modifiers qualify other keys rather than acting as glyph/navigation
 // actuations. Backends set WLX_Input_State.modifiers fresh each frame; query
 // with wlx_mod_down(). Editing shortcuts use wlx_mod_command_down(), which
-// resolves to SUPER (Cmd) on Apple platforms and CTRL with ALT up elsewhere.
+// resolves to SUPER (Cmd) on Apple platforms, in a browser there as well, and
+// to CTRL with ALT up elsewhere.
 typedef enum {
     WLX_MOD_SHIFT = 1 << 0,
     WLX_MOD_CTRL  = 1 << 1,
@@ -996,7 +997,8 @@ typedef enum {
 // the input event, so the frame after it does not read as changed. The
 // tests of that function name every field on its side.
 //
-// The layout is grouped: mouse, wheel, keys, committed text, composition.
+// The layout is grouped: mouse, wheel, keys, committed text, composition;
+// command_is_super fills padding before the wheel.
 // The web host writes these fields at fixed byte offsets (web/wollix_wasm.js
 // INPUT_OFFSETS), and wollix_wasm.h asserts the same offsets, so a field
 // added to a group, or WLX_KEY_COUNT growing, moves the offsets after it:
@@ -1011,6 +1013,12 @@ typedef struct {
     bool mouse_right_clicked;   // true for one frame on right press
     bool mouse_middle_down;
     bool mouse_middle_clicked;  // true for one frame on middle press
+
+    // The platform's command key is Super (Cmd). Set by a backend that learns
+    // it only at run time (the web host); an Apple build knows it without, and
+    // every other backend leaves it false. Ask wlx_command_is_super(), which
+    // combines the two.
+    bool command_is_super;
 
     // Wheel.
     float wheel_delta;      // vertical wheel detents this frame (positive = up; 1.0 = one
@@ -1434,9 +1442,15 @@ WLXDEF bool wlx_is_key_actuated(WLX_Context *ctx, WLX_Key_Code key);
 // True when all WLX_Key_Mod bits in mask are active this frame.
 WLXDEF bool wlx_mod_down(WLX_Context *ctx, uint32_t mask);
 // True when the platform "command" modifier for editing shortcuts is down:
-// SUPER (Cmd) on Apple platforms, CTRL with ALT up elsewhere (Ctrl+Alt is
-// AltGr on Windows and types a character).
+// SUPER (Cmd) where wlx_command_is_super(), CTRL with ALT up elsewhere
+// (Ctrl+Alt is AltGr on Windows and types a character).
 WLXDEF bool wlx_mod_command_down(WLX_Context *ctx);
+// True when the command key is Cmd: in an Apple build, and in a web build that
+// runs in a browser on a Mac, an iPad or an iPhone. For showing a shortcut to
+// the user ("Cmd+F" or "Ctrl+F"); whether the key is down is
+// wlx_mod_command_down(). Ask during a frame: a web build does not know it
+// before the first one.
+WLXDEF bool wlx_command_is_super(WLX_Context *ctx);
 // Id of the keyboard-focused widget (Tab traversal), 0 when none. Compare
 // against WLX_Interaction.id. Independent of hot (hover) and active (press /
 // drag / typing focus): a Tab-focused inputbox is both focused and active; a
@@ -7701,14 +7715,20 @@ WLXDEF bool wlx_mod_down(WLX_Context *ctx, uint32_t mask) {
     return (ctx->input.modifiers & mask) == mask;
 }
 
-WLXDEF bool wlx_mod_command_down(WLX_Context *ctx) {
+WLXDEF bool wlx_command_is_super(WLX_Context *ctx) {
 #if defined(__APPLE__)
-    return wlx_mod_down(ctx, WLX_MOD_SUPER);
+    WLX_UNUSED(ctx);
+    return true;
 #else
+    return ctx->input.command_is_super;
+#endif
+}
+
+WLXDEF bool wlx_mod_command_down(WLX_Context *ctx) {
+    if (wlx_command_is_super(ctx)) return wlx_mod_down(ctx, WLX_MOD_SUPER);
     // Ctrl with Alt also down is AltGr on Windows (browsers, SDL3 and GLFW
     // all report it so), which types the layout's character: not a chord.
     return wlx_mod_down(ctx, WLX_MOD_CTRL) && !wlx_mod_down(ctx, WLX_MOD_ALT);
-#endif
 }
 
 WLXDEF bool wlx_is_mouse_down(WLX_Context *ctx, WLX_Mouse_Button button) {
@@ -10187,9 +10207,9 @@ static void wlx_frame_read_input(WLX_Context *ctx, WLX_Input_Handler input_handl
 // and report whether it carries a per-frame event. Every field of
 // WLX_Input_State sits on one of two sides:
 //   - held state is folded: the pointer position, the three buttons' down
-//     states, the keys held, the modifiers, and the composition string with
-//     its cursor and selection. A frame whose held state differs from the
-//     previous frame's asks for the next one;
+//     states, the keys held, the modifiers, which key is the command key, and
+//     the composition string with its cursor and selection. A frame whose held
+//     state differs from the previous frame's asks for the next one;
 //   - a one-frame event only raises the flag: a press on any of the three
 //     buttons, wheel motion on either axis, a key press or repeat, committed
 //     text. The frame that carries it asks for the next frame through the
@@ -10202,7 +10222,7 @@ static uint64_t wlx_frame_input_digest(const WLX_Input_State *in, bool *out_even
         || wlx_bools_any(in->keys_pressed, WLX_KEY_COUNT)
         || wlx_bools_any(in->keys_repeated, WLX_KEY_COUNT);
     uint64_t buttons = (in->mouse_down ? 1u : 0u) | (in->mouse_right_down ? 8u : 0u)
-        | (in->mouse_middle_down ? 32u : 0u);
+        | (in->mouse_middle_down ? 32u : 0u) | (in->command_is_super ? 64u : 0u);
     uint64_t h = WLX_FRAME_DIGEST_SEED;
     h = wlx_digest_i32(h, in->mouse_x);
     h = wlx_digest_i32(h, in->mouse_y);

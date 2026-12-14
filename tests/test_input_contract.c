@@ -59,6 +59,67 @@ TEST(mod_command_resolves_per_platform) {
     wlx_context_destroy(&ctx);
 }
 
+// A backend that learns the platform only at run time says that Cmd is the
+// command key. An Apple build needs no word from the backend and takes none.
+TEST(mod_command_follows_the_backend_at_run_time) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 100, 100);
+    for (int super = 0; super <= 1; super++) {
+        ctx.input.command_is_super = super != 0;
+        bool cmd = super != 0;
+#if defined(__APPLE__)
+        cmd = true;
+#endif
+        ASSERT_TRUE(wlx_command_is_super(&ctx) == cmd);
+        for (uint32_t mods = 0; mods < 16; mods++) {
+            ctx.input.modifiers = mods;
+            // Ctrl with Alt is AltGr, which types; Cmd with any other is Cmd.
+            bool down = cmd ? (mods & WLX_MOD_SUPER) != 0
+                            : (mods & WLX_MOD_CTRL) != 0 && (mods & WLX_MOD_ALT) == 0;
+            ASSERT_TRUE(wlx_mod_command_down(&ctx) == down);
+        }
+    }
+    wlx_context_destroy(&ctx);
+}
+
+#if !defined(__APPLE__)
+// A frame with one text field, from one call site: the same widget every time.
+static void mc_frame(WLX_Context *ctx, const WLX_Input_State *in, char *text, size_t size) {
+    test_frame_begin_input(ctx, in);
+    wlx_layout_begin(ctx, 1, WLX_VERT);
+        wlx_inputbox(ctx, NULL, text, size, .take_focus = true);
+    wlx_layout_end(ctx);
+    test_frame_end(ctx);
+}
+
+// The whole way through a text field: select all and cut with the platform's
+// key empties it, and with the other platform's key nothing happens.
+TEST(mod_command_at_run_time_reaches_a_text_field) {
+    for (int super = 0; super <= 1; super++) {
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 200, 40);
+        char text[16] = "abc";
+        uint32_t chords[2] = { super ? WLX_MOD_CTRL : WLX_MOD_SUPER,
+                               super ? WLX_MOD_SUPER : WLX_MOD_CTRL };
+        const char *after[2] = { "abc", "" };
+        for (int i = 0; i < 3; i++) {       // settle the focus
+            WLX_Input_State in = { .command_is_super = super != 0 };
+            mc_frame(&ctx, &in, text, sizeof text);
+        }
+        for (int c = 0; c < 2; c++) {
+            WLX_Key_Code keys[2] = { WLX_KEY_A, WLX_KEY_X };
+            for (int k = 0; k < 2; k++) {
+                WLX_Input_State in = { .command_is_super = super != 0, .modifiers = chords[c] };
+                in.keys_pressed[keys[k]] = in.keys_down[keys[k]] = true;
+                mc_frame(&ctx, &in, text, sizeof text);
+            }
+            ASSERT_EQ_STR(after[c], text);
+        }
+        wlx_context_destroy(&ctx);
+    }
+}
+#endif
+
 // ============================================================================
 // Key enum growth (F-keys, Insert)
 // ============================================================================
@@ -503,6 +564,10 @@ SUITE(input_contract) {
     RUN_TEST(actuated_on_repeat_only);
     RUN_TEST(mod_down_single_and_combo);
     RUN_TEST(mod_command_resolves_per_platform);
+    RUN_TEST(mod_command_follows_the_backend_at_run_time);
+#if !defined(__APPLE__)
+    RUN_TEST(mod_command_at_run_time_reaches_a_text_field);
+#endif
     RUN_TEST(key_enum_growth_appended);
     RUN_TEST(fkeys_and_insert_roundtrip);
     RUN_TEST(mouse_button_helpers_read_contract_fields);

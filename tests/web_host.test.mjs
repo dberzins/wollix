@@ -1,12 +1,13 @@
 // web_host.test.mjs - the web host's decisions under node --test, without
-// a browser: the frame scheduler on a fake clock and fake timers, the list of
-// kept shortcuts on plain event records, the input writer on a plain
-// ArrayBuffer, and the advances algorithm on stub measures. Run by `make test`.
+// a browser: the frame scheduler on a fake clock and fake timers, the command
+// key on platform names, the list of kept shortcuts on plain event records, the
+// input writer on a plain ArrayBuffer, and the advances algorithm on stub
+// measures. Run by `make test`.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-    createScheduler, createShortcutList, writeInputState, fillAdvances, INPUT_OFFSETS,
+    createScheduler, createShortcutList, isApplePlatform, writeInputState, fillAdvances, INPUT_OFFSETS,
 } from "../web/wollix_wasm.js";
 
 // ----------------------------------------------------------------------------
@@ -196,6 +197,7 @@ test("the input record lands at its offsets and the per-frame fields reset", () 
     input.textInput = "abé";
     input.preedit = "x"; input.preeditCursor = 1; input.preeditSel = 0;
     writeInputState(buf, base, input);
+    assert.equal(u8[base + INPUT_OFFSETS.command_is_super], 0);
     assert.equal(i32[(base + INPUT_OFFSETS.mouse_x) >> 2], -7);
     assert.equal(i32[(base + INPUT_OFFSETS.mouse_y) >> 2], 300);
     assert.equal(f32[(base + INPUT_OFFSETS.wheel_delta) >> 2], 1.5);
@@ -213,6 +215,15 @@ test("the input record lands at its offsets and the per-frame fields reset", () 
     assert.equal(input.keysRepeated[4], 0);
     assert.equal(input.textInput, "");
     assert.equal(input.keysDown[3], 1, "a held key stays down");
+    // The command key is no event: it stays as the page found it.
+    input.commandIsSuper = true;
+    for (let frame = 0; frame < 2; frame++) {
+        u8[base + INPUT_OFFSETS.command_is_super] = 0;
+        writeInputState(buf, base, input);
+        assert.equal(u8[base + INPUT_OFFSETS.command_is_super], 1);
+    }
+    assert.equal(u8[base + INPUT_OFFSETS.mouse_middle_clicked], 0, "its neighbours are untouched");
+    assert.equal(f32[(base + INPUT_OFFSETS.wheel_delta) >> 2], 0);
 });
 
 test("committed text past its field is cut at a sequence boundary and terminated", () => {
@@ -247,28 +258,47 @@ function held(names) {
 
 function keptWith(list, key) {
     return ["", "shift", "ctrl", "ctrl shift", "alt", "ctrl alt", "ctrl alt shift", "meta",
-            "ctrl meta"].filter((m) => list.keeps(held(m), key));
+            "meta shift", "alt meta", "ctrl meta"].filter((m) => list.keeps(held(m), key));
 }
 
+// The same list where the command key is Ctrl and where it is Cmd.
+const ON_CTRL = ["ctrl", "ctrl shift", "ctrl meta"];
+const ON_CMD  = ["meta", "meta shift", "alt meta", "ctrl meta"];
+
+test("the command key is Cmd on a Mac, an iPad and an iPhone", () => {
+    for (const name of ["MacIntel", "MacPPC", "Macintosh", "iPhone", "iPad", "iPod", "iPod touch"]) {
+        assert.equal(isApplePlatform(name), true, name);
+    }
+    for (const name of ["Win32", "Windows", "Linux x86_64", "Linux armv81", "Android", "FreeBSD amd64",
+                        "CrOS", "", undefined, "not a Mac"]) {
+        assert.equal(isApplePlatform(name), false, String(name));
+    }
+});
+
 test("a key that types is kept with the command key, with and without Shift", () => {
-    const list = createShortcutList();
-    for (const key of [KEY.A, KEY.F, KEY.Z, KEY[0], KEY[9], KEY.SPACE]) {
-        assert.ok(list.add(key));
-        // Never alone or with AltGr: the key types a character then.
-        assert.deepEqual(keptWith(list, key), ["ctrl", "ctrl shift", "ctrl meta"], `key ${key}`);
+    for (const commandIsSuper of [false, true]) {
+        const list = createShortcutList(commandIsSuper);
+        for (const key of [KEY.A, KEY.F, KEY.Z, KEY[0], KEY[9], KEY.SPACE]) {
+            assert.ok(list.add(key));
+            // Never alone or with AltGr: the key types a character then.
+            assert.deepEqual(keptWith(list, key), commandIsSuper ? ON_CMD : ON_CTRL, `key ${key}`);
+        }
     }
 });
 
 test("any other key is kept alone as well", () => {
-    const list = createShortcutList();
-    for (const key of [KEY.F3, KEY.F5, KEY.ENTER, KEY.DELETE, KEY.INSERT]) {
-        assert.ok(list.add(key));
-        assert.deepEqual(keptWith(list, key), ["", "shift", "ctrl", "ctrl shift", "ctrl meta"], `key ${key}`);
+    for (const commandIsSuper of [false, true]) {
+        const list = createShortcutList(commandIsSuper);
+        for (const key of [KEY.F3, KEY.F5, KEY.ENTER, KEY.DELETE, KEY.INSERT]) {
+            assert.ok(list.add(key));
+            assert.deepEqual(keptWith(list, key), ["", "shift", ...(commandIsSuper ? ON_CMD : ON_CTRL)],
+                             `key ${key}`);
+        }
     }
 });
 
 test("a key that was not named is the browser's", () => {
-    const list = createShortcutList();
+    const list = createShortcutList(false);
     assert.deepEqual(keptWith(list, KEY.F3), [], "an empty list keeps nothing");
     list.add(KEY.F);
     list.add(KEY.F);
@@ -276,7 +306,7 @@ test("a key that was not named is the browser's", () => {
 });
 
 test("the clipboard's keys and values that are no key are refused", () => {
-    const list = createShortcutList();
+    const list = createShortcutList(true);
     for (const key of [KEY.C, KEY.X, KEY.V, KEY.NONE, -1, KEY.COUNT, 1000]) {
         assert.equal(list.add(key), false, `key ${key}`);
         assert.deepEqual(keptWith(list, key), [], `key ${key}`);

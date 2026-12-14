@@ -468,8 +468,8 @@ WLX_INTERACT_KEYBOARD`; add `WLX_INTERACT_TAB_SKIP` to opt out,
 ### Focusing a widget from code
 
 Set `.take_focus` on the widget that should get the keyboard focus. Here Ctrl+F
-opens a search field and the next key goes into it; Escape gives the focus back
-to the editor:
+(Cmd+F on a Mac) opens a search field and the next key goes into it; Escape gives
+the focus back to the editor:
 
 ```c
 typedef struct {
@@ -1269,8 +1269,9 @@ boundaries, hit tests and paste truncation never split a multibyte
 sequence or a cluster (combining marks, ZWJ sequences, variation selectors
 and regional-indicator pairs join their base; a decomposed accent, a flag
 or a ZWJ family is one caret step and one Backspace). The **command
-modifier** below is Cmd on Apple platforms and Ctrl elsewhere
-(`wlx_mod_command_down`).
+modifier** below is Cmd on Apple platforms, in a browser there as well, and
+Ctrl elsewhere (`wlx_mod_command_down`). To show the right one to the user, ask
+[`wlx_command_is_super`](API_REFERENCE.md#wlx_command_is_super).
 
 | Input | Action |
 |-------|--------|
@@ -1300,7 +1301,7 @@ them `NULL`, copy/cut/paste degrade to safe no-ops. On the bare-WASM backend
 the clipboard is a **best-effort cached string**: copy/cut update the browser
 clipboard asynchronously via the async Clipboard API, and content copied in
 *other* applications only becomes pasteable after a browser paste gesture
-(e.g. Ctrl+V) refreshes the cache.
+(command+V) refreshes the cache.
 
 ### Undo and redo
 

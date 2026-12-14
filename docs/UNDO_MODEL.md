@@ -538,8 +538,9 @@ order), when the journal is non-NULL and the field is not read-only:
 
 Both use `wlx_is_key_actuated`, so a held chord keeps stepping at the OS
 repeat rate, like Backspace. The command modifier is Cmd on Apple
-platforms and Ctrl elsewhere, as for the clipboard chords. A read-only
-field rejects the chords like any other mutation and keeps its journal.
+platforms, in a browser there as well, and Ctrl elsewhere, as for the
+clipboard chords. A read-only field rejects the chords like any other
+mutation and keeps its journal.
 
 ### 7.2 `wlx_text_undo_apply`
 

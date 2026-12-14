@@ -41,6 +41,7 @@ export const INPUT_OFFSETS = {
     mouse_right_clicked:  11,  // bool (uint8)
     mouse_middle_down:    12,  // bool (uint8)
     mouse_middle_clicked: 13,  // bool (uint8)
+    command_is_super:     14,  // bool (uint8)
     wheel_delta:          16,  // float32 (vertical detents, positive = up)
     wheel_delta_x:        20,  // float32 (horizontal detents)
     keys_down:            24,  // bool[64]
@@ -348,6 +349,7 @@ export function writeInputState(buffer, base, input) {
     u8[base + INPUT_OFFSETS.mouse_middle_down]    = input.middleDown ? 1 : 0;
     u8[base + INPUT_OFFSETS.mouse_middle_clicked] =
         (input.middleDown && !input.prevMiddleDown) ? 1 : 0;
+    u8[base + INPUT_OFFSETS.command_is_super] = input.commandIsSuper ? 1 : 0;
 
     f32[(base + INPUT_OFFSETS.wheel_delta) >> 2]   = input.wheelDelta;
     f32[(base + INPUT_OFFSETS.wheel_delta_x) >> 2] = input.wheelDeltaX;
@@ -379,10 +381,17 @@ export function writeInputState(buffer, base, input) {
     input.textInput = "";
 }
 
+// Whether the command key is Cmd, from navigator.platform: on a Mac, an iPhone
+// and an iPad, which may call itself a Mac. A web build is compiled once for
+// every system, so the core learns it from the page.
+export function isApplePlatform(platform) {
+    return /^(Mac|iPhone|iPad|iPod)/.test(platform || "");
+}
+
 // The keys whose shortcuts the application keeps from the browser (the
 // keep_shortcut import). The browser wants its answer inside the key event, and
 // the application reads the key a frame later, so it names them beforehand.
-export function createShortcutList() {
+export function createShortcutList(commandIsSuper) {
     const kept = new Set();
     // The browser reaches the system clipboard only through its own copy, cut
     // and paste.
@@ -397,11 +406,11 @@ export function createShortcutList() {
             return true;
         },
         // Whether the keydown event e for this key is a shortcut the application
-        // keeps. The command key is the one wlx_mod_command_down reads: Ctrl
-        // without Alt (the two are AltGr, which types) in every web build. The
-        // two change together.
+        // keeps. The command key is the one wlx_mod_command_down reads: Cmd where
+        // commandIsSuper, elsewhere Ctrl without Alt (the two are AltGr, which
+        // types). The two change together.
         keeps(e, key) {
-            const command = e.ctrlKey && !e.altKey;
+            const command = commandIsSuper ? e.metaKey : e.ctrlKey && !e.altKey;
             const alone = !e.ctrlKey && !e.altKey && !e.metaKey;
             return kept.has(key) && (command || (alone && !types(key)));
         },
@@ -579,6 +588,7 @@ async function main() {
         keysPressed: new Uint8Array(WLX_KEY_COUNT),
         keysRepeated: new Uint8Array(WLX_KEY_COUNT),
         modifiers: 0,
+        commandIsSuper: isApplePlatform(navigator.platform),
         textInput: "",
         // Composition state (WLX_Input_State.preedit*): the whole current
         // composition string, replaced on each update; empty = none. The
@@ -661,7 +671,7 @@ async function main() {
         clearTimeout: (id) => clearTimeout(id),
         onFrame: (timestamp) => onFrame(timestamp),
     });
-    const shortcuts = createShortcutList();
+    const shortcuts = createShortcutList(input.commandIsSuper);
     const requestFrame = sched.requestFrame;
     const wake = sched.wake;
     let frameCount = 0;           // frames run, for ?wlx_frame_stats=1

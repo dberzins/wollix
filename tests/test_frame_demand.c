@@ -973,6 +973,7 @@ TEST(frame_input_digest_folds_every_held_field) {
     FD_HELD(in.mouse_middle_down = true);
     FD_HELD(in.keys_down[WLX_KEY_A] = true);
     FD_HELD(in.modifiers = WLX_MOD_SHIFT);
+    FD_HELD(in.command_is_super = true);
     FD_HELD(in.preedit[0] = 'k');
     FD_HELD(in.preedit_cursor = 1);
     FD_HELD(in.preedit_sel_len = 1);
