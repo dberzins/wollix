@@ -76,6 +76,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   came back. The key counted as held from then on, and the application was not
   told about its next press: Ctrl+F or F3 worked once. All keys are now let go
   when the page loses the keyboard.
+- **Web: a key used with Cmd does not stay held on a Mac.** macOS does not report
+  the release of a key let go while Cmd is down. The key counted as held, and its
+  next press was lost: the first Left after Cmd+Left did nothing. Keys are now let
+  go when Cmd comes up, and every press while Cmd is down counts.
 - **Web: punctuation typed with no field focused stays with the application.**
   Firefox took `/` and `'` for its quick find, which then took the letters typed
   next. Letters and digits were kept already.

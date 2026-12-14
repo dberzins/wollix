@@ -1668,9 +1668,19 @@ async function main() {
         input.modifiers = 0;
     }
 
-    listen(document, "keydown", (e) => {
+    // First in every key event. macOS reports no release for a key let go while
+    // Cmd is held, so that key too would count as down for good: all keys are
+    // let go when Cmd comes up. One that is still held is down again with its
+    // next repeat.
+    function takeModifiers(e) {
         if (letGoOfKeys) releaseKeys();
-        input.modifiers = readModifiers(e);
+        const mods = readModifiers(e);
+        if (input.modifiers & ~mods & WLX_MOD.SUPER) input.keysDown.fill(0);
+        input.modifiers = mods;
+    }
+
+    listen(document, "keydown", (e) => {
+        takeModifiers(e);
         // A key the input method consumed (confirming, editing or cancelling
         // a composition) belongs to the composition, not to the widget: the
         // browser still dispatches its keydown. keyCode 229 also covers
@@ -1693,9 +1703,11 @@ async function main() {
                     || (!cmd && !BROWSER_OWNED_KEYS.has(wlxKey) && !(proxyFocused && printable))) {
                 e.preventDefault();
             }
+            // With Cmd held, a key that still counts as down may have been let
+            // go unreported: its next press is one.
             if (e.repeat) {
                 input.keysRepeated[wlxKey] = 1;
-            } else if (!input.keysDown[wlxKey]) {
+            } else if (!input.keysDown[wlxKey] || e.metaKey) {
                 input.keysPressed[wlxKey] = 1;
             }
             input.keysDown[wlxKey] = 1;
@@ -1717,8 +1729,7 @@ async function main() {
     });
 
     listen(document, "keyup", (e) => {
-        if (letGoOfKeys) releaseKeys();
-        input.modifiers = readModifiers(e);
+        takeModifiers(e);
         const wlxKey = KEY_MAP[e.code];
         if (wlxKey !== undefined) {
             input.keysDown[wlxKey] = 0;

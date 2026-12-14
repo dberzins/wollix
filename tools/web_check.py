@@ -47,8 +47,10 @@ Scenarios:
                hands the module: a key whose release the page never sees (the
                browser's focus went elsewhere) is let go, after the frame that
                reads it with its modifier, and is reported again at its next
-               press; text typed with no field focused is kept from the browser,
-               punctuation included, and Ctrl chords and F keys are not
+               press; so is a key used with Cmd, whose release macOS does not
+               report, while Cmd stays down and after it comes up; text typed
+               with no field focused is kept from the browser, punctuation
+               included, and Ctrl chords and F keys are not
   shortcuts    the same for a module that names keys (wlx_wasm_keep_shortcut):
                those are kept from the browser and no others, in every
                combination of modifiers that wlx_mod_command_down takes for the
@@ -723,8 +725,8 @@ KEYS_JS = r"""
     // Sends a key press and no release; true: the host kept it from the browser.
     press: (code, key, ctrlKey, more) => !document.dispatchEvent(new KeyboardEvent("keydown",
       { code, key, ctrlKey, bubbles: true, cancelable: true, ...more })),
-    release: (code, key) => document.dispatchEvent(new KeyboardEvent("keyup",
-      { code, key, bubbles: true, cancelable: true })),
+    release: (code, key, more) => document.dispatchEvent(new KeyboardEvent("keyup",
+      { code, key, bubbles: true, cancelable: true, ...more })),
   };
   return true;
 })()
@@ -769,6 +771,36 @@ def keys_scenario(report, chrome, base_url):
     detail = ("Ctrl+F whose release went elsewhere: read as %s, let go %s, after a rest %s; "
               "the next presses read as %s and %s"
               % (presses(first), let_go(first), let_go(resting), presses(again), presses(at_once)))
+    (report.line if ok else report.failure)("keys", "chrome", detail)
+
+    # A Mac: no release is reported for a key let go while Cmd is held.
+    CMD = 8
+    cmd_f = 'k.press("KeyF", "f", false, { metaKey: true })'
+    cmd_up = 'k.release("MetaLeft", "Meta")'
+    plain_f = 'k.press("KeyF", "f", false)'
+    frames('k.press("MetaLeft", "Meta", false, { metaKey: true })')
+    chords = [presses(frames(cmd_f)[1]) for _ in range(3)]
+    _, repeat = frames('k.press("KeyF", "f", false, { metaKey: true, repeat: true })')
+    # The other Cmd key is still down.
+    _, one_up = frames('k.release("MetaRight", "Meta", { metaKey: true })')
+    _, up = frames(cmd_up)
+    _, after = frames(plain_f)
+    frames('k.release("KeyF", "f")')
+    # The release of Cmd is missing as well.
+    frames(cmd_f)
+    _, unseen = frames(plain_f)
+    # Without Cmd, a key stays down until its own release, and is pressed once.
+    _, twice = frames(plain_f)
+    _, other = frames('[k.press("KeyA", "A", false, { shiftKey: true }), k.release("KeyA", "a")]')
+    frames('k.release("KeyF", "f")')
+    ok = (chords == [[(["F"], CMD)]] * 3 and presses(repeat) == [] and one_up[-1]["down"] == ["F"]
+          and let_go(up) and presses(after) == presses(unseen) == [(["F"], 0)]
+          and presses(twice) == [] and other[-1]["down"] == ["F"])
+    detail = ("Cmd+F three times with Cmd held and no release: read as %s, a repeat as %s; "
+              "down with one Cmd key up %s, let go with both up %s; F alone then reads as %s and %s, "
+              "still down as %s; down after Shift+A came and went %s"
+              % (chords, presses(repeat), one_up[-1]["down"], let_go(up), presses(after), presses(unseen),
+                 presses(twice), other[-1]["down"]))
     (report.line if ok else report.failure)("keys", "chrome", detail)
 
     # No field has the focus. (code, key, Ctrl): whether the browser may act.
