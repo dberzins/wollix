@@ -10,10 +10,12 @@ Wollix is a header-only, immediate-mode UI toolkit for C11 that includes a
 text editor, with backends for Raylib, SDL3 and the web. Define rows,
 columns, and grids — widgets interlock into place.
 
-[![Wollix dashboard demo](demos/dashboard/dashboard.png)](https://dberzins.github.io/wollix/)
+Website: [wollix.lv](https://wollix.lv/)
+
+[![Wollix dashboard demo](demos/dashboard/dashboard.png)](https://wollix.lv/dashboard/)
 
 The dashboard is the primary Wollix showcase. Try the live demo:
-[https://dberzins.github.io/wollix/](https://dberzins.github.io/wollix/)
+[https://wollix.lv/dashboard/](https://wollix.lv/dashboard/)
 
 - Single header: [wollix.h](wollix.h)
 - Zero dependencies in the core library
@@ -371,10 +373,10 @@ The widget gallery is the secondary, cross-backend reference demo: it exercises
 the full public widget and layout surface across Raylib, SDL3, and bare WASM.
 The dashboard above is the primary showcase.
 
-[![Wollix widget gallery](demos/gallery.png)](https://dberzins.github.io/wollix/gallery/)
+[![Wollix widget gallery](demos/gallery.png)](https://wollix.lv/gallery/)
 
 Try the live gallery:
-[https://dberzins.github.io/wollix/gallery/](https://dberzins.github.io/wollix/gallery/)
+[https://wollix.lv/gallery/](https://wollix.lv/gallery/)
 
 Build it with `make gallery` (Raylib), `make gallery_sdl3` (SDL3), or
 `make gallery-wasm-site` (bare WASM into `dist/gallery-demo/`).
@@ -389,7 +391,7 @@ For the full theme model, inheritance rules, semantic color guidance, and
 custom-theme examples, see [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md).
 For a working runtime theme builder, see [demos/theme_demo.c](demos/theme_demo.c).
 For visual theme exploration, use the live dashboard showcase:
-[https://dberzins.github.io/wollix/](https://dberzins.github.io/wollix/).
+[https://wollix.lv/dashboard/](https://wollix.lv/dashboard/).
 
 ## Performance Diagnostics
 
@@ -422,7 +424,8 @@ make sdl3_demo      # Build the SDL3 backend demo
 make gallery_perf   # Build the Raylib gallery with WLX_PERF enabled
 make gallery_sdl3_perf # Build the SDL3 gallery with WLX_PERF enabled
 make dashboard      # Build the dashboard showcase (Raylib)
-make wasm-site      # Package the WASM dashboard showcase into dist/wasm-demo/ (the published site)
+make wasm-site      # Package the WASM dashboard showcase into dist/wasm-demo/dashboard/
+make pages-site     # Assemble the published site in dist/wasm-demo/: front page, dashboard/, gallery/
 make gallery-wasm-site # Package the WASM gallery into dist/gallery-demo/ (coexisting reference)
 make debug          # Build demos/layout with debug flags
 make release        # Build demos/layout with release optimization

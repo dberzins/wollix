@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **The project has a site at https://wollix.lv.** A front page at the root says
+  what Wollix is and runs the demos in place; the live dashboard moved from the
+  root to https://wollix.lv/dashboard/ and the gallery is at
+  https://wollix.lv/gallery/. The old https://dberzins.github.io/wollix/
+  addresses redirect to the new ones. `make wasm-site` packages the dashboard
+  into `dist/wasm-demo/dashboard/`, and `make pages-site` assembles the whole
+  site, the front page included.
+
 ## [0.11.0] - 2026-12-12
 
 The cleanup release: a smaller and more regular public API, fonts on the
