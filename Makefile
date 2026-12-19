@@ -468,7 +468,7 @@ help:
 	@echo "  test-sdl3    - Run the SDL3 adapter test headless (needs SDL3 and SDL3_ttf)"
 	@echo "  test-raylib  - Run the Raylib adapter test against a stand-in (needs raylib.h, no window)"
 	@echo "  check-sdl3-ndebug - Compile the SDL3 targets as a release build (NDEBUG, -O2, -Werror)"
-	@echo "  docs-check   - Check the docs: examples, README pair, anchors, names, registries, option defaults, identity"
+	@echo "  docs-check   - Check the docs: examples, README pair, anchors, names, registries, option defaults, identity, front page facts"
 	@echo "  web-check    - Check the web host's text measuring in headless Chrome and Firefox (needs a local browser)"
 	@echo "  test-demos   - Build all Raylib demos and verify exit codes"
 	@echo "  help         - Show this help message"
