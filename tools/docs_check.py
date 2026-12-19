@@ -2,7 +2,7 @@
 """docs_check.py - the documentation gate (`make docs-check`).
 
 Run from the repository root with Python 3 and nothing beyond the standard
-library. Ten checks, each reporting a count; the exit status is non-zero
+library. Eleven checks, each reporting a count; the exit status is non-zero
 when any check finds a problem.
 
   blocks      Every fenced `c` and `cpp` block of README.md and docs/*.md
@@ -65,9 +65,17 @@ when any check finds a problem.
               for word, at each site that states them (IDENTITY_SITES):
               README.md, the wollix.h header comment,
               docs/API_REFERENCE.md, the vcpkg port's description and the
-              two published pages, web/wollix_dashboard.html and
-              web/wollix_wasm.html. No tracked file except CHANGELOG.md
-              carries a description the project has retired.
+              three published pages, web/site/index.html (the front page),
+              web/wollix_dashboard.html and web/wollix_wasm.html. No
+              tracked file except CHANGELOG.md carries a description the
+              project has retired.
+  site        The front page, web/site/index.html, states the release it
+              names: every x.y.z version in it (outside its icons' path
+              data) equals WOLLIX_VERSION, its quick-start sample compiles
+              with warnings as errors (an object, not linked; the backend
+              headers as system headers), and every
+              github.com/dberzins/wollix/{blob,tree}/main/<path> link names
+              a tracked file or directory.
 
 Environment:
   DOCS_CC, DOCS_CXX   compilers (default gcc, g++)
@@ -81,6 +89,7 @@ Environment:
 
 import concurrent.futures
 import glob
+import html
 import os
 import re
 import shlex
@@ -861,6 +870,7 @@ IDENTITY_SITES = [
     ("wollix.h", True),
     ("docs/API_REFERENCE.md", False),
     ("ports/wollix/vcpkg.json", False),
+    ("web/site/index.html", True),
     ("web/wollix_dashboard.html", True),
     ("web/wollix_wasm.html", True),
 ]
@@ -918,11 +928,76 @@ def check_identity():
 
 
 # ============================================================================
+# site
+# ============================================================================
+
+SITE_PAGE = "web/site/index.html"
+SITE_VERSION = re.compile(r"\b[vV]?(\d+\.\d+\.\d+)\b")
+SITE_REPO_LINK = re.compile(r"https://github\.com/dberzins/wollix/(blob|tree)/main/([^\"'#?\s<]+)")
+
+
+def site_sample(page):
+    """The quick-start sample as a reader copies it: the text of the C pane,
+    without the highlighting's tags."""
+    m = re.search(r'<pre data-pane-id="c"><code>(.*?)</code></pre>', page, re.S)
+    return None if m is None else html.unescape(re.sub(r"<[^>]+>", "", m.group(1)))
+
+
+def check_site():
+    page = read(SITE_PAGE)
+    m = re.search(r'#define WOLLIX_VERSION "([^"]+)"', read("wollix.h"))
+    want = m.group(1) if m else None
+    # The icons' path data holds digit runs that read as versions.
+    found = SITE_VERSION.findall(re.sub(r"<svg\b.*?</svg>", "", page, flags=re.S))
+    if not found:
+        report("site", "%s: names no version" % SITE_PAGE)
+    for v in sorted(set(found)):
+        if v != want:
+            report("site", "%s: names version %s, WOLLIX_VERSION is %s" % (SITE_PAGE, v, want))
+
+    sample = site_sample(page)
+    if sample is None:
+        report("site", "%s: no quick-start sample (<pre data-pane-id=\"c\">)" % SITE_PAGE)
+    else:
+        r = subprocess.run([CC, "--version"], capture_output=True, text=True)
+        quiet = (["-Wno-initializer-overrides"] if "clang" in r.stdout
+                 else ["-Wno-override-init", "-Wno-override-init-side-effects"])
+        d = tempfile.mkdtemp(prefix="wlx_docs_site_")
+        src, obj = os.path.join(d, "hello.c"), os.path.join(d, "hello.o")
+        open(src, "w").write(sample)
+        cmd = ([CC, "-std=c11", "-Wall", "-Wextra", "-Werror"] + quiet + ["-I" + ROOT]
+               + [a for p in INCLUDES for a in ("-isystem", p)] + ["-c", src, "-o", obj])
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            report("site", "%s: the quick-start sample does not compile:\n%s" % (SITE_PAGE, r.stderr.strip()))
+        for name in os.listdir(d):
+            os.unlink(os.path.join(d, name))
+        os.rmdir(d)
+
+    r = subprocess.run(["git", "ls-files", "-z"], capture_output=True)
+    links = SITE_REPO_LINK.findall(page)
+    if r.returncode != 0:
+        report("site", "git ls-files failed: %s" % r.stderr.decode(errors="replace").strip())
+    else:
+        tracked = set(r.stdout.decode().split("\0"))
+        for kind, path in sorted(set(links)):
+            path = path.rstrip("/")
+            ok = path in tracked if kind == "blob" else any(f.startswith(path + "/") for f in tracked)
+            if not ok:
+                report("site", "%s: %s/main/%s names no tracked %s"
+                       % (SITE_PAGE, kind, path, "file" if kind == "blob" else "directory"))
+    print("site: %d versions (want %s), sample %s, %d repository links, %d problems"
+          % (len(found), want, "missing" if sample is None else "compiled", len(set(links)),
+             len(failures.get("site", []))))
+
+
+# ============================================================================
 
 def main():
     checks = [("blocks", check_blocks), ("examples", check_examples), ("pair", check_pair), ("anchors", check_anchors),
               ("names", check_names), ("records", check_records), ("registries", check_registries),
-              ("options", check_options), ("rules", check_rules), ("identity", check_identity)]
+              ("options", check_options), ("rules", check_rules), ("identity", check_identity),
+              ("site", check_site)]
     only = sys.argv[1:]
     for name, fn in checks:
         if only and name not in only:
