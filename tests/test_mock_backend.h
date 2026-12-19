@@ -251,16 +251,16 @@ static inline void test_reset_mock_tia(void) {
     _mock_tia_count = 0;
 }
 
-// Input claims log: every value the core pushed through set_input_claims, in
-// order. Installed in the default mock table, so every test also runs the
-// claims at each wlx_end; a test that needs the callback absent clears it.
-#define MOCK_CLAIMS_LOG_CAP 32
-static WLX_Input_Claims _mock_claims_log[MOCK_CLAIMS_LOG_CAP];
+// Input claims: how many times the core pushed through set_input_claims, and
+// the last value it pushed. Installed in the default mock table, so every
+// test also runs the claims at each wlx_end; a test that needs the callback
+// absent clears it.
+static WLX_Input_Claims _mock_claims_last;
 static int _mock_claims_count = 0;
 
 static void mock_set_input_claims(const WLX_Input_Claims *claims, void *user) {
     (void)user;
-    if (_mock_claims_count < MOCK_CLAIMS_LOG_CAP) _mock_claims_log[_mock_claims_count] = *claims;
+    _mock_claims_last = *claims;
     _mock_claims_count++;
 }
 
@@ -268,15 +268,10 @@ static inline int mock_claims_calls(void) { return _mock_claims_count; }
 
 // The last pushed claims; zero claims (nothing claimed) before any push,
 // which is where a platform starts.
-static inline WLX_Input_Claims mock_claims_last(void) {
-    WLX_Input_Claims zero;
-    memset(&zero, 0, sizeof(zero));
-    int i = _mock_claims_count - 1;
-    return (i >= 0 && i < MOCK_CLAIMS_LOG_CAP) ? _mock_claims_log[i] : zero;
-}
+static inline WLX_Input_Claims mock_claims_last(void) { return _mock_claims_last; }
 
 static inline void test_reset_mock_claims(void) {
-    memset(_mock_claims_log, 0, sizeof(_mock_claims_log));
+    memset(&_mock_claims_last, 0, sizeof(_mock_claims_last));
     _mock_claims_count = 0;
 }
 

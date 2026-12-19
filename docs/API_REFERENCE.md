@@ -443,8 +443,8 @@ from `wlx_begin`, after the input handler. The value must lie in
 default); anything else, NaN included, reports `WLX_ERR_BACKEND_ANSWER` and
 the frame runs at 1.0. See [Coordinate space](#coordinate-space).
 
-**Composition anchor.** `set_text_input_area` is optional: `NULL` means the platform is never told, and the shim
-leaves it `NULL`. The core assembles a [`WLX_Text_Input_Area`](#wlx_text_input_area)
+**Composition anchor.** `set_text_input_area` is optional: `NULL` means
+the platform is never told, and the shim leaves it `NULL`. The core assembles a [`WLX_Text_Input_Area`](#wlx_text_input_area)
 from the focused editable text widget's caret line (the inputbox, the
 textarea, the editor; never a read-only or disabled one) and pushes it
 from `wlx_end` **only when it changed**: `active` turns true when such a
@@ -487,13 +487,16 @@ frame it assembles a [`WLX_Input_Claims`](#wlx_input_claims) and pushes it
   A Tab that steps to a Tab stop does, from no focus too (it lands on the
   first stop, Shift+Tab on the last). So does one an editor holding Tab, a
   composition, an open popup's own ring or a widget's request for the focus
-  would take. A Tab that would wrap past the last stop, or Shift+Tab past
-  the first, would not, and neither would one with no stop at all.
+  would take. So does one that a press held on a widget keeps off a text
+  field: it goes nowhere, as on a whole page, so the press can finish. A
+  Tab that would wrap past the last stop, or Shift+Tab past the first,
+  would not, and neither would one with no stop at all, nor any Tab while
+  `keyboard_away` is set (such a frame drops it).
 - **The wheel.** For each of the four directions, whether a wheel that way
   would move a scrollable under the pointer. The scrollable is the one the
-  wheel would reach first, and it must be short of its end that way. The
-  innermost scrollable keeps the wheel at its end, so its direction is then
-  closed.
+  wheel would reach first, and it must be at least half a unit short of
+  its end that way. The innermost scrollable keeps the wheel at its end, so
+  its direction is then closed.
 
 The platform keeps from the page what is claimed and leaves the rest. An
 adapter that installs the callback clears the core's last pushed value,

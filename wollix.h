@@ -672,13 +672,16 @@ typedef struct {
     // The next Tab stays inside: it steps to a Tab stop without wrapping
     // (from no focus, to the first stop), or an editor holding Tab, the
     // input method, a popup's own ring or a widget's request for the focus
-    // takes it. False when it would wrap past the last stop, or there is no
-    // stop at all.
+    // takes it. A Tab that a held press keeps off a text field goes nowhere,
+    // and stays inside too. False when it would wrap past the last stop,
+    // when there is no stop at all, and while the keyboard is away
+    // (WLX_Input_State.keyboard_away), which drops every Tab.
     bool tab;
     bool shift_tab;    // the same for Shift+Tab, past the first stop
     // A wheel that way would move a scrollable under the pointer: the one
-    // the wheel would reach first, short of its end that way, with this
-    // frame's modifiers. Up and left mean toward offset 0.
+    // the wheel would reach first, at least half a unit short of its end
+    // that way, with this frame's modifiers. Up and left mean toward
+    // offset 0.
     bool wheel_up;     // a positive wheel_delta
     bool wheel_down;   // a negative wheel_delta
     bool wheel_left;   // a positive wheel_delta_x
@@ -8051,13 +8054,17 @@ static void wlx_input_claims_frame_begin(WLX_Context *ctx) {
 
 // Whether the next frame would use a Tab (backward: a Shift+Tab), read at
 // wlx_end after the focus GC: list is this frame's candidates, the next
-// frame's ring. It would when an editor holds Tab, a composition is in
-// flight (its Tab is the input method's), a request for the focus would land
-// in the walk's place (by the request's own rules, as far as the end of a
-// frame can know them: the press held now is the next frame's), the ring sits
-// on a layer above the base (a popup keeps its ring), or the walk steps to a
-// stop without leaving the ring.
+// frame's ring. It would not while the keyboard is away, as long as the
+// input says so, since such a frame drops every Tab. Otherwise it would when
+// an editor holds Tab, a composition is in flight (its Tab is the input
+// method's), a request for the focus would land in the walk's place (by the
+// request's own rules, as far as the end of a frame can know them: the press
+// held now is the next frame's), the ring sits on a layer above the base (a
+// popup keeps its ring), or the walk steps to a stop without leaving the
+// ring. A Tab that a held press keeps off a text field is used too: it goes
+// nowhere, as on a whole page, so the press can finish.
 static bool wlx_input_claims_tab(const WLX_Context *ctx, const WLX_Candidate_List *list, bool backward) {
+    if (ctx->input.keyboard_away) return false;
     if (ctx->interaction.active_id != 0 && ctx->interaction.active_consumes_tab) return true;
     if (ctx->text_entry.composing_id != 0) return true;
     if (ctx->interaction.focus_request_id != 0
@@ -18424,19 +18431,23 @@ static float wlx_thumb_drag_update(WLX_Context *ctx, WLX_Rect track, WLX_Rect th
 // arrived. The test is the consume rule's own (overflow on the axis, the
 // pointer on the caller's layer), so the first site to offer on an axis is
 // the one a delta would reach first, and it decides that axis: open toward
-// offset 0 while value is above 0, toward the end while it is short of max.
+// offset 0 while value is above 0, toward the end while it is short of max,
+// each by at least WLX_WHEEL_CLAIM_SLACK. A move smaller than that shows
+// nothing, and the slack absorbs the float noise of an offset rebuilt from
+// lines (an editor at its end can sit one ulp under max).
 // value is the offset after this frame's wheel moved it, the one the next
 // wheel meets. axis names the input field the wheel arrives in (wheel_delta
 // or wheel_delta_x), whatever offset it moves; a positive delta moves value
 // toward 0. Nothing is kept without a set_input_claims callback.
+#define WLX_WHEEL_CLAIM_SLACK 0.5f   // units: an offset this close to an end is at it
 static void wlx_wheel_offer(WLX_Context *ctx, const float *axis, float value, float max) {
     if (ctx->backend.set_input_claims == NULL) return;
     bool vertical = axis == &ctx->input.wheel_delta;
     bool *decided = vertical ? &ctx->input_claims.wheel_y_decided : &ctx->input_claims.wheel_x_decided;
     if (*decided || max <= 0.0f || !wlx_pointer_on_current_layer(ctx)) return;
     *decided = true;
-    bool to_start = value > 0.0f;
-    bool to_end = value < max;
+    bool to_start = value > WLX_WHEEL_CLAIM_SLACK;
+    bool to_end = value < max - WLX_WHEEL_CLAIM_SLACK;
     if (vertical) {
         ctx->input_claims.frame.wheel_up = to_start;
         ctx->input_claims.frame.wheel_down = to_end;

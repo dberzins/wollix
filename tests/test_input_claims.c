@@ -5,11 +5,13 @@
 // The Tab claims follow the ring's own walk: a Tab stays inside unless it
 // would wrap past the last stop (Shift+Tab: the first) or there is no stop;
 // an editor holding Tab, a composition, a popup's ring and a request for the
-// focus keep it inside. The wheel claims follow the consume rule: the first
-// scrollable a wheel would reach on an axis decides it, open each way it is
-// short of its end. The claims are pushed only when they change, and nothing
-// is computed without the callback. While the keyboard is away no widget
-// holds the keyboard focus, a request waits, and a held press goes on.
+// focus keep it inside, and so does a Tab a held press keeps off a field; no
+// Tab is claimed while the keyboard is away. The wheel claims follow the
+// consume rule: the first scrollable a wheel would reach on an axis decides
+// it, open each way it is at least half a unit short of its end. The claims
+// are pushed only when they change, and nothing is computed without the
+// callback. While the keyboard is away no widget holds the keyboard focus, a
+// request waits, and a held press goes on.
 //
 // Included from test_main.c (single TU build).
 
@@ -338,6 +340,55 @@ TEST(claims_tab_composition_keeps_it) {
 // The push
 // ============================================================================
 
+// While the keyboard is away a frame drops every Tab, so none is claimed:
+// a platform that still had the canvas focused hands Tab to the page.
+TEST(claims_tab_none_while_the_keyboard_is_away) {
+    IC t;
+    ic_init(&t, 3, IC_BUTTON, IC_BUTTON, IC_BUTTON, 0);
+    ic_frame(&t);
+    ASSERT_TRUE(ic_tab_claimed());              // from no focus, onto the first
+    ASSERT_TRUE(ic_shift_tab_claimed());
+    t.in.keyboard_away = true;
+    ic_frame(&t);
+    ASSERT_FALSE(ic_tab_claimed());
+    ASSERT_FALSE(ic_shift_tab_claimed());
+    ic_tab(&t);                                 // and the frame indeed drops it
+    ASSERT_EQ_INT(-1, ic_ring(&t));
+    t.in.keyboard_away = false;
+    ic_frame(&t);
+    ASSERT_TRUE(ic_tab_claimed());
+    ASSERT_TRUE(ic_shift_tab_claimed());
+    wlx_context_destroy(&t.ctx);
+}
+
+// A press held on a widget keeps a Tab off a text field: the Tab goes
+// nowhere, as on a whole page, so the press can finish. It stays inside, so
+// it is claimed: handed to the page, it would move the browser's focus away
+// in the middle of the press.
+TEST(claims_tab_held_press_keeps_a_tab_off_a_field) {
+    IC t;
+    ic_init(&t, 3, IC_BUTTON, IC_FIELD, IC_DRAG, 0);
+    ic_frame(&t);
+    t.in.mouse_x = 50; t.in.mouse_y = 2 * 60 + 20;
+    t.in.mouse_down = t.in.mouse_clicked = true;
+    ic_frame(&t);
+    ASSERT_EQ_ID(t.r[2].id, t.ctx.interaction.active_id);
+    ic_tab(&t);                                 // the ring alone moves, onto the button
+    ASSERT_EQ_INT(0, ic_ring(&t));
+    ASSERT_TRUE(ic_tab_claimed());
+    ic_tab(&t);                                 // the field is next: the Tab goes nowhere
+    ASSERT_EQ_INT(0, ic_ring(&t));
+    ASSERT_FALSE(t.r[1].focused);
+    ASSERT_EQ_ID(t.r[2].id, t.ctx.interaction.active_id);
+    ASSERT_TRUE(ic_tab_claimed());
+    t.in.mouse_down = false;
+    ic_frames(&t, 2);
+    ic_tab(&t);                                 // released, the Tab reaches the field
+    ASSERT_EQ_INT(1, ic_ring(&t));
+    ASSERT_TRUE(t.r[1].focused);
+    wlx_context_destroy(&t.ctx);
+}
+
 TEST(claims_pushed_only_on_change) {
     IC t;
     ic_init(&t, 4, IC_BUTTON, IC_BUTTON, IC_BUTTON, IC_BUTTON);
@@ -509,15 +560,19 @@ static char _ic_doc[8192];
 static size_t _ic_doc_len;
 
 // An editor filling the root, a modifier held.
-static void ic_doc_frame(WLX_Context *ctx, WLX_Input_State *in, bool wrap) {
+static void ic_doc_frame_sized(WLX_Context *ctx, WLX_Input_State *in, bool wrap, float font_size) {
     test_frame_begin_input(ctx, in);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0);
     (void)wlx_editor(ctx, NULL, _ic_doc, sizeof _ic_doc, &_ic_doc_len,
-        .font_size = 10, .wrap = wrap);
+        .font_size = font_size, .wrap = wrap);
     wlx_layout_end(ctx);
     test_frame_end(ctx);
     in->wheel_delta = 0.0f;
     in->wheel_delta_x = 0.0f;
+}
+
+static void ic_doc_frame(WLX_Context *ctx, WLX_Input_State *in, bool wrap) {
+    ic_doc_frame_sized(ctx, in, wrap, 10);
 }
 
 static void ic_doc_lines(int lines, int width) {
@@ -583,6 +638,54 @@ TEST(claims_wheel_editor_linear_and_shift) {
     ic_doc_frame(&ctx, &in, false);
     ASSERT_TRUE(mock_claims_last().wheel_left);
     ASSERT_FALSE(mock_claims_last().wheel_right);
+    wlx_context_destroy(&ctx);
+}
+
+// A linear editor wheeled to its end rebuilds its offset from a line and a
+// fraction, which can land a float step under the range's end. The claim
+// still reads the end: a wheel down there moves nothing, so it is the page's.
+// One geometry known to land under it (400x150, 13 px, 74 lines), then a
+// small sweep around it.
+TEST(claims_wheel_editor_linear_end_stays_closed) {
+    int open_at_end = 0, runs = 0;
+    for (int h = 150; h <= 192; h += 7)
+    for (int fs = 12; fs <= 14; fs++)
+    for (int lines = 57; lines <= 91; lines += 17) {
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 400, (float)h);
+        test_reset_mock_claims();
+        ic_doc_lines(lines, 8);
+        WLX_Input_State in;
+        memset(&in, 0, sizeof in);
+        in.mouse_x = 200; in.mouse_y = (int)(h / 2);
+        ic_doc_frame_sized(&ctx, &in, false, (float)fs);
+        ic_doc_frame_sized(&ctx, &in, false, (float)fs);
+        in.wheel_delta = -1000.0f;
+        ic_doc_frame_sized(&ctx, &in, false, (float)fs);
+        for (int i = 0; i < 3; i++) ic_doc_frame_sized(&ctx, &in, false, (float)fs);
+        runs++;
+        if (mock_claims_last().wheel_down || !mock_claims_last().wheel_up) open_at_end++;
+        wlx_context_destroy(&ctx);
+    }
+    ASSERT_EQ_INT(63, runs);
+    ASSERT_EQ_INT(0, open_at_end);
+
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 150);
+    test_reset_mock_claims();
+    ic_doc_lines(74, 8);
+    WLX_Input_State in;
+    memset(&in, 0, sizeof in);
+    in.mouse_x = 200; in.mouse_y = 75;
+    ic_doc_frame_sized(&ctx, &in, false, 13);
+    ic_doc_frame_sized(&ctx, &in, false, 13);
+    in.wheel_delta = -1000.0f;
+    ic_doc_frame_sized(&ctx, &in, false, 13);
+    ASSERT_FALSE(mock_claims_last().wheel_down);
+    ic_doc_frame_sized(&ctx, &in, false, 13);   // the idle frame after it
+    ic_doc_frame_sized(&ctx, &in, false, 13);
+    ASSERT_FALSE(mock_claims_last().wheel_down);
+    ASSERT_TRUE(mock_claims_last().wheel_up);
     wlx_context_destroy(&ctx);
 }
 
@@ -797,12 +900,15 @@ SUITE(input_claims) {
     RUN_TEST(claims_tab_popup_ring_keeps_the_tab);
     RUN_TEST(claims_tab_editor_keeps_it_until_escape);
     RUN_TEST(claims_tab_composition_keeps_it);
+    RUN_TEST(claims_tab_none_while_the_keyboard_is_away);
+    RUN_TEST(claims_tab_held_press_keeps_a_tab_off_a_field);
     RUN_TEST(claims_pushed_only_on_change);
     RUN_TEST(claims_nothing_computed_without_the_callback);
     RUN_TEST(claims_wheel_scroll_panel_top_middle_end);
     RUN_TEST(claims_wheel_innermost_scrollable_decides);
     RUN_TEST(claims_wheel_textarea_inside_a_panel_decides);
     RUN_TEST(claims_wheel_editor_linear_and_shift);
+    RUN_TEST(claims_wheel_editor_linear_end_stays_closed);
     RUN_TEST(claims_wheel_editor_wrapped_rows);
     RUN_TEST(claims_wheel_single_line_field_sideways);
     RUN_TEST(claims_wheel_layer_above_the_pointer_takes_nothing);
