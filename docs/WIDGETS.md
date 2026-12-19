@@ -416,11 +416,17 @@ radios, dropdowns, menu buttons, sliders, inputboxes, textareas, and the
 editor are Tab stops; separators, labels, progress bars, scrollbars,
 disabled widgets, and widgets whose hit zone is clipped away entirely (scrolled out of a panel or
 cropped by a `.clip` layout) are skipped. When a popup (menu, dropdown list)
-is open, Tab cycles only inside it. While a widget holds the ring, an accent
+is open, Tab cycles only inside it; Escape closes it. While a widget holds the ring, an accent
 outline is drawn around its visible part, kept inside the viewport or `.clip`
 layout that crops it (`theme->accent`; thickness and gap are
 `WLX_FOCUS_RING_THICKNESS` / `WLX_FOCUS_RING_GAP`, overridable before
 include).
+
+**In a web page shared with other content** (an iframe, or HTML beside the
+canvas), the ring wraps no more: Tab past the last stop and Shift-Tab before
+the first leave the canvas for the page's next control, from a text field
+too. An open popup still keeps Tab. See
+[Sharing the page](API_REFERENCE.md#sharing-the-page).
 
 **Enter / Space** activate the focused button-like widget exactly like a
 click (`wlx_button` returns `true`, a checkbox flips, a dropdown opens).
@@ -443,8 +449,9 @@ continues from there.
 
 **Editor.** A focused editor keeps Tab for itself: Tab inserts `\t` with
 tab-stop expansion. To leave it by keyboard, press Escape (blurs the
-editor, ring stays) and then Tab. The Tab that moves the ring *onto* the
-editor focuses it without inserting.
+editor, ring stays) and then Tab. In a shared page, the same Tab leaves
+the canvas when the editor is the first or last stop. The Tab that moves
+the ring *onto* the editor focuses it without inserting.
 
 **Leaving keyboard mode.** Any pointer press drops the ring, so the outline
 does not show in mouse-driven sessions, unless the application itself focuses a

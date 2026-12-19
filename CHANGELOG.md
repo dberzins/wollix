@@ -20,8 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the focus.** It used to take every key once the frame had the focus, and
   it kept Tab, so a keyboard user could not leave. A framed canvas now joins
   the page's Tab order, gets keys once it is clicked or tabbed into, and Tab
-  leaves it past the first and last widget. The wheel and touch scroll the
-  page where nothing in the application would move (under Added).
+  leaves it past the first and last widget. The wheel scrolls the page where
+  nothing in the application would move, and touch pans the page until a tap
+  (both under Added). A page that focuses the frame from its own control
+  still lands in the application.
   - **Migration:** `data-wlx-page="whole"` on the canvas keeps the full-page
     behaviour.
 
