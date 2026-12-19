@@ -4521,6 +4521,22 @@ Raylib and populates `ctx->input`. The wheel is passed through raw on both
 axes (`GetMouseWheelMoveV`); the input contract forbids adapter-side
 quantizing or debouncing.
 
+Key presses come from Raylib's key queue (`GetKeyPressed`), which the
+adapter drains, as it drains `GetCharPressed`: an application that reads
+either queue itself beside Wollix gets nothing. Read keys through
+`wlx_is_key_pressed`, or with Raylib's own `IsKeyPressed`, which still
+works. So a key pressed and released between two frames is still
+reported, as pressed and no longer down.
+
+Raylib passes no modifiers with its queue, so each press takes the
+modifiers held after the poll before, plus those pressed ahead of it in
+the same poll; one pressed after it is not its. A frame takes the presses
+that share their modifiers, and no key twice; the rest wait for the next
+frames. What Raylib cannot tell is release order: a modifier let go within
+the same poll as a later press counts for that press (Ctrl up, then F,
+inside one poll, reads as Ctrl+F). A poll is a frame, or a slice of
+`wlx_raylib_wait_frame`.
+
 ### `wlx_backend_raylib`
 
 ```c
@@ -4592,9 +4608,11 @@ the first sign of any of them, before a second poll can run. It watches
 mouse motion, the wheel, every mouse button and every keyboard key (not
 only the ones Wollix maps, so the application's own `IsKeyPressed` reads
 keep their edges), typed characters, a close request, a resize, a focus
-change and a content-scale change. The characters it takes from Raylib's
-queue while looking reach the next frame through
-`wlx_process_raylib_input`.
+change and a content-scale change. The characters and key presses it
+takes from Raylib's queues while looking reach the next frames through
+`wlx_process_raylib_input`, and while key presses wait for frames of their
+own (presses with other modifiers than the frame before them), it returns
+at once.
 
 **Frame time.** From the helper's first call on, the adapter reports frame
 time from its own clock (`GetTime`), the wait included, so timers see

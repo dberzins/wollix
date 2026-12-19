@@ -63,6 +63,8 @@ static struct {
     Vector2  mouse, mouse_prev, wheel;
     int      chars[16];
     int      char_count, char_read;
+    int      keyq[16];        // Raylib's key queue: every key press, in order
+    int      keyq_count, keyq_read;
     bool     should_close, resized, focused, high_dpi, event_waiting;
     float    dpi;
     float    frame_time;      // GetFrameTime's answer; fixed unless frame_time_live
@@ -92,7 +94,9 @@ static void rl_push(double at, int kind, int a, float x, float y) {
 
 static void rl_deliver(const RL_Event *e) {
     switch (e->kind) {
-        case EV_KEY_DOWN:    rl.key_down[e->a] = true; break;
+        case EV_KEY_DOWN:    rl.key_down[e->a] = true;
+                             if (rl.keyq_count < 16) rl.keyq[rl.keyq_count++] = e->a;
+                             break;
         case EV_KEY_UP:      rl.key_down[e->a] = false; break;
         case EV_KEY_REPEAT:  rl.key_repeat[e->a] = true; break;
         case EV_CHAR:        if (rl.char_count < 16) rl.chars[rl.char_count++] = e->a; break;
@@ -117,6 +121,7 @@ void PollInputEvents(void) {
     rl.mouse_prev = rl.mouse;
     rl.wheel = (Vector2){ 0.0f, 0.0f };
     rl.char_count = rl.char_read = 0;
+    rl.keyq_count = rl.keyq_read = 0;
     rl.resized = false;
     rl.should_close = false;
 
@@ -138,6 +143,7 @@ bool IsKeyPressed(int key)       { return rl_key_ok(key) && rl.key_down[key] && 
 bool IsKeyReleased(int key)      { return rl_key_ok(key) && !rl.key_down[key] && rl.key_prev[key]; }
 bool IsKeyPressedRepeat(int key) { return rl_key_ok(key) && rl.key_repeat[key]; }
 int  GetCharPressed(void)        { return rl.char_read < rl.char_count ? rl.chars[rl.char_read++] : 0; }
+int  GetKeyPressed(void)         { return rl.keyq_read < rl.keyq_count ? rl.keyq[rl.keyq_read++] : 0; }
 
 bool IsMouseButtonDown(int b)     { return rl_button_ok(b) && rl.button_down[b]; }
 bool IsMouseButtonPressed(int b)  { return rl_button_ok(b) && rl.button_down[b] && !rl.button_prev[b]; }
@@ -731,6 +737,169 @@ TEST(raylib_frame_time_is_raylibs_without_the_helper) {
 // hand: the padding widens the atlas rect by one on each side, the offset
 // and the padding scale with the size, a space advances without a quad, and
 // a glyph with no advance of its own advances by its atlas width.
+
+// ============================================================================
+// Key presses and the modifiers they were made with
+// ============================================================================
+
+// Each frame that reports F or G: the keys ("F", "G" or "FG") and the frame's
+// modifiers, as "F2" (F with Ctrl), joined by spaces.
+typedef struct {
+    char   seen[256];
+    int    frames;
+} RK_Log;
+
+static void rk_frame(WLX_Context *ctx, RK_Log *log, bool helper, float request) {
+    wlx_begin(ctx, (WLX_Rect){ 0, 0, 400, 300 }, wlx_process_raylib_input);
+    bool f = ctx->input.keys_pressed[WLX_KEY_F], g = ctx->input.keys_pressed[WLX_KEY_G];
+    if (f || g) {
+        char one[16];
+        snprintf(one, sizeof one, "%s%s%s%u", log->seen[0] ? " " : "", f ? "F" : "", g ? "G" : "",
+                 (unsigned)ctx->input.modifiers);
+        strncat(log->seen, one, sizeof log->seen - strlen(log->seen) - 1);
+    }
+    log->frames++;
+    wlx_layout_begin_s(ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(40)), .padding = 0);
+    wlx_label(ctx, "idle", .height = 40);
+    wlx_layout_end(ctx);
+    wlx_end(ctx);
+    if (request > 0.0f) wlx_request_frame_after(ctx, request);
+    rl_end_drawing();
+    if (helper) wlx_raylib_wait_frame(ctx);
+}
+
+static void rk_run(WLX_Context *ctx, RK_Log *log, double until, bool helper, float request) {
+    while (rl.clock < until && log->frames < 2000) rk_frame(ctx, log, helper, request);
+}
+
+static void rk_chord(double at, int key, bool ctrl_up_before) {
+    if (!ctrl_up_before) rl_push(at, EV_KEY_DOWN, KEY_LEFT_CONTROL, 0, 0);
+    rl_push(at, EV_KEY_DOWN, key, 0, 0);
+    rl_push(at, EV_KEY_UP, key, 0, 0);
+    rl_push(at, EV_KEY_UP, KEY_LEFT_CONTROL, 0, 0);
+}
+
+// Drawing every frame, events with one time land in one poll: the cases of a
+// chord against the frame that reads it.
+TEST(raylib_presses_keep_the_modifiers_they_were_made_with) {
+    WLX_Context ctx;
+    RK_Log log = {0};
+    rl_reset();
+    ra_ctx_init(&ctx);
+    rk_chord(0.10, KEY_F, false);                       // Ctrl+F inside one poll
+    rl_push(0.30, EV_KEY_DOWN, KEY_F, 0, 0);            // a tap inside one poll
+    rl_push(0.30, EV_KEY_UP, KEY_F, 0, 0);
+    rl_push(0.50, EV_KEY_DOWN, KEY_LEFT_CONTROL, 0, 0); // Ctrl held, then F down and
+    rl_push(0.60, EV_KEY_DOWN, KEY_F, 0, 0);            // Ctrl up in one poll
+    rl_push(0.60, EV_KEY_UP, KEY_LEFT_CONTROL, 0, 0);
+    rl_push(0.70, EV_KEY_UP, KEY_F, 0, 0);
+    rl_push(0.90, EV_KEY_DOWN, KEY_F, 0, 0);            // F, then Ctrl, in one poll
+    rl_push(0.90, EV_KEY_DOWN, KEY_LEFT_CONTROL, 0, 0);
+    rl_push(1.00, EV_KEY_UP, KEY_F, 0, 0);
+    rl_push(1.00, EV_KEY_UP, KEY_LEFT_CONTROL, 0, 0);
+    rl_push(1.20, EV_KEY_DOWN, KEY_LEFT_CONTROL, 0, 0); // a person's pace
+    rl_push(1.30, EV_KEY_DOWN, KEY_F, 0, 0);
+    rl_push(1.40, EV_KEY_UP, KEY_F, 0, 0);
+    rl_push(1.50, EV_KEY_UP, KEY_LEFT_CONTROL, 0, 0);
+    rl_push(1.70, EV_KEY_DOWN, KEY_F, 0, 0);            // F twice in one poll
+    rl_push(1.70, EV_KEY_UP, KEY_F, 0, 0);
+    rl_push(1.70, EV_KEY_DOWN, KEY_F, 0, 0);
+    rl_push(1.70, EV_KEY_UP, KEY_F, 0, 0);
+    rl_push(2.00, EV_OTHER, 0, 0, 0);
+    rk_run(&ctx, &log, 2.0, false, 0.0f);
+    ASSERT_EQ_STR(log.seen, "F2 F0 F2 F0 F2 F0 F0");
+    wlx_context_destroy(&ctx);
+}
+
+// What Raylib cannot tell: its queue holds no releases, so a modifier let go
+// within the poll that also holds a later press counts for that press.
+TEST(raylib_modifier_let_go_in_the_poll_of_a_later_press_counts) {
+    WLX_Context ctx;
+    RK_Log log = {0};
+    rl_reset();
+    ra_ctx_init(&ctx);
+    rl_push(0.10, EV_KEY_DOWN, KEY_LEFT_CONTROL, 0, 0);   // Ctrl held from a frame before,
+    rl_push(0.20, EV_KEY_UP, KEY_LEFT_CONTROL, 0, 0);     // let go, then F, in one poll
+    rl_push(0.20, EV_KEY_DOWN, KEY_F, 0, 0);
+    rl_push(0.25, EV_KEY_UP, KEY_F, 0, 0);
+    rk_chord(0.40, KEY_F, false);                         // Ctrl+F, Ctrl up, G: one poll
+    rl_push(0.40, EV_KEY_DOWN, KEY_G, 0, 0);
+    rl_push(0.40, EV_KEY_UP, KEY_G, 0, 0);
+    rl_push(0.60, EV_OTHER, 0, 0, 0);
+    rk_run(&ctx, &log, 0.6, false, 0.0f);
+    ASSERT_EQ_STR(log.seen, "F2 FG2");
+    wlx_context_destroy(&ctx);
+}
+
+// The wait helper polls in slices; every poll empties Raylib's key queue, so
+// the helper takes the presses each poll brings, and a press made with other
+// modifiers than the one before waits for the next frame, which the helper
+// does not hold up.
+TEST(raylib_wait_keeps_presses_and_returns_for_a_carried_one) {
+    WLX_Context ctx;
+    RK_Log log = {0};
+    rl_reset();
+    ra_ctx_init(&ctx);
+    rl_push(1.00, EV_KEY_DOWN, KEY_F, 0, 0);              // a tap inside one slice
+    rl_push(1.00, EV_KEY_UP, KEY_F, 0, 0);
+    rk_chord(2.00, KEY_F, false);                         // Ctrl+F inside one slice
+    rl_push(3.00, EV_KEY_DOWN, KEY_F, 0, 0);              // F, then Ctrl and G: two batches,
+    rl_push(3.00, EV_KEY_DOWN, KEY_LEFT_CONTROL, 0, 0);   // held past the run, so only the
+    rl_push(3.00, EV_KEY_DOWN, KEY_G, 0, 0);              // carried G can end the wait
+    rl_push(9.00, EV_KEY_UP, KEY_F, 0, 0);
+    rl_push(9.00, EV_KEY_UP, KEY_G, 0, 0);
+    rl_push(9.00, EV_KEY_UP, KEY_LEFT_CONTROL, 0, 0);
+    rl_push(9.50, EV_OTHER, 0, 0, 0);
+    rk_run(&ctx, &log, 4.0, true, 5.0f);                  // a five-second timed wait
+    ASSERT_EQ_STR(log.seen, "F0 F2 F0 G2");
+    ASSERT_TRUE(log.frames < 40);                         // waits, not a frame per tick
+    wlx_context_destroy(&ctx);
+}
+
+// The helper itself does not wait while a press is carried, whatever the
+// delay says. (In a loop, the frame that took the batch before it carried a
+// press, so it asked for the next frame anyway.)
+TEST(raylib_wait_returns_at_once_while_a_press_is_carried) {
+    WLX_Context ctx;
+    RK_Log log = {0};
+    rl_reset();
+    ra_ctx_init(&ctx);
+    rl_push(0.50, EV_KEY_DOWN, KEY_F, 0, 0);              // F, then Ctrl and G, in one poll
+    rl_push(0.50, EV_KEY_DOWN, KEY_LEFT_CONTROL, 0, 0);
+    rl_push(0.50, EV_KEY_DOWN, KEY_G, 0, 0);
+    rl_push(9.00, EV_OTHER, 0, 0, 0);
+    rk_run(&ctx, &log, 0.4, false, 0.0f);                 // settled, at rest
+    while (rl.clock < 0.5) { rl.clock += RL_FRAME; PollInputEvents(); }
+    (void)wlx_raylib_take_key_presses();
+    wlx_process_raylib_input(&ctx);                       // takes F; G is carried
+    ASSERT_TRUE(ctx.input.keys_pressed[WLX_KEY_F]);
+    ASSERT_EQ_INT(1, g_wlx_raylib_frame.press_count);
+    rl.clock += RL_FRAME;                                 // EndDrawing's poll: keys held,
+    PollInputEvents();                                    // no edge, nothing queued
+    wlx_request_frame_after(&ctx, 5.0f);
+    double before = rl.clock;
+    wlx_raylib_wait_frame(&ctx);
+    ASSERT_TRUE(rl.clock - before < 0.1);                 // not the five seconds
+    wlx_context_destroy(&ctx);
+}
+
+// A context bound again does not get the presses taken for the one before.
+TEST(raylib_rebind_forgets_taken_presses) {
+    WLX_Context ctx;
+    rl_reset();
+    ra_ctx_init(&ctx);
+    rl_push(0.0, EV_KEY_DOWN, KEY_F, 0, 0);
+    rl_push(0.0, EV_KEY_DOWN, KEY_LEFT_CONTROL, 0, 0);
+    rl_push(0.0, EV_KEY_DOWN, KEY_G, 0, 0);
+    PollInputEvents();
+    (void)wlx_raylib_take_key_presses();
+    ASSERT_EQ_INT(2, g_wlx_raylib_frame.press_count);
+    wlx_context_init_raylib(&ctx);
+    ASSERT_EQ_INT(0, g_wlx_raylib_frame.press_count);
+    ASSERT_EQ_INT(0, (int)g_wlx_raylib_frame.held_last);
+    wlx_context_destroy(&ctx);
+}
+
 TEST(raylib_text_places_glyphs_like_draw_text_ex) {
     RT_Font f;
     rt_reset();
@@ -1078,6 +1247,22 @@ void DrawRing(Vector2 center, float innerRadius, float outerRadius, float startA
     ro.ring_count++;
 }
 
+// The rest of the backend table, which wlx_context_init_raylib installs:
+// nothing here draws through them.
+void BeginScissorMode(int x, int y, int width, int height) { (void)x; (void)y; (void)width; (void)height; }
+void EndScissorMode(void) {}
+void DrawLineEx(Vector2 startPos, Vector2 endPos, float thick, Color color) {
+    (void)startPos; (void)endPos; (void)thick; (void)color;
+}
+void DrawCircleSector(Vector2 center, float radius, float startAngle, float endAngle, int segments, Color color) {
+    (void)center; (void)radius; (void)startAngle; (void)endAngle; (void)segments; (void)color;
+}
+void DrawRectangleGradientEx(Rectangle rec, Color topLeft, Color bottomLeft, Color bottomRight, Color topRight) {
+    (void)rec; (void)topLeft; (void)bottomLeft; (void)bottomRight; (void)topRight;
+}
+void SetClipboardText(const char *text) { (void)text; }
+void SetMouseCursor(int cursor) { (void)cursor; }
+
 void DrawRectangleRec(Rectangle rec, Color color) {
     (void)color;
     if (ro.rect_count < 8) ro.rects[ro.rect_count] = rec;
@@ -1217,6 +1402,11 @@ TEST(raylib_clipboard_get_is_capped) {
 
 SUITE(adapter_raylib) {
     RUN_TEST(raylib_clipboard_get_is_capped);
+    RUN_TEST(raylib_presses_keep_the_modifiers_they_were_made_with);
+    RUN_TEST(raylib_modifier_let_go_in_the_poll_of_a_later_press_counts);
+    RUN_TEST(raylib_wait_keeps_presses_and_returns_for_a_carried_one);
+    RUN_TEST(raylib_wait_returns_at_once_while_a_press_is_carried);
+    RUN_TEST(raylib_rebind_forgets_taken_presses);
     RUN_TEST(raylib_rounded_outline_lies_inside_the_rect);
     RUN_TEST(raylib_rounded_outline_too_thick_fills);
     RUN_TEST(raylib_rounded_fill_and_outline_share_the_segment_count);
