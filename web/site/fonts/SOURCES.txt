@@ -1,0 +1,25 @@
+Fonts of the project site's front page
+
+Each .woff2 file here is a subset of the TrueType file of the same name in
+demos/assets/, converted with fontTools (pyftsubset 4.69.1, with brotli):
+
+  Geist-Regular, Geist-Medium, Geist-SemiBold, Geist-Bold
+      Geist, Version 1.800, SIL Open Font License 1.1 (Geist-OFL.txt)
+  JetBrainsMono-Regular, JetBrainsMono-Medium
+      JetBrains Mono, Version 2.304, SIL Open Font License 1.1
+      (JetBrainsMono-OFL.txt)
+
+Neither license names a Reserved Font Name, so a subset keeps the name of
+the font it came from.
+
+The characters kept: Basic Latin, Latin-1, General Punctuation, four
+arrows, the euro sign and the trademark sign. To rebuild one file, from
+the repository root:
+
+  pyftsubset demos/assets/Geist-Regular.ttf \
+      --output-file=web/site/fonts/Geist-Regular.woff2 --flavor=woff2 \
+      --layout-features='*' \
+      --unicodes='U+0020-007E,U+00A0-00FF,U+2000-206F,U+2190-2193,U+20AC,U+2122'
+
+A character the page uses outside these ranges is drawn in a fallback
+face: widen the ranges and rebuild all six files when the page needs one.
