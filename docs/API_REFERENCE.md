@@ -5268,8 +5268,9 @@ static inline void wlx_context_init_wasm(WLX_Context *ctx);
 Set all `ctx->backend` function pointers to the wasm-import implementations
 (`wlx_backend_wasm()`): every required callback, both slice text callbacks,
 `measure_text_advances`, `draw_texture`, the clipboard pair, `set_cursor`,
-`get_content_scale` (`devicePixelRatio`) and `set_text_input_area` (the hidden
-text proxy).
+`get_content_scale` (`devicePixelRatio`), `set_text_input_area` (the hidden
+text proxy) and `set_input_claims` (what a shared page keeps from the page
+around it, see [Sharing the page](#sharing-the-page)).
 `draw_gradient_v`, `draw_shadow` and `draw_glow` stay `NULL` (software
 fallbacks). Under `WLX_PERF` it installs a timer only when
 `WLX_WASM_PERF_TIMESTAMP` is defined; the module then imports `perf_now_ns`,
@@ -5345,6 +5346,50 @@ The application reads the keys as before, with `wlx_mod_command_down` and
 
 Keys that are not named behave as before: shortcuts with Ctrl or Cmd, and the F
 keys, go to both the application and the browser.
+
+### Sharing the page
+
+The web host has two modes.
+- **A whole page:** the canvas is the page. It takes every key it maps
+  without a click, Tab never leaves it (the focus ring wraps), and the wheel
+  and touch are always its own.
+- **A shared page:** the canvas sits among other content, in an iframe on
+  another page or beside other HTML, and behaves as one control of that
+  page.
+
+The host picks the mode at start. `data-wlx-page="shared"` or `"whole"` on
+the canvas decides. Without it, a page in a frame is shared and any other
+page is whole.
+
+```html
+<canvas id="wlx-canvas" data-wlx-page="shared" aria-label="Log viewer"></canvas>
+```
+
+In a shared page:
+- **Keys go to the application only while the canvas has the browser's
+  focus.** The canvas joins the page's Tab order (`tabindex="0"` unless the
+  page set one), and a click or a Tab brings the focus in. Until then the
+  page's own controls get every key: an HTML field beside the canvas takes
+  typing, and Space and the arrows on a page button do what the browser
+  does. When the focus leaves, the host lets go of the keys and sets
+  `keyboard_away`, and the core drops its focus ring and the typing focus.
+  Another window coming to the front does not count: back in the browser,
+  the application's focus is where it was.
+- **Tab leaves at the ring's edge.** Tab past the last Tab stop, or Shift+Tab
+  before the first, goes on to the page, from a text field too. Coming
+  back, Tab lands on the first stop and Shift+Tab on the last. The core
+  says which Tab it would use through `set_input_claims`.
+- **Two things keep Tab, each with the standard way out.** A focused editor
+  inserts Tab: press Escape, then Tab. An open popup (a menu, a dropdown
+  list) keeps its own ring: Escape closes it.
+- **A frame that gets the focus hands it to the canvas,** so a page that
+  focuses the frame (from a "Run" button, say) lands in the application.
+- **The page owns the canvas's look.** Give the canvas an accessible name
+  (`aria-label`), and style its focus outline as the page likes. The
+  application draws its own ring on the widget that holds the focus.
+
+A framed application that should keep the full-page behaviour sets
+`data-wlx-page="whole"`.
 
 ### `wlx_wasm_schedule_frame`
 

@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   - **Migration:** read the caret, the selection and the visible lines
     through the editor's `.out_view`, and set the selection or scroll to a
     place through its `.request` (both under Added).
+- **Web: in an iframe the application takes keys only while its canvas has
+  the focus.** It used to take every key once the frame had the focus, and
+  it kept Tab, so a keyboard user could not leave. A framed canvas now joins
+  the page's Tab order, gets keys once it is clicked or tabbed into, and Tab
+  leaves it past the first and last widget.
+  - **Migration:** `data-wlx-page="whole"` on the canvas keeps the full-page
+    behaviour.
 
 ### Added
 
@@ -65,6 +72,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **An application can show the right command key.** `wlx_command_is_super` is true
   where shortcuts use Cmd, so a menu or a hint can say "Cmd+F" on a Mac and "Ctrl+F"
   elsewhere, in native and web builds.
+- **Web: a canvas can share its page with other HTML.** `data-wlx-page="shared"`
+  on the canvas (the default in an iframe) makes it one control of the page. HTML
+  fields beside it take typing, Space and the arrows on the page's buttons work,
+  and Tab moves into the canvas and out of it again.
+  - A focused editor keeps Tab: Escape, then Tab, leaves it. An open popup keeps
+    its own ring, and Escape closes it.
 - **A backend can learn what the next frame would do with Tab and the wheel.**
   The optional `set_input_claims` callback, the table's last member, receives a
   `WLX_Input_Claims` from `wlx_end` when it changes. It says whether the next Tab

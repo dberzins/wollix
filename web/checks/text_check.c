@@ -35,6 +35,12 @@
 //   CHECK_CLIPBOARD A field, a password field and a button that copies a text of
 //                   its own, in rows of 40 px. The driver presses Ctrl+C and
 //                   its relatives and asks what the browser's copy event gets.
+//   CHECK_SHARED    A page Wollix shares with other HTML (an iframe, or a canvas
+//                   beside it): four rows of 36 px with a 6 px gap under 8 px of
+//                   padding, a field, two buttons and a field (face 1: three
+//                   buttons and a label), over a scroll panel of 40 rows of
+//                   24 px. The driver moves the browser's focus in and out with
+//                   Tab and asks which row holds the focus.
 //
 // Faces: 0 is the default face; 1 is JetBrains Mono, loaded in init in
 // every scenario; 2 is JetBrains Mono Bold and 3 a missing file, both only
@@ -62,6 +68,7 @@
 #define CHECK_FONTS_COPY     5u
 #define CHECK_SHORTCUTS      6u
 #define CHECK_CLIPBOARD      7u
+#define CHECK_SHARED         8u
 #define CHECK_IS_FONTS(s) ((s) >= CHECK_FONTS && (s) <= CHECK_FONTS_COPY)
 
 #define CHECK_LATE_FRAME 10u     // CHECK_FONTS loads face 2 on this frame
@@ -503,6 +510,54 @@ static void fonts_frame(void) {
     wlx_layout_end(&g_ctx);
 }
 
+// ---- CHECK_SHARED -----------------------------------------------------------
+
+static char g_shared_text[2][64];   // the fields of rows 1 and 4
+static uint32_t g_shared_at;        // the row holding the ring or the typing focus, 1-based; 0 none
+static uint32_t g_shared_clicks;
+
+__attribute__((export_name("check_shared_focus")))  uint32_t check_shared_focus(void)  { return g_shared_at; }
+__attribute__((export_name("check_shared_clicks"))) uint32_t check_shared_clicks(void) { return g_shared_clicks; }
+__attribute__((export_name("check_shared_first")))  const char *check_shared_first(void) { return g_shared_text[0]; }
+__attribute__((export_name("check_shared_last")))   const char *check_shared_last(void)  { return g_shared_text[1]; }
+
+static void shared_frame(void) {
+    static const char *names[4] = { "first", "one", "two", "last" };
+    bool buttons_only = g_face == 1;
+    wlx_layout_begin(&g_ctx, 5, WLX_VERT, .padding = 8, .gap = 6,
+        .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(36), WLX_SLOT_PX(36), WLX_SLOT_PX(36),
+                                    WLX_SLOT_PX(36), WLX_SLOT_FLEX(1) });
+    g_shared_at = 0;
+    for (uint32_t i = 0; i < 4; i++) {
+        // The ring's holder marks itself seen when it is queried.
+        bool seen = g_ctx.interaction.focus_id_seen;
+        bool typing = false;
+        wlx_push_id(&g_ctx, (WLX_Id)(i + 1));
+        if (!buttons_only && (i == 0 || i == 3)) {
+            (void)wlx_inputbox(&g_ctx, NULL, g_shared_text[i == 0 ? 0 : 1], sizeof g_shared_text[0],
+                .font_size = 14, .out_focused = &typing);
+        } else if (buttons_only && i == 3) {
+            wlx_label(&g_ctx, "a label, no stop", .font_size = 14);
+        } else if (wlx_button(&g_ctx, names[i], .font_size = 14)) {
+            g_shared_clicks++;
+        }
+        wlx_pop_id(&g_ctx);
+        if (typing || (!seen && g_ctx.interaction.focus_id_seen)) g_shared_at = i + 1;
+    }
+    wlx_scroll_panel_begin(&g_ctx, 40 * 24.0f);
+    wlx_layout_begin(&g_ctx, 40, WLX_VERT, .padding = 0, .gap = 0);
+    for (uint32_t i = 0; i < 40; i++) {
+        char row[32];
+        snprintf(row, sizeof row, "row %u", (unsigned)(i + 1));
+        wlx_push_id(&g_ctx, (WLX_Id)(100 + i));
+        wlx_label(&g_ctx, row, .height = 24, .font_size = 14);
+        wlx_pop_id(&g_ctx);
+    }
+    wlx_layout_end(&g_ctx);
+    wlx_scroll_panel_end(&g_ctx);
+    wlx_layout_end(&g_ctx);
+}
+
 __attribute__((export_name("wlx_wasm_frame")))
 void wlx_wasm_frame(float width, float height) {
     WLX_Rect root = { 0, 0, width, height };
@@ -528,6 +583,8 @@ void wlx_wasm_frame(float width, float height) {
         shortcuts_frame();
     } else if (g_scenario == CHECK_CLIPBOARD) {
         clipboard_frame();
+    } else if (g_scenario == CHECK_SHARED) {
+        shared_frame();
     }
 
     wlx_end(&g_ctx);

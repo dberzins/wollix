@@ -64,6 +64,13 @@ Scenarios:
                text of an earlier copy, of a paste or of the application's own
                button when nothing is selected, when a password is or when no
                field has the focus, and not without a key; pasting still gets it
+  shared       a page Wollix shares with other HTML, in an iframe (framed.html)
+               and beside it (beside.html), with trusted keys: Tab and Shift+Tab
+               come in and land on the first or last stop, and leave past them,
+               from a text field too; an HTML field beside a focused Wollix field
+               takes typing and keeps the focus; Space and the arrows on an HTML
+               button stay the browser's; a click brings the keyboard back; with
+               data-wlx-page="whole" a framed canvas keeps Tab as before
   imports      the published modules (--published) import no font import and not
                keep_shortcut; the check module, which uses both, does
   first-frame  the editor's first frame, and the measuring inside it
@@ -151,7 +158,7 @@ HOOK = r"""
                             scenario: q.get("scenario") || "editor",
                             face: Number(q.get("face") || 0) };
   const SCENARIOS = { accuracy: 1, editor: 2, fonts: 3, "fonts-schedule": 4, "fonts-copy": 5,
-                      shortcuts: 6, clipboard: 7 };
+                      shortcuts: 6, clipboard: 7, shared: 8 };
   const orig = WebAssembly.instantiateStreaming;
   WebAssembly.instantiateStreaming = async (src, imports) => {
     let counts = {}, measureMs = 0;
@@ -215,6 +222,8 @@ canvas { display: block; width: 100%%; height: 100%%; }
 </head>
 <body>
 <canvas id="wlx-canvas"></canvas>
+<script>{ const p = new URLSearchParams(location.search).get("page");
+  if (p) document.getElementById("wlx-canvas").dataset.wlxPage = p; }</script>
 <script>%s</script>
 <script>window.WLX_WASM_FILE =
     new URLSearchParams(location.search).get("module") || "text_check.wasm";</script>
@@ -376,6 +385,60 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         Handler.got.set()
 
 
+# A page Wollix shares: the check page in an iframe between HTML controls, the
+# page around it taller than the window so it can scroll. framed.html?page=whole
+# asks the canvas for the full-page behaviour; face=1 asks for buttons only.
+FRAMED = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wollix in a frame</title>
+<style>
+body { margin: 8px; font: 14px sans-serif; background: #eee; }
+iframe { display: block; width: 640px; height: 400px; border: 0; }
+.tall { height: 2000px; }
+</style>
+</head>
+<body>
+<p><button id="before">before</button> <input id="html_field" aria-label="a field of the page"></p>
+<iframe id="frame" title="Wollix"></iframe>
+<p><button id="after">after</button></p>
+<div class="tall"></div>
+<script>
+const q = new URLSearchParams(location.search);
+const inner = new URLSearchParams({ scenario: "shared", face: q.get("face") || "0" });
+if (q.get("page")) inner.set("page", q.get("page"));
+document.getElementById("frame").src = "index.html?" + inner;
+</script>
+</body>
+</html>
+"""
+
+# The canvas beside HTML in one page, told by its attribute that it shares it.
+BESIDE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wollix beside HTML</title>
+<style>
+body { margin: 8px; font: 14px sans-serif; background: #eee; }
+canvas { display: block; width: 640px; height: 400px; }
+.tall { height: 2000px; }
+</style>
+</head>
+<body>
+<p><button id="before">before</button> <input id="html_field" aria-label="a field of the page"></p>
+<canvas id="wlx-canvas" data-wlx-page="shared"></canvas>
+<p><button id="after">after</button></p>
+<div class="tall"></div>
+<script>%s</script>
+<script>window.WLX_WASM_FILE = "text_check.wasm";</script>
+<script type="module" src="wollix_wasm.js"></script>
+</body>
+</html>
+"""
+
+
 def make_site(module, nocache=None):
     site = tempfile.mkdtemp(prefix="wlx_web_check_")
     shutil.copy(os.path.join(ROOT, "web", "wollix_wasm.js"), site)
@@ -386,6 +449,10 @@ def make_site(module, nocache=None):
         shutil.copy(os.path.join(ROOT, "demos", "assets", name), site)
     with open(os.path.join(site, "index.html"), "w") as f:
         f.write(PAGE % HOOK)
+    with open(os.path.join(site, "framed.html"), "w") as f:
+        f.write(FRAMED)
+    with open(os.path.join(site, "beside.html"), "w") as f:
+        f.write(BESIDE % HOOK)
     return site
 
 
@@ -1046,6 +1113,189 @@ def clipboard_scenario(report, chrome, base_url):
           % (pasted, *after_paste, cut, left, back))
 
 
+SHARED_ROW = (26, 68, 110, 152)    # the middles of check_shared rows 1-4 (8 px padding, 36 + 6)
+
+
+def shared_scenario(report, chrome, base_url):
+    """A page Wollix shares with other HTML. Only trusted keys (CDP input) move
+    the browser's focus, so these are; focus emulation keeps the headless page
+    focused. Each step reads where the browser's focus is, in the page and in the
+    window holding the module, and which row of check_shared holds the focus."""
+    c = chrome.cdp
+    root = base_url.rsplit("/", 1)[0]
+    c.call("Emulation.setFocusEmulationEnabled", enabled=True)
+
+    def check(ok, detail):
+        (report.line if ok else report.failure)("shared", "chrome", detail)
+
+    def open_page(path, inner):
+        c.console = []
+        c.call("Page.navigate", url="%s/%s" % (root, path))
+        c.wait_for("(() => { try { const w = %s; return !!(w.__wc && w.__wc.ready); }"
+                   " catch (e) { return false; } })()" % inner, 60, "the shared page's first frame")
+        c.wait(0.3)
+
+    def press(key, code, vk, shift=False, text=None):
+        mods = 8 if shift else 0
+        if shift:
+            c.call("Input.dispatchKeyEvent", type="rawKeyDown", key="Shift", code="ShiftLeft",
+                   windowsVirtualKeyCode=16, modifiers=8)
+        down = dict(type="keyDown", key=key, code=code, windowsVirtualKeyCode=vk,
+                    nativeVirtualKeyCode=vk, modifiers=mods)
+        if text:
+            down["text"] = text
+        c.call("Input.dispatchKeyEvent", **down)
+        c.call("Input.dispatchKeyEvent", type="keyUp", key=key, code=code,
+               windowsVirtualKeyCode=vk, nativeVirtualKeyCode=vk, modifiers=mods)
+        if shift:
+            c.call("Input.dispatchKeyEvent", type="keyUp", key="Shift", code="ShiftLeft",
+                   windowsVirtualKeyCode=16)
+        c.wait(0.3)
+
+    def tab(shift=False):
+        press("Tab", "Tab", 9, shift)
+
+    def type_text(text):
+        for ch in text:
+            press(ch, "Key" + ch.upper(), ord(ch.upper()), text=ch)
+
+    def at(inner):
+        """Where the focus is: the page's active element, the module window's,
+        whether that window's document has the focus, the focused row, and the
+        keyboard_away byte the host wrote for the last frame."""
+        return c.js("""(() => { const name = (el) => !el ? null : (el.id || el.tagName.toLowerCase());
+            const w = %s, ex = w.__wc.ex;
+            return { page: name(document.activeElement), inner: name(w.document.activeElement),
+                     innerFocus: w.document.hasFocus(), row: ex.check_shared_focus(),
+                     away: new Uint8Array(ex.memory.buffer)[ex.wlx_wasm_input_state.value + 15] };
+            })()""" % inner)
+
+    def click_row(frame_sel, row):
+        r = c.js("(() => { const b = document.querySelector(%s).getBoundingClientRect();"
+                 " return [b.left, b.top]; })()" % json.dumps(frame_sel))
+        c.click(r[0] + 100, r[1] + SHARED_ROW[row - 1])
+        c.wait(0.3)
+
+    def focus(element_id):
+        c.js("document.getElementById(%s).focus()" % json.dumps(element_id))
+        c.wait(0.2)
+
+    F = "document.getElementById('frame').contentWindow"
+    MOD = "window"
+    first = lambda w: c.js("(() => { const ex = %s.__wc.ex, u8 = new Uint8Array(ex.memory.buffer); let s = '';"
+                           " for (let p = ex.check_shared_first(); u8[p]; p++) s += String.fromCharCode(u8[p]);"
+                           " return s; })()" % w)
+    last = lambda w: c.js("(() => { const ex = %s.__wc.ex, u8 = new Uint8Array(ex.memory.buffer); let s = '';"
+                          " for (let p = ex.check_shared_last(); u8[p]; p++) s += String.fromCharCode(u8[p]);"
+                          " return s; })()" % w)
+
+    # ---- In a frame: Tab in and out, both ways, from the fields at the ends.
+    open_page("framed.html", F)
+    focus("html_field")
+    tab()
+    came_in = at(F)
+    type_text("ab")
+    typed = first(F)
+    tab(shift=True)
+    out_back = at(F)
+    check(came_in["page"] == "frame" and came_in["row"] == 1 and came_in["inner"] == "textarea"
+          and typed == "ab" and out_back["page"] == "html_field" and out_back["row"] == 0
+          and out_back["away"] == 1,
+          "framed: Tab from the page's field lands on the first row, a field (%s), which takes "
+          "\"ab\" (%r); Shift+Tab from it leaves to the page's field (%s)" % (came_in, typed, out_back))
+
+    tab()
+    rows = [at(F)["row"]]
+    for _ in range(3):
+        tab()
+        rows.append(at(F)["row"])
+    tab()
+    out_fwd = at(F)
+    tab(shift=True)
+    back_in = at(F)
+    check(rows == [1, 2, 3, 4] and out_fwd["page"] == "after" and out_fwd["away"] == 1
+          and back_in["page"] == "frame" and back_in["row"] == 4,
+          "framed: Tab walks rows %s, then leaves from the last field to the page's button after "
+          "the frame (%s); Shift+Tab from there comes back to the last row (%s)" % (rows, out_fwd, back_in))
+
+    # ---- An HTML field beside a focused Wollix field.
+    focus("html_field")
+    type_text("xyz")
+    c.wait(1.0)                 # many frames: none may take the focus back
+    beside = c.js("document.getElementById('html_field').value")
+    after_typing = at(F)
+    check(beside == "xyz" and after_typing["page"] == "html_field" and after_typing["away"] == 1
+          and last(F) == "",
+          "framed: with the last Wollix field focused, the page's field takes \"xyz\" (%r) and keeps "
+          "the focus over a second of frames (%s); the Wollix field got nothing (%r)"
+          % (beside, after_typing, last(F)))
+
+    # ---- A click brings the keyboard back.
+    click_row("#frame", 1)
+    type_text("c")
+    clicked = at(F)
+    check(clicked["row"] == 1 and clicked["away"] == 0 and first(F) == "abc",
+          "framed: a click on the first field brings the keyboard back: it holds %r (%s)"
+          % (first(F), clicked))
+
+    # ---- Buttons only: leaving from the canvas itself, both ways.
+    open_page("framed.html?face=1", F)
+    focus("html_field")
+    tab()
+    b_in = at(F)
+    tab(); tab()
+    b_last = at(F)
+    tab()
+    b_out = at(F)
+    focus("after")
+    tab(shift=True)
+    b_back = at(F)
+    tab(shift=True); tab(shift=True)
+    tab(shift=True)
+    b_out_back = at(F)
+    check(b_in["row"] == 1 and b_last["row"] == 3 and b_out["page"] == "after"
+          and b_back["row"] == 3 and b_out_back["page"] == "html_field",
+          "framed, buttons only: in on the first (%s), the third is the last (%s), Tab leaves from it (%s); "
+          "Shift+Tab comes back on it (%s) and leaves past the first (%s)"
+          % (b_in, b_last, b_out, b_back, b_out_back))
+
+    # ---- data-wlx-page="whole": the frame keeps Tab, as it always did.
+    open_page("framed.html?page=whole", F)
+    click_row("#frame", 2)
+    for _ in range(6):
+        tab()
+    whole = at(F)
+    check(whole["page"] == "frame" and whole["innerFocus"] and whole["away"] == 0,
+          "framed, data-wlx-page=\"whole\": six Tabs after a click stay in the frame (%s)" % whole)
+
+    # ---- Beside HTML in one page.
+    open_page("beside.html?scenario=shared", MOD)
+    c.js("(() => { window.__dp = []; window.addEventListener('keydown',"
+         " (e) => window.__dp.push([e.key, e.defaultPrevented])); return true; })()")
+    click_row("#wlx-canvas", 1)
+    focus("html_field")
+    type_text("abc")
+    c.wait(1.0)
+    side = c.js("document.getElementById('html_field').value")
+    side_at = at(MOD)
+    focus("after")
+    c.js("window.__dp.length = 0")
+    press(" ", "Space", 32, text=" ")
+    press("ArrowDown", "ArrowDown", 40)
+    prevented = c.js("window.__dp")
+    focus("html_field")
+    tab()
+    side_in = at(MOD)
+    check(side == "abc" and side_at["page"] == "html_field" and side_at["away"] == 1
+          and first(MOD) == "" and prevented == [[" ", False], ["ArrowDown", False]]
+          and side_in["page"] == "textarea" and side_in["row"] == 1,
+          "beside: after the first Wollix field was clicked, the page's field takes \"abc\" (%r) and keeps "
+          "the focus (%s), the Wollix field nothing (%r); Space and ArrowDown on a page button are not "
+          "cancelled (%s); Tab from the page's field comes in on the first row (%s)"
+          % (side, side_at, first(MOD), prevented, side_in))
+    c.call("Emulation.setFocusEmulationEnabled", enabled=False)
+
+
 def module_imports(path):
     node = shutil.which("node")
     if node is None:
@@ -1255,6 +1505,7 @@ def main():
         keys_scenario(report, chrome, base_url)
         shortcuts_scenario(report, chrome, base_url)
         clipboard_scenario(report, chrome, base_url)
+        shared_scenario(report, chrome, base_url)
         if nocache:
             chrome.open("%s?module=text_check_nocache.wasm&scenario=accuracy&faces=%s"
                         % (base_url, ",".join(map(str, FACES))))

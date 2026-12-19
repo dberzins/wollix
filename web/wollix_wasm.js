@@ -383,6 +383,29 @@ export function writeInputState(buffer, base, input) {
     input.textInput = "";
 }
 
+// The page the canvas lives in: "shared" when it shares the browser page with
+// other content (an iframe on another page, HTML beside it), "whole" when it
+// is the page. The canvas's data-wlx-page attribute decides; without it, a
+// framed page is shared.
+export function pageMode(attribute, framed) {
+    if (attribute === "shared" || attribute === "whole") return attribute;
+    return framed ? "shared" : "whole";
+}
+
+// The core's input claims (WLX_Input_Claims, pushed through set_input_claims)
+// from their bits: what the next frame would use. A shared page keeps from
+// the page what is claimed and leaves the rest.
+export function decodeClaims(bits) {
+    return {
+        tab: (bits & 1) !== 0,
+        shiftTab: (bits & 2) !== 0,
+        wheelUp: (bits & 4) !== 0,
+        wheelDown: (bits & 8) !== 0,
+        wheelLeft: (bits & 16) !== 0,
+        wheelRight: (bits & 32) !== 0,
+    };
+}
+
 // Whether the command key is Cmd, from navigator.platform: on a Mac, an iPhone
 // and an iPad, which may call itself a Mac. A web build is compiled once for
 // every system, so the core learns it from the page.
@@ -557,6 +580,16 @@ async function main() {
         target.addEventListener(type, wakeOnEvent, { passive: true });
     }
 
+    // A shared page: the canvas shares the browser page with other content,
+    // in an iframe or beside other HTML (pageMode). It joins the page's Tab
+    // order and takes keys only while it or its text proxy has the browser's
+    // focus; Tab leaves it past the ring's first and last stops, as the core's
+    // input claims say. Otherwise the canvas is the whole page and keeps every
+    // key, as it always has.
+    const shared = pageMode(canvas.dataset.wlxPage, window.self !== window.top) === "shared";
+    if (shared && !canvas.hasAttribute("tabindex")) canvas.tabIndex = 0;
+    let claims = decodeClaims(0);   // nothing claimed until the core says
+
     // The text proxy: a hidden, focusable textarea the host focuses while an
     // editable text widget holds focus (set_text_input_area below). A canvas
     // never receives composition events and never engages the browser's
@@ -574,7 +607,10 @@ async function main() {
     proxy.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;" +
         "padding:0;border:0;margin:0;resize:none;overflow:hidden;pointer-events:none;" +
         "background:transparent;color:transparent;caret-color:transparent;z-index:-1";
-    document.body.appendChild(proxy);
+    // In a shared page it sits right after the canvas, still out of the Tab
+    // order.
+    if (shared) canvas.after(proxy);
+    else document.body.appendChild(proxy);
     let proxyActive = false;      // the core's anchor says an editable field has focus
     let proxyComposing = false;   // between compositionstart and compositionend
     let proxyDiscardEnd = false;  // the core ended this composition itself: its end text is not a commit
@@ -591,7 +627,8 @@ async function main() {
         keysRepeated: new Uint8Array(WLX_KEY_COUNT),
         modifiers: 0,
         commandIsSuper: isApplePlatform(navigator.platform),
-        keyboardAway: false,
+        // A shared page's canvas starts without the keyboard.
+        keyboardAway: shared,
         textInput: "",
         // Composition state (WLX_Input_State.preedit*): the whole current
         // composition string, replaced on each update; empty = none. The
@@ -1381,7 +1418,12 @@ async function main() {
             proxyActive = active !== 0;
             if (!proxyActive) {
                 if (proxyComposing) proxyDiscardEnd = true;
-                if (document.activeElement === proxy) proxy.blur();
+                // In a shared page the canvas keeps the keyboard: the focus
+                // goes back to it, not to the page.
+                if (document.activeElement === proxy) {
+                    if (shared) focusCanvas();
+                    else proxy.blur();
+                }
                 proxy.value = "";
                 return;
             }
@@ -1390,9 +1432,17 @@ async function main() {
             proxy.style.top = `${Math.round(r.top + y)}px`;
             proxy.style.height = `${Math.max(1, Math.round(h))}px`;
             proxy.style.width = `${Math.max(1, Math.round(w - cursor))}px`;
-            if (document.activeElement !== proxy) {
+            // A shared page's proxy takes the focus only from the canvas, never
+            // from another control of the page.
+            if (document.activeElement !== proxy && (!shared || document.activeElement === canvas)) {
                 try { proxy.focus({ preventScroll: true }); } catch (_) { proxy.focus(); }
             }
+        },
+
+        // Input claims (WLX_Input_Claims, as bits). The core calls this only
+        // when they change. A shared page reads them in its key handler.
+        set_input_claims(bits) {
+            claims = decodeClaims(bits);
         },
     };
 
@@ -1611,8 +1661,10 @@ async function main() {
         try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* capture unsupported */ }
         // While a text field has focus the proxy must keep the browser's
         // focus through canvas clicks, or a click mid-composition would blur
-        // it; the widget layer decides focus from the press itself.
-        if (proxyActive) e.preventDefault();
+        // it; the widget layer decides focus from the press itself. In a
+        // shared page only while the proxy has it: otherwise the press's own
+        // focus is what brings the keyboard back to the canvas.
+        if (proxyActive && (!shared || document.activeElement === proxy)) e.preventDefault();
     });
 
     listen(canvas, "pointerup", (e) => {
@@ -1702,14 +1754,39 @@ async function main() {
         input.modifiers = mods;
     }
 
-    listen(document, "keydown", (e) => {
+    // A shared page's Tab. Past the ring's first or last stop (the core does
+    // not claim that Tab) the browser moves the focus on, from the canvas: a
+    // move that started at the proxy would land back on the canvas. Coming in,
+    // the keydown went to whatever had the focus; the canvas gets the focus,
+    // then the keyup, which delivers one Tab, with Shift as the keyup has it.
+    let tabEntry = false;       // the canvas got the focus; no key went down since
+    // The Tab press waiting for its frame was Shift+Tab. The frame reads the
+    // modifiers held when it runs, and Shift may be up by then: a Shift+Tab
+    // read as Tab would walk the other way, and wrap where the claims let it
+    // leave.
+    let tabShift = false;
+    let leavingByTab = false;   // a Tab was left to the browser at the ring's edge
+
+    function focusCanvas() {
+        try { canvas.focus({ preventScroll: true }); } catch (_) { canvas.focus(); }
+    }
+
+    function onKeyDown(e) {
         copiedByKey = null;
         takeModifiers(e);
+        tabEntry = false;
         // A key the input method consumed (confirming, editing or cancelling
         // a composition) belongs to the composition, not to the widget: the
         // browser still dispatches its keydown. keyCode 229 also covers
         // Safari, which ends the composition before the keydown.
         if (e.isComposing || e.keyCode === 229) return;
+        if (shared && e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey
+                && !(e.shiftKey ? claims.shiftTab : claims.tab)) {
+            leavingByTab = true;
+            if (document.activeElement === proxy) focusCanvas();
+            return;
+        }
+        if (shared && e.key === "Tab") tabShift = e.shiftKey;
         const wlxKey = KEY_MAP[e.code];
         const proxyFocused = document.activeElement === proxy;
         if (wlxKey !== undefined) {
@@ -1750,15 +1827,78 @@ async function main() {
             e.preventDefault();
             input.textInput += e.key;
         }
-    });
+    }
 
-    listen(document, "keyup", (e) => {
+    function onKeyUp(e) {
         takeModifiers(e);
+        // Alt+Tab and Ctrl+Tab bring the window or the browser tab back; their
+        // Tab is no move into the canvas.
+        if (shared && tabEntry && e.key === "Tab") {
+            tabEntry = false;
+            if (!e.ctrlKey && !e.altKey && !e.metaKey) {
+                input.keysPressed[WLX_KEY.TAB] = 1;
+                tabShift = e.shiftKey;
+            }
+        }
         const wlxKey = KEY_MAP[e.code];
         if (wlxKey !== undefined) {
             input.keysDown[wlxKey] = 0;
         }
-    });
+    }
+
+    for (const target of shared ? [canvas, proxy] : [document]) {
+        listen(target, "keydown", onKeyDown);
+        listen(target, "keyup", onKeyUp);
+    }
+
+    // A shared page's keyboard comes and goes with the browser's focus: the
+    // canvas getting it clears keyboard_away, the canvas and its proxy both
+    // losing it lets go of the keys and sets keyboard_away, and the core drops
+    // its own focus. A move between the two is neither.
+    function keyboardLeft() {
+        leavingByTab = false;
+        tabEntry = false;
+        if (input.keyboardAway) return;
+        letGoOfKeys = input.modifiers !== 0 || input.keysDown.includes(1);
+        input.keyboardAway = true;
+        wake();
+    }
+    function onSharedBlur(e) {
+        const to = e.relatedTarget;
+        if (to === canvas || to === proxy) return;
+        if (to !== null || leavingByTab) {
+            keyboardLeft();
+            return;
+        }
+        // Nothing in this document took the focus. A click on content that
+        // takes none moves the document's focus off the canvas; so may the page
+        // around a frame. Another window leaves it on the canvas, to come back
+        // to, and is no loss, unless the page around the frame (of this origin,
+        // so it can be asked) has the focus now.
+        setTimeout(() => {
+            const at = document.activeElement;
+            if (at !== canvas && at !== proxy) {
+                keyboardLeft();
+                return;
+            }
+            if (document.hasFocus()) return;
+            let aroundHasIt = false;
+            try {
+                aroundHasIt = window.top !== window.self && window.top.document.hasFocus();
+            } catch (_) { /* another origin */ }
+            if (aroundHasIt) keyboardLeft();
+        }, 0);
+    }
+    if (shared) {
+        listen(canvas, "focus", (e) => {
+            if (e.relatedTarget === proxy) return;
+            input.keyboardAway = false;
+            leavingByTab = false;
+            tabEntry = true;
+        });
+        listen(canvas, "blur", onSharedBlur);
+        listen(proxy, "blur", onSharedBlur);
+    }
 
     // Best-effort cross-application paste: a real browser paste gesture refreshes
     // the cache from the system clipboard.
@@ -1792,12 +1932,20 @@ async function main() {
         // Keep the proxy focused while a field has focus (a page click or a
         // tab switch can take it) and empty outside a composition, so its
         // value never accumulates and never interferes with the next one.
-        if (proxyActive && document.activeElement !== proxy && document.hasFocus()) {
+        // In a shared page only from the canvas: another control of the page
+        // keeps the focus it took.
+        if (proxyActive && document.activeElement !== proxy && document.hasFocus()
+                && (!shared || document.activeElement === canvas)) {
             try { proxy.focus({ preventScroll: true }); } catch (_) { /* no focus */ }
         }
         if (!proxyComposing && proxy.value !== "") proxy.value = "";
 
+        // A shared page's Shift+Tab press is read with its Shift (tabShift).
+        const heldModifiers = input.modifiers;
+        if (tabShift && input.keysPressed[WLX_KEY.TAB]) input.modifiers |= WLX_MOD.SHIFT;
         writeInputState(memory.buffer, inputPtr, input);
+        input.modifiers = heldModifiers;
+        tabShift = false;
         if (letGoOfKeys) {
             releaseKeys();
             wake();     // the next frame reports them up
@@ -1875,7 +2023,14 @@ async function main() {
     // a page shown again, a canvas that changed size, a display with another
     // pixel ratio. The running loop used to notice the last two by looking
     // every frame.
-    window.addEventListener("focus", wake);
+    window.addEventListener("focus", () => {
+        // A framed shared page whose frame got the focus with nothing focused
+        // inside (the page around focused the frame) hands it to the canvas.
+        if (shared && window.self !== window.top && document.activeElement === document.body) {
+            focusCanvas();
+        }
+        wake();
+    });
     window.addEventListener("blur", () => {
         letGoOfKeys = input.modifiers !== 0 || input.keysDown.includes(1);
         wake();

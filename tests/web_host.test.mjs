@@ -1,13 +1,14 @@
 // web_host.test.mjs - the web host's decisions under node --test, without
 // a browser: the frame scheduler on a fake clock and fake timers, the command
 // key on platform names, the list of kept shortcuts on plain event records, the
-// input writer on a plain ArrayBuffer, and the advances algorithm on stub
-// measures. Run by `make test`.
+// input writer on a plain ArrayBuffer, the advances algorithm on stub
+// measures, and a shared page's mode and input claims. Run by `make test`.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     createScheduler, createShortcutList, isApplePlatform, writeInputState, fillAdvances, INPUT_OFFSETS,
+    pageMode, decodeClaims,
 } from "../web/wollix_wasm.js";
 
 // ----------------------------------------------------------------------------
@@ -386,4 +387,31 @@ test("word split measures inside a word whole and adds spaces", () => {
         measure: (s) => s.length * 10 - (s.length > 1 ? 1 : 0),   // kerned pairs
     });
     assert.deepEqual([...out], [10, 19, 23, 33, 42]);
+});
+
+// ----------------------------------------------------------------------------
+// A shared page
+// ----------------------------------------------------------------------------
+
+test("the page attribute decides the mode, and a frame is shared without it", () => {
+    assert.equal(pageMode("shared", false), "shared");
+    assert.equal(pageMode("shared", true), "shared");
+    assert.equal(pageMode("whole", true), "whole");
+    assert.equal(pageMode("whole", false), "whole");
+    assert.equal(pageMode(undefined, true), "shared");
+    assert.equal(pageMode(undefined, false), "whole");
+    assert.equal(pageMode("", true), "shared", "an empty value is no choice");
+    assert.equal(pageMode("Shared", false), "whole", "values are exact");
+});
+
+test("the input claims decode bit by bit, and zero claims nothing", () => {
+    const none = decodeClaims(0);
+    for (const k of Object.keys(none)) assert.equal(none[k], false, k);
+    const names = ["tab", "shiftTab", "wheelUp", "wheelDown", "wheelLeft", "wheelRight"];
+    names.forEach((name, bit) => {
+        const one = decodeClaims(1 << bit);
+        for (const k of names) assert.equal(one[k], k === name, `bit ${bit}: ${k}`);
+    });
+    const all = decodeClaims(63);
+    for (const k of names) assert.equal(all[k], true, k);
 });

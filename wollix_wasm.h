@@ -372,6 +372,13 @@ extern void wlx_wasm_import_set_text_input_area(int32_t active, float x, float y
                                                 float h, float cursor, int32_t multiline,
                                                 int32_t password);
 
+// Input claims (WLX_Input_Claims), as bits: 1 tab, 2 shift_tab, 4 wheel_up,
+// 8 wheel_down, 16 wheel_left, 32 wheel_right. A host that shares its page
+// keeps from the page what is claimed and leaves the rest. Called by the core
+// only when the claims change.
+WLX_WASM_IMPORT("set_input_claims")
+extern void wlx_wasm_import_set_input_claims(uint32_t bits);
+
 #if defined(WLX_PERF) && defined(WLX_WASM_PERF_TIMESTAMP)
 WLX_WASM_IMPORT("perf_now_ns")
 extern uint64_t wlx_wasm_import_perf_now_ns(void);
@@ -850,6 +857,14 @@ static inline void wlx_wasm_set_text_input_area(const WLX_Text_Input_Area *area,
         area->multiline ? 1 : 0, area->password ? 1 : 0);
 }
 
+static inline void wlx_wasm_set_input_claims(const WLX_Input_Claims *claims, void *user) {
+    WLX_UNUSED(user);
+    if (claims == NULL) return;
+    wlx_wasm_import_set_input_claims((claims->tab ? 1u : 0u) | (claims->shift_tab ? 2u : 0u)
+        | (claims->wheel_up ? 4u : 0u) | (claims->wheel_down ? 8u : 0u)
+        | (claims->wheel_left ? 16u : 0u) | (claims->wheel_right ? 32u : 0u));
+}
+
 // ============================================================================
 // Fonts
 //
@@ -1044,6 +1059,7 @@ static inline WLX_Backend wlx_backend_wasm(void) {
         .set_cursor        = wlx_wasm_set_cursor,
         .get_content_scale = wlx_wasm_get_content_scale,
         .set_text_input_area = wlx_wasm_set_text_input_area,
+        .set_input_claims  = wlx_wasm_set_input_claims,
     };
 }
 
