@@ -17,6 +17,7 @@ enum {
     BC_DRAW_CIRCLE, BC_DRAW_RING, BC_MEASURE_TEXT_ADVANCES,
     BC_DRAW_SHADOW, BC_DRAW_GLOW, BC_DRAW_GRADIENT_V, BC_CLIPBOARD_GET,
     BC_CLIPBOARD_SET, BC_SET_CURSOR, BC_GET_CONTENT_SCALE, BC_SET_TEXT_INPUT_AREA,
+    BC_SET_INPUT_CLAIMS,
     BC_CALLBACK_COUNT
 };
 
@@ -136,8 +137,13 @@ static void bcf_set_text_input_area(const WLX_Text_Input_Area *a, void *u) {
     BC_Call *c = bc_note(BC_SET_TEXT_INPUT_AREA, u); bc_rect_args(c, a->line);
     c->f[4] = a->cursor; c->i[0] = a->active; c->i[1] = a->multiline; c->i[2] = a->password;
 }
+static void bcf_set_input_claims(const WLX_Input_Claims *k, void *u) {
+    BC_Call *c = bc_note(BC_SET_INPUT_CLAIMS, u);
+    c->i[0] = k->tab; c->i[1] = k->shift_tab;
+    c->i[2] = k->wheel_up | (k->wheel_down << 1) | (k->wheel_left << 2) | (k->wheel_right << 3);
+}
 
-// A table of all 22 recording callbacks.
+// A table of all 23 recording callbacks.
 static WLX_Backend bc_full_table(void *user) {
     WLX_Backend b;
     memset(&b, 0, sizeof(b));
@@ -165,6 +171,7 @@ static WLX_Backend bc_full_table(void *user) {
     b.set_cursor              = bcf_set_cursor;
     b.get_content_scale       = bcf_get_content_scale;
     b.set_text_input_area     = bcf_set_text_input_area;
+    b.set_input_claims        = bcf_set_input_claims;
     return b;
 }
 
@@ -224,7 +231,8 @@ static void bc_widgets(WLX_Context *ctx) {
         .glow_color = WLX_RGBA(90, 160, 255, 160),
         .gradient_top = WLX_RGBA(10, 20, 30, 255), .gradient_bottom = WLX_RGBA(70, 80, 90, 255));
     // the caret line, the clipboard, the cursor, the composition anchor: a
-    // focused inputbox under the pointer
+    // focused inputbox under the pointer; the input claims: the Tab ring of
+    // the checkbox, this field and the editor, whose claims leave zero
     (void)wlx_inputbox(ctx, NULL, _bc_field, sizeof(_bc_field),
         .content_padding = 4, .font_size = 10, .wrap = false, .border_width = 0);
     // the text pair
@@ -262,7 +270,7 @@ static void bc_script(WLX_Context *ctx) {
 }
 
 // Every callback is reached, and every one receives the table's `user`:
-// one script reaches all 22.
+// one script reaches all 23.
 TEST(backend_full_table_reaches_every_callback) {
     ASSERT_EQ_INT(bc_member_count(sizeof(WLX_Backend), offsetof(WLX_Backend, draw_rect)),
                   BC_CALLBACK_COUNT);

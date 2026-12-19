@@ -406,6 +406,7 @@ typedef struct {
     void (*set_cursor)(WLX_Cursor_Shape shape, void *user);           // optional
     float (*get_content_scale)(void *user);                           // optional: device pixels per unit
     void (*set_text_input_area)(const WLX_Text_Input_Area *area, void *user); // optional: composition anchor
+    void (*set_input_claims)(const WLX_Input_Claims *claims, void *user);    // optional: for a shared page
 } WLX_Backend;
 ```
 
@@ -442,8 +443,7 @@ from `wlx_begin`, after the input handler. The value must lie in
 default); anything else, NaN included, reports `WLX_ERR_BACKEND_ANSWER` and
 the frame runs at 1.0. See [Coordinate space](#coordinate-space).
 
-**Composition anchor.** `set_text_input_area` is the table's last member
-and is optional: `NULL` means the platform is never told, and the shim
+**Composition anchor.** `set_text_input_area` is optional: `NULL` means the platform is never told, and the shim
 leaves it `NULL`. The core assembles a [`WLX_Text_Input_Area`](#wlx_text_input_area)
 from the focused editable text widget's caret line (the inputbox, the
 textarea, the editor; never a read-only or disabled one) and pushes it
@@ -475,6 +475,32 @@ keeps its focus is anchored again on the next frame. Hosts without the
 callback read the last pushed value with `wlx_text_input_area`. The table's
 shape, this member included, is the v3 contract.
 
+**Input claims.** `set_input_claims` is the table's last member and is
+optional. It is for a platform whose application shares the page with other
+content, such as the web host with its canvas in an iframe or beside other
+HTML. Such a platform must decide, inside each key or wheel event, whether
+to keep it from the page, and the frame that would use it runs later. So
+the core says in advance what the next frame would do. At the end of each
+frame it assembles a [`WLX_Input_Claims`](#wlx_input_claims) and pushes it
+**only when it changed**:
+- **Tab.** Whether the next Tab, and the next Shift+Tab, would stay inside.
+  A Tab that steps to a Tab stop does, from no focus too (it lands on the
+  first stop, Shift+Tab on the last). So does one an editor holding Tab, a
+  composition, an open popup's own ring or a widget's request for the focus
+  would take. A Tab that would wrap past the last stop, or Shift+Tab past
+  the first, would not, and neither would one with no stop at all.
+- **The wheel.** For each of the four directions, whether a wheel that way
+  would move a scrollable under the pointer. The scrollable is the one the
+  wheel would reach first, and it must be short of its end that way. The
+  innermost scrollable keeps the wheel at its end, so its direction is then
+  closed.
+
+The platform keeps from the page what is claimed and leaves the rest. An
+adapter that installs the callback clears the core's last pushed value,
+`ctx->input_claims.applied`, when it binds a context, and starts from the
+zero claims, which claim nothing. With the callback `NULL`, nothing is
+computed.
+
 | Callback | Purpose |
 |----------|---------|
 | `draw_rect` | Fill a rectangle with a solid color |
@@ -499,6 +525,7 @@ shape, this member included, is the v3 contract.
 | `set_cursor` | Optional mouse-cursor shape: apply a `WLX_Cursor_Shape` (`WLX_CURSOR_ARROW`, `WLX_CURSOR_IBEAM`) to the platform cursor. The core resolves the shape from the widget under the pointer once per frame in `wlx_begin` and calls this **only when it changes**, so implementations are stateless one-liners; `NULL` leaves the platform cursor untouched |
 | `get_content_scale` | Optional device pixels per unit (see **Content scale** above); `NULL` means 1.0 |
 | `set_text_input_area` | Optional composition anchor: the focused editable text widget's caret line and caret offset, or inactive (see **Composition anchor** above). Pushed from `wlx_end` **only when it changes**: start or stop the platform's text input on the `active` edges and re-anchor its candidate window on every call; `NULL` never tells the platform |
+| `set_input_claims` | Optional, for a platform that shares its page: whether the next frame would use a Tab, a Shift+Tab and a wheel in each direction (see **Input claims** above). Pushed from `wlx_end` **only when it changes**; `NULL` computes nothing |
 
 Recorded text commands store `(bytes, len)`, and every text callback
 receives a span: there is one text pair. A platform that draws or measures
@@ -839,6 +866,7 @@ typedef struct {
     bool  mouse_middle_clicked;  // True for one frame on middle press
     // Platform
     bool  command_is_super;  // The command key is Cmd; ask wlx_command_is_super()
+    bool  keyboard_away;     // The keyboard is elsewhere: no widget holds the keyboard focus
     // Wheel
     float wheel_delta;       // Vertical wheel detents (positive = up)
     float wheel_delta_x;     // Horizontal wheel detents (same polarity family)
@@ -864,6 +892,19 @@ so the struct, the asserts and the host's table change together.
 `command_is_super` is for a backend that learns the platform only at run time.
 The web host sets it. A backend that is compiled for its platform leaves it
 `false`, also on a Mac, where the build itself knows the answer.
+
+`keyboard_away` is held state: true for as long as the platform knows the
+application does not have the keyboard, because another control of a page
+it shares has it. On every frame that starts with it set:
+- no widget holds the keyboard focus: the focus ring is dropped, and a
+  field or editor being typed in lets go (it reports `just_unfocused`
+  once), as a press elsewhere would make it;
+- a widget's request for the focus waits until the keyboard comes back;
+- a press held on a widget, such as a drag, goes on.
+
+A change of it is a changed frame. `false`, as a zeroed struct has it, means
+the application has the keyboard, so a backend that never knows leaves it
+alone; the native backends do.
 
 `keys_repeated` fires on the platform's auto-repeat ticks (in addition to the
 one-shot `keys_pressed` on the initial press); widgets that should react to a
@@ -1022,6 +1063,28 @@ are zero. `multiline` and
 (SDL3 takes them as start-time properties, so the adapter restarts text
 input when they change). Read the last pushed value with
 `wlx_text_input_area`.
+
+### `WLX_Input_Claims`
+
+```c
+typedef struct {
+    bool tab;          // the next Tab stays inside
+    bool shift_tab;    // the next Shift+Tab stays inside
+    bool wheel_up;     // a positive wheel_delta would move a scrollable under the pointer
+    bool wheel_down;   // a negative wheel_delta would
+    bool wheel_left;   // a positive wheel_delta_x would
+    bool wheel_right;  // a negative wheel_delta_x would
+} WLX_Input_Claims;
+```
+
+What the next frame would do with the inputs a page shared with other
+content splits between the application and the page around it. True means
+the frame would use the input. Pushed through the optional
+`WLX_Backend.set_input_claims` callback from `wlx_end`, only when it changed
+(see **Input claims** under [`WLX_Backend`](#wlx_backend)). Up and left mean
+toward offset 0. The wheel flags are read with the modifiers of the frame,
+so an editor that turns a Shift wheel sideways claims it by its horizontal
+room.
 
 ### `WLX_Interaction`
 

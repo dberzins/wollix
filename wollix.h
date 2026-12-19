@@ -662,6 +662,29 @@ typedef struct {
     bool     password;   // masked field (the platform may disable prediction)
 } WLX_Text_Input_Area;
 
+// What the next frame would do with the inputs a page shared with other
+// content splits between the application and the page around it: a web
+// canvas in an iframe, or beside other HTML. True means the frame would use
+// the input; a platform hands the rest to the page. The core assembles it
+// at the end of each frame and pushes it through
+// WLX_Backend.set_input_claims, only when it changed.
+typedef struct {
+    // The next Tab stays inside: it steps to a Tab stop without wrapping
+    // (from no focus, to the first stop), or an editor holding Tab, the
+    // input method, a popup's own ring or a widget's request for the focus
+    // takes it. False when it would wrap past the last stop, or there is no
+    // stop at all.
+    bool tab;
+    bool shift_tab;    // the same for Shift+Tab, past the first stop
+    // A wheel that way would move a scrollable under the pointer: the one
+    // the wheel would reach first, short of its end that way, with this
+    // frame's modifiers. Up and left mean toward offset 0.
+    bool wheel_up;     // a positive wheel_delta
+    bool wheel_down;   // a negative wheel_delta
+    bool wheel_left;   // a positive wheel_delta_x
+    bool wheel_right;  // a negative wheel_delta_x
+} WLX_Input_Claims;
+
 // Backend contract version. A table must carry WLX_BACKEND_CONTRACT_VERSION
 // in `contract_version`; wlx_begin refuses any other value in every build,
 // since calling a table of the wrong shape through these signatures is
@@ -791,6 +814,14 @@ typedef struct {
     // clears ctx->text_entry.applied, the last pushed anchor, so the next
     // frame pushes again. NULL -> the platform is never told.
     void (*set_text_input_area)(const WLX_Text_Input_Area *area, void *user); /* optional */
+    // Optional input claims, for a platform that shares its page (see
+    // WLX_Input_Claims). The core pushes them once per frame from wlx_end
+    // and only when they changed; an adapter that installs the callback
+    // clears ctx->input_claims.applied when it binds a context, so the next
+    // frame pushes again, and its platform starts from the zero claims (it
+    // claims nothing) until the first push. NULL -> nothing is computed and
+    // the platform is never told.
+    void (*set_input_claims)(const WLX_Input_Claims *claims, void *user); /* optional */
 } WLX_Backend;
 
 // Context-level style transform: the one place an application reshapes
@@ -998,7 +1029,7 @@ typedef enum {
 // tests of that function name every field on its side.
 //
 // The layout is grouped: mouse, wheel, keys, committed text, composition;
-// command_is_super fills padding before the wheel.
+// command_is_super and keyboard_away fill padding before the wheel.
 // The web host writes these fields at fixed byte offsets (web/wollix_wasm.js
 // INPUT_OFFSETS), and wollix_wasm.h asserts the same offsets, so a field
 // added to a group, or WLX_KEY_COUNT growing, moves the offsets after it:
@@ -1019,6 +1050,13 @@ typedef struct {
     // every other backend leaves it false. Ask wlx_command_is_super(), which
     // combines the two.
     bool command_is_super;
+    // The application does not have the keyboard: the platform gave it to
+    // something else, such as another control of a web page the canvas
+    // shares. Held state, true for as long as that lasts. While it is set,
+    // no widget holds the keyboard focus: the ring is dropped, a field that
+    // was being typed in lets go, and a request for the focus waits. False,
+    // as a zeroed struct has it, means the application has the keyboard.
+    bool keyboard_away;
 
     // Wheel.
     float wheel_delta;      // vertical wheel detents this frame (positive = up; 1.0 = one
@@ -4343,6 +4381,18 @@ typedef struct WLX_Context {
         WLX_Id composing_id;
         WLX_Id composing_prev_id;
     } text_entry;
+
+    // Input claims (WLX_Input_Claims), kept only while the backend has
+    // set_input_claims. The wheel sites offer what they would do with a
+    // wheel during the frame (wlx_wheel_offer), the first offer on each axis
+    // deciding it; wlx_end adds the Tab claims and pushes the result when
+    // it differs from applied, the value last pushed.
+    struct {
+        WLX_Input_Claims frame;
+        WLX_Input_Claims applied;
+        bool wheel_y_decided;   // a site already offered for wheel_delta this frame
+        bool wheel_x_decided;   // ... and for wheel_delta_x
+    } input_claims;
 
     // Double-buffered interaction candidates: cands[cand_frame & 1] collects
     // this frame's queries; the other buffer holds the previous frame's list
@@ -7869,13 +7919,22 @@ static void wlx_text_entry_frame_flush(WLX_Context *ctx) {
 // backward the latest member before it (wrapping to the last); a start that
 // is not on the ring lands on the first / last member; a ring of one returns
 // that member. 0 when no candidate is focusable.
-static WLX_Id wlx_focus_next_stop(const WLX_Candidate_List *prev,
-                                  WLX_Id start_id, bool backward)
+//
+// The walk also says whether the step leaves the ring: *leaves is true when
+// it wraps (the start is the ring's last member going forward, its first
+// going backward, or its only one) and when there is no member at all, and
+// false for a start off the ring, which lands on the first or last member.
+// *layer is the ring's layer, -1 with no member. The Tab walk and the input
+// claims both read it, so the two cannot disagree.
+static WLX_Id wlx_focus_walk(const WLX_Candidate_List *prev, WLX_Id start_id,
+                             bool backward, bool *leaves, int *layer)
 {
     int top = -1;
     for (size_t i = 0; i < prev->count; i++) {
         if (prev->items[i].focusable && prev->items[i].layer > top) top = prev->items[i].layer;
     }
+    *layer = top;
+    *leaves = true;
     if (top < 0) return 0;
 
     bool   have_start = false, have_first = false;
@@ -7894,7 +7953,16 @@ static WLX_Id wlx_focus_next_stop(const WLX_Candidate_List *prev,
     if (!have_start)   target = backward ? last : first;
     else if (backward) target = have_before ? before : last;
     else               target = have_after ? after : first;
+    *leaves = have_start && (backward ? !have_before : !have_after);
     return prev->items[target].id;
+}
+
+static WLX_Id wlx_focus_next_stop(const WLX_Candidate_List *prev,
+                                  WLX_Id start_id, bool backward)
+{
+    bool leaves;
+    int layer;
+    return wlx_focus_walk(prev, start_id, backward, &leaves, &layer);
 }
 
 // Whether a widget of the frame before is a text field.
@@ -7931,17 +7999,24 @@ static inline void wlx_interaction_blur(WLX_Context *ctx, WLX_Interaction *resul
 // no frames meanwhile, since the release brings one; only when the button is up
 // already (an input handler reported the press and the release in one frame)
 // would nothing bring the next.
+static bool wlx_focus_request_declared(const WLX_Context *ctx, const WLX_Candidate_List *prev) {
+    for (size_t i = 0; i < prev->count; i++) {
+        if (prev->items[i].id == ctx->interaction.focus_request_id) return true;
+    }
+    return false;
+}
+
+static bool wlx_focus_request_waits(const WLX_Context *ctx, bool press_held) {
+    return press_held || (ctx->interaction.active_id != 0 && !ctx->interaction.active_is_focus);
+}
+
 static bool wlx_focus_request_due(WLX_Context *ctx, const WLX_Candidate_List *prev, bool press_held) {
     if (ctx->interaction.focus_request_id == 0) return false;
-    bool declared = false;
-    for (size_t i = 0; i < prev->count && !declared; i++) {
-        declared = prev->items[i].id == ctx->interaction.focus_request_id;
-    }
-    if (!declared || ctx->input.mouse_clicked) {
+    if (!wlx_focus_request_declared(ctx, prev) || ctx->input.mouse_clicked) {
         ctx->interaction.focus_request_id = 0;
         return false;
     }
-    if (press_held || (ctx->interaction.active_id != 0 && !ctx->interaction.active_is_focus)) {
+    if (wlx_focus_request_waits(ctx, press_held)) {
         if (!ctx->input.mouse_down) wlx_request_frame(ctx);
         return false;
     }
@@ -7966,6 +8041,57 @@ static void wlx_focus_request_land(WLX_Context *ctx) {
     ctx->interaction.focus_gained_id = id;
 }
 
+// The input claims (WLX_Input_Claims). The wheel half is offered by the
+// wheel sites during the frame (wlx_wheel_offer) and starts over here.
+static void wlx_input_claims_frame_begin(WLX_Context *ctx) {
+    wlx_zero_struct(ctx->input_claims.frame);
+    ctx->input_claims.wheel_y_decided = false;
+    ctx->input_claims.wheel_x_decided = false;
+}
+
+// Whether the next frame would use a Tab (backward: a Shift+Tab), read at
+// wlx_end after the focus GC: list is this frame's candidates, the next
+// frame's ring. It would when an editor holds Tab, a composition is in
+// flight (its Tab is the input method's), a request for the focus would land
+// in the walk's place (by the request's own rules, as far as the end of a
+// frame can know them: the press held now is the next frame's), the ring sits
+// on a layer above the base (a popup keeps its ring), or the walk steps to a
+// stop without leaving the ring.
+static bool wlx_input_claims_tab(const WLX_Context *ctx, const WLX_Candidate_List *list, bool backward) {
+    if (ctx->interaction.active_id != 0 && ctx->interaction.active_consumes_tab) return true;
+    if (ctx->text_entry.composing_id != 0) return true;
+    if (ctx->interaction.focus_request_id != 0
+            && wlx_focus_request_declared(ctx, list)
+            && !wlx_focus_request_waits(ctx, ctx->interaction.press_owner != 0)) {
+        return true;
+    }
+    WLX_Id start_id = ctx->interaction.focus_id != 0
+        ? ctx->interaction.focus_id : ctx->interaction.active_id;
+    bool leaves;
+    int layer;
+    (void)wlx_focus_walk(list, start_id, backward, &leaves, &layer);
+    if (layer > 0) return true;
+    return !leaves;
+}
+
+static bool wlx_input_claims_equal(const WLX_Input_Claims *a, const WLX_Input_Claims *b) {
+    return a->tab == b->tab && a->shift_tab == b->shift_tab
+        && a->wheel_up == b->wheel_up && a->wheel_down == b->wheel_down
+        && a->wheel_left == b->wheel_left && a->wheel_right == b->wheel_right;
+}
+
+// Pushed to the backend only when they changed since the last push.
+static void wlx_input_claims_flush(WLX_Context *ctx) {
+    if (ctx->backend.set_input_claims == NULL) return;
+    const WLX_Candidate_List *list = &ctx->cands[ctx->cand_frame & 1];
+    WLX_Input_Claims claims = ctx->input_claims.frame;
+    claims.tab = wlx_input_claims_tab(ctx, list, false);
+    claims.shift_tab = wlx_input_claims_tab(ctx, list, true);
+    if (wlx_input_claims_equal(&claims, &ctx->input_claims.applied)) return;
+    ctx->input_claims.applied = claims;
+    ctx->backend.set_input_claims(&ctx->input_claims.applied, ctx->backend.user);
+}
+
 // Keyboard focus traversal. The ring is keyboard-modal: a pointer
 // press drops it, and Escape drops it when no widget is active (a
 // focused field's own Escape blur runs in its handler). Tab walks
@@ -7975,8 +8101,22 @@ static void wlx_focus_request_land(WLX_Context *ctx) {
 // composition was held last frame (the frame is the input method's;
 // wlx_begin has rolled that owner into text_entry.composing_prev_id),
 // the frame has a fresh press, a press is held and the next stop is a text
-// field, or a widget's request moves the focus.
+// field, or a widget's request moves the focus. While the keyboard is away
+// (WLX_Input_State.keyboard_away) none of this runs: the ring and the typing
+// focus are dropped.
 static void wlx_arbitrate_focus_ring(WLX_Context *ctx, const WLX_Candidate_List *prev, bool press_held) {
+    // The keyboard is elsewhere (another control of a page the application
+    // shares): no widget holds the keyboard focus in a frame that starts so.
+    // A field being typed in lets go as a press elsewhere would make it, a
+    // request for the focus waits for the keyboard to come back, and a press
+    // held on a widget is the pointer's and goes on.
+    if (ctx->input.keyboard_away) {
+        ctx->interaction.focus_id = 0;
+        if (ctx->interaction.active_id != 0 && ctx->interaction.active_is_focus) {
+            wlx_interaction_release_focus_holder(ctx);
+        }
+        return;
+    }
     if (ctx->input.mouse_clicked) {
         ctx->interaction.focus_id = 0;
     }
@@ -10207,9 +10347,10 @@ static void wlx_frame_read_input(WLX_Context *ctx, WLX_Input_Handler input_handl
 // and report whether it carries a per-frame event. Every field of
 // WLX_Input_State sits on one of two sides:
 //   - held state is folded: the pointer position, the three buttons' down
-//     states, the keys held, the modifiers, which key is the command key, and
-//     the composition string with its cursor and selection. A frame whose held
-//     state differs from the previous frame's asks for the next one;
+//     states, the keys held, the modifiers, which key is the command key,
+//     whether the keyboard is away, and the composition string with its
+//     cursor and selection. A frame whose held state differs from the
+//     previous frame's asks for the next one;
 //   - a one-frame event only raises the flag: a press on any of the three
 //     buttons, wheel motion on either axis, a key press or repeat, committed
 //     text. The frame that carries it asks for the next frame through the
@@ -10222,7 +10363,8 @@ static uint64_t wlx_frame_input_digest(const WLX_Input_State *in, bool *out_even
         || wlx_bools_any(in->keys_pressed, WLX_KEY_COUNT)
         || wlx_bools_any(in->keys_repeated, WLX_KEY_COUNT);
     uint64_t buttons = (in->mouse_down ? 1u : 0u) | (in->mouse_right_down ? 8u : 0u)
-        | (in->mouse_middle_down ? 32u : 0u) | (in->command_is_super ? 64u : 0u);
+        | (in->mouse_middle_down ? 32u : 0u) | (in->command_is_super ? 64u : 0u)
+        | (in->keyboard_away ? 128u : 0u);
     uint64_t h = WLX_FRAME_DIGEST_SEED;
     h = wlx_digest_i32(h, in->mouse_x);
     h = wlx_digest_i32(h, in->mouse_y);
@@ -10313,6 +10455,7 @@ WLXDEF void wlx_begin(WLX_Context *ctx, WLX_Rect r, WLX_Input_Handler input_hand
     ctx->frame_index++;
     wlx_frame_reset_interaction(ctx);
     wlx_text_entry_frame_begin(ctx);
+    wlx_input_claims_frame_begin(ctx);
     // The frame's single backend time sample; adapters may measure time
     // since their own previous call because the core calls exactly once.
     ctx->frame_dt = ctx->backend.get_frame_time != NULL
@@ -10765,6 +10908,7 @@ WLXDEF void wlx_end(WLX_Context *ctx) {
         ctx->interaction.focus_id = 0;
     }
     wlx_text_entry_frame_flush(ctx);
+    wlx_input_claims_flush(ctx);
     wlx_frame_check_balance(ctx);
 
     // The frame digest starts from the text environment: text leaves through
@@ -18275,12 +18419,42 @@ static float wlx_thumb_drag_update(WLX_Context *ctx, WLX_Rect track, WLX_Rect th
 // double-scroll (innermost scrollable wins). The caller gates on
 // wlx_wheel_on; an axis without overflow leaves the delta untouched for
 // the enclosing panel.
+// The input claims' wheel half (WLX_Input_Claims): a site that would take
+// the wheel on an axis says so, on every frame, whether or not a delta
+// arrived. The test is the consume rule's own (overflow on the axis, the
+// pointer on the caller's layer), so the first site to offer on an axis is
+// the one a delta would reach first, and it decides that axis: open toward
+// offset 0 while value is above 0, toward the end while it is short of max.
+// value is the offset after this frame's wheel moved it, the one the next
+// wheel meets. axis names the input field the wheel arrives in (wheel_delta
+// or wheel_delta_x), whatever offset it moves; a positive delta moves value
+// toward 0. Nothing is kept without a set_input_claims callback.
+static void wlx_wheel_offer(WLX_Context *ctx, const float *axis, float value, float max) {
+    if (ctx->backend.set_input_claims == NULL) return;
+    bool vertical = axis == &ctx->input.wheel_delta;
+    bool *decided = vertical ? &ctx->input_claims.wheel_y_decided : &ctx->input_claims.wheel_x_decided;
+    if (*decided || max <= 0.0f || !wlx_pointer_on_current_layer(ctx)) return;
+    *decided = true;
+    bool to_start = value > 0.0f;
+    bool to_end = value < max;
+    if (vertical) {
+        ctx->input_claims.frame.wheel_up = to_start;
+        ctx->input_claims.frame.wheel_down = to_end;
+    } else {
+        ctx->input_claims.frame.wheel_left = to_start;
+        ctx->input_claims.frame.wheel_right = to_end;
+    }
+}
+
 static bool wlx_wheel_consume_axis(WLX_Context *ctx, float *delta,
     float *value, float max, float speed)
 {
-    if (max <= 0.0f || *delta == 0.0f) return false;
-    if (!wlx_pointer_on_current_layer(ctx)) return false;
+    if (max <= 0.0f || *delta == 0.0f || !wlx_pointer_on_current_layer(ctx)) {
+        wlx_wheel_offer(ctx, delta, *value, max);
+        return false;
+    }
     *value = wlx_clampf(*value - *delta * speed, 0.0f, max);
+    wlx_wheel_offer(ctx, delta, *value, max);
     *delta = 0.0f;
     return true;
 }

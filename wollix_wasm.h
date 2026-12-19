@@ -930,6 +930,7 @@ _Static_assert(offsetof(WLX_Input_State, mouse_right_clicked)  == 11,  "WASM INP
 _Static_assert(offsetof(WLX_Input_State, mouse_middle_down)    == 12,  "WASM INPUT_OFFSETS.mouse_middle_down out of sync");
 _Static_assert(offsetof(WLX_Input_State, mouse_middle_clicked) == 13,  "WASM INPUT_OFFSETS.mouse_middle_clicked out of sync");
 _Static_assert(offsetof(WLX_Input_State, command_is_super)     == 14,  "WASM INPUT_OFFSETS.command_is_super out of sync");
+_Static_assert(offsetof(WLX_Input_State, keyboard_away)        == 15,  "WASM INPUT_OFFSETS.keyboard_away out of sync");
 _Static_assert(offsetof(WLX_Input_State, wheel_delta)          == 16,  "WASM INPUT_OFFSETS.wheel_delta out of sync");
 _Static_assert(offsetof(WLX_Input_State, wheel_delta_x)        == 20,  "WASM INPUT_OFFSETS.wheel_delta_x out of sync");
 _Static_assert(offsetof(WLX_Input_State, keys_down)            == 24,  "WASM INPUT_OFFSETS.keys_down out of sync");
@@ -1051,6 +1052,9 @@ static inline void wlx_context_init_wasm(WLX_Context *ctx) {
     // instead of faulting (wlx_begin carries the same check).
     WLX_HARD_ASSERT(ctx != NULL, "wlx_context_init_wasm requires a non-NULL context");
     ctx->backend = wlx_backend_wasm();
+    // A context bound here pushes its input claims again on its next frame;
+    // the host starts from the zero claims.
+    wlx_zero_struct(ctx->input_claims.applied);
     wlx_wasm_text_cache_clear();
 #if WLX_WASM_TEXT_CACHE_CAP > 0
     (void)wlx_cache_env_changed(&g_wlx_wasm_text_cache, ctx->text_env_generation);

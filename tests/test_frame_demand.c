@@ -974,6 +974,7 @@ TEST(frame_input_digest_folds_every_held_field) {
     FD_HELD(in.keys_down[WLX_KEY_A] = true);
     FD_HELD(in.modifiers = WLX_MOD_SHIFT);
     FD_HELD(in.command_is_super = true);
+    FD_HELD(in.keyboard_away = true);
     FD_HELD(in.preedit[0] = 'k');
     FD_HELD(in.preedit_cursor = 1);
     FD_HELD(in.preedit_sel_len = 1);
@@ -985,6 +986,11 @@ TEST(frame_input_digest_folds_every_held_field) {
     b.keys_down[WLX_KEY_Z] = true;
     bool ev = false;
     ASSERT_TRUE(wlx_frame_input_digest(&a, &ev) != wlx_frame_input_digest(&b, &ev));
+    // The two platform facts in one byte each do not fold alike.
+    WLX_Input_State c = base, d = base;
+    c.command_is_super = true;
+    d.keyboard_away = true;
+    ASSERT_TRUE(wlx_frame_input_digest(&c, &ev) != wlx_frame_input_digest(&d, &ev));
 }
 
 // The one-frame fields raise the event and leave the digest as it was, so

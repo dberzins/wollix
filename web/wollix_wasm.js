@@ -42,6 +42,7 @@ export const INPUT_OFFSETS = {
     mouse_middle_down:    12,  // bool (uint8)
     mouse_middle_clicked: 13,  // bool (uint8)
     command_is_super:     14,  // bool (uint8)
+    keyboard_away:        15,  // bool (uint8): the application does not have the keyboard
     wheel_delta:          16,  // float32 (vertical detents, positive = up)
     wheel_delta_x:        20,  // float32 (horizontal detents)
     keys_down:            24,  // bool[64]
@@ -350,6 +351,7 @@ export function writeInputState(buffer, base, input) {
     u8[base + INPUT_OFFSETS.mouse_middle_clicked] =
         (input.middleDown && !input.prevMiddleDown) ? 1 : 0;
     u8[base + INPUT_OFFSETS.command_is_super] = input.commandIsSuper ? 1 : 0;
+    u8[base + INPUT_OFFSETS.keyboard_away] = input.keyboardAway ? 1 : 0;
 
     f32[(base + INPUT_OFFSETS.wheel_delta) >> 2]   = input.wheelDelta;
     f32[(base + INPUT_OFFSETS.wheel_delta_x) >> 2] = input.wheelDeltaX;
@@ -589,6 +591,7 @@ async function main() {
         keysRepeated: new Uint8Array(WLX_KEY_COUNT),
         modifiers: 0,
         commandIsSuper: isApplePlatform(navigator.platform),
+        keyboardAway: false,
         textInput: "",
         // Composition state (WLX_Input_State.preedit*): the whole current
         // composition string, replaced on each update; empty = none. The

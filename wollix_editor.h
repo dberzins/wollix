@@ -2180,24 +2180,32 @@ static void wlx_editor_scroll_wheel(const WLX_Editor_Call *f, WLX_Editor_Scroll 
     // Wheel: the editor under the pointer, with overflow on the wheel's axis,
     // owns the delta and consumes it (innermost scrollable wins); without
     // overflow the delta is left to the enclosing panel. Shift redirects the
-    // wheel to the horizontal axis.
-    if (wlx_wheel_on(ctx, inter) && ctx->input.wheel_delta != 0.0f
-            && wlx_pointer_on_current_layer(ctx)) {
+    // wheel to the horizontal axis. The consume helper checks the delta and
+    // the layer itself, and offers what the wheel would do (the input claims)
+    // on frames without one too.
+    if (wlx_wheel_on(ctx, inter)) {
         if (wlx_mod_down(ctx, WLX_MOD_SHIFT)) {
             wlx_wheel_consume(ctx, &state->scroll_x, max_scroll_x,
                 WLX_WHEEL_SCROLL_SPEED);
         } else if (mode != WLX_EDITOR_MODE_LINEAR) {
             if (mode == WLX_EDITOR_MODE_WRAPPED && eb->wrap_overflow) {
-                // Row-space scrolling: the wheel moves visual rows, not
-                // hard lines, so heavily wrapped regions scroll evenly.
-                // Overshoot past the last row is left for the window
-                // build's bottom clamp.
-                wlx_editor_anchor_scroll_rows(f,
-                    -(ctx->input.wheel_delta * WLX_WHEEL_SCROLL_SPEED));
-                WLX_Editor_Piece p = wlx_editor_anchor_piece(f);
-                *anchor_rows = wlx_editor_wrap_piece_rows(f->wrap_inputs, &p);
-                *scroll_y = wlx_editor_pseudo_scroll_y(f, *anchor_rows);
-                ctx->input.wheel_delta = 0.0f;
+                bool moves = ctx->input.wheel_delta != 0.0f && wlx_pointer_on_current_layer(ctx);
+                if (moves) {
+                    // Row-space scrolling: the wheel moves visual rows, not
+                    // hard lines, so heavily wrapped regions scroll evenly.
+                    // Overshoot past the last row is left for the window
+                    // build's bottom clamp.
+                    wlx_editor_anchor_scroll_rows(f,
+                        -(ctx->input.wheel_delta * WLX_WHEEL_SCROLL_SPEED));
+                    WLX_Editor_Piece p = wlx_editor_anchor_piece(f);
+                    *anchor_rows = wlx_editor_wrap_piece_rows(f->wrap_inputs, &p);
+                    *scroll_y = wlx_editor_pseudo_scroll_y(f, *anchor_rows);
+                }
+                // The pseudo scroll meets its range end exactly at the
+                // document end (wlx_editor_wrap_bottom_pseudo), so the two
+                // say which ways the next wheel would move the rows.
+                wlx_wheel_offer(ctx, &ctx->input.wheel_delta, *scroll_y, max_scroll_y);
+                if (moves) ctx->input.wheel_delta = 0.0f;
             }
         } else {
             float before = *scroll_y;
@@ -2211,7 +2219,7 @@ static void wlx_editor_scroll_wheel(const WLX_Editor_Call *f, WLX_Editor_Scroll 
     // Horizontal wheel (trackpad tilt/swipe): same ownership rule on the
     // horizontal axis; without horizontal overflow the delta is left to
     // the enclosing panel.
-    if (wlx_wheel_on(ctx, inter) && ctx->input.wheel_delta_x != 0.0f) {
+    if (wlx_wheel_on(ctx, inter)) {
         wlx_wheel_consume_x(ctx, &state->scroll_x, max_scroll_x,
             WLX_WHEEL_SCROLL_SPEED);
     }

@@ -65,6 +65,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **An application can show the right command key.** `wlx_command_is_super` is true
   where shortcuts use Cmd, so a menu or a hint can say "Cmd+F" on a Mac and "Ctrl+F"
   elsewhere, in native and web builds.
+- **A backend can learn what the next frame would do with Tab and the wheel.**
+  The optional `set_input_claims` callback, the table's last member, receives a
+  `WLX_Input_Claims` from `wlx_end` when it changes. It says whether the next Tab
+  and Shift+Tab would stay inside, and which ways a wheel would move a scrollable
+  under the pointer. It is for a platform that shares its page with other content.
+  - A table that leaves it `NULL` computes nothing and behaves as before; the
+    contract version stays 3.
+- **A backend can say the keyboard is elsewhere.** `keyboard_away` on
+  `WLX_Input_State`, while true, drops the focus ring and lets go of a field being
+  typed in, and a request for the focus waits until it is false again.
+  - It sits in padding: no other field moves, and the struct keeps its size.
+    False, as zeroed input has it, means what it always did.
 
 ### Changed
 

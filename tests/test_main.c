@@ -66,6 +66,7 @@ static void *test_realloc(void *ptr, size_t size) {
 #include "test_tab_traversal.c"
 // Focus asked for from code: when it moves, who can ask, who comes first.
 #include "test_focus_request.c"
+#include "test_input_claims.c"
 #include "test_content_axis.c"
 #include "test_content_fit.c"
 #include "test_child_report.c"
@@ -473,6 +474,7 @@ int main(int argc, char **argv) {
     RUN_SUITE(cursor_shape);
     RUN_SUITE(tab_traversal);
     RUN_SUITE(focus_request);
+    RUN_SUITE(input_claims);
     RUN_SUITE(content_axis);
     RUN_SUITE(content_fit);
     RUN_SUITE(child_report);

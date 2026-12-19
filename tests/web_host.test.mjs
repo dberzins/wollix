@@ -160,6 +160,7 @@ function freshInput() {
         keysRepeated: new Uint8Array(64),
         modifiers: 0,
         textInput: "", preedit: "", preeditCursor: -1, preeditSel: -1,
+        keyboardAway: false,
     };
 }
 
@@ -224,6 +225,28 @@ test("the input record lands at its offsets and the per-frame fields reset", () 
     }
     assert.equal(u8[base + INPUT_OFFSETS.mouse_middle_clicked], 0, "its neighbours are untouched");
     assert.equal(f32[(base + INPUT_OFFSETS.wheel_delta) >> 2], 0);
+});
+
+test("the keyboard being away is held state, in the byte after the command key", () => {
+    const buf = new ArrayBuffer(2048);
+    const base = 32;
+    const u8 = new Uint8Array(buf);
+    const f32 = new Float32Array(buf);
+    const input = freshInput();
+    writeInputState(buf, base, input);
+    assert.equal(u8[base + INPUT_OFFSETS.keyboard_away], 0, "a page that never says has the keyboard");
+    input.keyboardAway = true;
+    input.wheelDelta = 0.5;
+    for (let frame = 0; frame < 2; frame++) {
+        writeInputState(buf, base, input);
+        assert.equal(u8[base + INPUT_OFFSETS.keyboard_away], 1);
+    }
+    assert.equal(INPUT_OFFSETS.keyboard_away, INPUT_OFFSETS.command_is_super + 1);
+    assert.equal(u8[base + INPUT_OFFSETS.command_is_super], 0, "its neighbours are untouched");
+    assert.equal(f32[(base + INPUT_OFFSETS.wheel_delta) >> 2], 0);
+    input.keyboardAway = false;
+    writeInputState(buf, base, input);
+    assert.equal(u8[base + INPUT_OFFSETS.keyboard_away], 0);
 });
 
 test("committed text past its field is cut at a sequence boundary and terminated", () => {
