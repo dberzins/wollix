@@ -1659,8 +1659,17 @@ async function main() {
     // then takes every touch, as on a full page, until it loses the keyboard
     // or a press lands elsewhere in its document. The browser reads the value
     // when a gesture starts, so it changes between gestures.
+    //
+    // Until then a touch or pen press is held back: the browser decides
+    // whether it is a swipe only after the finger has moved, and the frames
+    // in between would press whatever is under it (a field taking the focus,
+    // a slider jumping to the finger). A press that ends on the canvas is a
+    // tap: it is delivered then, and its release with the next frame. A
+    // swipe the page took ends in pointercancel and delivers nothing.
     const TOUCH_PANS = "pan-x pan-y pinch-zoom";
     let touchEngaged = false;
+    let heldPress = -1;      // the button of a press held back, -1 for none
+    let tapRelease = -1;     // the button of a tap delivered, released after the next frame
     function setTouchEngaged(on) {
         touchEngaged = on;
         canvas.style.touchAction = on ? "none" : TOUCH_PANS;
@@ -1684,7 +1693,8 @@ async function main() {
 
     listen(canvas, "pointerdown", (e) => {
         updatePointerPos(e);
-        setPointerButton(e.button, true);
+        if (shared && e.pointerType !== "mouse" && !touchEngaged) heldPress = e.button;
+        else setPointerButton(e.button, true);
         try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* capture unsupported */ }
         // While a text field has focus the proxy must keep the browser's
         // focus through canvas clicks, or a click mid-composition would blur
@@ -1696,7 +1706,13 @@ async function main() {
 
     listen(canvas, "pointerup", (e) => {
         updatePointerPos(e);
-        setPointerButton(e.button, false);
+        if (heldPress >= 0) {
+            setPointerButton(heldPress, true);
+            tapRelease = heldPress;
+            heldPress = -1;
+        } else {
+            setPointerButton(e.button, false);
+        }
         // A touch that ends here was a tap or a drag the page left to Wollix;
         // one the page took as a swipe ends in pointercancel instead. A pen
         // counts too: where the browser pans the page with a pen, as with a
@@ -1705,14 +1721,10 @@ async function main() {
     });
 
     // The browser took the pointer away (touch became a scroll, the window
-    // lost the device): release every button so nothing stays latched. In a
-    // shared page the pointer leaves the canvas first, so a swipe that the page
-    // took is no click where it started.
+    // lost the device): release every button so nothing stays latched. A
+    // press held back is dropped: the page took it.
     listen(canvas, "pointercancel", () => {
-        if (shared) {
-            input.mouseX = -1;
-            input.mouseY = -1;
-        }
+        heldPress = -1;
         input.mouseDown = false;
         input.rightDown = false;
         input.middleDown = false;
@@ -1727,11 +1739,14 @@ async function main() {
     // claims, as something under the pointer would move; the rest, and
     // Ctrl+wheel (the page's zoom, a trackpad pinch), scroll and zoom the
     // page. The event's position moves the pointer, so the next claims are
-    // for where the wheel is now that the page may have moved under it.
+    // for where the wheel is now that the page may have moved under it. An
+    // event that cannot be cancelled belongs to a scroll the browser already
+    // gave the page (a trackpad gesture that started where nothing was
+    // claimed): taken as well, it would scroll both.
     listen(canvas, "wheel", (e) => {
         if (shared) {
             updatePointerPos(e);
-            if (e.ctrlKey || !wheelClaimed(claims, e.deltaX, e.deltaY)) return;
+            if (!e.cancelable || e.ctrlKey || !wheelClaimed(claims, e.deltaX, e.deltaY)) return;
         }
         e.preventDefault();
         let scale;
@@ -1952,6 +1967,13 @@ async function main() {
         });
         listen(canvas, "blur", onSharedBlur);
         listen(proxy, "blur", onSharedBlur);
+        // The canvas may have the focus already, given before the host was
+        // ready: a click while the module loaded, autofocus, the page's own
+        // script. It has the keyboard then.
+        if (document.activeElement === canvas) {
+            input.keyboardAway = false;
+            wake();
+        }
     }
 
     // Best-effort cross-application paste: a real browser paste gesture refreshes
@@ -2000,6 +2022,11 @@ async function main() {
         writeInputState(memory.buffer, inputPtr, input);
         input.modifiers = heldModifiers;
         tabShift = false;
+        if (tapRelease >= 0) {
+            setPointerButton(tapRelease, false);
+            tapRelease = -1;
+            wake();     // the next frame reports the tap's release
+        }
         if (letGoOfKeys) {
             releaseKeys();
             wake();     // the next frame reports them up

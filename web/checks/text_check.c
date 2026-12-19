@@ -41,7 +41,8 @@
 //                   buttons and a label), over a scroll panel of 40 rows of
 //                   24 px. The driver moves the browser's focus in and out with
 //                   Tab and asks which row holds the focus; it turns the wheel
-//                   over the panel and asks for the panel's offset.
+//                   over the panel and asks for the panel's offset, and it
+//                   binds the context again to see the host's claims reset.
 //
 // Faces: 0 is the default face; 1 is JetBrains Mono, loaded in init in
 // every scenario; 2 is JetBrains Mono Bold and 3 a missing file, both only
@@ -524,6 +525,9 @@ __attribute__((export_name("check_shared_first")))  const char *check_shared_fir
 __attribute__((export_name("check_shared_last")))   const char *check_shared_last(void)  { return g_shared_text[1]; }
 __attribute__((export_name("check_shared_scroll")))  float check_shared_scroll(void) { return g_shared_scroll[0]; }
 __attribute__((export_name("check_shared_scroll_max"))) float check_shared_scroll_max(void) { return g_shared_scroll[1]; }
+// Binds the context again, as an application that re-initialises it would:
+// the host goes back to the zero claims until the next change is pushed.
+__attribute__((export_name("check_shared_rebind"))) void check_shared_rebind(void) { wlx_context_init_wasm(&g_ctx); }
 
 static void shared_frame(void) {
     static const char *names[4] = { "first", "one", "two", "last" };

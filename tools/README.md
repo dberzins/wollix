@@ -98,12 +98,14 @@ scenario as well, its page posting the results back to the script.
   in on the first or last widget and leave past them, from a text field
   too. An HTML field beside a focused Wollix field takes typing and keeps
   the focus. Space and the arrows on an HTML button stay the browser's. A
-  click brings the keyboard back. With `data-wlx-page="whole"` a framed
-  canvas keeps Tab as before. The wheel scrolls a Wollix list only short
-  of its end, the page everywhere else, and Ctrl+wheel is the page's. A
-  swipe on the canvas pans the page and clicks nothing; a tap engages it
-  (`touch-action: none`), and the keyboard leaving or a press elsewhere
-  lets go.
+  click brings the keyboard back, and a canvas the page focused before the
+  module loaded has it from the start. With `data-wlx-page="whole"` a
+  framed canvas keeps Tab as before. The wheel scrolls a Wollix list only
+  short of its end, the page everywhere else, and Ctrl+wheel and a scroll
+  gesture that starts on the page are the page's. A
+  swipe on the canvas pans the page and presses nothing; a tap or a pen
+  tap engages it (`touch-action: none`), and the keyboard leaving or a
+  press elsewhere lets go.
 - **imports**: the published dashboard and gallery modules
   (`--published`) take none of the host's font imports.
 - **first-frame**: the editor's first frame and its measuring, reported

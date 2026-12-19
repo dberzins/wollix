@@ -820,10 +820,10 @@ typedef struct {
     // Optional input claims, for a platform that shares its page (see
     // WLX_Input_Claims). The core pushes them once per frame from wlx_end
     // and only when they changed; an adapter that installs the callback
-    // clears ctx->input_claims.applied when it binds a context, so the next
-    // frame pushes again, and its platform starts from the zero claims (it
-    // claims nothing) until the first push. NULL -> nothing is computed and
-    // the platform is never told.
+    // clears ctx->input_claims.applied when it binds a context and puts its
+    // platform back on the zero claims (it claims nothing), so the two agree
+    // and the next change is pushed. NULL -> nothing is computed and the
+    // platform is never told.
     void (*set_input_claims)(const WLX_Input_Claims *claims, void *user); /* optional */
 } WLX_Backend;
 

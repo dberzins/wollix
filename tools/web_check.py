@@ -71,11 +71,13 @@ Scenarios:
                beside a focused Wollix field takes typing and keeps the focus;
                Space and the arrows on an HTML button stay the browser's; a
                click brings the keyboard back; with data-wlx-page="whole" a
-               framed canvas keeps Tab as before; the wheel scrolls the list
-               short of its end, the page at its end, over empty canvas and
-               with Ctrl held; a swipe pans the page and clicks nothing, a tap
-               or a pen engages the canvas, and the keyboard leaving or a press
-               elsewhere lets go
+               framed canvas keeps Tab as before; a canvas focused before the
+               module loads has the keyboard; a context bound again claims
+               nothing until it pushes; the wheel scrolls the list short of its
+               end, the page at its end, over empty canvas and with Ctrl held,
+               and a scroll gesture that starts on the page stays the page's; a
+               swipe pans the page and presses nothing, a tap or a pen engages
+               the canvas, and the keyboard leaving or a press elsewhere lets go
   imports      the published modules (--published) import no font import and not
                keep_shortcut; the check module, which uses both, does
   first-frame  the editor's first frame, and the measuring inside it
@@ -420,6 +422,7 @@ document.getElementById("frame").src = "index.html?" + inner;
 """
 
 # The canvas beside HTML in one page, told by its attribute that it shares it.
+# beside.html?early=1 focuses the canvas before the module loads.
 BESIDE = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -434,6 +437,8 @@ canvas { display: block; width: 640px; height: 400px; }
 <body>
 <p><button id="before">before</button> <input id="html_field" aria-label="a field of the page"></p>
 <canvas id="wlx-canvas" data-wlx-page="shared"></canvas>
+<script>if (new URLSearchParams(location.search).get("early")) {
+  const c = document.getElementById("wlx-canvas"); c.tabIndex = 0; c.focus(); }</script>
 <p><button id="after">after</button>
 <span id="keeps_focus" onmousedown="event.preventDefault()">a toolbar that keeps the focus</span></p>
 <div class="tall"></div>
@@ -1268,6 +1273,17 @@ def shared_scenario(report, chrome, base_url):
           "Shift+Tab comes back on it (%s) and leaves past the first (%s)"
           % (b_in, b_last, b_out, b_back, b_out_back))
 
+    # ---- A context bound again puts the host back on the zero claims: with
+    # no frame in between, the next Tab is the page's.
+    click_row("#frame", 1)
+    clicked_in = at(F)
+    c.js("%s.__wc.ex.check_shared_rebind()" % F)
+    tab()
+    rebound = at(F)
+    check(clicked_in["page"] == "frame" and clicked_in["away"] == 0 and rebound["page"] == "after",
+          "framed: after a click in the frame (%s), binding the context again leaves nothing claimed, "
+          "so Tab goes to the page (%s)" % (clicked_in, rebound))
+
     # ---- data-wlx-page="whole": the frame keeps Tab, as it always did.
     open_page("framed.html?page=whole", F)
     click_row("#frame", 2)
@@ -1300,6 +1316,22 @@ def shared_scenario(report, chrome, base_url):
     def page_to(y):
         c.js("(() => { window.scrollTo(0, %d); return window.scrollY; })()" % y)
         c.wait(0.3)
+
+    # A trackpad gesture that starts over the gap above the list: the browser
+    # gives the whole scroll to the page (only its first wheel event can be
+    # cancelled), so the list must not move when the page brings it under the
+    # pointer.
+    x, y = frame_point(320, 172)            # the gap between the rows and the list
+    c.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+    c.wait(0.3)
+    c.call("Input.synthesizeScrollGesture", x=x, y=y, xDistance=0, yDistance=-600,
+           gestureSourceType="mouse", speed=600, preventFling=True)
+    c.wait(0.8)
+    gesture = scrolled()
+    check(gesture["page"] > 300 and gesture["panel"] == 0,
+          "framed: a scroll gesture that starts over the gap above the list scrolls the page alone, though "
+          "the page brings the list under the pointer (%s)" % gesture)
+    page_to(0)
 
     # The page moves the list under a still pointer: the wheel's own position
     # moves the pointer, so the claims follow it from the next wheel on.
@@ -1370,7 +1402,14 @@ def shared_scenario(report, chrome, base_url):
         c.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
         c.wait(0.6)
 
+    # The canvas has the keyboard (a mouse click on a button), touch is not
+    # engaged: a swipe from the first field presses nothing, so the field
+    # does not take the focus.
+    click_row("#frame", 2)
     before = touch_action(F)
+    swipe("#frame", 100, SHARED_ROW[0] + 14, -150)
+    field_swipe = at(F)
+    page_to(0)
     clicks_before = clicks(F)
     swipe("#frame", 100, SHARED_ROW[1] + 14, -150)    # from low on the button, upward
     swiped = {"touch": touch_action(F), "clicks": clicks(F) - clicks_before, "page": c.js("window.scrollY")}
@@ -1391,13 +1430,26 @@ def shared_scenario(report, chrome, base_url):
             by_mouse = touch_action(F)
     by_pen = touch_action(F)
     focus("after")
-    check(before in TOUCH_PANS and swiped["touch"] in TOUCH_PANS and swiped["clicks"] == 0
+    check(before in TOUCH_PANS and field_swipe["row"] == 0 and field_swipe["inner"] == "wlx-canvas"
+          and swiped["touch"] in TOUCH_PANS and swiped["clicks"] == 0
           and tapped["touch"] == "none" and tapped["clicks"] == 1 and left in TOUCH_PANS
           and by_mouse in TOUCH_PANS and by_pen == "none",
-          "framed: the canvas starts with the page's panning (%r); a swipe from a button moves the page "
-          "and is no click (%s); a tap on the button clicks it and engages the canvas (%s); the keyboard "
-          "leaving gives the page its panning back (%r); a mouse click then leaves it (%r), a pen tap "
-          "engages it (%r)" % (before, swiped, tapped, left, by_mouse, by_pen))
+          "framed: after a mouse click the canvas keeps the page's panning (%r); a swipe from the first "
+          "field leaves it unfocused (%s); a swipe from a button moves the page and is no click (%s); a tap "
+          "on the button clicks it and engages the canvas (%s); the keyboard leaving gives the page its "
+          "panning back (%r); a mouse click then leaves it (%r), a pen tap engages it (%r)"
+          % (before, field_swipe, swiped, tapped, left, by_mouse, by_pen))
+
+    # ---- Beside HTML, the canvas focused by the page before the module
+    # loaded: it has the keyboard, and Tab walks in it.
+    open_page("beside.html?scenario=shared&early=1", MOD)
+    early = at(MOD)
+    tab()
+    early_tab = at(MOD)
+    check(early["page"] == "wlx-canvas" and early["away"] == 0
+          and early_tab["row"] == 1 and early_tab["page"] == "textarea",
+          "beside: a canvas the page focused before the module loaded has the keyboard (%s), and Tab "
+          "lands on the first row (%s)" % (early, early_tab))
 
     # ---- Beside HTML in one page.
     open_page("beside.html?scenario=shared", MOD)

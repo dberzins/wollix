@@ -500,9 +500,9 @@ frame it assembles a [`WLX_Input_Claims`](#wlx_input_claims) and pushes it
 
 The platform keeps from the page what is claimed and leaves the rest. An
 adapter that installs the callback clears the core's last pushed value,
-`ctx->input_claims.applied`, when it binds a context, and starts from the
-zero claims, which claim nothing. With the callback `NULL`, nothing is
-computed.
+`ctx->input_claims.applied`, when it binds a context, and puts its platform
+back on the zero claims, which claim nothing, so the two agree and the next
+change is pushed. With the callback `NULL`, nothing is computed.
 
 | Callback | Purpose |
 |----------|---------|
@@ -5389,15 +5389,16 @@ In a shared page:
   Over a list or an editor short of its end in the wheel's direction, the
   application scrolls; at its end, over the rest of the canvas, and with
   Ctrl held (the browser's zoom, a trackpad pinch), the page scrolls or
-  zooms. The core says which wheel directions it would use through
-  `set_input_claims`, for where the pointer was at the last frame.
+  zooms. A trackpad gesture that starts where the page scrolls stays the
+  page's to its end. The core says which wheel directions it would use
+  through `set_input_claims`, for where the pointer was at the last frame.
 - **Touch pans the page until a tap.** A swipe that starts on the canvas
-  moves the page and is no click. The first tap goes to the application as
-  usual and engages the canvas: from then on every touch on it is the
-  application's (`touch-action: none`), so sliders, scrollbars and
-  selections drag. The canvas lets go when it loses the keyboard or a press
-  lands elsewhere in its document; the next swipe on it moves the page
-  again.
+  moves the page and presses nothing in the application. The first tap (a
+  finger or a pen) reaches the application as a click when it lifts, and
+  engages the canvas: from then on every touch on it is the application's
+  (`touch-action: none`), so sliders, scrollbars and selections drag. The
+  canvas lets go when it loses the keyboard or a press lands elsewhere in
+  its document; the next swipe on it moves the page again.
 - **A frame that gets the focus hands it to the canvas,** so a page that
   focuses the frame (from a "Run" button, say) lands in the application.
 - **The page owns the canvas's look.** Give the canvas an accessible name
