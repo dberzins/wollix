@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wollix: Woven UI for C</title>
+<meta name="description" content="Wollix: a header-only, immediate-mode UI toolkit for C11 that includes a text editor, with backends for Raylib, SDL3 and the web.">
+<!-- Google Search Console ownership of https://dberzins.github.io/wollix/, the address this page replaces; keep it until the wollix.lv property is verified. -->
+<meta name="google-site-verification" content="7i537MLCIIYfHuuZEnaMKlpKLkWfDDNxRdzACG8qH9s">
+<link rel="canonical" href="https://wollix.lv/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="sitemap" type="application/xml" href="sitemap.xml">
+<link rel="preload" href="fonts/Geist-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/Geist-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Wollix">
+<meta property="og:title" content="Wollix: Woven UI for C">
+<meta property="og:description" content="A header-only, immediate-mode UI toolkit for C11 that includes a text editor, with backends for Raylib, SDL3 and the web.">
+<meta property="og:url" content="https://wollix.lv/">
+<meta property="og:image" content="https://wollix.lv/og-image.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="800">
+<meta property="og:image:alt" content="The Wollix dashboard demo">
+<meta name="twitter:card" content="summary_large_image">
+<!-- What Wollix is, for search engines: a C library whose source is on GitHub. -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Wollix",
+  "description": "A header-only, immediate-mode UI toolkit for C11 that includes a text editor, with backends for Raylib, SDL3 and the web.",
+  "url": "https://wollix.lv/",
+  "codeRepository": "https://github.com/dberzins/wollix",
+  "programmingLanguage": "C",
+  "runtimePlatform": ["Raylib", "SDL3", "WebAssembly"],
+  "softwareVersion": "0.11.0",
+  "license": "https://opensource.org/licenses/MIT",
+  "keywords": "C, C11, header-only, immediate-mode GUI, UI toolkit, text editor, Raylib, SDL3, WebAssembly"
+}
+</script>
+<style>
+@font-face { font-family: "Geist"; src: url("fonts/Geist-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Geist"; src: url("fonts/Geist-Medium.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Geist"; src: url("fonts/Geist-SemiBold.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Geist"; src: url("fonts/Geist-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("fonts/JetBrainsMono-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("fonts/JetBrainsMono-Medium.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+
+/* The "Mechanical Glass" tokens of docs/DESIGN_SYSTEM.md, as the dashboard uses them. */
+:root {
+  --bg: #0f1419;
+  --lowest: #0a0f14;
+  --low: #171c21;
+  --surface: #1b2025;
+  --high: #252a30;
+  --highest: #30353b;
+  --field: rgb(5, 7, 10);
+  --outline: #859399;
+  --outline-v: #3c494e;
+  --accent: #00d1ff;
+  --accent-strong: #4cd6ff;
+  --tertiary: #eb8104;
+  --success: #00b36e;
+  --text: #dee3ea;
+  --muted: #bbc9cf;
+  --on-accent: #0a0f14;
+  --glass-fill: rgba(26, 36, 47, 0.7);
+  --edge-light: rgba(255, 255, 255, 0.12);
+  --edge-dark: rgba(0, 0, 0, 0.35);
+  --sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+  --r-base: 4px;
+  --r-lg: 8px;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 400 16px/1.6 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+a { color: inherit; text-decoration: none; }
+code, kbd, pre { font-family: var(--mono); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+svg.i.solid { fill: currentColor; stroke: none; }
+
+/* backdrop: a 32 px lattice and a cyan light above the hero */
+.backdrop {
+  position: absolute; inset: 0 0 auto 0; height: 1400px; pointer-events: none; z-index: 0;
+  background:
+    radial-gradient(ellipse 60% 40% at 50% 0%, rgba(0, 209, 255, 0.16), transparent 70%),
+    linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px) 0 0 / 32px 32px,
+    linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px) 0 0 / 32px 32px;
+  mask-image: linear-gradient(to bottom, #000 30%, transparent 100%);
+}
+
+.wrap { position: relative; z-index: 1; max-width: 1200px; margin: 0 auto; padding: 0 32px; }
+
+/* nav */
+.nav {
+  position: sticky; top: 0; z-index: 50;
+  background: rgba(15, 20, 25, 0.72);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  border-bottom: 1px solid rgba(255,255,255,0.06);
+}
+.nav .wrap { display: flex; align-items: center; gap: 32px; height: 64px; }
+.brand { display: flex; align-items: baseline; gap: 10px; }
+.brand b { font-size: 22px; font-weight: 700; color: var(--accent); letter-spacing: -0.5px; }
+.brand span { font: 500 11px var(--mono); color: var(--outline); letter-spacing: 1px; }
+.nav nav { display: flex; gap: 24px; margin-left: auto; }
+.nav nav a { font-size: 14px; color: var(--muted); transition: color .15s; }
+.nav nav a:hover { color: var(--text); }
+
+.btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 40px; padding: 0 18px; border-radius: var(--r-base);
+  font: 500 14px var(--sans); cursor: pointer; border: 0; white-space: nowrap;
+  transition: background .15s, box-shadow .15s, color .15s, border-color .15s;
+}
+.btn-primary { background: var(--accent); color: var(--on-accent); font-family: var(--mono); font-size: 13px; letter-spacing: .5px; text-transform: uppercase; }
+.btn-primary:hover { background: var(--accent-strong); box-shadow: 0 0 24px rgba(0,209,255,.35); }
+.btn-ghost {
+  background: var(--glass-fill); color: var(--text);
+  border: 1px solid; border-color: var(--edge-light) var(--edge-dark) var(--edge-dark) var(--edge-light);
+}
+.btn-ghost:hover { border-color: var(--accent); color: var(--accent); }
+.btn-outline { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+.btn-outline:hover { background: rgba(0,209,255,.08); }
+.btn-sm { height: 34px; padding: 0 14px; font-size: 13px; }
+
+/* hero */
+.hero { padding: 88px 0 40px; text-align: center; }
+.eyebrow {
+  display: inline-flex; align-items: center; gap: 10px;
+  font: 500 12px var(--mono); letter-spacing: 1.5px; text-transform: uppercase; color: var(--accent);
+  padding: 6px 14px; border-radius: 999px;
+  background: rgba(0, 209, 255, 0.06); border: 1px solid rgba(0, 209, 255, 0.25);
+}
+.eyebrow i { width: 6px; height: 6px; border-radius: 50%; background: var(--success); box-shadow: 0 0 8px var(--success); }
+.hero h1 {
+  margin: 28px auto 20px; max-width: 14ch;
+  font-size: clamp(48px, 8vw, 88px); line-height: 1; font-weight: 700; letter-spacing: -0.04em;
+}
+.hero h1 em { font-style: normal; color: var(--accent); text-shadow: 0 0 40px rgba(0,209,255,.35); }
+.hero p.lede { max-width: 640px; margin: 0 auto; font-size: 19px; color: var(--muted); }
+.hero p.lede strong { color: var(--text); font-weight: 500; }
+.cta { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; margin-top: 36px; }
+.cta .btn { height: 48px; padding: 0 24px; }
+
+.get {
+  display: inline-flex; align-items: center; gap: 12px; margin-top: 28px;
+  padding: 8px 8px 8px 16px; border-radius: var(--r-base);
+  background: var(--field); border: 1px solid #1a242f;
+  font: 400 13px var(--mono); color: var(--muted); max-width: 100%;
+}
+.get .prompt { color: var(--accent); user-select: none; }
+.get code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.get-note { margin-top: 10px; font-size: 13px; color: var(--outline); }
+.get-note code { color: var(--muted); font-size: 12.5px; }
+.copy {
+  display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: var(--r-base);
+  background: var(--high); border: 0; color: var(--muted); cursor: pointer; flex: none;
+}
+.copy:hover { color: var(--accent); }
+.copy.done { color: var(--success); }
+
+/* the demo window */
+.demo-section { padding: 48px 0 24px; }
+.demo {
+  position: relative; border-radius: var(--r-lg); overflow: hidden;
+  background: var(--lowest);
+  border: 1px solid; border-color: rgba(255,255,255,.14) rgba(0,0,0,.5) rgba(0,0,0,.5) rgba(255,255,255,.14);
+  box-shadow: 0 0 0 1px rgba(0,209,255,.12), 0 40px 120px -20px rgba(0,209,255,.22), 0 30px 60px -30px #000;
+}
+.demo-bar {
+  display: flex; align-items: center; gap: 16px; height: 44px; padding: 0 12px 0 16px;
+  background: linear-gradient(to bottom, #1d242b, #151a20); border-bottom: 1px solid rgba(255,255,255,.06);
+  font: 500 12px var(--mono); color: var(--outline);
+}
+.dots { display: flex; gap: 6px; }
+.dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--highest); }
+.dots i:nth-child(1) { background: #cf2c2c99; } .dots i:nth-child(2) { background: #eb810499; } .dots i:nth-child(3) { background: #00b36e99; }
+.tabs { display: flex; gap: 2px; margin: 0 auto; padding: 3px; border-radius: 6px; background: var(--field); }
+.tabs button {
+  font: 500 12px var(--mono); letter-spacing: .5px; color: var(--muted);
+  background: transparent; border: 0; padding: 5px 14px; border-radius: 4px; cursor: pointer; white-space: nowrap;
+}
+.tabs button[aria-pressed="true"] { background: var(--high); color: var(--accent); box-shadow: inset 0 1px 0 rgba(255,255,255,.06); }
+.demo-bar .file { min-width: 150px; }
+.demo-bar .open { display: inline-flex; align-items: center; gap: 6px; min-width: 150px; justify-content: flex-end; color: var(--muted); }
+.demo-bar .open:hover { color: var(--accent); }
+.demo-bar .open svg { width: 14px; height: 14px; }
+.stage { position: relative; aspect-ratio: 16 / 10; background: var(--bg); }
+.stage img, .stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+.stage img { object-fit: cover; transition: filter .3s; }
+.stage .veil {
+  position: absolute; inset: 0; display: grid; place-items: center; z-index: 1;
+  background: radial-gradient(circle at center, rgba(10,15,20,.35), rgba(10,15,20,.75));
+  cursor: pointer; border: 0; width: 100%; color: inherit; font: inherit;
+}
+.stage:hover img { filter: saturate(1.15); }
+.play { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.play .ring {
+  width: 84px; height: 84px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--accent); color: var(--on-accent);
+  box-shadow: 0 0 0 10px rgba(0,209,255,.15), 0 0 48px rgba(0,209,255,.55);
+  transition: transform .2s;
+}
+.veil:hover .ring { transform: scale(1.06); }
+.play .ring svg { width: 32px; height: 32px; margin-left: 4px; }
+.play b { font: 500 13px var(--mono); letter-spacing: 1.5px; text-transform: uppercase; color: var(--text); }
+.play small { font-size: 13px; color: var(--muted); }
+.play small .narrow { display: none; }
+/* Over the running demo while the visitor is elsewhere on the page: the
+   wheel scrolls the page, and a click hands the demo the pointer again. */
+.stage .shield {
+  position: absolute; inset: 0; z-index: 2; display: grid; place-items: end center; padding-bottom: 16px;
+  background: transparent; border: 0; width: 100%; cursor: pointer; color: inherit; font: inherit;
+}
+.stage .shield[hidden] { display: none; }
+.stage .shield span {
+  font: 500 12px var(--mono); letter-spacing: .5px; color: var(--text);
+  padding: 6px 12px; border-radius: var(--r-base); background: rgba(10,15,20,.85); border: 1px solid var(--outline-v);
+  opacity: 0; transition: opacity .2s;
+}
+.stage .shield:hover span, .stage .shield:focus-visible span { opacity: 1; }
+.stage .nojs {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; padding: 14px 18px;
+  background: rgba(10,15,20,.85); font-size: 14px; color: var(--muted); text-align: center;
+}
+.stage .nojs a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.demo-caption { margin: 14px auto 0; max-width: 80ch; text-align: center; font: 400 12px/1.7 var(--mono); color: var(--outline); letter-spacing: .5px; }
+.demo-caption kbd { padding: 1px 6px; border-radius: 3px; background: var(--high); color: var(--muted); font-size: 11px; }
+
+/* at a glance, after the dashboard's cards */
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; padding: 56px 0 24px; }
+.glass {
+  background: var(--glass-fill); border-radius: var(--r-lg);
+  border: 1px solid; border-color: var(--edge-light) var(--edge-dark) var(--edge-dark) var(--edge-light);
+}
+.kpi { padding: 20px 20px 18px; }
+.kpi .lbl { display: flex; justify-content: space-between; font: 500 11px var(--mono); letter-spacing: 1.5px; text-transform: uppercase; color: var(--muted); }
+.kpi .lbl svg { width: 16px; height: 16px; color: var(--accent); }
+.kpi .val { display: flex; align-items: baseline; gap: 10px; margin: 14px 0 14px; }
+.kpi .val b { font-size: 44px; line-height: 1; font-weight: 700; letter-spacing: -1px; }
+.kpi .val span { font: 500 13px var(--mono); color: var(--accent); }
+.seg { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
+.seg i { height: 6px; border-radius: 1px; background: var(--highest); }
+.seg i.on { background: var(--accent); box-shadow: 0 0 6px rgba(0,209,255,.6); }
+
+/* sections */
+section.block { padding: 96px 0 0; }
+.sec-head { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin-bottom: 36px; }
+.sec-head .k { font: 500 12px var(--mono); letter-spacing: 2px; text-transform: uppercase; color: var(--accent); margin-bottom: 12px; }
+.sec-head h2 { font-size: clamp(30px, 4vw, 40px); line-height: 1.15; font-weight: 600; letter-spacing: -0.02em; max-width: 22ch; }
+.sec-head p { color: var(--muted); max-width: 46ch; }
+
+.features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.feature { padding: 24px; transition: border-color .2s; position: relative; overflow: hidden; }
+.feature:hover { border-color: rgba(0,209,255,.4); }
+.feature::after {
+  content: ""; position: absolute; inset: auto -40% -60% auto; width: 200px; height: 200px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(0,209,255,.10), transparent 70%); opacity: 0; transition: opacity .3s;
+}
+.feature:hover::after { opacity: 1; }
+.feature .ic {
+  width: 40px; height: 40px; border-radius: var(--r-base); display: grid; place-items: center;
+  background: rgba(0,209,255,.08); color: var(--accent); margin-bottom: 18px;
+}
+.feature .ic.orange { background: rgba(235,129,4,.12); color: var(--tertiary); }
+.feature h3 { font-size: 18px; font-weight: 600; margin-bottom: 8px; }
+.feature p { font-size: 14.5px; color: var(--muted); line-height: 1.55; }
+.feature code { font-size: 12.5px; color: var(--accent-strong); }
+
+/* quick start */
+.qs { display: grid; grid-template-columns: 5fr 7fr; gap: 40px; align-items: start; }
+.steps { list-style: none; counter-reset: s; display: grid; gap: 24px; }
+.steps li { counter-increment: s; display: grid; grid-template-columns: 40px 1fr; gap: 16px; }
+.steps li::before {
+  content: "0" counter(s); font: 500 13px var(--mono); color: var(--accent);
+  width: 40px; height: 40px; display: grid; place-items: center; border-radius: var(--r-base);
+  border: 1px solid rgba(0,209,255,.3); background: rgba(0,209,255,.05);
+}
+.steps h3 { font-size: 17px; font-weight: 600; margin: 8px 0 6px; }
+.steps p { font-size: 14.5px; color: var(--muted); }
+.steps code { font-size: 13px; color: var(--accent-strong); }
+
+.code { overflow: hidden; min-width: 0; }
+.code-bar { display: flex; align-items: center; height: 44px; padding: 0 8px; border-bottom: 1px solid rgba(255,255,255,.06); }
+.code-bar .tabs { margin: 0; }
+.code-bar .copy { margin-left: auto; }
+.code pre { padding: 20px 24px; overflow: auto; font-size: 13px; line-height: 1.7; color: #c9d4dc; background: rgba(5,7,10,.6); }
+.code pre[hidden] { display: none; }
+.tk-k { color: #ff7ab2; } .tk-t { color: #4cd6ff; } .tk-f { color: #e6c07b; } .tk-s { color: #a5e075; }
+.tk-n { color: #f5a35b; } .tk-c { color: #5f7480; font-style: italic; } .tk-p { color: #c792ea; } .tk-o { color: #89ddff; }
+
+/* backends */
+.backends { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.backend { padding: 24px; display: grid; gap: 14px; align-content: start; }
+.backend .top { display: flex; align-items: center; justify-content: space-between; }
+.backend h3 { font-size: 20px; font-weight: 600; }
+.chip { font: 500 11px var(--mono); letter-spacing: 1px; text-transform: uppercase; padding: 3px 8px; border-radius: 2px; color: var(--success); background: rgba(0,179,110,.12); }
+.backend p { font-size: 14.5px; color: var(--muted); }
+.backend p code { color: var(--accent-strong); font-size: 13px; }
+.backend code.file { display: block; font-size: 13px; color: var(--accent-strong); padding: 10px 12px; border-radius: var(--r-base); background: var(--field); border: 1px solid #1a242f; }
+
+.widgets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 32px; list-style: none; }
+.widgets li {
+  font-size: 13.5px; color: var(--muted); padding: 6px 12px; border-radius: var(--r-base);
+  background: var(--low); border: 1px solid var(--outline-v);
+}
+
+/* notice and the closing call */
+.notice {
+  display: flex; gap: 16px; align-items: flex-start; margin-top: 96px; padding: 20px 24px; border-radius: var(--r-lg);
+  background: rgba(235,129,4,.06); border: 1px solid rgba(235,129,4,.35); border-left-width: 3px;
+}
+.notice svg { color: var(--tertiary); margin-top: 3px; }
+.notice b { font: 500 12px var(--mono); letter-spacing: 1.5px; text-transform: uppercase; color: var(--tertiary); display: block; margin-bottom: 4px; }
+.notice p { font-size: 14.5px; color: var(--muted); }
+.notice a { color: var(--text); text-decoration: underline; text-decoration-color: var(--outline-v); text-underline-offset: 3px; }
+
+.final { margin: 96px 0 0; padding: 64px 48px; text-align: center; position: relative; overflow: hidden; }
+.final::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(ellipse 50% 80% at 50% 120%, rgba(0,209,255,.22), transparent 70%);
+}
+.final h2 { position: relative; font-size: clamp(30px, 4vw, 44px); font-weight: 700; letter-spacing: -0.03em; margin-bottom: 12px; }
+.final p { position: relative; color: var(--muted); margin-bottom: 32px; }
+.final .cta { position: relative; margin-top: 0; }
+
+footer { margin-top: 96px; border-top: 1px solid rgba(255,255,255,.06); padding: 40px 0 56px; }
+footer .wrap { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 32px; }
+footer h2 { font: 500 11px var(--mono); letter-spacing: 1.5px; text-transform: uppercase; color: var(--outline); margin-bottom: 14px; }
+footer ul { list-style: none; display: grid; gap: 8px; }
+footer li a { font-size: 14px; color: var(--muted); }
+footer li a:hover { color: var(--accent); }
+footer .fine { font-size: 13px; color: var(--outline); margin-top: 12px; max-width: 34ch; }
+
+@media (max-width: 960px) {
+  .nav nav { display: none; }
+  .nav .btn { margin-left: auto; }
+  .kpis { grid-template-columns: repeat(2, 1fr); }
+  .features, .backends { grid-template-columns: 1fr 1fr; }
+  .qs { grid-template-columns: 1fr; }
+  footer .wrap { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 640px) {
+  .wrap { padding: 0 20px; }
+  .hero { padding-top: 56px; }
+  .features, .backends, .kpis { grid-template-columns: 1fr; }
+  .demo-bar .file, .demo-bar .open span { display: none; }
+  .demo-bar .open { min-width: 0; }
+  .demo-bar { gap: 8px; }
+  .tabs button { padding: 5px 10px; }
+  .play small .wide { display: none; }
+  .play small .narrow { display: inline; }
+  .sec-head { flex-direction: column; align-items: start; }
+  .final { padding: 48px 24px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition: none !important; }
+}
+</style>
+<!-- Without script the demo cannot run and nothing can be copied: hide those controls. -->
+<noscript><style>.stage .veil, .demo-bar .tabs, .copy { display: none !important; }</style></noscript>
+</head>
+<body>
+<div class="backdrop" aria-hidden="true"></div>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="#top"><b>Wollix</b><span>v0.11.0</span></a>
+    <nav aria-label="Sections">
+      <a href="#demo">Live demo</a>
+      <a href="#features">Features</a>
+      <a href="#quick-start">Quick start</a>
+      <a href="#backends">Backends</a>
+      <a href="https://github.com/dberzins/wollix/blob/main/docs/API_REFERENCE.md">Docs</a>
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/dberzins/wollix">
+      <svg class="i solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      GitHub
+    </a>
+  </div>
+</header>
+
+<main id="top">
+  <div class="wrap">
+    <section class="hero">
+      <span class="eyebrow"><i></i>Header-only &middot; Immediate-mode &middot; C11</span>
+      <h1>Woven UI <em>for&nbsp;C.</em></h1>
+      <p class="lede">
+        <strong>Wollix</strong> is a header-only, immediate-mode UI toolkit for C11 that includes a text editor,
+        with backends for Raylib, SDL3 and the web. Define rows, columns, and grids, and widgets interlock into place.
+      </p>
+      <div class="cta">
+        <a class="btn btn-primary" href="#demo">
+          <svg class="i solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>
+          Run the live demo
+        </a>
+        <a class="btn btn-ghost" href="https://github.com/dberzins/wollix">View on GitHub</a>
+      </div>
+      <div class="get">
+        <span class="prompt">$</span>
+        <code id="get-cmd">curl -LO https://raw.githubusercontent.com/dberzins/wollix/v0.11.0/wollix.h</code>
+        <button class="copy" type="button" data-copy="#get-cmd" aria-label="Copy the command">
+          <svg class="i" viewBox="0 0 24 24" style="width:15px;height:15px" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+        </button>
+      </div>
+      <p class="get-note">The core header. Add the adapter for your backend beside it, such as <code>wollix_raylib.h</code>.</p>
+    </section>
+
+    <section class="demo-section" id="demo" aria-label="Live demo">
+      <div class="demo" data-demo>
+        <div class="demo-bar">
+          <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+          <span class="file" data-file>dashboard.wasm</span>
+          <div class="tabs" role="group" aria-label="Choose a demo">
+            <button type="button" aria-pressed="true" data-tab="dashboard">Dashboard</button>
+            <button type="button" aria-pressed="false" data-tab="gallery">Widget gallery</button>
+          </div>
+          <a class="open" data-open href="dashboard/" target="_blank" rel="noopener">
+            <span>Open in a new tab</span>
+            <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+          </a>
+        </div>
+        <div class="stage" data-stage>
+          <button class="veil" type="button" data-run aria-label="Run the live demo">
+            <span class="play">
+              <span class="ring"><svg class="i solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg></span>
+              <b>Run in your browser</b>
+              <small><span class="wide">The real C code, compiled to WebAssembly</span><span class="narrow">Made for a desktop: opens in a new tab</span></small>
+            </span>
+          </button>
+          <button class="shield" type="button" data-shield hidden tabindex="-1"><span>Click to use the demo</span></button>
+          <img data-poster src="posters/dashboard.png" alt="The Wollix dashboard demo" width="1280" height="800">
+          <noscript><p class="nojs">The live demos need JavaScript: open the <a href="dashboard/">dashboard</a> or the <a href="gallery/">widget gallery</a> in a page of its own.</p></noscript>
+        </div>
+      </div>
+      <p class="demo-caption">Not a video: every pixel is drawn by Wollix on a canvas. Inside the demo, <kbd>Tab</kbd> moves between its widgets;
+        <kbd>F6</kbd> leaves it for the address bar, and <kbd>Tab</kbd> from there comes back to this page.</p>
+    </section>
+
+    <section class="kpis" aria-label="Wollix at a glance">
+      <div class="kpi glass">
+        <div class="lbl">Core header <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg></div>
+        <div class="val"><b>1</b><span>wollix.h, +4 optional</span></div>
+        <div class="seg" aria-hidden="true"><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+      <div class="kpi glass">
+        <div class="lbl">Dependencies <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 7.703 4.734a2 2 0 0 0 1.994 0L20.7 7"/></svg></div>
+        <div class="val"><b>0</b><span>in the core</span></div>
+        <div class="seg" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+      <div class="kpi glass">
+        <div class="lbl">Backends <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg></div>
+        <div class="val"><b>3</b><span>raylib &middot; sdl3 &middot; web</span></div>
+        <div class="seg" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+      <div class="kpi glass">
+        <div class="lbl">Editor envelope <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16"/><path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2"/><path d="M9 20h6"/></svg></div>
+        <div class="val"><b>10</b><span>MB &middot; 1M lines</span></div>
+        <div class="seg" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></div>
+      </div>
+    </section>
+
+    <section class="block" id="features">
+      <div class="sec-head">
+        <div>
+          <div class="k">// What's in the header</div>
+          <h2>Everything a tool UI needs, in one include.</h2>
+        </div>
+        <p>Immediate mode: describe the UI every frame, keep your own state, and let Wollix handle layout, input and drawing.</p>
+      </div>
+      <div class="features">
+        <article class="feature glass">
+          <div class="ic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/><path d="M15 3v18"/></svg></div>
+          <h3>Woven layout</h3>
+          <p>Rows, columns, fixed and auto-growing grids, splits, panels and scroll panels. Slots size by pixels, percent, flex or content, and widgets fill them.</p>
+        </article>
+        <article class="feature glass">
+          <div class="ic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h-1a2 2 0 0 1-2-2 2 2 0 0 1-2 2H6"/><path d="M13 8h7a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-7"/><path d="M5 16H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h1"/><path d="M6 4h1a2 2 0 0 1 2 2 2 2 0 0 1 2-2h1"/><path d="M9 6v12"/></svg></div>
+          <h3>A real text editor</h3>
+          <p><code>wollix_editor.h</code> edits documents at O(viewport) frame cost up to 10&nbsp;MB / 1M lines, with a per-span colour hook for syntax highlighting.</p>
+        </article>
+        <article class="feature glass">
+          <div class="ic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg></div>
+          <h3>Popups on layers</h3>
+          <p>Dropdowns, tooltips, menus with submenus and custom overlays. The topmost widget under the pointer owns the press and the hover.</p>
+        </article>
+        <article class="feature glass">
+          <div class="ic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/></svg></div>
+          <h3>Keyboard and input methods</h3>
+          <p>A Tab ring with a focus ring and Enter and Space activation. Input methods and dead keys are drawn inline on SDL3 and in the browser, and the caret moves by grapheme.</p>
+        </article>
+        <article class="feature glass">
+          <div class="ic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg></div>
+          <h3>Undo everywhere</h3>
+          <p>Every text widget, the input box, the textarea and the editor, keeps a bounded undo journal, with typing runs coalesced and the caret restored exactly.</p>
+        </article>
+        <article class="feature glass">
+          <div class="ic orange"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></div>
+          <h3>Frames on demand</h3>
+          <p>One opt-in call per backend lets the loop rest until a frame is needed. An untouched application then draws no frames and uses no processor time.</p>
+        </article>
+        <article class="feature glass">
+          <div class="ic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"/><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/></svg></div>
+          <h3>Themes and decoration</h3>
+          <p>Dark, light and glass presets. Containers take per-side borders, per-corner rounding, vertical gradient fills, glow and shadow.</p>
+        </article>
+        <article class="feature glass">
+          <div class="ic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg></div>
+          <h3>Performance you can see</h3>
+          <p>An opt-in <code>WLX_PERF</code> build reports frame timings, command histograms, text counters and arena high-water marks.</p>
+        </article>
+        <article class="feature glass">
+          <div class="ic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg></div>
+          <h3>C11, callable from C++</h3>
+          <p>Named options like <code>.height = 40</code> in C. From C++, options come from <code>wlx_&lt;widget&gt;_opt_defaults()</code> and the call goes through the widget's <code>_impl</code> function.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="block" id="quick-start">
+      <div class="sec-head">
+        <div>
+          <div class="k">// Quick start</div>
+          <h2>From zero to a window in one file.</h2>
+        </div>
+      </div>
+      <div class="qs">
+        <ol class="steps">
+          <li><div><h3>Drop in the headers</h3><p>Copy <code>wollix.h</code> and the adapter for your backend, <code>wollix_raylib.h</code> here, into your project. There is nothing to build or link for Wollix itself.</p></div></li>
+          <li><div><h3>Implement it once</h3><p>Define <code>WOLLIX_IMPLEMENTATION</code> in exactly one C file before the include.</p></div></li>
+          <li><div><h3>Describe the UI every frame</h3><p>Open a layout, call widgets in order, and act on their return values. State lives in your own variables.</p></div></li>
+          <li><div><h3>Build it for your platform</h3><p>The same UI code builds natively against Raylib or SDL3, and for the browser as bare WASM32 with no libc.</p></div></li>
+        </ol>
+        <div class="code glass" data-code>
+          <div class="code-bar">
+            <div class="tabs" role="group" aria-label="Code sample">
+              <button type="button" aria-pressed="true" data-pane="c">hello.c</button>
+              <button type="button" aria-pressed="false" data-pane="sh">build</button>
+            </div>
+            <button class="copy" type="button" data-copy-pane aria-label="Copy the code">
+              <svg class="i" viewBox="0 0 24 24" style="width:15px;height:15px" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+            </button>
+          </div>
+<pre data-pane-id="c"><code><span class="tk-p">#include</span> <span class="tk-s">&lt;stdio.h&gt;</span>
+<span class="tk-p">#include</span> <span class="tk-s">&lt;raylib.h&gt;</span>
+<span class="tk-p">#define</span> WOLLIX_IMPLEMENTATION
+<span class="tk-p">#include</span> <span class="tk-s">"wollix.h"</span>
+<span class="tk-p">#include</span> <span class="tk-s">"wollix_raylib.h"</span>
+
+<span class="tk-t">int</span> <span class="tk-f">main</span>(<span class="tk-t">void</span>) {
+    <span class="tk-f">InitWindow</span>(<span class="tk-n">800</span>, <span class="tk-n">600</span>, <span class="tk-s">"Hello wollix.h"</span>);
+    <span class="tk-f">SetTargetFPS</span>(<span class="tk-n">60</span>);
+
+    <span class="tk-t">WLX_Context</span> ctx = {<span class="tk-n">0</span>};
+    <span class="tk-f">wlx_context_init_raylib</span>(&amp;ctx);
+
+    <span class="tk-t">float</span> slider_val = <span class="tk-n">0.5f</span>;
+    <span class="tk-t">bool</span>  checked    = <span class="tk-k">false</span>;
+
+    <span class="tk-k">while</span> (!<span class="tk-f">WindowShouldClose</span>()) {
+        <span class="tk-t">WLX_Rect</span> root = <span class="tk-f">wlx_raylib_root_rect</span>();   <span class="tk-c">// units: the screen size</span>
+        <span class="tk-f">wlx_begin</span>(&amp;ctx, root, wlx_process_raylib_input);
+
+        <span class="tk-f">BeginDrawing</span>();
+        <span class="tk-f">ClearBackground</span>((<span class="tk-t">Color</span>){<span class="tk-n">18</span>, <span class="tk-n">18</span>, <span class="tk-n">18</span>, <span class="tk-n">255</span>});
+
+        <span class="tk-f">wlx_layout_begin</span>(&amp;ctx, <span class="tk-n">4</span>, WLX_VERT, <span class="tk-o">.padding</span> = <span class="tk-n">8</span>);
+
+            <span class="tk-f">wlx_label</span>(&amp;ctx, <span class="tk-s">"Hello, wollix.h!"</span>, <span class="tk-o">.font_size</span> = <span class="tk-n">24</span>, <span class="tk-o">.content_align</span> = WLX_CENTER);
+
+            <span class="tk-k">if</span> (<span class="tk-f">wlx_button</span>(&amp;ctx, <span class="tk-s">"Click me"</span>, <span class="tk-o">.height</span> = <span class="tk-n">40</span>))
+                <span class="tk-f">printf</span>(<span class="tk-s">"clicked!\n"</span>);
+
+            <span class="tk-f">wlx_checkbox</span>(&amp;ctx, <span class="tk-s">"Enable feature"</span>, &amp;checked);
+
+            <span class="tk-f">wlx_slider</span>(&amp;ctx, <span class="tk-s">"Volume"</span>, &amp;slider_val,
+                <span class="tk-o">.min_value</span> = <span class="tk-n">0.0f</span>, <span class="tk-o">.max_value</span> = <span class="tk-n">1.0f</span>);
+
+        <span class="tk-f">wlx_layout_end</span>(&amp;ctx);
+
+        <span class="tk-f">wlx_end</span>(&amp;ctx);
+        <span class="tk-f">EndDrawing</span>();
+        <span class="tk-f">wlx_raylib_wait_frame</span>(&amp;ctx);   <span class="tk-c">// rest until a frame is needed</span>
+    }
+
+    <span class="tk-f">wlx_context_destroy</span>(&amp;ctx);
+    <span class="tk-f">CloseWindow</span>();
+}</code></pre>
+<pre data-pane-id="sh" hidden><code><span class="tk-c"># clang (Linux; Raylib installed in ~/opt/raylib)</span>
+clang -I. -Wno-initializer-overrides -I ~/opt/raylib/include -o hello hello.c \
+      -L ~/opt/raylib/lib -lraylib -lm -lpthread -ldl -lrt -lX11
+
+<span class="tk-c"># gcc: the same command, with these two switches in place of</span>
+<span class="tk-c"># -Wno-initializer-overrides</span>
+gcc -I. -Wno-override-init -Wno-override-init-side-effects ...
+
+<span class="tk-c"># MSVC (Visual Studio 2019 16.8 or later): compile the C file with</span>
+cl /std:c11 /Zc:preprocessor hello.c ...</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="backends">
+      <div class="sec-head">
+        <div>
+          <div class="k">// Backends</div>
+          <h2>One UI. Desktop and browser.</h2>
+        </div>
+        <p>Each adapter is a single header too, included after <code>wollix.h</code>.</p>
+      </div>
+      <div class="backends">
+        <article class="backend glass">
+          <div class="top"><h3>Raylib</h3><span class="chip">Included</span></div>
+          <p>Fonts through <code>wlx_font_from_raylib()</code>. The quickest way to a desktop window.</p>
+          <code class="file">#include "wollix_raylib.h"</code>
+        </article>
+        <article class="backend glass">
+          <div class="top"><h3>SDL3</h3><span class="chip">Included</span></div>
+          <p>TrueType fonts through SDL3_ttf, input methods drawn inline, and the system's pointer shapes.</p>
+          <code class="file">#include "wollix_sdl3.h"</code>
+        </article>
+        <article class="backend glass">
+          <div class="top"><h3>WebAssembly</h3><span class="chip">Included</span></div>
+          <p>Bare WASM32 with no libc (a small shim ships in <code>web/</code>), and a JavaScript host that draws through canvas 2D. The demos on this page run on it.</p>
+          <code class="file">#include "wollix_wasm.h"</code>
+        </article>
+      </div>
+      <ul class="widgets" aria-label="Built-in widgets">
+        <li>label</li><li>button</li><li>checkbox</li><li>toggle</li><li>radio</li><li>input box</li>
+        <li>textarea</li><li>editor</li><li>slider</li><li>progress bar</li><li>image</li><li>separator</li>
+        <li>dropdown</li><li>tooltip</li><li>menu</li><li>overlay</li><li>scroll panel</li><li>list clipper</li>
+        <li>split</li><li>panel</li><li>grid</li><li>auto grid</li>
+      </ul>
+    </section>
+
+    <aside class="notice" aria-label="Project status">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+      <div>
+        <b>Pre-1.0 &middot; v0.11.0</b>
+        <p>Wollix is a work in progress and has not reached 1.0. Until the API is frozen for 1.0, a minor release (0.x.0) can change an existing name, default or signature; every such change is listed in the <a href="https://github.com/dberzins/wollix/blob/main/CHANGELOG.md">changelog</a> with its migration. A patch release (0.x.y) does not break anything.</p>
+      </div>
+    </aside>
+
+    <section class="final glass">
+      <h2>Weave your first window.</h2>
+      <p>MIT licensed. One core header. Read the source, open an issue, or star the repository.</p>
+      <div class="cta">
+        <a class="btn btn-primary" href="https://github.com/dberzins/wollix">Star on GitHub</a>
+        <a class="btn btn-outline" href="https://github.com/dberzins/wollix/releases/tag/v0.11.0">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>
+          Download v0.11.0
+        </a>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <a class="brand" href="#top"><b>Wollix</b><span>v0.11.0</span></a>
+      <p class="fine">Woven UI for C. A header-only, immediate-mode UI toolkit for C11. MIT licensed.</p>
+    </div>
+    <div>
+      <h2>Project</h2>
+      <ul>
+        <li><a href="https://github.com/dberzins/wollix">Repository</a></li>
+        <li><a href="https://github.com/dberzins/wollix/releases">Releases</a></li>
+        <li><a href="https://github.com/dberzins/wollix/blob/main/CHANGELOG.md">Changelog</a></li>
+        <li><a href="https://github.com/dberzins/wollix/issues">Issues</a></li>
+        <li><a href="https://github.com/dberzins/wollix/blob/main/SECURITY.md">Security policy</a></li>
+        <li><a href="https://github.com/dberzins/wollix/blob/main/LICENSE">License</a></li>
+      </ul>
+    </div>
+    <div>
+      <h2>Docs</h2>
+      <ul>
+        <li><a href="https://github.com/dberzins/wollix/blob/main/docs/API_REFERENCE.md">API reference</a></li>
+        <li><a href="https://github.com/dberzins/wollix/blob/main/docs/WIDGETS.md">Widgets</a></li>
+        <li><a href="https://github.com/dberzins/wollix/blob/main/docs/LAYOUT_MODEL.md">Layout model</a></li>
+        <li><a href="https://github.com/dberzins/wollix/blob/main/docs/DESIGN_SYSTEM.md">Design system</a></li>
+      </ul>
+    </div>
+    <div>
+      <h2>Demos</h2>
+      <ul>
+        <li><a href="dashboard/">Dashboard</a></li>
+        <li><a href="gallery/">Widget gallery</a></li>
+        <li><a href="https://github.com/dberzins/wollix/tree/main/demos">Demo sources</a></li>
+      </ul>
+    </div>
+  </div>
+</footer>
+
+<script>
+// The live demo: a poster until asked, then the real WASM build in a frame.
+const DEMOS = {
+  dashboard: { url: "dashboard/", poster: "posters/dashboard.png", file: "dashboard.wasm", alt: "The Wollix dashboard demo" },
+  gallery:   { url: "gallery/",   poster: "posters/gallery.png",   file: "gallery.wasm",   alt: "The Wollix widget gallery" },
+};
+// Below this width the demos are opened in a tab of their own.
+const narrow = window.matchMedia("(max-width: 640px)");
+
+document.querySelectorAll("[data-demo]").forEach(root => {
+  const stage = root.querySelector("[data-stage]");
+  const poster = root.querySelector("[data-poster]");
+  const veil = root.querySelector("[data-run]");
+  const shield = root.querySelector("[data-shield]");
+  const file = root.querySelector("[data-file]");
+  const open = root.querySelector("[data-open]");
+  let current = "dashboard", frame = null, focusOnLoad = false;
+
+  // A running demo keeps Tab and the wheel for itself: its canvas behaves as
+  // if it were the whole page. So the frame stays out of this page's Tab
+  // order, and while the visitor is elsewhere on the page a layer covers it,
+  // which gives the wheel back to the page until the demo is clicked again.
+  function useDemo() {
+    shield.hidden = true;
+    frame.focus();
+  }
+  function watchFocus() {
+    try {
+      frame.contentWindow.addEventListener("blur", () => { shield.hidden = false; });
+      frame.contentWindow.addEventListener("focus", () => { shield.hidden = true; });
+    } catch (_) { /* not readable: the layer keeps its state */ }
+  }
+
+  function run() {
+    const d = DEMOS[current];
+    if (narrow.matches) {
+      window.open(d.url, "_blank", "noopener");
+      return;
+    }
+    frame = document.createElement("iframe");
+    frame.title = "Wollix live demo";
+    frame.tabIndex = -1;
+    frame.allow = "fullscreen; clipboard-read; clipboard-write";
+    frame.addEventListener("load", () => {
+      watchFocus();
+      if (focusOnLoad) useDemo(); else shield.hidden = false;
+    });
+    focusOnLoad = true;
+    frame.src = d.url;
+    stage.insertBefore(frame, shield);
+    veil.remove();
+    poster.remove();
+  }
+  veil.addEventListener("click", run);
+  shield.addEventListener("click", useDemo);
+
+  root.querySelectorAll("[data-tab]").forEach(tab => tab.addEventListener("click", () => {
+    current = tab.dataset.tab;
+    root.querySelectorAll("[data-tab]").forEach(t => t.setAttribute("aria-pressed", String(t === tab)));
+    const d = DEMOS[current];
+    file.textContent = d.file;
+    open.href = d.url;
+    if (frame) {
+      focusOnLoad = false;
+      frame.src = d.url;
+    } else {
+      poster.src = d.poster;
+      poster.alt = d.alt;
+    }
+  }));
+});
+
+// The code sample's switch
+document.querySelectorAll("[data-code]").forEach(box => {
+  box.querySelectorAll("[data-pane]").forEach(tab => tab.addEventListener("click", () => {
+    box.querySelectorAll("[data-pane]").forEach(t => t.setAttribute("aria-pressed", String(t === tab)));
+    box.querySelectorAll("[data-pane-id]").forEach(p => { p.hidden = p.dataset.paneId !== tab.dataset.pane; });
+  }));
+});
+
+// Copy buttons
+function copyText(text, btn) {
+  if (!navigator.clipboard) return;
+  navigator.clipboard.writeText(text).then(() => {
+    btn.classList.add("done");
+    setTimeout(() => btn.classList.remove("done"), 1200);
+  }, () => {});
+}
+document.querySelectorAll("[data-copy]").forEach(btn => btn.addEventListener("click", () => {
+  copyText(document.querySelector(btn.dataset.copy).textContent.trim(), btn);
+}));
+document.querySelectorAll("[data-copy-pane]").forEach(btn => btn.addEventListener("click", () => {
+  copyText(btn.closest("[data-code]").querySelector("pre:not([hidden])").textContent, btn);
+}));
+</script>
+</body>
+</html>
