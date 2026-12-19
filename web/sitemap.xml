@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://dberzins.github.io/wollix/</loc>
+    <loc>https://wollix.lv/</loc>
   </url>
   <url>
-    <loc>https://dberzins.github.io/wollix/gallery/</loc>
+    <loc>https://wollix.lv/dashboard/</loc>
+  </url>
+  <url>
+    <loc>https://wollix.lv/gallery/</loc>
   </url>
 </urlset>

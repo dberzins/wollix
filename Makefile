@@ -65,8 +65,11 @@ DASHBOARD_BIN = $(DASHBOARD_DIR)/dashboard
 DASHBOARD_SDL3_BIN = $(DASHBOARD_DIR)/dashboard_sdl3
 DASHBOARD_PERF_BIN = $(DASHBOARD_DIR)/dashboard_perf
 DASHBOARD_HEADERS = $(wildcard $(DASHBOARD_DIR)/*.h)
-# The packaged site (dist/wasm-demo, the GitHub Pages artifact) is the dashboard;
-# the gallery keeps building into its own coexisting site dir.
+# The published site (dist/wasm-demo, the GitHub Pages artifact) has the front
+# page at its root and the dashboard under dashboard/; the gallery builds into
+# its own dir first and is copied under gallery/ by pages-site.
+DASHBOARD_SITE_DIR = $(WASM_SITE_DIR)/dashboard
+SITE_SRC_DIR = $(WASM_SRC_DIR)/site
 GALLERY_WASM_SITE_DIR = dist/gallery-demo
 RAYLIB_DEMOS = layout button button_image label_image text checkbox checkbox_tex image input scroll_panel slider demo widget_size variable_slots nest2_panel nested_panel grid grid_auto flex_demo minmax_demo theme_demo font_demo opacity_demo border_demo disabled_demo gallery editor popup frame_request
 SDL3_DEMOS = sdl3_demo gallery_sdl3
@@ -75,7 +78,12 @@ DEMO_NAMES = $(RAYLIB_DEMOS) $(SDL3_DEMOS)
 TARGETS = $(addprefix $(DEMO_DIR)/,$(DEMO_NAMES))
 PERF_TARGETS = $(addprefix $(DEMO_DIR)/,$(PERF_DEMOS))
 DEFAULT_TARGETS = $(addprefix $(DEMO_DIR)/,$(RAYLIB_DEMOS))
-WASM_SITE_TARGETS = $(WASM_SITE_DIR)/dashboard.wasm $(WASM_SITE_DIR)/index.html $(WASM_SITE_DIR)/wollix_wasm.js $(WASM_SITE_DIR)/wollix_wasm_tint_tests.js $(WASM_SITE_DIR)/sitemap.xml $(WASM_SITE_DIR)/og-image.png
+DASHBOARD_SITE_TARGETS = $(DASHBOARD_SITE_DIR)/dashboard.wasm $(DASHBOARD_SITE_DIR)/index.html $(DASHBOARD_SITE_DIR)/wollix_wasm.js $(DASHBOARD_SITE_DIR)/wollix_wasm_tint_tests.js $(DASHBOARD_SITE_DIR)/og-image.png
+# The front page's files, copied as they are from web/site/.
+SITE_COPIED_TARGETS = $(addprefix $(WASM_SITE_DIR)/,index.html 404.html favicon.svg apple-touch-icon.png) \
+	$(patsubst $(SITE_SRC_DIR)/%,$(WASM_SITE_DIR)/%,$(wildcard $(SITE_SRC_DIR)/fonts/*))
+SITE_ROOT_TARGETS = $(SITE_COPIED_TARGETS) $(WASM_SITE_DIR)/sitemap.xml $(WASM_SITE_DIR)/robots.txt $(WASM_SITE_DIR)/og-image.png \
+	$(WASM_SITE_DIR)/posters/dashboard.png $(WASM_SITE_DIR)/posters/gallery.png
 GALLERY_WASM_SITE_TARGETS = $(GALLERY_WASM_SITE_DIR)/gallery.wasm $(GALLERY_WASM_SITE_DIR)/index.html $(GALLERY_WASM_SITE_DIR)/wollix_wasm.js $(GALLERY_WASM_SITE_DIR)/wollix_wasm_tint_tests.js $(GALLERY_WASM_SITE_DIR)/og-image.png
 
 .PHONY: all clean debug release help test test-single-pass test-sdl3 test-raylib check-sdl3-ndebug docs-check perf-test test-asan test-demos wasm-bare wasm-site gallery-wasm-site pages-site web-check dashboard dashboard_sdl3 dashboard_perf dashboard-wasm-site $(DEMO_NAMES) $(PERF_DEMOS)
@@ -129,38 +137,59 @@ $(DEMO_DIR)/gallery_sdl3_perf: $(DEMO_DIR)/gallery.c $(GALLERY_PERF_HEADER) woll
 	$(CC) $(SDL3_CFLAGS) $(SDL3_INCLUDES) -DWLX_PERF -DWLX_GALLERY_SDL3 -o $@ $< $(SDL3_LDFLAGS) $(SDL3_LIBS)
 
 # ── Bare WASM ────────────────────────────────────────────────────────────────
-# The packaged site (dist/wasm-demo) is the dashboard -- the canonical
-# cross-backend showcase and the GitHub Pages artifact. dashboard-wasm-site is a
-# back-compatible alias. The gallery keeps building into its own coexisting site.
+# The dashboard -- the canonical cross-backend showcase -- packages into the
+# published site's dashboard/ dir. dashboard-wasm-site is a back-compatible
+# alias. The gallery keeps building into its own coexisting site.
 wasm-bare: wasm-site
 
-wasm-site: $(WASM_SITE_TARGETS)
+wasm-site: $(DASHBOARD_SITE_TARGETS)
 
 dashboard-wasm-site: wasm-site
 
-$(WASM_SITE_DIR):
+$(WASM_SITE_DIR) $(DASHBOARD_SITE_DIR):
 	mkdir -p $@
 
 # WLX_WASM_PERF_TIMESTAMP gives the perf frame the host's clock (the
 # perf_now_ns import), so the dashboard's frame cost is a figure here too.
-$(WASM_SITE_DIR)/dashboard.wasm: $(DASHBOARD_DIR)/dashboard.c $(DASHBOARD_HEADERS) $(WASM_SRC_DIR)/wlx_libc_shim.c $(WASM_SRC_DIR)/wlx_libc_shim.h wollix.h wollix_editor.h wollix_wasm.h | $(WASM_SITE_DIR)
+$(DASHBOARD_SITE_DIR)/dashboard.wasm: $(DASHBOARD_DIR)/dashboard.c $(DASHBOARD_HEADERS) $(WASM_SRC_DIR)/wlx_libc_shim.c $(WASM_SRC_DIR)/wlx_libc_shim.h wollix.h wollix_editor.h wollix_wasm.h | $(DASHBOARD_SITE_DIR)
 	$(WASM_CC) $(WASM_BARE_CFLAGS) -DWLX_PERF -DWLX_WASM_PERF_TIMESTAMP -DWLX_DASHBOARD_WASM -o $@ $(DASHBOARD_DIR)/dashboard.c $(WASM_SRC_DIR)/wlx_libc_shim.c
 
-$(WASM_SITE_DIR)/index.html: $(WASM_SRC_DIR)/wollix_dashboard.html | $(WASM_SITE_DIR)
+$(DASHBOARD_SITE_DIR)/index.html: $(WASM_SRC_DIR)/wollix_dashboard.html | $(DASHBOARD_SITE_DIR)
 	cp $< $@
 
-# For search engines and link previews: the sitemap lists the published
-# pages, and each page's og:image names its README screenshot.
+# For link previews: each page's og:image names its README screenshot.
+$(DASHBOARD_SITE_DIR)/og-image.png: $(DASHBOARD_DIR)/dashboard.png | $(DASHBOARD_SITE_DIR)
+	cp $< $@
+
+$(DASHBOARD_SITE_DIR)/wollix_wasm.js: $(WASM_SRC_DIR)/wollix_wasm.js | $(DASHBOARD_SITE_DIR)
+	cp $< $@
+
+$(DASHBOARD_SITE_DIR)/wollix_wasm_tint_tests.js: $(WASM_SRC_DIR)/wollix_wasm_tint_tests.js | $(DASHBOARD_SITE_DIR)
+	cp $< $@
+
+# ── The front page, at the site's root ───────────────────────────────────────
+# Hand-written HTML with its fonts and icons under web/site/, copied as they
+# are. The demo posters are the README screenshots; the sitemap and robots.txt
+# point search engines at the published pages.
+$(SITE_COPIED_TARGETS): $(WASM_SITE_DIR)/%: $(SITE_SRC_DIR)/%
+	mkdir -p $(dir $@)
+	cp $< $@
+
 $(WASM_SITE_DIR)/sitemap.xml: $(WASM_SRC_DIR)/sitemap.xml | $(WASM_SITE_DIR)
+	cp $< $@
+
+$(WASM_SITE_DIR)/robots.txt: $(WASM_SRC_DIR)/robots.txt | $(WASM_SITE_DIR)
 	cp $< $@
 
 $(WASM_SITE_DIR)/og-image.png: $(DASHBOARD_DIR)/dashboard.png | $(WASM_SITE_DIR)
 	cp $< $@
 
-$(WASM_SITE_DIR)/wollix_wasm.js: $(WASM_SRC_DIR)/wollix_wasm.js | $(WASM_SITE_DIR)
+$(WASM_SITE_DIR)/posters/dashboard.png: $(DASHBOARD_DIR)/dashboard.png
+	mkdir -p $(dir $@)
 	cp $< $@
 
-$(WASM_SITE_DIR)/wollix_wasm_tint_tests.js: $(WASM_SRC_DIR)/wollix_wasm_tint_tests.js | $(WASM_SITE_DIR)
+$(WASM_SITE_DIR)/posters/gallery.png: $(DEMO_DIR)/gallery.png
+	mkdir -p $(dir $@)
 	cp $< $@
 
 # ── Gallery bare WASM site (coexistence; no longer the public showcase) ────────
@@ -185,15 +214,18 @@ $(GALLERY_WASM_SITE_DIR)/wollix_wasm_tint_tests.js: $(WASM_SRC_DIR)/wollix_wasm_
 	cp $< $@
 
 # ── Combined GitHub Pages tree ────────────────────────────────────────────────
-# The published site serves the dashboard at the root and nests the gallery under
-# /gallery (so it loads at <pages-url>/gallery/). Both bare-WASM sites build into
-# their own dirs first; the gallery's files are then copied alongside the
-# dashboard. All asset references are relative, so the gallery works under the
-# subpath unchanged. This is the target the GitHub Pages workflow deploys.
+# The published site serves the front page at the root, the dashboard under
+# /dashboard/ and the gallery under /gallery/. Both bare-WASM sites build into
+# their own dirs first; the gallery's files are then copied under the root. All
+# asset references are relative, so each demo works under its subpath unchanged.
+# This is the target the GitHub Pages workflow deploys. A tree built before the
+# dashboard moved under dashboard/ still holds its files at the root; they are
+# removed, so a local tree matches one built from clean.
 # The packaged modules must import exactly what the host provides: env
 # abort and puts (puts carries diagnostics to the console), and every wlx
 # import from the host's table.
-pages-site: wasm-site gallery-wasm-site
+pages-site: wasm-site gallery-wasm-site $(SITE_ROOT_TARGETS)
+	rm -f $(WASM_SITE_DIR)/dashboard.wasm $(WASM_SITE_DIR)/wollix_wasm.js $(WASM_SITE_DIR)/wollix_wasm_tint_tests.js
 	mkdir -p $(WASM_SITE_DIR)/gallery
 	cp $(GALLERY_WASM_SITE_DIR)/gallery.wasm \
 	   $(GALLERY_WASM_SITE_DIR)/index.html \
@@ -202,7 +234,7 @@ pages-site: wasm-site gallery-wasm-site
 	   $(GALLERY_WASM_SITE_DIR)/og-image.png \
 	   $(WASM_SITE_DIR)/gallery/
 	node $(WASM_SRC_DIR)/check_wasm_imports.mjs $(WASM_SRC_DIR)/wollix_wasm.js \
-	   $(WASM_SITE_DIR)/dashboard.wasm $(WASM_SITE_DIR)/gallery/gallery.wasm
+	   $(DASHBOARD_SITE_DIR)/dashboard.wasm $(WASM_SITE_DIR)/gallery/gallery.wasm
 
 # ── Browser check of the web host's text measuring (opt-in) ──────────────────
 # Builds a check module with the published modules' flags and runs it in
@@ -222,10 +254,10 @@ $(WEB_CHECK_DIR)/text_check_nocache.wasm: $(WASM_SRC_DIR)/checks/text_check.c $(
 
 # The published modules are checked too: a module that loads no font must
 # import none of the host's font imports.
-web-check: $(WEB_CHECK_DIR)/text_check.wasm $(WEB_CHECK_DIR)/text_check_nocache.wasm $(WASM_SITE_DIR)/dashboard.wasm $(GALLERY_WASM_SITE_DIR)/gallery.wasm
+web-check: $(WEB_CHECK_DIR)/text_check.wasm $(WEB_CHECK_DIR)/text_check_nocache.wasm $(DASHBOARD_SITE_DIR)/dashboard.wasm $(GALLERY_WASM_SITE_DIR)/gallery.wasm
 	node $(WASM_SRC_DIR)/check_wasm_imports.mjs $(WASM_SRC_DIR)/wollix_wasm.js $(WEB_CHECK_DIR)/text_check.wasm $(WEB_CHECK_DIR)/text_check_nocache.wasm
 	python3 tools/web_check.py --module $(WEB_CHECK_DIR)/text_check.wasm --module-nocache $(WEB_CHECK_DIR)/text_check_nocache.wasm \
-	   --published $(WASM_SITE_DIR)/dashboard.wasm,$(GALLERY_WASM_SITE_DIR)/gallery.wasm
+	   --published $(DASHBOARD_SITE_DIR)/dashboard.wasm,$(GALLERY_WASM_SITE_DIR)/gallery.wasm
 
 debug: CFLAGS += -DDEBUG -O0
 debug: layout
@@ -425,10 +457,10 @@ help:
 	@echo "  gallery_sdl3 - Build the SDL3 widget gallery into ./$(DEMO_DIR)/gallery_sdl3"
 	@echo "  gallery_perf - Build the Raylib gallery with WLX_PERF enabled"
 	@echo "  gallery_sdl3_perf - Build the SDL3 gallery with WLX_PERF enabled"
-	@echo "  wasm-site    - Package the bare-WASM dashboard showcase into ./$(WASM_SITE_DIR)/ (GitHub Pages artifact)"
+	@echo "  wasm-site    - Package the bare-WASM dashboard showcase into ./$(DASHBOARD_SITE_DIR)/"
 	@echo "  dashboard-wasm-site - Alias for wasm-site"
 	@echo "  gallery-wasm-site - Package the bare-WASM gallery into ./$(GALLERY_WASM_SITE_DIR)/ (coexisting reference)"
-	@echo "  pages-site   - Assemble the GitHub Pages tree: dashboard at root + gallery under ./$(WASM_SITE_DIR)/gallery/"
+	@echo "  pages-site   - Assemble the GitHub Pages tree in ./$(WASM_SITE_DIR)/: front page at the root, dashboard/ and gallery/"
 	@echo "  wasm-bare    - Alias for wasm-site"
 	@echo "  test         - Build and run the unit test suite"
 	@echo "  perf-test    - Build and run tests with WLX_PERF enabled"
