@@ -58,7 +58,7 @@ Wollix ships three public theme presets:
 
 The live dashboard includes a Theme Lab that compares the built-in presets,
 their semantic token ramps, and common component states:
-[https://dberzins.github.io/wollix/](https://dberzins.github.io/wollix/).
+[https://wollix.lv/dashboard/](https://wollix.lv/dashboard/).
 
 ### Theme Inheritance
 

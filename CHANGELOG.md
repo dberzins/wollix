@@ -66,6 +66,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   where shortcuts use Cmd, so a menu or a hint can say "Cmd+F" on a Mac and "Ctrl+F"
   elsewhere, in native and web builds.
 
+### Changed
+
+- **The project has a site at https://wollix.lv.** A front page at the root says
+  what Wollix is and runs the demos in place; the live dashboard moved from the
+  root to https://wollix.lv/dashboard/ and the gallery is at
+  https://wollix.lv/gallery/. The old https://dberzins.github.io/wollix/
+  addresses redirect to the new ones. `make wasm-site` packages the dashboard
+  into `dist/wasm-demo/dashboard/`, and `make pages-site` assembles the whole
+  site, the front page included.
+
 ### Fixed
 
 - **Web: shortcuts use Cmd on a Mac,** an iPad and an iPhone: copy, cut, paste, undo,
