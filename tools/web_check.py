@@ -72,7 +72,8 @@ Scenarios:
                Space and the arrows on an HTML button stay the browser's; a
                click brings the keyboard back; with data-wlx-page="whole" a
                framed canvas keeps Tab as before; a canvas focused before the
-               module loads has the keyboard; a context bound again claims
+               module loads has the keyboard, and a press whose focus comes late
+               still focuses its field; a context bound again claims
                nothing until it pushes; the wheel scrolls the list short of its
                end, the page at its end, over empty canvas and with Ctrl held,
                and a scroll gesture that starts on the page stays the page's; a
@@ -422,7 +423,8 @@ document.getElementById("frame").src = "index.html?" + inner;
 """
 
 # The canvas beside HTML in one page, told by its attribute that it shares it.
-# beside.html?early=1 focuses the canvas before the module loads.
+# beside.html?early=1 focuses the canvas before the module loads; late=1 gives
+# it the focus 150 ms after a press on it, as Firefox may into a frame.
 BESIDE = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -437,8 +439,11 @@ canvas { display: block; width: 640px; height: 400px; }
 <body>
 <p><button id="before">before</button> <input id="html_field" aria-label="a field of the page"></p>
 <canvas id="wlx-canvas" data-wlx-page="shared"></canvas>
-<script>if (new URLSearchParams(location.search).get("early")) {
-  const c = document.getElementById("wlx-canvas"); c.tabIndex = 0; c.focus(); }</script>
+<script>{ const q = new URLSearchParams(location.search), c = document.getElementById("wlx-canvas");
+  if (q.get("early")) { c.tabIndex = 0; c.focus(); }
+  if (q.get("late")) window.addEventListener("mousedown", (e) => {
+    if (e.target === c && document.activeElement !== c) {
+      e.preventDefault(); setTimeout(() => c.focus(), 150); } }, true); }</script>
 <p><button id="after">after</button>
 <span id="keeps_focus" onmousedown="event.preventDefault()">a toolbar that keeps the focus</span></p>
 <div class="tall"></div>
@@ -1450,6 +1455,18 @@ def shared_scenario(report, chrome, base_url):
           and early_tab["row"] == 1 and early_tab["page"] == "textarea",
           "beside: a canvas the page focused before the module loaded has the keyboard (%s), and Tab "
           "lands on the first row (%s)" % (early, early_tab))
+
+    # ---- Beside HTML, the focus coming 150 ms after the press (as Firefox
+    # may move it into a frame): frames that ran the press in between must not
+    # let go of the field it focused.
+    open_page("beside.html?scenario=shared&late=1", MOD)
+    click_row("#wlx-canvas", 1)
+    c.wait(0.3)
+    type_text("ab")
+    late = at(MOD)
+    check(late["row"] == 1 and late["away"] == 0 and first(MOD) == "ab" and late["page"] == "textarea",
+          "beside: a press whose focus comes 150 ms later still focuses the first field, which takes "
+          "\"ab\" (%r; %s)" % (first(MOD), late))
 
     # ---- Beside HTML in one page.
     open_page("beside.html?scenario=shared", MOD)

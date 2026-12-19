@@ -1691,10 +1691,18 @@ async function main() {
 
     listen(canvas, "pointermove", updatePointerPos);
 
+    // A press on a shared canvas brings the keyboard back at once: the focus
+    // that follows from it may come frames later (Firefox moves it into a
+    // frame asynchronously), and frames that ran the press with the keyboard
+    // still away would let go of the field it focused.
     listen(canvas, "pointerdown", (e) => {
         updatePointerPos(e);
-        if (shared && e.pointerType !== "mouse" && !touchEngaged) heldPress = e.button;
-        else setPointerButton(e.button, true);
+        if (shared && e.pointerType !== "mouse" && !touchEngaged) {
+            heldPress = e.button;
+        } else {
+            setPointerButton(e.button, true);
+            if (shared) input.keyboardAway = false;
+        }
         try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* capture unsupported */ }
         // While a text field has focus the proxy must keep the browser's
         // focus through canvas clicks, or a click mid-composition would blur
@@ -1710,6 +1718,7 @@ async function main() {
             setPointerButton(heldPress, true);
             tapRelease = heldPress;
             heldPress = -1;
+            input.keyboardAway = false;
         } else {
             setPointerButton(e.button, false);
         }
