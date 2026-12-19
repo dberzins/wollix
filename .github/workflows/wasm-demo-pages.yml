@@ -37,7 +37,7 @@ jobs:
           clang --version
           ld.lld --version || sudo apt-get install -y lld
 
-      - name: Build packaged site (dashboard at root + gallery under /gallery)
+      - name: Build the site (front page at the root, the demos under /dashboard and /gallery)
         run: make pages-site
 
       - name: Upload Pages artifact
