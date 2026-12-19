@@ -406,6 +406,18 @@ export function decodeClaims(bits) {
     };
 }
 
+// Whether a DOM wheel event with these deltas would move something in Wollix,
+// by the claims: true when any non-zero component's direction is claimed. A
+// positive deltaY scrolls down and a positive deltaX right; up and left are
+// toward offset 0.
+export function wheelClaimed(claims, deltaX, deltaY) {
+    if (deltaY < 0 && claims.wheelUp) return true;
+    if (deltaY > 0 && claims.wheelDown) return true;
+    if (deltaX < 0 && claims.wheelLeft) return true;
+    if (deltaX > 0 && claims.wheelRight) return true;
+    return false;
+}
+
 // Whether the command key is Cmd, from navigator.platform: on a Mac, an iPhone
 // and an iPad, which may call itself a Mac. A web build is compiled once for
 // every system, so the core learns it from the page.
@@ -584,8 +596,10 @@ async function main() {
     // in an iframe or beside other HTML (pageMode). It joins the page's Tab
     // order and takes keys only while it or its text proxy has the browser's
     // focus; Tab leaves it past the ring's first and last stops, as the core's
-    // input claims say. Otherwise the canvas is the whole page and keeps every
-    // key, as it always has.
+    // input claims say. The wheel is Wollix's only where the claims say
+    // something would move, and touch pans the page until a tap. Otherwise
+    // the canvas is the whole page and keeps every key, wheel and touch, as it
+    // always has.
     const shared = pageMode(canvas.dataset.wlxPage, window.self !== window.top) === "shared";
     if (shared && !canvas.hasAttribute("tabindex")) canvas.tabIndex = 0;
     let claims = decodeClaims(0);   // nothing claimed until the core says
@@ -1639,7 +1653,20 @@ async function main() {
     // is outside the canvas, so a drag released off-canvas ends cleanly
     // instead of leaving a button stuck down. touch-action: none stops the
     // browser from panning/zooming the page on touch drags.
-    canvas.style.touchAction = "none";
+    //
+    // A shared page's canvas starts with the page's panning and zoom, so a
+    // swipe that starts on it moves the page. A tap engages it: the canvas
+    // then takes every touch, as on a full page, until it loses the keyboard
+    // or a press lands elsewhere in its document. The browser reads the value
+    // when a gesture starts, so it changes between gestures.
+    const TOUCH_PANS = "pan-x pan-y pinch-zoom";
+    let touchEngaged = false;
+    function setTouchEngaged(on) {
+        touchEngaged = on;
+        canvas.style.touchAction = on ? "none" : TOUCH_PANS;
+    }
+    if (shared) setTouchEngaged(false);
+    else canvas.style.touchAction = "none";
 
     function updatePointerPos(e) {
         const rect = canvas.getBoundingClientRect();
@@ -1670,17 +1697,42 @@ async function main() {
     listen(canvas, "pointerup", (e) => {
         updatePointerPos(e);
         setPointerButton(e.button, false);
+        // A touch that ends here was a tap or a drag the page left to Wollix;
+        // one the page took as a swipe ends in pointercancel instead. A pen
+        // counts too: where the browser pans the page with a pen, as with a
+        // finger, touch-action decides for it as well.
+        if (shared && e.pointerType !== "mouse" && !touchEngaged) setTouchEngaged(true);
     });
 
     // The browser took the pointer away (touch became a scroll, the window
-    // lost the device): release every button so nothing stays latched.
+    // lost the device): release every button so nothing stays latched. In a
+    // shared page the pointer leaves the canvas first, so a swipe that the page
+    // took is no click where it started.
     listen(canvas, "pointercancel", () => {
+        if (shared) {
+            input.mouseX = -1;
+            input.mouseY = -1;
+        }
         input.mouseDown = false;
         input.rightDown = false;
         input.middleDown = false;
     });
+    if (shared) {
+        document.addEventListener("pointerdown", (e) => {
+            if (touchEngaged && e.target !== canvas) setTouchEngaged(false);
+        }, { capture: true });
+    }
 
+    // In a shared page the wheel is Wollix's only in a direction the core
+    // claims, as something under the pointer would move; the rest, and
+    // Ctrl+wheel (the page's zoom, a trackpad pinch), scroll and zoom the
+    // page. The event's position moves the pointer, so the next claims are
+    // for where the wheel is now that the page may have moved under it.
     listen(canvas, "wheel", (e) => {
+        if (shared) {
+            updatePointerPos(e);
+            if (e.ctrlKey || !wheelClaimed(claims, e.deltaX, e.deltaY)) return;
+        }
         e.preventDefault();
         let scale;
         if (e.deltaMode === 1)      scale = 1 / WHEEL_LINES_PER_DETENT;   // lines
@@ -1854,10 +1906,12 @@ async function main() {
     // A shared page's keyboard comes and goes with the browser's focus: the
     // canvas getting it clears keyboard_away, the canvas and its proxy both
     // losing it lets go of the keys and sets keyboard_away, and the core drops
-    // its own focus. A move between the two is neither.
+    // its own focus; touch then pans the page again until the next tap. A move
+    // between the two is neither.
     function keyboardLeft() {
         leavingByTab = false;
         tabEntry = false;
+        if (touchEngaged) setTouchEngaged(false);
         if (input.keyboardAway) return;
         letGoOfKeys = input.modifiers !== 0 || input.keysDown.includes(1);
         input.keyboardAway = true;

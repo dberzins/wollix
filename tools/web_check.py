@@ -65,12 +65,17 @@ Scenarios:
                button when nothing is selected, when a password is or when no
                field has the focus, and not without a key; pasting still gets it
   shared       a page Wollix shares with other HTML, in an iframe (framed.html)
-               and beside it (beside.html), with trusted keys: Tab and Shift+Tab
-               come in and land on the first or last stop, and leave past them,
-               from a text field too; an HTML field beside a focused Wollix field
-               takes typing and keeps the focus; Space and the arrows on an HTML
-               button stay the browser's; a click brings the keyboard back; with
-               data-wlx-page="whole" a framed canvas keeps Tab as before
+               and beside it (beside.html), with trusted keys, wheels and
+               touches: Tab and Shift+Tab come in and land on the first or last
+               stop, and leave past them, from a text field too; an HTML field
+               beside a focused Wollix field takes typing and keeps the focus;
+               Space and the arrows on an HTML button stay the browser's; a
+               click brings the keyboard back; with data-wlx-page="whole" a
+               framed canvas keeps Tab as before; the wheel scrolls the list
+               short of its end, the page at its end, over empty canvas and
+               with Ctrl held; a swipe pans the page and clicks nothing, a tap
+               or a pen engages the canvas, and the keyboard leaving or a press
+               elsewhere lets go
   imports      the published modules (--published) import no font import and not
                keep_shortcut; the check module, which uses both, does
   first-frame  the editor's first frame, and the measuring inside it
@@ -429,7 +434,8 @@ canvas { display: block; width: 640px; height: 400px; }
 <body>
 <p><button id="before">before</button> <input id="html_field" aria-label="a field of the page"></p>
 <canvas id="wlx-canvas" data-wlx-page="shared"></canvas>
-<p><button id="after">after</button></p>
+<p><button id="after">after</button>
+<span id="keeps_focus" onmousedown="event.preventDefault()">a toolbar that keeps the focus</span></p>
 <div class="tall"></div>
 <script>%s</script>
 <script>window.WLX_WASM_FILE = "text_check.wasm";</script>
@@ -1114,6 +1120,9 @@ def clipboard_scenario(report, chrome, base_url):
 
 
 SHARED_ROW = (26, 68, 110, 152)    # the middles of check_shared rows 1-4 (8 px padding, 36 + 6)
+SHARED_PANEL = (320, 284)          # inside check_shared's scroll panel (y 176-392 of a 400 px frame)
+SHARED_EMPTY = (3, 100)            # canvas left of the rows, in the padding: nothing there scrolls
+TOUCH_PANS = ("pan-x pan-y pinch-zoom", "manipulation")   # one value, two spellings
 
 
 def shared_scenario(report, chrome, base_url):
@@ -1268,6 +1277,128 @@ def shared_scenario(report, chrome, base_url):
     check(whole["page"] == "frame" and whole["innerFocus"] and whole["away"] == 0,
           "framed, data-wlx-page=\"whole\": six Tabs after a click stay in the frame (%s)" % whole)
 
+    # ---- The wheel in a frame: Wollix's only where something would move.
+    open_page("framed.html", F)
+
+    def frame_point(x, y):
+        r = c.js("(() => { const b = document.getElementById('frame').getBoundingClientRect();"
+                 " return [b.left, b.top]; })()")
+        return r[0] + x, r[1] + y
+
+    def wheel(at_xy, dy):
+        x, y = frame_point(*at_xy)
+        c.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+        c.wait(0.3)             # the move's frame says what a wheel there would do
+        c.call("Input.dispatchMouseEvent", type="mouseWheel", x=x, y=y, deltaX=0, deltaY=dy)
+        c.wait(0.6)
+        return scrolled()
+
+    def scrolled():
+        return c.js("(() => { const ex = %s.__wc.ex; return { panel: ex.check_shared_scroll(),"
+                    " end: ex.check_shared_scroll_max(), page: window.scrollY }; })()" % F)
+
+    def page_to(y):
+        c.js("(() => { window.scrollTo(0, %d); return window.scrollY; })()" % y)
+        c.wait(0.3)
+
+    # The page moves the list under a still pointer: the wheel's own position
+    # moves the pointer, so the claims follow it from the next wheel on.
+    x, y = frame_point(320, 172)            # the gap between the rows and the list
+    c.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+    c.wait(0.3)
+    under = []
+    for _ in range(3):
+        c.call("Input.dispatchMouseEvent", type="mouseWheel", x=x, y=y, deltaX=0, deltaY=100)
+        c.wait(0.4)
+        under.append(scrolled())
+    back = wheel(SHARED_PANEL, -100 * 60)
+    check(under[0]["page"] > 0 and under[0]["panel"] == 0 and under[-1]["panel"] > 0
+          and back["panel"] == 0 and back["page"] == under[-1]["page"],
+          "framed: a wheel over the gap above the list scrolls the page, which moves the list under the "
+          "pointer; the list takes the wheel from then on (%s); up over it scrolls it back to its top and "
+          "not the page (%s)" % (under, back))
+    page_to(0)
+
+    empty = wheel(SHARED_EMPTY, 100)
+    page_to(120)
+    top = wheel(SHARED_PANEL, -100)
+    page_to(0)
+    into = wheel(SHARED_PANEL, 100)
+    middle = wheel(SHARED_PANEL, 100)
+    to_end = wheel(SHARED_PANEL, 100 * 60)
+    past_end = wheel(SHARED_PANEL, 100)
+    check(empty["page"] > 0 and empty["panel"] == 0
+          and top["page"] < 120 and top["panel"] == 0
+          and 0 < into["panel"] < middle["panel"] < into["end"] and middle["page"] == 0
+          and to_end["panel"] == to_end["end"] and to_end["page"] == 0
+          and past_end["page"] > 0 and past_end["panel"] == past_end["end"],
+          "framed: the wheel over empty canvas scrolls the page (%s); up over the list at its top "
+          "scrolls the page (%s, from 120); down over the list scrolls the list and not the page, from "
+          "its top (%s) and from its middle (%s), to its end (%s); down at its end scrolls the page (%s)"
+          % (empty, top, into, middle, to_end, past_end))
+
+    # ---- Touch in a frame: the page pans until a tap.
+    page_to(0)
+    c.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=1)
+    touch_action = lambda w: c.js("%s.getComputedStyle(%s.document.getElementById('wlx-canvas')).touchAction"
+                                  % (w, w))
+    clicks = lambda w: c.js("%s.__wc.ex.check_shared_clicks()" % w)
+
+    def tap(frame_sel, x, y):
+        b = c.js("(() => { const b = document.querySelector(%s).getBoundingClientRect();"
+                 " return [b.left, b.top]; })()" % json.dumps(frame_sel))
+        point = [{"x": b[0] + x, "y": b[1] + y}]
+        c.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=point)
+        c.wait(0.15)
+        c.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+        c.wait(0.4)
+
+    def swipe(frame_sel, x, y, dy):
+        """A finger that rests, so a frame sees the press, then moves 5 px a
+        step: the browser takes the swipe while the finger is still within a
+        row of where it started (Chrome's touch slop is 15-30 px)."""
+        b = c.js("(() => { const b = document.querySelector(%s).getBoundingClientRect();"
+                 " return [b.left, b.top]; })()" % json.dumps(frame_sel))
+        x, y = b[0] + x, b[1] + y
+        c.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": x, "y": y}])
+        c.wait(0.1)
+        steps = int(abs(dy) / 5)
+        for i in range(1, steps + 1):
+            c.call("Input.dispatchTouchEvent", type="touchMove",
+                   touchPoints=[{"x": x, "y": y + dy * i / steps}])
+            time.sleep(0.016)
+        c.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+        c.wait(0.6)
+
+    before = touch_action(F)
+    clicks_before = clicks(F)
+    swipe("#frame", 100, SHARED_ROW[1] + 14, -150)    # from low on the button, upward
+    swiped = {"touch": touch_action(F), "clicks": clicks(F) - clicks_before, "page": c.js("window.scrollY")}
+    page_to(0)
+    tap("#frame", 100, SHARED_ROW[1])
+    tapped = {"touch": touch_action(F), "clicks": clicks(F) - clicks_before}
+    focus("after")
+    left = touch_action(F)
+    c.call("Emulation.setTouchEmulationEnabled", enabled=False)
+    # A pen taps too; a mouse click engages nothing.
+    x, y = frame_point(100, SHARED_ROW[2])
+    for kind in ("mouse", "pen"):
+        for event in ("mousePressed", "mouseReleased"):
+            c.call("Input.dispatchMouseEvent", type=event, x=x, y=y, button="left", clickCount=1,
+                   pointerType=kind)
+            c.wait(0.15)
+        if kind == "mouse":
+            by_mouse = touch_action(F)
+    by_pen = touch_action(F)
+    focus("after")
+    check(before in TOUCH_PANS and swiped["touch"] in TOUCH_PANS and swiped["clicks"] == 0
+          and tapped["touch"] == "none" and tapped["clicks"] == 1 and left in TOUCH_PANS
+          and by_mouse in TOUCH_PANS and by_pen == "none",
+          "framed: the canvas starts with the page's panning (%r); a swipe from a button moves the page "
+          "and is no click (%s); a tap on the button clicks it and engages the canvas (%s); the keyboard "
+          "leaving gives the page its panning back (%r); a mouse click then leaves it (%r), a pen tap "
+          "engages it (%r)" % (before, swiped, tapped, left, by_mouse, by_pen))
+
     # ---- Beside HTML in one page.
     open_page("beside.html?scenario=shared", MOD)
     c.js("(() => { window.__dp = []; window.addEventListener('keydown',"
@@ -1293,6 +1424,43 @@ def shared_scenario(report, chrome, base_url):
           "the focus (%s), the Wollix field nothing (%r); Space and ArrowDown on a page button are not "
           "cancelled (%s); Tab from the page's field comes in on the first row (%s)"
           % (side, side_at, first(MOD), prevented, side_in))
+
+    # ---- Beside: Ctrl+wheel is the page's zoom, even where the list would move.
+    # A listener after the host's records whether it cancelled, and cancels
+    # itself so the page does not zoom.
+    c.js("(() => { window.__wp = []; window.__wl = (e) => { window.__wp.push([e.ctrlKey, e.defaultPrevented]);"
+         " e.preventDefault(); }; window.addEventListener('wheel', window.__wl, { passive: false });"
+         " return true; })()")
+    b = c.js("(() => { const b = document.getElementById('wlx-canvas').getBoundingClientRect();"
+             " return [b.left, b.top]; })()")
+    x, y = b[0] + SHARED_PANEL[0], b[1] + SHARED_PANEL[1]
+    c.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+    c.wait(0.3)
+    c.call("Input.dispatchMouseEvent", type="mouseWheel", x=x, y=y, deltaX=0, deltaY=100)
+    c.wait(0.4)
+    c.call("Input.dispatchMouseEvent", type="mouseWheel", x=x, y=y, deltaX=0, deltaY=100, modifiers=2)
+    c.wait(0.4)
+    zoom = c.js("(() => { window.removeEventListener('wheel', window.__wl); return window.__wp; })()")
+    check(zoom == [[False, True], [True, False]],
+          "beside: over the list, the host cancels a plain wheel and leaves Ctrl+wheel to the page (%s)" % zoom)
+
+    # ---- Beside: a tap elsewhere in the page gives it its panning back, even
+    # where the canvas keeps the focus.
+    c.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=1)
+    tap("#wlx-canvas", 100, SHARED_ROW[1])
+    engaged = {"touch": touch_action(MOD), "page": at(MOD)["page"]}
+    keeps = c.js("(() => { const b = document.getElementById('keeps_focus').getBoundingClientRect();"
+                 " return [b.left + 4, b.top + b.height / 2]; })()")
+    c.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": keeps[0], "y": keeps[1]}])
+    c.wait(0.15)
+    c.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+    c.wait(0.4)
+    outside = {"touch": touch_action(MOD), "page": at(MOD)["page"]}
+    c.call("Emulation.setTouchEmulationEnabled", enabled=False)
+    check(engaged["touch"] == "none" and engaged["page"] == "wlx-canvas"
+          and outside["touch"] in TOUCH_PANS and outside["page"] == "wlx-canvas",
+          "beside: a tap engages the canvas (%s); a tap on page content that keeps the focus on the "
+          "canvas gives the page its panning back (%s)" % (engaged, outside))
     c.call("Emulation.setFocusEmulationEnabled", enabled=False)
 
 

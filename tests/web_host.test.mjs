@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     createScheduler, createShortcutList, isApplePlatform, writeInputState, fillAdvances, INPUT_OFFSETS,
-    pageMode, decodeClaims,
+    pageMode, decodeClaims, wheelClaimed,
 } from "../web/wollix_wasm.js";
 
 // ----------------------------------------------------------------------------
@@ -414,4 +414,28 @@ test("the input claims decode bit by bit, and zero claims nothing", () => {
     });
     const all = decodeClaims(63);
     for (const k of names) assert.equal(all[k], true, k);
+});
+
+test("a wheel is claimed by the direction of each moving component", () => {
+    const only = (name) => ({ ...decodeClaims(0), [name]: true });
+    // DOM signs: a positive deltaY scrolls down, a positive deltaX right.
+    assert.equal(wheelClaimed(only("wheelUp"), 0, -100), true);
+    assert.equal(wheelClaimed(only("wheelUp"), 0, 100), false);
+    assert.equal(wheelClaimed(only("wheelDown"), 0, 100), true);
+    assert.equal(wheelClaimed(only("wheelDown"), 0, -100), false);
+    assert.equal(wheelClaimed(only("wheelLeft"), -100, 0), true);
+    assert.equal(wheelClaimed(only("wheelLeft"), 100, 0), false);
+    assert.equal(wheelClaimed(only("wheelRight"), 100, 0), true);
+    assert.equal(wheelClaimed(only("wheelRight"), -100, 0), false);
+    // A vertical claim says nothing of the horizontal axis, nor the reverse.
+    assert.equal(wheelClaimed(only("wheelDown"), 100, 0), false);
+    assert.equal(wheelClaimed(only("wheelRight"), 0, 100), false);
+    // Mixed deltas: any claimed component claims the event.
+    assert.equal(wheelClaimed(only("wheelDown"), 30, 100), true);
+    assert.equal(wheelClaimed(only("wheelRight"), 30, 100), true);
+    assert.equal(wheelClaimed(only("wheelUp"), 30, 100), false);
+    // No movement claims nothing, whatever is open; nothing open claims nothing.
+    assert.equal(wheelClaimed(decodeClaims(63), 0, 0), false);
+    assert.equal(wheelClaimed(decodeClaims(0), -5, 5), false);
+    assert.equal(wheelClaimed(decodeClaims(3), 5, 5), false, "the Tab claims are no wheel claims");
 });

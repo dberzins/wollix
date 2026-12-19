@@ -93,13 +93,17 @@ scenario as well, its page posting the results back to the script.
 - **failed-load**: a missing font file. Expected: one console report,
   the default face's widths, and no frames afterwards.
 - **shared**: a page Wollix shares with other HTML, in an iframe
-  (`framed.html`) and beside it (`beside.html`), driven by trusted keys
-  so the browser moves its focus. Tab and Shift+Tab come in on the first
-  or last widget and leave past them, from a text field too. An HTML
-  field beside a focused Wollix field takes typing and keeps the focus.
-  Space and the arrows on an HTML button stay the browser's. A click
-  brings the keyboard back. With `data-wlx-page="whole"` a framed canvas
-  keeps Tab as before.
+  (`framed.html`) and beside it (`beside.html`), driven by trusted keys,
+  wheels and touches so the browser acts on them. Tab and Shift+Tab come
+  in on the first or last widget and leave past them, from a text field
+  too. An HTML field beside a focused Wollix field takes typing and keeps
+  the focus. Space and the arrows on an HTML button stay the browser's. A
+  click brings the keyboard back. With `data-wlx-page="whole"` a framed
+  canvas keeps Tab as before. The wheel scrolls a Wollix list only short
+  of its end, the page everywhere else, and Ctrl+wheel is the page's. A
+  swipe on the canvas pans the page and clicks nothing; a tap engages it
+  (`touch-action: none`), and the keyboard leaving or a press elsewhere
+  lets go.
 - **imports**: the published dashboard and gallery modules
   (`--published`) take none of the host's font imports.
 - **first-frame**: the editor's first frame and its measuring, reported

@@ -20,7 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the focus.** It used to take every key once the frame had the focus, and
   it kept Tab, so a keyboard user could not leave. A framed canvas now joins
   the page's Tab order, gets keys once it is clicked or tabbed into, and Tab
-  leaves it past the first and last widget.
+  leaves it past the first and last widget. The wheel and touch scroll the
+  page where nothing in the application would move (under Added).
   - **Migration:** `data-wlx-page="whole"` on the canvas keeps the full-page
     behaviour.
 
@@ -78,6 +79,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and Tab moves into the canvas and out of it again.
   - A focused editor keeps Tab: Escape, then Tab, leaves it. An open popup keeps
     its own ring, and Escape closes it.
+  - The wheel scrolls the application only where a list or an editor would
+    move. At its end, over the rest of the canvas and with Ctrl held, the page
+    scrolls or zooms.
+  - Touch pans the page until a tap on the canvas. From then on the canvas takes
+    every touch, until it loses the keyboard or a press lands elsewhere.
 - **A backend can learn what the next frame would do with Tab and the wheel.**
   The optional `set_input_claims` callback, the table's last member, receives a
   `WLX_Input_Claims` from `wlx_end` when it changes. It says whether the next Tab

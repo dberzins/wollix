@@ -40,7 +40,8 @@
 //                   padding, a field, two buttons and a field (face 1: three
 //                   buttons and a label), over a scroll panel of 40 rows of
 //                   24 px. The driver moves the browser's focus in and out with
-//                   Tab and asks which row holds the focus.
+//                   Tab and asks which row holds the focus; it turns the wheel
+//                   over the panel and asks for the panel's offset.
 //
 // Faces: 0 is the default face; 1 is JetBrains Mono, loaded in init in
 // every scenario; 2 is JetBrains Mono Bold and 3 a missing file, both only
@@ -515,11 +516,14 @@ static void fonts_frame(void) {
 static char g_shared_text[2][64];   // the fields of rows 1 and 4
 static uint32_t g_shared_at;        // the row holding the ring or the typing focus, 1-based; 0 none
 static uint32_t g_shared_clicks;
+static float g_shared_scroll[2];    // the scroll panel's offset and its range, as the last frame drew them
 
 __attribute__((export_name("check_shared_focus")))  uint32_t check_shared_focus(void)  { return g_shared_at; }
 __attribute__((export_name("check_shared_clicks"))) uint32_t check_shared_clicks(void) { return g_shared_clicks; }
 __attribute__((export_name("check_shared_first")))  const char *check_shared_first(void) { return g_shared_text[0]; }
 __attribute__((export_name("check_shared_last")))   const char *check_shared_last(void)  { return g_shared_text[1]; }
+__attribute__((export_name("check_shared_scroll")))  float check_shared_scroll(void) { return g_shared_scroll[0]; }
+__attribute__((export_name("check_shared_scroll_max"))) float check_shared_scroll_max(void) { return g_shared_scroll[1]; }
 
 static void shared_frame(void) {
     static const char *names[4] = { "first", "one", "two", "last" };
@@ -545,6 +549,8 @@ static void shared_frame(void) {
         if (typing || (!seen && g_ctx.interaction.focus_id_seen)) g_shared_at = i + 1;
     }
     wlx_scroll_panel_begin(&g_ctx, 40 * 24.0f);
+    g_shared_scroll[0] = wlx_scroll_panel_offset(&g_ctx);
+    g_shared_scroll[1] = 40 * 24.0f - wlx_scroll_panel_viewport(&g_ctx).h;
     wlx_layout_begin(&g_ctx, 40, WLX_VERT, .padding = 0, .gap = 0);
     for (uint32_t i = 0; i < 40; i++) {
         char row[32];
