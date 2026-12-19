@@ -353,7 +353,7 @@ footer .fine { font-size: 13px; color: var(--outline); margin-top: 12px; max-wid
   .wrap { padding: 0 20px; }
   .hero { padding-top: 56px; }
   .features, .backends, .kpis { grid-template-columns: 1fr; }
-  .demo-bar .file, .demo-bar .open span { display: none; }
+  .demo-bar .dots, .demo-bar .file, .demo-bar .open span { display: none; }
   .demo-bar .open { min-width: 0; }
   .demo-bar { gap: 8px; }
   .tabs button { padding: 5px 10px; }
@@ -361,6 +361,10 @@ footer .fine { font-size: 13px; color: var(--outline); margin-top: 12px; max-wid
   .play small .narrow { display: inline; }
   .sec-head { flex-direction: column; align-items: start; }
   .final { padding: 48px 24px; }
+}
+@media (hover: none) and (pointer: coarse) {
+  .play small .wide { display: none; }
+  .play small .narrow { display: inline; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
@@ -425,7 +429,7 @@ footer .fine { font-size: 13px; color: var(--outline); margin-top: 12px; max-wid
             <button type="button" aria-pressed="true" data-tab="dashboard">Dashboard</button>
             <button type="button" aria-pressed="false" data-tab="gallery">Widget gallery</button>
           </div>
-          <a class="open" data-open href="dashboard/" target="_blank" rel="noopener">
+          <a class="open" data-open href="dashboard/" target="_blank" rel="noopener" aria-label="Open the demo in a new tab">
             <span>Open in a new tab</span>
             <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
           </a>
@@ -438,7 +442,7 @@ footer .fine { font-size: 13px; color: var(--outline); margin-top: 12px; max-wid
               <small><span class="wide">The real C code, compiled to WebAssembly</span><span class="narrow">Made for a desktop: opens in a new tab</span></small>
             </span>
           </button>
-          <button class="shield" type="button" data-shield hidden tabindex="-1"><span>Click or press Enter to use the demo</span></button>
+          <button class="shield" type="button" data-shield hidden><span>Click or press Enter to use the demo</span></button>
           <img data-poster src="posters/dashboard.png" alt="The Wollix dashboard demo" width="1280" height="800">
           <noscript><p class="nojs">The live demos need JavaScript: open the <a href="dashboard/">dashboard</a> or the <a href="gallery/">widget gallery</a> in a page of its own.</p></noscript>
         </div>
@@ -648,7 +652,7 @@ cl /std:c11 /Zc:preprocessor hello.c ...</code></pre>
       <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
       <div>
         <b>Pre-1.0 &middot; v0.11.0</b>
-        <p>Wollix is a work in progress and has not reached 1.0. Until the API is frozen for 1.0, a minor release (0.x.0) can change an existing name, default or signature; every such change is listed in the <a href="https://github.com/dberzins/wollix/blob/main/CHANGELOG.md">changelog</a> with its migration. A patch release (0.x.y) does not break anything.</p>
+        <p>Wollix is a work in progress and has not reached 1.0. Until the API is frozen for 1.0, a minor release (0.x.0) can change an existing name, default or signature, or the backend contract; every such change is listed in the <a href="https://github.com/dberzins/wollix/blob/main/CHANGELOG.md">changelog</a> with its migration. A patch release (0.x.y) does not break anything. Internals can change in any release.</p>
       </div>
     </aside>
 
@@ -709,8 +713,9 @@ const DEMOS = {
   dashboard: { url: "dashboard/", poster: "posters/dashboard.png", file: "dashboard.wasm", alt: "The Wollix dashboard demo" },
   gallery:   { url: "gallery/",   poster: "posters/gallery.png",   file: "gallery.wasm",   alt: "The Wollix widget gallery" },
 };
-// Below this width the demos are opened in a tab of their own.
-const narrow = window.matchMedia("(max-width: 640px)");
+// On a narrow screen, and on a touch screen, the demos open in a tab of their
+// own: there the canvas would take every swipe meant for the page.
+const narrow = window.matchMedia("(max-width: 640px), (hover: none) and (pointer: coarse)");
 
 document.querySelectorAll("[data-demo]").forEach(root => {
   const stage = root.querySelector("[data-stage]");
@@ -724,23 +729,31 @@ document.querySelectorAll("[data-demo]").forEach(root => {
   // A running demo keeps Tab and the wheel for itself: its canvas behaves as
   // if it were the whole page. So the frame stays out of this page's Tab
   // order, and while the visitor is elsewhere on the page a layer covers it,
-  // which gives the wheel back to the page until the demo is clicked again.
-  // When the keyboard leaves the whole page (F6 to the address bar), the
-  // page's own focus moves to the layer: the browser hands it back there, not
-  // to the demo, and from the layer Tab moves on and Enter resumes the demo.
+  // which gives the wheel back to the page and is itself a Tab stop: Enter
+  // or a click on it resumes the demo.
+  // The keyboard's own way out of the page (F6 or Ctrl+L to the address bar)
+  // moves the page's focus to the layer too, so the browser hands it back
+  // there and not to the demo. Any other way out (another window, another
+  // tab) leaves the demo focused, so coming back returns into it.
+  let leftByKey = 0;
   function useDemo() {
     shield.hidden = true;
     frame.focus();
   }
   function watchFocus() {
     try {
-      frame.contentWindow.addEventListener("blur", () => {
+      const w = frame.contentWindow;
+      w.addEventListener("keydown", e => {
+        if (e.key === "F6" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "l")) leftByKey = Date.now();
+      }, true);
+      w.addEventListener("blur", () => {
         shield.hidden = false;
+        if (Date.now() - leftByKey > 1000) return;
         setTimeout(() => {
           if (!document.hasFocus() && document.activeElement === frame) shield.focus({ preventScroll: true });
         }, 0);
       });
-      frame.contentWindow.addEventListener("focus", () => { shield.hidden = true; });
+      w.addEventListener("focus", () => { shield.hidden = true; });
     } catch (_) { /* not readable: the layer keeps its state */ }
   }
 
@@ -768,6 +781,7 @@ document.querySelectorAll("[data-demo]").forEach(root => {
   shield.addEventListener("click", useDemo);
 
   root.querySelectorAll("[data-tab]").forEach(tab => tab.addEventListener("click", () => {
+    if (tab.dataset.tab === current) return;
     current = tab.dataset.tab;
     root.querySelectorAll("[data-tab]").forEach(t => t.setAttribute("aria-pressed", String(t === tab)));
     const d = DEMOS[current];
