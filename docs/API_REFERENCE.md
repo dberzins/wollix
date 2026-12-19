@@ -4923,6 +4923,14 @@ mouse/keyboard state. Re-reads the window's display scale
 (`SDL_GetWindowDisplayScale`) for the frame and converts the mouse from
 window coordinates to units through `SDL_RenderCoordinatesFromWindow`.
 
+Key presses come from the adapter's event watch, each with the modifiers
+of its own event (`key.mod`), not from the polled key state. A frame takes
+the presses that share their modifiers, and no key twice; those modifiers
+are the frame's. The rest wait, in order, for the next frames. So a key
+pressed and released between two frames is still reported, as pressed and
+no longer down, and Ctrl+F let go before its frame still reads as Ctrl+F.
+A frame with no press reads the held modifiers (`SDL_GetModState`).
+
 ### `wlx_backend_sdl3`
 
 ```c
@@ -4981,7 +4989,9 @@ frame, as before. It acts on [`wlx_frame_delay`](#wlx_frame_delay):
 
 **No input is lost.** The event that ends the wait stays in the queue for
 the application's own `SDL_PollEvent` loop, and the adapter's event watch
-sees wheel, text and key events as they arrive, whoever pumps.
+sees wheel, text and key events as they arrive, whoever pumps. While key
+presses wait for frames of their own (presses with other modifiers than
+the frame before them), the helper returns at once.
 
 **Frame time** needs nothing: the adapter's frame time is already the
 real time between frames, the wait included.

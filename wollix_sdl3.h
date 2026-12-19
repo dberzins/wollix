@@ -39,6 +39,9 @@
 // state.
 // ============================================================================
 
+// Key presses the event watch keeps for the frames that read them.
+#define WLX_SDL3_PRESS_QUEUE 64
+
 // What the adapter keeps for the window and renderer it is bound to. One
 // struct with one default: wlx_backend_sdl3 re-binds by assigning the
 // default, so a replacement window, or a context initialised after an SDL
@@ -77,6 +80,15 @@ typedef struct {
     // not through the polled keyboard state, so we record it here and drain
     // it in the pump.
     bool key_repeated[WLX_KEY_COUNT];
+    // Key presses as the event watch saw them, each with the modifiers of its
+    // own event, in order, until a frame takes them. A frame takes those at
+    // the head that share their modifiers (and no key twice), so its
+    // modifiers are the ones its presses were made with; the rest wait for
+    // the next frame. A press that finds the queue full sets press_overflow,
+    // and that frame also reports the presses the polled state shows.
+    struct { WLX_Key_Code key; uint32_t mods; } presses[WLX_SDL3_PRESS_QUEUE];
+    int  press_count;
+    bool press_overflow;
     // Set by the event watch when a quit or a window's close request is
     // queued, and taken by the next wlx_sdl3_wait_frame. Atomic: the watch
     // runs on whichever thread pushes the event.
@@ -1652,6 +1664,26 @@ static inline SDL_Scancode wlx_sdl3_to_scancode(WLX_Key_Code key) {
     }
     return SDL_SCANCODE_UNKNOWN;
 }
+
+// The Wollix key an SDL scancode stands for; WLX_KEY_NONE for one it does not
+// map.
+static inline WLX_Key_Code wlx_sdl3_key_of(SDL_Scancode scancode) {
+    if (scancode == SDL_SCANCODE_UNKNOWN) return WLX_KEY_NONE;
+    for (int k = 1; k < WLX_KEY_COUNT; k++) {
+        if (wlx_sdl3_to_scancode((WLX_Key_Code)k) == scancode) return (WLX_Key_Code)k;
+    }
+    return WLX_KEY_NONE;
+}
+
+// SDL's modifier state as WLX_Key_Mod bits.
+static inline uint32_t wlx_sdl3_mods(SDL_Keymod mod) {
+    uint32_t m = 0;
+    if (mod & SDL_KMOD_SHIFT) m |= WLX_MOD_SHIFT;
+    if (mod & SDL_KMOD_CTRL)  m |= WLX_MOD_CTRL;
+    if (mod & SDL_KMOD_ALT)   m |= WLX_MOD_ALT;
+    if (mod & SDL_KMOD_GUI)   m |= WLX_MOD_SUPER;
+    return m;
+}
 // The composition is over: the next frame's input carries no string, so the
 // focused widget drops its tentative span.
 static void wlx_sdl3_clear_preedit(void) {
@@ -1745,15 +1777,20 @@ static bool wlx_sdl3_event_watch(void *userdata, SDL_Event *event) {
             break;
         }
         case SDL_EVENT_KEY_DOWN: {
-            // Record OS auto-repeat ticks; the initial press is reported through
-            // the polled keyboard state in the pump instead.
+            // OS auto-repeat ticks, and each initial press with the modifiers
+            // of its own event: the polled state would miss a key that went
+            // down and up between two frames, and the modifiers held when the
+            // frame runs need not be the ones the key was pressed with.
+            WLX_Key_Code key = wlx_sdl3_key_of(event->key.scancode);
+            if (key == WLX_KEY_NONE) break;
             if (event->key.repeat) {
-                for (int k = 0; k < WLX_KEY_COUNT; k++) {
-                    if (wlx_sdl3_to_scancode((WLX_Key_Code)k) == event->key.scancode) {
-                        g_wlx_sdl3.key_repeated[k] = true;
-                        break;
-                    }
-                }
+                g_wlx_sdl3.key_repeated[key] = true;
+            } else if (g_wlx_sdl3.press_count < WLX_SDL3_PRESS_QUEUE) {
+                g_wlx_sdl3.presses[g_wlx_sdl3.press_count].key = key;
+                g_wlx_sdl3.presses[g_wlx_sdl3.press_count].mods = wlx_sdl3_mods(event->key.mod);
+                g_wlx_sdl3.press_count++;
+            } else {
+                g_wlx_sdl3.press_overflow = true;
             }
             break;
         }
@@ -1801,7 +1838,12 @@ static inline void wlx_process_sdl3_input(WLX_Context *ctx) {
     ctx->input.mouse_middle_clicked = ctx->input.mouse_middle_down && !g_wlx_sdl3.prev_middle_down;
     g_wlx_sdl3.prev_middle_down = ctx->input.mouse_middle_down;
 
+    // Held keys from the polled state; presses from the event watch's queue
+    // (g_wlx_sdl3.presses), the ones at its head that share their modifiers,
+    // which become the frame's modifiers. A pressed key may already be up.
     const bool *state = SDL_GetKeyboardState(NULL);
+    bool overflow = g_wlx_sdl3.press_overflow;
+    g_wlx_sdl3.press_overflow = false;
     for (int k = 0; k < WLX_KEY_COUNT; k++) {
         bool was_down = ctx->input.keys_down[k];
         bool is_down = false;
@@ -1812,17 +1854,28 @@ static inline void wlx_process_sdl3_input(WLX_Context *ctx) {
         }
 
         ctx->input.keys_down[k] = is_down;
-        ctx->input.keys_pressed[k] = is_down && !was_down;
+        ctx->input.keys_pressed[k] = overflow && is_down && !was_down;
         ctx->input.keys_repeated[k] = g_wlx_sdl3.key_repeated[k];
     }
     wlx_zero_struct(g_wlx_sdl3.key_repeated);
 
-    SDL_Keymod mod = SDL_GetModState();
-    ctx->input.modifiers = 0;
-    if (mod & SDL_KMOD_SHIFT) ctx->input.modifiers |= WLX_MOD_SHIFT;
-    if (mod & SDL_KMOD_CTRL)  ctx->input.modifiers |= WLX_MOD_CTRL;
-    if (mod & SDL_KMOD_ALT)   ctx->input.modifiers |= WLX_MOD_ALT;
-    if (mod & SDL_KMOD_GUI)   ctx->input.modifiers |= WLX_MOD_SUPER;
+    if (g_wlx_sdl3.press_count > 0) {
+        uint32_t mods = g_wlx_sdl3.presses[0].mods;
+        int taken = 0;
+        while (taken < g_wlx_sdl3.press_count
+                && g_wlx_sdl3.presses[taken].mods == mods
+                && !ctx->input.keys_pressed[g_wlx_sdl3.presses[taken].key]) {
+            ctx->input.keys_pressed[g_wlx_sdl3.presses[taken].key] = true;
+            taken++;
+        }
+        if (taken == 0) taken = 1;   // an overflow edge already reported it
+        g_wlx_sdl3.press_count -= taken;
+        memmove(g_wlx_sdl3.presses, g_wlx_sdl3.presses + taken,
+                (size_t)g_wlx_sdl3.press_count * sizeof(g_wlx_sdl3.presses[0]));
+        ctx->input.modifiers = mods;
+    } else {
+        ctx->input.modifiers = wlx_sdl3_mods(SDL_GetModState());
+    }
 
     ctx->input.wheel_delta = g_wlx_sdl3.wheel_delta;
     g_wlx_sdl3.wheel_delta = 0.0f;
@@ -1965,6 +2018,9 @@ static inline WLX_Rect wlx_sdl3_root_rect(void) {
 // queue for the application's own SDL_PollEvent loop, and the adapter's
 // event watch sees it as it arrives, so no input is lost.
 //
+// Key presses still waiting for frames of their own (a press made with other
+// modifiers than the presses a frame took) make it return at once too.
+//
 // A quit or a window's close request queued since its previous call makes
 // it return at once. A loop told to stop draws an unchanged frame on the way
 // out, which schedules nothing, so without this an idle application would
@@ -1983,6 +2039,7 @@ static inline void wlx_sdl3_wait_frame(WLX_Context *ctx) {
     WLX_UNUSED(ctx);
 #else
     if (SDL_SetAtomicInt(&g_wlx_sdl3.close_pending, 0) != 0) return;
+    if (g_wlx_sdl3.press_count > 0) return;   // presses wait for their frames
     float delay = wlx_frame_delay(ctx);
     if (delay < 0.0f) {
         (void)SDL_WaitEvent(NULL);

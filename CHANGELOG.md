@@ -112,6 +112,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **SDL3: a key pressed and released between two frames is no longer lost,
+  and each press keeps its modifiers.** The adapter read presses from the polled
+  key state and the modifiers when the frame ran: a quick tap vanished, and Ctrl
+  let go just after F read as F. Presses now come from SDL's key events, with
+  each event's modifiers; a press made with other modifiers waits for the next
+  frame, which follows at once.
 - **Web: a shortcut pressed and released before the next frame keeps its
   modifier.** The host wrote the modifiers held when the frame ran. So Ctrl+F
   let go quickly, or sent by a remote desktop or a test driver, reached the

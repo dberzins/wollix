@@ -1231,6 +1231,162 @@ TEST(sdl3_wait_frame_waits_again_after_a_cancelled_quit) {
     sa_close(win);
 }
 
+
+// ============================================================================
+// Key presses and the modifiers they were made with
+// ============================================================================
+
+// A key event as SDL queues it. Pushed events reach the adapter's event watch
+// but not SDL's keyboard state, so keys_down stays false here and a frame
+// with no press reads no held modifier.
+static void sa_push_key(SDL_Window *win, SDL_Scancode sc, bool down, SDL_Keymod mod, bool repeat) {
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    e.key.windowID = SDL_GetWindowID(win);
+    e.key.scancode = sc;
+    e.key.mod = mod;
+    e.key.down = down;
+    e.key.repeat = repeat;
+    SDL_PushEvent(&e);
+}
+
+static WLX_Context *sa_key_ctx(SDL_Window *win) {
+    WLX_Context *ctx = calloc(1, sizeof *ctx);
+    wlx_context_init_sdl3(ctx, win, SDL_GetRenderer(win));
+    sa_drain_events();
+    wlx_process_sdl3_input(ctx);
+    return ctx;
+}
+
+// The keys a frame reports pressed among F and G, as "F", "G", "FG" or "".
+static const char *sa_pressed(WLX_Context *ctx) {
+    bool f = ctx->input.keys_pressed[WLX_KEY_F], g = ctx->input.keys_pressed[WLX_KEY_G];
+    return f && g ? "FG" : f ? "F" : g ? "G" : "";
+}
+
+#define SA_CTRL_DOWN(win)  sa_push_key(win, SDL_SCANCODE_LCTRL, true, SDL_KMOD_LCTRL, false)
+#define SA_CTRL_UP(win)    sa_push_key(win, SDL_SCANCODE_LCTRL, false, SDL_KMOD_NONE, false)
+
+TEST(sdl3_presses_keep_the_modifiers_they_were_made_with) {
+    SDL_Window *win = sa_open(200, 100);
+    ASSERT_TRUE(win != NULL);
+    WLX_Context *ctx = sa_key_ctx(win);
+
+    // At a person's pace: every event has a frame of its own.
+    SA_CTRL_DOWN(win); wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_STR(sa_pressed(ctx), "");
+    sa_push_key(win, SDL_SCANCODE_F, true, SDL_KMOD_LCTRL, false); wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_STR(sa_pressed(ctx), "F");
+    ASSERT_EQ_INT((int)ctx->input.modifiers, WLX_MOD_CTRL);
+    sa_push_key(win, SDL_SCANCODE_F, false, SDL_KMOD_LCTRL, false); SA_CTRL_UP(win);
+    wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_STR(sa_pressed(ctx), "");
+
+    // The whole chord before one frame: F still carries its Ctrl, and is
+    // reported though it is already up.
+    SA_CTRL_DOWN(win);
+    sa_push_key(win, SDL_SCANCODE_F, true, SDL_KMOD_LCTRL, false);
+    sa_push_key(win, SDL_SCANCODE_F, false, SDL_KMOD_LCTRL, false);
+    SA_CTRL_UP(win);
+    wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_STR(sa_pressed(ctx), "F");
+    ASSERT_EQ_INT((int)ctx->input.modifiers, WLX_MOD_CTRL);
+    ASSERT_FALSE(ctx->input.keys_down[WLX_KEY_F]);
+
+    // A tap with no modifier.
+    sa_push_key(win, SDL_SCANCODE_F, true, SDL_KMOD_NONE, false);
+    sa_push_key(win, SDL_SCANCODE_F, false, SDL_KMOD_NONE, false);
+    wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_STR(sa_pressed(ctx), "F");
+    ASSERT_EQ_INT((int)ctx->input.modifiers, 0);
+
+    // Ctrl let go just after F went down, before the frame.
+    sa_push_key(win, SDL_SCANCODE_F, true, SDL_KMOD_LCTRL, false);
+    SA_CTRL_UP(win);
+    wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_STR(sa_pressed(ctx), "F");
+    ASSERT_EQ_INT((int)ctx->input.modifiers, WLX_MOD_CTRL);
+
+    // Ctrl pressed just after F: not F's.
+    sa_push_key(win, SDL_SCANCODE_F, true, SDL_KMOD_NONE, false);
+    SA_CTRL_DOWN(win);
+    wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_STR(sa_pressed(ctx), "F");
+    ASSERT_EQ_INT((int)ctx->input.modifiers, 0);
+
+    wlx_context_destroy(ctx);
+    free(ctx);
+    sa_drain_events();
+    sa_close(win);
+}
+
+// Presses with other modifiers, or the same key again, wait for frames of
+// their own, and the wait helper does not block while they wait.
+TEST(sdl3_presses_with_other_modifiers_wait_for_the_next_frame) {
+    SDL_Window *win = sa_open(200, 100);
+    ASSERT_TRUE(win != NULL);
+    WLX_Context *ctx = sa_key_ctx(win);
+    for (int i = 0; i < 4; i++) { sa_drain_events(); sa_static_frame(ctx); }
+    ASSERT_TRUE(wlx_frame_delay(ctx) < 0.0f);   // at rest
+
+    sa_push_key(win, SDL_SCANCODE_F, true, SDL_KMOD_LCTRL, false);   // Ctrl+F
+    sa_push_key(win, SDL_SCANCODE_G, true, SDL_KMOD_NONE, false);    // then G, Ctrl up
+    sa_push_key(win, SDL_SCANCODE_G, true, SDL_KMOD_NONE, false);    // and G again
+    sa_drain_events();               // the watch has them; SDL's queue is empty
+    wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_STR(sa_pressed(ctx), "F");
+    ASSERT_EQ_INT((int)ctx->input.modifiers, WLX_MOD_CTRL);
+
+    // The rest is due: the helper returns at once, not after five seconds.
+    wlx_request_frame_after(ctx, 5.0f);
+    Uint64 t0 = SDL_GetTicks();
+    wlx_sdl3_wait_frame(ctx);
+    ASSERT_TRUE(SDL_GetTicks() - t0 < 1000);
+
+    wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_STR(sa_pressed(ctx), "G");
+    ASSERT_EQ_INT((int)ctx->input.modifiers, 0);
+    wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_STR(sa_pressed(ctx), "G");    // the second G, a frame of its own
+    wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_STR(sa_pressed(ctx), "");
+
+    wlx_context_destroy(ctx);
+    free(ctx);
+    sa_close(win);
+}
+
+// A repeat is no press; a full queue falls back on the polled state; a
+// re-bind forgets the presses of the window before.
+TEST(sdl3_press_queue_repeat_overflow_and_rebind) {
+    SDL_Window *win = sa_open(200, 100);
+    ASSERT_TRUE(win != NULL);
+    WLX_Context *ctx = sa_key_ctx(win);
+
+    sa_push_key(win, SDL_SCANCODE_F, true, SDL_KMOD_NONE, true);
+    wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_STR(sa_pressed(ctx), "");
+    ASSERT_TRUE(ctx->input.keys_repeated[WLX_KEY_F]);
+
+    for (int i = 0; i < WLX_SDL3_PRESS_QUEUE + 6; i++)
+        sa_push_key(win, (i & 1) ? SDL_SCANCODE_G : SDL_SCANCODE_F, true, SDL_KMOD_NONE, false);
+    sa_drain_events();
+    ASSERT_EQ_INT(g_wlx_sdl3.press_count, WLX_SDL3_PRESS_QUEUE);
+    ASSERT_TRUE(g_wlx_sdl3.press_overflow);
+    wlx_process_sdl3_input(ctx);
+    ASSERT_FALSE(g_wlx_sdl3.press_overflow);
+    ASSERT_EQ_STR(sa_pressed(ctx), "FG");
+    ASSERT_EQ_INT(g_wlx_sdl3.press_count, WLX_SDL3_PRESS_QUEUE - 2);
+
+    wlx_context_init_sdl3(ctx, win, SDL_GetRenderer(win));
+    ASSERT_EQ_INT(g_wlx_sdl3.press_count, 0);
+
+    wlx_context_destroy(ctx);
+    free(ctx);
+    sa_close(win);
+}
+
 // ============================================================================
 // Suite
 // ============================================================================
@@ -1262,6 +1418,9 @@ SUITE(adapter_sdl3) {
     RUN_TEST(sdl3_wait_frame_blocks_until_an_event_arrives);
     RUN_TEST(sdl3_wait_frame_returns_at_once_after_a_quit);
     RUN_TEST(sdl3_wait_frame_waits_again_after_a_cancelled_quit);
+    RUN_TEST(sdl3_presses_keep_the_modifiers_they_were_made_with);
+    RUN_TEST(sdl3_presses_with_other_modifiers_wait_for_the_next_frame);
+    RUN_TEST(sdl3_press_queue_repeat_overflow_and_rebind);
 }
 
 int main(void) {
