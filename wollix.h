@@ -1072,10 +1072,17 @@ typedef struct {
     // Key edges and states. A backend does not report a key the platform's
     // input method consumed (one that confirms, edits or cancels a
     // composition): it belongs to the composition, not to the widget.
+    //
+    // A frame's presses and its modifiers go together: modifiers are the
+    // ones the frame's key presses were made with, all of them, and the held
+    // ones on a frame with no press. A backend that meets a modifier change
+    // between two presses, or after a press no frame has read yet, ends the
+    // frame's presses there and gives the rest to the next frame. A key
+    // pressed and let go within those presses is pressed and not down.
     bool keys_down[WLX_KEY_COUNT];     // current key states (held down)
-    bool keys_pressed[WLX_KEY_COUNT];  // true for one frame when key pressed
+    bool keys_pressed[WLX_KEY_COUNT];  // true for one frame when pressed; the key may already be up
     bool keys_repeated[WLX_KEY_COUNT]; // true on each OS auto-repeat tick (in addition to keys_pressed on first press)
-    uint32_t modifiers;                // active WLX_Key_Mod bits this frame
+    uint32_t modifiers;                // WLX_Key_Mod bits: those of this frame's presses, else those held
 
     // Committed text this frame: a stream the backend accumulates across
     // the frame's events, NUL terminated, whole UTF-8 sequences only - a

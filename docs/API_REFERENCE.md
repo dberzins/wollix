@@ -922,12 +922,30 @@ frame the composition commits or is cancelled) neither edits the widget
 nor blurs it, and Tab does not traverse; keys act again from the next
 frame.
 
-The web host reads each key press with the modifiers it was made with,
-even when a modifier was let go, or pressed, before the frame that reads
-the press: Ctrl+F pressed and released between two frames reads as
-Ctrl+F, and F followed at once by Ctrl reads as F. A press that comes
-after such a change waits for the frame of the presses before it, which
-the host runs at once.
+**Presses and their modifiers.** A frame's `modifiers` are the ones its
+key presses were made with, all of them; a frame with no press carries
+the modifiers held. So Ctrl+F pressed and released between two frames
+reads as Ctrl+F, and F followed at once by Ctrl reads as F. A backend
+keeps this by ending a frame's presses at a modifier change, between two
+presses or after a press no frame has read yet; the rest go to the next
+frame, which follows at once. A key pressed and let go within the frame's
+presses is reported pressed and not down (`keys_pressed` without
+`keys_down`), so a quick tap is never lost. Auto-repeat ticks carry the
+held modifiers.
+
+- **The web host** holds a modifier change back until the frame of the
+  presses before it is written, and runs that frame at once when another
+  press comes.
+- **SDL3** takes presses from its key events, each with the event's
+  modifiers.
+- **Raylib** takes presses from Raylib's key queue, which holds no
+  modifiers and no releases: see
+  [`wlx_process_raylib_input`](#wlx_process_raylib_input) for what it can
+  tell.
+
+A custom backend that reads the modifiers per frame keeps working as
+before; to follow the rule, it reads each press with the modifiers of its
+own event.
 
 **Wheel contract.** Both wheel fields carry *unquantized float detents*:
 `1.0` is one notch of a clicky mouse wheel, and precision trackpads report
