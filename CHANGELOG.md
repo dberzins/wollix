@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   what Wollix is and runs the demos in place; the live dashboard moved from the
   root to https://wollix.lv/dashboard/ and the gallery is at
   https://wollix.lv/gallery/. The old https://dberzins.github.io/wollix/
-  addresses redirect to the new ones. `make wasm-site` packages the dashboard
+  addresses redirect to the same paths at wollix.lv, so the old root, the
+  dashboard's, now opens the front page. `make wasm-site` packages the dashboard
   into `dist/wasm-demo/dashboard/`, and `make pages-site` assembles the whole
   site, the front page included.
 
