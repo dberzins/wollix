@@ -82,3 +82,4 @@ tests/standalone/test_frame_check
 tests/standalone/test_cpp_path
 tests/standalone/test_adapter_sdl3
 tests/standalone/test_adapter_raylib
+tools/__pycache__/*.pyc
