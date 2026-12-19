@@ -440,13 +440,14 @@ footer .fine { font-size: 13px; color: var(--outline); margin-top: 12px; max-wid
               <small><span class="wide">The real C code, compiled to WebAssembly</span><span class="narrow">Made for a desktop: opens in a new tab</span></small>
             </span>
           </button>
-          <button class="shield" type="button" data-shield hidden tabindex="-1"><span>Click to use the demo</span></button>
+          <button class="shield" type="button" data-shield hidden tabindex="-1"><span>Click or press Enter to use the demo</span></button>
           <img data-poster src="posters/dashboard.png" alt="The Wollix dashboard demo" width="1280" height="800">
           <noscript><p class="nojs">The live demos need JavaScript: open the <a href="dashboard/">dashboard</a> or the <a href="gallery/">widget gallery</a> in a page of its own.</p></noscript>
         </div>
       </div>
-      <p class="demo-caption">Not a video: every pixel is drawn by Wollix on a canvas. Inside the demo, <kbd>Tab</kbd> moves between its widgets;
-        <kbd>F6</kbd> leaves it for the address bar, and <kbd>Tab</kbd> from there comes back to this page.</p>
+      <p class="demo-caption">Not a video: every pixel is drawn by Wollix on a canvas. In the demo, <kbd>Tab</kbd> moves between its widgets.
+        <kbd>F6</kbd> takes the keyboard out to the address bar; <kbd>F6</kbd> again, once or twice, brings it back here,
+        where <kbd>Enter</kbd> resumes the demo and <kbd>Tab</kbd> moves on.</p>
     </section>
 
     <section class="kpis" aria-label="Wollix at a glance">
@@ -726,13 +727,21 @@ document.querySelectorAll("[data-demo]").forEach(root => {
   // if it were the whole page. So the frame stays out of this page's Tab
   // order, and while the visitor is elsewhere on the page a layer covers it,
   // which gives the wheel back to the page until the demo is clicked again.
+  // When the keyboard leaves the whole page (F6 to the address bar), the
+  // page's own focus moves to the layer: the browser hands it back there, not
+  // to the demo, and from the layer Tab moves on and Enter resumes the demo.
   function useDemo() {
     shield.hidden = true;
     frame.focus();
   }
   function watchFocus() {
     try {
-      frame.contentWindow.addEventListener("blur", () => { shield.hidden = false; });
+      frame.contentWindow.addEventListener("blur", () => {
+        shield.hidden = false;
+        setTimeout(() => {
+          if (!document.hasFocus() && document.activeElement === frame) shield.focus({ preventScroll: true });
+        }, 0);
+      });
       frame.contentWindow.addEventListener("focus", () => { shield.hidden = true; });
     } catch (_) { /* not readable: the layer keeps its state */ }
   }
