@@ -560,7 +560,7 @@ static char _ic_doc[8192];
 static size_t _ic_doc_len;
 
 // An editor filling the root, a modifier held.
-static void ic_doc_frame_sized(WLX_Context *ctx, WLX_Input_State *in, bool wrap, float font_size) {
+static void ic_doc_frame_sized(WLX_Context *ctx, WLX_Input_State *in, bool wrap, int font_size) {
     test_frame_begin_input(ctx, in);
     wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0);
     (void)wlx_editor(ctx, NULL, _ic_doc, sizeof _ic_doc, &_ic_doc_len,
@@ -658,11 +658,11 @@ TEST(claims_wheel_editor_linear_end_stays_closed) {
         WLX_Input_State in;
         memset(&in, 0, sizeof in);
         in.mouse_x = 200; in.mouse_y = (int)(h / 2);
-        ic_doc_frame_sized(&ctx, &in, false, (float)fs);
-        ic_doc_frame_sized(&ctx, &in, false, (float)fs);
+        ic_doc_frame_sized(&ctx, &in, false, fs);
+        ic_doc_frame_sized(&ctx, &in, false, fs);
         in.wheel_delta = -1000.0f;
-        ic_doc_frame_sized(&ctx, &in, false, (float)fs);
-        for (int i = 0; i < 3; i++) ic_doc_frame_sized(&ctx, &in, false, (float)fs);
+        ic_doc_frame_sized(&ctx, &in, false, fs);
+        for (int i = 0; i < 3; i++) ic_doc_frame_sized(&ctx, &in, false, fs);
         runs++;
         if (mock_claims_last().wheel_down || !mock_claims_last().wheel_up) open_at_end++;
         wlx_context_destroy(&ctx);
