@@ -418,6 +418,32 @@ export function wheelClaimed(claims, deltaX, deltaY) {
     return false;
 }
 
+// The modifiers a frame's key presses were made with. A frame carries one
+// modifier set (WLX_Input_State.modifiers), so the first press a frame has not
+// read fixes it for its batch. A modifier change after it is held back until
+// that frame is written, and a press that comes while a change is held back
+// must wait for the pending frame to run (press() returns true). A frame with
+// no press carries the modifiers held.
+export function createKeyBatch() {
+    let held = 0;
+    let batch = -1;     // the batch's modifiers; -1 when no press is unread
+    return {
+        modifiers(m) { held = m; },
+        press() {
+            if (batch < 0) {
+                batch = held;
+                return false;
+            }
+            return batch !== held;
+        },
+        frameModifiers() { return batch < 0 ? held : batch; },
+        written() { batch = -1; },
+        // The focus went: nothing is held any more, and a press still unread
+        // keeps the modifiers it was made with.
+        reset() { held = 0; },
+    };
+}
+
 // Whether the command key is Cmd, from navigator.platform: on a Mac, an iPhone
 // and an iPad, which may call itself a Mac. A web build is compiled once for
 // every system, so the core learns it from the page.
@@ -603,6 +629,7 @@ async function main() {
     const shared = pageMode(canvas.dataset.wlxPage, window.self !== window.top) === "shared";
     if (shared && !canvas.hasAttribute("tabindex")) canvas.tabIndex = 0;
     let claims = decodeClaims(0);   // nothing claimed until the core says
+    const keyBatch = createKeyBatch();  // the modifiers of the presses a frame has not read
 
     // The text proxy: a hidden, focusable textarea the host focuses while an
     // editable text widget holds focus (set_text_input_area below). A canvas
@@ -1780,31 +1807,49 @@ async function main() {
         return mods;
     }
 
-    // Render one synchronous frame outside the rAF cadence. The copy/cut path
-    // uses this so the widget copies the current selection into copiedByKey
-    // (and fires the async clipboard write) while the browser is still inside
-    // the user gesture, before the native copy/cut event below asks for it.
-    function pumpClipboardFrame() {
+    // Render one synchronous frame outside the rAF cadence, from inside an
+    // input event. Its schedule is not acted on: the event that called it
+    // wakes the loop. False when no frame could run.
+    function pumpFrame() {
         // No frame runs before the start-up hold ends, this one included:
         // it would draw and measure in a face still loading.
-        if (sched.state.holdFrames) return;
+        if (sched.state.holdFrames) return false;
         const displayW = canvas.clientWidth;
         const displayH = canvas.clientHeight;
         const savedFrameTime = frameTime;
         frameTime = 0;              // extra paint: advance no animation time
         ctx.clearRect(0, 0, displayW, displayH);
         writeInputToWasm();
-        // Its schedule is not acted on: the copy or cut event that follows
-        // wakes the loop.
         sched.state.inFrame = true;
-        inClipboardFrame = true;
         try {
             wasmFrame(displayW, displayH);
         } finally {
-            inClipboardFrame = false;
             sched.state.inFrame = false;
             frameTime = savedFrameTime;
         }
+        return true;
+    }
+
+    // The copy/cut path runs a frame so the widget copies the current
+    // selection into copiedByKey (and fires the async clipboard write) while
+    // the browser is still inside the user gesture, before the native copy or
+    // cut event asks for it.
+    function pumpClipboardFrame() {
+        inClipboardFrame = true;
+        try {
+            pumpFrame();
+        } finally {
+            inClipboardFrame = false;
+        }
+    }
+
+    // Key presses and the modifiers they were made with (createKeyBatch). A
+    // press that comes while a modifier change is held back runs the frame
+    // the earlier presses wait for, so each frame's presses share the
+    // modifiers they were made with. Before the start-up hold ends no frame
+    // runs, and the press joins the batch.
+    function notePress() {
+        if (keyBatch.press() && pumpFrame()) keyBatch.press();
     }
 
     // The page lost the browser's focus (another window, the address bar, the
@@ -1817,6 +1862,7 @@ async function main() {
         letGoOfKeys = false;
         input.keysDown.fill(0);
         input.modifiers = 0;
+        keyBatch.reset();
     }
 
     // First in every key event. macOS reports no release for a key let go while
@@ -1828,6 +1874,7 @@ async function main() {
         const mods = readModifiers(e);
         if (input.modifiers & ~mods & WLX_MOD.SUPER) input.keysDown.fill(0);
         input.modifiers = mods;
+        keyBatch.modifiers(mods);
     }
 
     // A shared page's Tab. Past the ring's first or last stop (the core does
@@ -1836,11 +1883,6 @@ async function main() {
     // the keydown went to whatever had the focus; the canvas gets the focus,
     // then the keyup, which delivers one Tab, with Shift as the keyup has it.
     let tabEntry = false;       // the canvas got the focus; no key went down since
-    // The Tab press waiting for its frame was Shift+Tab. The frame reads the
-    // modifiers held when it runs, and Shift may be up by then: a Shift+Tab
-    // read as Tab would walk the other way, and wrap where the claims let it
-    // leave.
-    let tabShift = false;
     let leavingByTab = false;   // a Tab was left to the browser at the ring's edge
 
     function focusCanvas() {
@@ -1862,7 +1904,6 @@ async function main() {
             if (document.activeElement === proxy) focusCanvas();
             return;
         }
-        if (shared && e.key === "Tab") tabShift = e.shiftKey;
         const wlxKey = KEY_MAP[e.code];
         const proxyFocused = document.activeElement === proxy;
         if (wlxKey !== undefined) {
@@ -1885,6 +1926,7 @@ async function main() {
             if (e.repeat) {
                 input.keysRepeated[wlxKey] = 1;
             } else if (!input.keysDown[wlxKey] || e.metaKey) {
+                notePress();
                 input.keysPressed[wlxKey] = 1;
             }
             input.keysDown[wlxKey] = 1;
@@ -1912,8 +1954,8 @@ async function main() {
         if (shared && tabEntry && e.key === "Tab") {
             tabEntry = false;
             if (!e.ctrlKey && !e.altKey && !e.metaKey) {
+                notePress();
                 input.keysPressed[WLX_KEY.TAB] = 1;
-                tabShift = e.shiftKey;
             }
         }
         const wlxKey = KEY_MAP[e.code];
@@ -2025,12 +2067,13 @@ async function main() {
         }
         if (!proxyComposing && proxy.value !== "") proxy.value = "";
 
-        // A shared page's Shift+Tab press is read with its Shift (tabShift).
+        // The frame carries the modifiers its key presses were made with; the
+        // held ones apply again from the next frame.
         const heldModifiers = input.modifiers;
-        if (tabShift && input.keysPressed[WLX_KEY.TAB]) input.modifiers |= WLX_MOD.SHIFT;
+        input.modifiers = keyBatch.frameModifiers();
         writeInputState(memory.buffer, inputPtr, input);
         input.modifiers = heldModifiers;
-        tabShift = false;
+        keyBatch.written();
         if (tapRelease >= 0) {
             setPointerButton(tapRelease, false);
             tapRelease = -1;

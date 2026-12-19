@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     createScheduler, createShortcutList, isApplePlatform, writeInputState, fillAdvances, INPUT_OFFSETS,
-    pageMode, decodeClaims, wheelClaimed,
+    pageMode, decodeClaims, wheelClaimed, createKeyBatch,
 } from "../web/wollix_wasm.js";
 
 // ----------------------------------------------------------------------------
@@ -438,4 +438,89 @@ test("a wheel is claimed by the direction of each moving component", () => {
     assert.equal(wheelClaimed(decodeClaims(63), 0, 0), false);
     assert.equal(wheelClaimed(decodeClaims(0), -5, 5), false);
     assert.equal(wheelClaimed(decodeClaims(3), 5, 5), false, "the Tab claims are no wheel claims");
+});
+
+// ----------------------------------------------------------------------------
+// Key presses and their modifiers
+// ----------------------------------------------------------------------------
+
+const CTRL = 2;
+// One frame: what it writes, then the batch ends.
+function frame(b) {
+    const m = b.frameModifiers();
+    b.written();
+    return m;
+}
+
+test("a chord at a person's pace is read as it is held", () => {
+    const b = createKeyBatch();
+    b.modifiers(CTRL);
+    assert.equal(frame(b), CTRL);           // Ctrl alone
+    assert.equal(b.press(), false);         // F, in a frame of its own
+    assert.equal(frame(b), CTRL);
+    b.modifiers(0);                         // F up, Ctrl up
+    assert.equal(frame(b), 0);
+});
+
+test("a chord let go before its frame keeps its modifier", () => {
+    const b = createKeyBatch();
+    b.modifiers(CTRL);
+    assert.equal(b.press(), false);
+    b.modifiers(0);                         // Ctrl up before the frame
+    assert.equal(frame(b), CTRL, "F is read with the Ctrl it was pressed with");
+    assert.equal(frame(b), 0, "the release applies from the next frame");
+});
+
+test("a tap with no modifier stays without one", () => {
+    const b = createKeyBatch();
+    assert.equal(b.press(), false);
+    assert.equal(frame(b), 0);
+});
+
+test("a modifier let go just after the press, in the same frame, still counts", () => {
+    const b = createKeyBatch();
+    b.modifiers(CTRL);
+    assert.equal(frame(b), CTRL);           // Ctrl held from an earlier frame
+    b.press();                              // F down, then Ctrl up, before the frame
+    b.modifiers(0);
+    assert.equal(frame(b), CTRL);
+});
+
+test("a modifier pressed after the key is not the key's", () => {
+    const b = createKeyBatch();
+    b.press();                              // F, then Ctrl, before the frame
+    b.modifiers(CTRL);
+    assert.equal(frame(b), 0, "F has no Ctrl");
+    assert.equal(frame(b), CTRL, "Ctrl is held from the next frame");
+});
+
+test("a press after a held-back change needs the pending frame first", () => {
+    const b = createKeyBatch();
+    b.modifiers(CTRL);
+    assert.equal(b.press(), false);         // Ctrl+F
+    b.modifiers(0);                         // Ctrl up
+    assert.equal(b.press(), true, "G must wait for Ctrl+F's frame");
+    assert.equal(frame(b), CTRL);           // the pending frame, run first
+    assert.equal(b.press(), false);         // G starts the next batch
+    assert.equal(frame(b), 0);
+});
+
+test("presses that share their modifiers share a frame", () => {
+    const b = createKeyBatch();
+    b.modifiers(CTRL);
+    assert.equal(b.press(), false);
+    assert.equal(b.press(), false);
+    assert.equal(frame(b), CTRL);
+});
+
+test("a focus loss lets go of what is held, and an unread press keeps its modifiers", () => {
+    const b = createKeyBatch();
+    b.modifiers(CTRL);
+    b.press();
+    b.reset();
+    assert.equal(frame(b), CTRL, "Ctrl+F keeps its Ctrl");
+    assert.equal(frame(b), 0, "nothing is held after it");
+    b.modifiers(CTRL);
+    b.reset();
+    assert.equal(frame(b), 0, "with no press, the frame reads nothing held");
 });

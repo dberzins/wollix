@@ -50,7 +50,10 @@ Scenarios:
                press; so is a key used with Cmd, whose release macOS does not
                report, while Cmd stays down and after it comes up; text typed
                with no field focused is kept from the browser, punctuation
-               included, and Ctrl chords and F keys are not
+               included, and Ctrl chords and F keys are not; a press is read
+               with the modifiers it was made with, when a modifier is let go
+               or pressed before its frame, and a press after such a change
+               gets a frame of its own
   shortcuts    the same for a module that names keys (wlx_wasm_keep_shortcut):
                those are kept from the browser and no others, in every
                combination of modifiers that wlx_mod_command_down takes for the
@@ -835,7 +838,7 @@ def keys_scenario(report, chrome, base_url):
     c = chrome.cdp
     chrome.open("%s?scenario=editor" % base_url)
     js = open(os.path.join(ROOT, "web", "wollix_wasm.js"), encoding="utf-8").read()
-    keys = {k: v for k, v in _host_object(js, "WLX_KEY").items() if k in ("F", "F3", "A")}
+    keys = {k: v for k, v in _host_object(js, "WLX_KEY").items() if k in ("F", "F3", "A", "G")}
     c.js(KEYS_JS % (json.dumps(_host_object(js, "INPUT_OFFSETS")), json.dumps(keys)))
 
     def frames(expr):
@@ -913,6 +916,34 @@ def keys_scenario(report, chrome, base_url):
     ok = got == [w[3] for w in want] and typed == "/'a"
     detail = ("no field focused: kept from the browser %s; typed %r"
               % (" ".join("%s%s" % ("Ctrl+" if w[2] else "", w[1]) for w, g in zip(want, got) if g), typed))
+    (report.line if ok else report.failure)("keys", "chrome", detail)
+
+    # Each press is read with the modifiers it was made with, whatever comes
+    # before its frame. One list item is one task, so its events land before
+    # one frame; separate items are separate frames.
+    ctrl_d, ctrl_u = 'k.press("ControlLeft", "Control", true)', 'k.release("ControlLeft", "Control")'
+    f_d = lambda ctrl: 'k.press("KeyF", "f", %s)' % ("true" if ctrl else "false")
+    f_u = lambda ctrl: 'k.release("KeyF", "f", { ctrlKey: %s })' % ("true" if ctrl else "false")
+    g_d, g_u = 'k.press("KeyG", "g", false)', 'k.release("KeyG", "g")'
+    cases = {
+        "slow": [[ctrl_d], [f_d(True)], [f_u(True)], [ctrl_u]],
+        "fast": [[ctrl_d, f_d(True), f_u(True), ctrl_u]],
+        "fast_tap": [[f_d(False), f_u(False)]],
+        "ctrl_early": [[ctrl_d], [f_d(True), ctrl_u], [f_u(False)]],
+        "mirror": [[f_d(False), ctrl_d], [f_u(True), ctrl_u]],
+        "press_change_press": [[ctrl_d, f_d(True), f_u(True), ctrl_u, g_d, g_u]],
+    }
+    want = {"slow": [(["F"], CTRL)], "fast": [(["F"], CTRL)], "fast_tap": [(["F"], 0)],
+            "ctrl_early": [(["F"], CTRL)], "mirror": [(["F"], 0)],
+            "press_change_press": [(["F"], CTRL), (["G"], 0)]}
+    read = {}
+    for name, parts in cases.items():
+        read[name] = []
+        for part in parts:
+            read[name] += presses(frames("[%s]" % ", ".join(part))[1])
+    ok = read == want
+    detail = "presses and the modifiers they were made with: %s" % "; ".join(
+        "%s %s" % (n, read[n]) for n in cases)
     (report.line if ok else report.failure)("keys", "chrome", detail)
 
 

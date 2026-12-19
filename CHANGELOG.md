@@ -112,6 +112,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Web: a shortcut pressed and released before the next frame keeps its
+  modifier.** The host wrote the modifiers held when the frame ran. So Ctrl+F
+  let go quickly, or sent by a remote desktop or a test driver, reached the
+  application as F, and Ctrl+Backspace as Backspace; F followed at once by Ctrl
+  read as Ctrl+F. Each press now carries the modifiers it was made with.
 - **Web: shortcuts use Cmd on a Mac,** an iPad and an iPhone: copy, cut, paste, undo,
   select all, and every shortcut read with `wlx_mod_command_down`. A web build took
   Ctrl on every system, and Cmd+C did not copy the selection.

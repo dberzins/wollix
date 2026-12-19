@@ -922,6 +922,13 @@ frame the composition commits or is cancelled) neither edits the widget
 nor blurs it, and Tab does not traverse; keys act again from the next
 frame.
 
+The web host reads each key press with the modifiers it was made with,
+even when a modifier was let go, or pressed, before the frame that reads
+the press: Ctrl+F pressed and released between two frames reads as
+Ctrl+F, and F followed at once by Ctrl reads as F. A press that comes
+after such a change waits for the frame of the presses before it, which
+the host runs at once.
+
 **Wheel contract.** Both wheel fields carry *unquantized float detents*:
 `1.0` is one notch of a clicky mouse wheel, and precision trackpads report
 fractions. Backends pass the platform value through without quantizing,
