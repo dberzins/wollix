@@ -210,6 +210,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   focus in a search field, the wheel over an editor or a textarea did nothing, or
   scrolled the panel around it. It now goes to what is under the pointer, as it
   did for scroll panels.
+- **A wrapped editor no longer flashes a scrollbar when its text gets
+  shorter.** Scrolled down, an editor with `.wrap` whose text was replaced by a
+  shorter one, or lost lines until the rest fitted, drew one frame with the
+  scrollbar and the text wrapped at the narrower width, then the next frame
+  without. So did one that grew taller until its text fitted. The first frame
+  now shows the text as it settles.
 - **A wrapped editor shows lines of any length.** With `.wrap`, `wlx_editor`
   drew only the first 1,024 characters of a line. The rest stayed in the
   document and could be edited, but was not on screen: typing one paragraph of

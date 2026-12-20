@@ -160,6 +160,175 @@ TEST(editor_wrap_no_overflow_leaves_anchor_alone) {
 }
 
 // ============================================================================
+// A scrolled view whose text no longer overflows: no bar on the first frame
+// ============================================================================
+
+// The frame's first clip is the editor's band; a rect drawn at the track's
+// right edge (x >= 385 in the fixture) is the vertical thumb.
+static WLX_Rect ew_band;
+static bool ew_band_seen;
+static void ew_keep_band(WLX_Rect r, void *user) {
+    (void)user;
+    if (!ew_band_seen) { ew_band = r; ew_band_seen = true; }
+}
+static void ew_watch(WLX_Context *ctx) {
+    ctx->backend.begin_scissor = ew_keep_band;
+    ctx->backend.draw_rect = _ev_capture_draw_rect;
+}
+static void ew_watch_reset(void) {
+    ew_band_seen = false;
+    _ev_reset_rects();
+}
+static bool ew_thumb_drawn(void) {
+    for (int i = 0; i < _ev_rect_count; i++) {
+        if (_ev_rects[i].r.x >= 385.0f && _ev_rects[i].r.w > 0.0f && _ev_rects[i].r.h > 0.0f) return true;
+    }
+    return false;
+}
+
+// Asserts the next frame of buf draws no thumb and the band at full width.
+#define EW_ASSERT_FITS_AT_ONCE(ctx, buf, len, rev) do {                     \
+        ew_watch_reset();                                                   \
+        ew_frame((ctx), (buf), sizeof(buf), &(len), (rev));                 \
+        ASSERT_FALSE(ew_thumb_drawn());                                     \
+        ASSERT_EQ_F(ew_band.w, 383.0f, 0.01f);                              \
+    } while (0)
+
+TEST(editor_wrap_text_replaced_under_a_scrolled_view_fits_at_once) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 100);
+    ew_watch(&ctx);
+    static char buf[1024];
+    size_t len = ev_fill_lines(buf, sizeof(buf), 60);
+    ew_frame(&ctx, buf, sizeof(buf), &len, 0);
+    ew_frame_wheel(&ctx, buf, sizeof(buf), &len, 0, -100.0f);
+    ew_watch_reset();
+    ew_frame(&ctx, buf, sizeof(buf), &len, 0);
+    ASSERT_TRUE(ew_thumb_drawn());
+    ASSERT_TRUE(ev_state(&ctx)->first_line > 0);
+
+    len = (size_t)snprintf(buf, sizeof(buf), "hello");
+    EW_ASSERT_FITS_AT_ONCE(&ctx, buf, len, 1);
+    wlx_context_destroy(&ctx);
+}
+
+// The anchor line still exists after the change, and the rest now fits.
+TEST(editor_wrap_text_shrunk_under_a_scrolled_view_fits_at_once) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 100);
+    ew_watch(&ctx);
+    static char buf[1024];
+    size_t len = ev_fill_lines(buf, sizeof(buf), 60);
+    ew_frame(&ctx, buf, sizeof(buf), &len, 0);
+    ew_frame_wheel(&ctx, buf, sizeof(buf), &len, 0, -1.5f);
+    ASSERT_EQ_INT(3, (long)ev_state(&ctx)->first_line);
+
+    len = ev_fill_lines(buf, sizeof(buf), 5);
+    EW_ASSERT_FITS_AT_ONCE(&ctx, buf, len, 1);
+    wlx_context_destroy(&ctx);
+}
+
+// One wrapped paragraph made shorter: the line count stays at one.
+TEST(editor_wrap_paragraph_shortened_under_a_scrolled_view_fits_at_once) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 100);
+    ew_watch(&ctx);
+    static char buf[4096];
+    size_t len = ew_fill_long_first(buf, sizeof(buf), 2000, 0);
+    ew_frame(&ctx, buf, sizeof(buf), &len, 0);
+    ew_frame_wheel(&ctx, buf, sizeof(buf), &len, 0, -100.0f);
+    ASSERT_TRUE(ev_state(&ctx)->first_row > 0 || ev_state(&ctx)->first_line > 0);
+
+    len = ew_fill_long_first(buf, sizeof(buf), 300, 0);
+    EW_ASSERT_FITS_AT_ONCE(&ctx, buf, len, 1);
+    wlx_context_destroy(&ctx);
+}
+
+// The widget's own edit deletes lines until the rest fits: select all, then
+// Backspace, with the view scrolled to the end.
+static void ew_key_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *len,
+                         WLX_Key_Code key, uint32_t mods) {
+    bool pressed[WLX_KEY_COUNT] = {0};
+    pressed[key] = true;
+    test_frame_begin_full(ctx, 200, 50, false, false, 0.0f, pressed, pressed, NULL, mods, NULL);
+    wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+    (void)ew_editor(ctx, buf, cap, len, 0, true, false);
+    wlx_layout_end(ctx);
+    test_frame_end(ctx);
+}
+
+TEST(editor_wrap_lines_deleted_under_a_scrolled_view_fit_at_once) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 100);
+    ew_watch(&ctx);
+    static char buf[1024];
+    size_t len = ev_fill_lines(buf, sizeof(buf), 30);
+    ew_frame(&ctx, buf, sizeof(buf), &len, 0);
+    ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 200, 50, true, true, 0.0f);
+    ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 200, 50, false, false, 0.0f);
+    ew_frame_wheel(&ctx, buf, sizeof(buf), &len, 0, -100.0f);
+    ASSERT_TRUE(ev_state(&ctx)->first_line > 0);
+    ew_key_frame(&ctx, buf, sizeof(buf), &len, WLX_KEY_A, test_command_mod());
+
+    ew_watch_reset();
+    ew_key_frame(&ctx, buf, sizeof(buf), &len, WLX_KEY_BACKSPACE, 0);
+    ASSERT_EQ_INT(0, (long)len);
+    ASSERT_FALSE(ew_thumb_drawn());
+    ASSERT_EQ_F(ew_band.w, 383.0f, 0.01f);
+    wlx_context_destroy(&ctx);
+}
+
+// The band grows under a scrolled view until the text fits.
+TEST(editor_wrap_band_grown_under_a_scrolled_view_fits_at_once) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 100);
+    ew_watch(&ctx);
+    static char buf[1024];
+    size_t len = ev_fill_lines(buf, sizeof(buf), 15);
+    ew_frame(&ctx, buf, sizeof(buf), &len, 0);
+    ew_frame_wheel(&ctx, buf, sizeof(buf), &len, 0, -100.0f);
+    ASSERT_TRUE(ev_state(&ctx)->first_line > 0);
+
+    ctx.rect.h = 300.0f;
+    ew_watch_reset();
+    ew_frame(&ctx, buf, sizeof(buf), &len, 0);
+    ASSERT_FALSE(ew_thumb_drawn());
+    ASSERT_EQ_F(ew_band.w, 383.0f, 0.01f);
+    wlx_context_destroy(&ctx);
+}
+
+// Typing and deleting in a scrolled paragraph keep the cheap answer: the
+// overflow probe, which lays out the top of the document, does not run for a
+// keystroke.
+TEST(editor_wrap_typing_while_scrolled_asks_no_probe) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 100);
+    ew_watch(&ctx);
+    static char buf[4096];
+    size_t len = ew_fill_long_first(buf, sizeof(buf), 2000, 0);
+    ew_frame(&ctx, buf, sizeof(buf), &len, 0);
+    ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 200, 50, true, true, 0.0f);
+    ew_frame_full(&ctx, buf, sizeof(buf), &len, 0, true, false, 200, 50, false, false, 0.0f);
+    ew_frame_wheel(&ctx, buf, sizeof(buf), &len, 0, -100.0f);
+    WLX_Editor_State *state = ev_state(&ctx);
+    ASSERT_TRUE(state->first_row > 0 || state->first_line > 0);
+
+    size_t before = len;
+    test_frame_begin_full(&ctx, 200, 50, false, false, 0.0f, NULL, NULL, NULL, 0, "z");
+    wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+    (void)ew_editor(&ctx, buf, sizeof(buf), &len, 0, true, false);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    ASSERT_TRUE(len == before + 1);
+    ASSERT_FALSE(state->overflow_valid);
+
+    ew_key_frame(&ctx, buf, sizeof(buf), &len, WLX_KEY_BACKSPACE, 0);
+    ASSERT_TRUE(len == before);
+    ASSERT_FALSE(state->overflow_valid);
+    wlx_context_destroy(&ctx);
+}
+
+// ============================================================================
 // Clamps: the top stops at (0,0,0), the bottom backfills the exact end
 // ============================================================================
 
@@ -1137,6 +1306,12 @@ SUITE(editor_wrap) {
     RUN_TEST(editor_wrap_wheel_scrolls_rows_not_lines);
     RUN_TEST(editor_wrap_overflow_probe_detects_heavy_wrapping);
     RUN_TEST(editor_wrap_no_overflow_leaves_anchor_alone);
+    RUN_TEST(editor_wrap_text_replaced_under_a_scrolled_view_fits_at_once);
+    RUN_TEST(editor_wrap_text_shrunk_under_a_scrolled_view_fits_at_once);
+    RUN_TEST(editor_wrap_paragraph_shortened_under_a_scrolled_view_fits_at_once);
+    RUN_TEST(editor_wrap_lines_deleted_under_a_scrolled_view_fit_at_once);
+    RUN_TEST(editor_wrap_band_grown_under_a_scrolled_view_fits_at_once);
+    RUN_TEST(editor_wrap_typing_while_scrolled_asks_no_probe);
     RUN_TEST(editor_wrap_bottom_clamp_lands_exact_end);
     RUN_TEST(editor_wrap_thumb_drag_to_track_end_reaches_document_end);
     RUN_TEST(editor_wrap_thumb_tracks_rows_near_document_end);

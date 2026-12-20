@@ -382,6 +382,12 @@ typedef struct {
     bool overflow;
     float overflow_band_h;
     WLX_Text_Geom_Env overflow_env;
+    // The line count and the band's height the question was last asked
+    // with: a view scrolled then still overflows unless the document lost
+    // lines, the band grew taller, or the document changed under the widget
+    // since (which sets the height to 0, for nothing seen).
+    size_t overflow_seen_lines;
+    float overflow_seen_band_h;
 } WLX_Editor_State;
 
 // No-wrap reach horizon, in band widths: the editor's scroll limit and
@@ -1849,6 +1855,7 @@ static bool wlx_editor_index_sync(WLX_Context *ctx, WLX_Id id, WLX_Editor_State 
     } else {
         wlx_text_geom_clear(&idx->geom);
         state->bottom_valid = false;
+        state->overflow_seen_band_h = 0.0f;
         // A rebuild the widget's own edit did not cause means the document
         // changed under the journal (the probe catches in-place rewrites
         // the length guard cannot see): its history goes with the geometry.
@@ -1939,8 +1946,10 @@ static WLX_Text_Geom_Env wlx_editor_geom_env(const WLX_Context *ctx, WLX_Text_St
 
 // Whether a wrapped document overflows a band of band_w by band_h, the width
 // without the bar: it has more hard lines than the band has rows (every line
-// is at least one row), the view is already scrolled, or the visible lines
-// alone wrap past the band. Measured at that width because stripping the bar
+// is at least one row), the view is already scrolled and the document has
+// neither lost lines nor changed under the widget, nor the band grown, since
+// the last frame (each can leave the view's anchor past what now fits, before
+// the anchor is clamped), or the visible lines alone wrap past the band. Measured at that width because stripping the bar
 // only adds rows, so the decision cannot oscillate. The last case lays the
 // text out, at most one row past the band, and its answer is kept in the state.
 static bool wlx_editor_wrap_overflows(WLX_Context *ctx, WLX_Editor_State *state,
@@ -1948,9 +1957,13 @@ static bool wlx_editor_wrap_overflows(WLX_Context *ctx, WLX_Editor_State *state,
     float line_h, float tab_advance, float band_w, float band_h)
 {
     size_t band_rows = (size_t)(band_h / line_h);
-    if (idx->count > band_rows
-        || state->first_line > 0 || state->first_piece > 0 || state->first_row > 0
-        || state->y_frac > 0.0f) return true;
+    bool still_scrolled = idx->count >= state->overflow_seen_lines
+        && band_h <= state->overflow_seen_band_h
+        && (state->first_line > 0 || state->first_piece > 0 || state->first_row > 0
+            || state->y_frac > 0.0f);
+    state->overflow_seen_lines = idx->count;
+    state->overflow_seen_band_h = band_h;
+    if (idx->count > band_rows || still_scrolled) return true;
     WLX_Text_Geom_Env env = wlx_editor_geom_env(ctx, ts, tab_advance, band_w, line_h,
         WLX_EDITOR_MODE_WRAPPED);
     if (state->overflow_valid && state->overflow_band_h == band_h
