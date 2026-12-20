@@ -418,26 +418,36 @@ export function wheelClaimed(claims, deltaX, deltaY) {
     return false;
 }
 
-// The modifiers a frame's key presses were made with. A frame carries one
-// modifier set (WLX_Input_State.modifiers), so the first press a frame has not
-// read fixes it for its batch. A modifier change after it is held back until
-// that frame is written, and a press that comes while a change is held back
-// must wait for the pending frame to run (press() returns true). A frame with
-// no press carries the modifiers held.
+// The presses a frame carries, and the modifiers they were made with. A frame
+// carries one modifier set (WLX_Input_State.modifiers), so the first press a
+// frame has not read fixes it for its batch, and a modifier change after it is
+// held back until that frame is written. A frame also carries one flag per key
+// and one text, which the core applies in its own order (the text before
+// Backspace and the arrows), so a press that types no text has a frame of its
+// own, presses that type text share one, and no key is pressed twice in one.
+// press(typing, repeated) is true when the press must wait for the pending
+// frame to run: after a held-back change, beside a press that types no text,
+// or for a key already pressed in the batch. A frame with no press carries the
+// modifiers held.
 export function createKeyBatch() {
     let held = 0;
     let batch = -1;     // the batch's modifiers; -1 when no press is unread
+    let alone = false;  // the batch holds a press that types no text
     return {
         modifiers(m) { held = m; },
-        press() {
+        press(typing, repeated) {
             if (batch < 0) {
                 batch = held;
+                alone = !typing;
                 return false;
             }
-            return batch !== held;
+            return batch !== held || alone || !typing || !!repeated;
         },
+        // The pending frame could not run (the start-up hold): the press
+        // joins the batch all the same.
+        join(typing) { if (!typing) alone = true; },
         frameModifiers() { return batch < 0 ? held : batch; },
-        written() { batch = -1; },
+        written() { batch = -1; alone = false; },
         // The focus went: nothing is held any more, and a press still unread
         // keeps the modifiers it was made with.
         reset() { held = 0; },
@@ -1843,13 +1853,24 @@ async function main() {
         }
     }
 
-    // Key presses and the modifiers they were made with (createKeyBatch). A
-    // press that comes while a modifier change is held back runs the frame
-    // the earlier presses wait for, so each frame's presses share the
-    // modifiers they were made with. Before the start-up hold ends no frame
-    // runs, and the press joins the batch.
-    function notePress() {
-        if (keyBatch.press() && pumpFrame()) keyBatch.press();
+    // Key presses and their batches (createKeyBatch). A press that must wait
+    // runs the frame the earlier presses wait for, so each frame's presses
+    // share the modifiers they were made with and are applied in the order
+    // they were made. It runs before the press types its text, which then
+    // goes with the press. Before the start-up hold ends no frame runs, and
+    // the press joins the batch.
+    function notePress(typing, repeated) {
+        if (!keyBatch.press(typing, repeated)) return;
+        if (pumpFrame()) keyBatch.press(typing, false);
+        else keyBatch.join(typing);
+    }
+
+    // A press that types text: a letter, a digit or Space, with neither Ctrl
+    // nor the command key held.
+    function typesText(wlxKey, e) {
+        return (wlxKey === WLX_KEY.SPACE
+                || (wlxKey >= WLX_KEY.A && wlxKey <= WLX_KEY[9]))
+            && !e.ctrlKey && !e.metaKey;
     }
 
     // The page lost the browser's focus (another window, the address bar, the
@@ -1926,7 +1947,7 @@ async function main() {
             if (e.repeat) {
                 input.keysRepeated[wlxKey] = 1;
             } else if (!input.keysDown[wlxKey] || e.metaKey) {
-                notePress();
+                notePress(typesText(wlxKey, e), input.keysPressed[wlxKey] === 1);
                 input.keysPressed[wlxKey] = 1;
             }
             input.keysDown[wlxKey] = 1;
@@ -1954,7 +1975,7 @@ async function main() {
         if (shared && tabEntry && e.key === "Tab") {
             tabEntry = false;
             if (!e.ctrlKey && !e.altKey && !e.metaKey) {
-                notePress();
+                notePress(false, input.keysPressed[WLX_KEY.TAB] === 1);
                 input.keysPressed[WLX_KEY.TAB] = 1;
             }
         }

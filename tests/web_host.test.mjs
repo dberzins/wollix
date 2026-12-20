@@ -441,10 +441,13 @@ test("a wheel is claimed by the direction of each moving component", () => {
 });
 
 // ----------------------------------------------------------------------------
-// Key presses and their modifiers
+// Key presses, their modifiers and their batches
 // ----------------------------------------------------------------------------
 
+const SHIFT = 1;
 const CTRL = 2;
+const TYPES = true;     // press(typing): a letter, a digit or Space
+const NO_TEXT = false;  // any other key, or a key read with Ctrl or Cmd
 // One frame: what it writes, then the batch ends.
 function frame(b) {
     const m = b.frameModifiers();
@@ -456,7 +459,7 @@ test("a chord at a person's pace is read as it is held", () => {
     const b = createKeyBatch();
     b.modifiers(CTRL);
     assert.equal(frame(b), CTRL);           // Ctrl alone
-    assert.equal(b.press(), false);         // F, in a frame of its own
+    assert.equal(b.press(NO_TEXT), false);  // F, in a frame of its own
     assert.equal(frame(b), CTRL);
     b.modifiers(0);                         // F up, Ctrl up
     assert.equal(frame(b), 0);
@@ -465,7 +468,7 @@ test("a chord at a person's pace is read as it is held", () => {
 test("a chord let go before its frame keeps its modifier", () => {
     const b = createKeyBatch();
     b.modifiers(CTRL);
-    assert.equal(b.press(), false);
+    assert.equal(b.press(NO_TEXT), false);
     b.modifiers(0);                         // Ctrl up before the frame
     assert.equal(frame(b), CTRL, "F is read with the Ctrl it was pressed with");
     assert.equal(frame(b), 0, "the release applies from the next frame");
@@ -473,7 +476,7 @@ test("a chord let go before its frame keeps its modifier", () => {
 
 test("a tap with no modifier stays without one", () => {
     const b = createKeyBatch();
-    assert.equal(b.press(), false);
+    assert.equal(b.press(TYPES), false);
     assert.equal(frame(b), 0);
 });
 
@@ -481,14 +484,14 @@ test("a modifier let go just after the press, in the same frame, still counts", 
     const b = createKeyBatch();
     b.modifiers(CTRL);
     assert.equal(frame(b), CTRL);           // Ctrl held from an earlier frame
-    b.press();                              // F down, then Ctrl up, before the frame
+    b.press(NO_TEXT);                       // F down, then Ctrl up, before the frame
     b.modifiers(0);
     assert.equal(frame(b), CTRL);
 });
 
 test("a modifier pressed after the key is not the key's", () => {
     const b = createKeyBatch();
-    b.press();                              // F, then Ctrl, before the frame
+    b.press(TYPES);                         // F, then Ctrl, before the frame
     b.modifiers(CTRL);
     assert.equal(frame(b), 0, "F has no Ctrl");
     assert.equal(frame(b), CTRL, "Ctrl is held from the next frame");
@@ -497,26 +500,76 @@ test("a modifier pressed after the key is not the key's", () => {
 test("a press after a held-back change needs the pending frame first", () => {
     const b = createKeyBatch();
     b.modifiers(CTRL);
-    assert.equal(b.press(), false);         // Ctrl+F
+    assert.equal(b.press(NO_TEXT), false);  // Ctrl+F
     b.modifiers(0);                         // Ctrl up
-    assert.equal(b.press(), true, "G must wait for Ctrl+F's frame");
+    assert.equal(b.press(TYPES), true, "G must wait for Ctrl+F's frame");
     assert.equal(frame(b), CTRL);           // the pending frame, run first
-    assert.equal(b.press(), false);         // G starts the next batch
+    assert.equal(b.press(TYPES), false);    // G starts the next batch
     assert.equal(frame(b), 0);
 });
 
-test("presses that share their modifiers share a frame", () => {
+test("presses that type text share a frame, with the modifiers they share", () => {
+    const b = createKeyBatch();
+    b.modifiers(SHIFT);
+    assert.equal(b.press(TYPES), false);    // Shift+A
+    assert.equal(b.press(TYPES), false);    // Shift+B joins it
+    assert.equal(frame(b), SHIFT);
+});
+
+test("a press that types no text has a frame of its own", () => {
+    const b = createKeyBatch();
+    assert.equal(b.press(TYPES), false);                // a
+    assert.equal(b.press(NO_TEXT), true, "Backspace waits for a's frame");
+    frame(b);
+    assert.equal(b.press(NO_TEXT), false);              // Backspace starts a batch
+    assert.equal(b.press(TYPES), true, "x waits for Backspace's frame");
+    frame(b);
+    assert.equal(b.press(TYPES), false);                // x starts a batch
+    assert.equal(b.press(TYPES), false);                // y joins it
+    assert.equal(frame(b), 0);
+});
+
+test("two presses that type no text never share a frame", () => {
     const b = createKeyBatch();
     b.modifiers(CTRL);
-    assert.equal(b.press(), false);
-    assert.equal(b.press(), false);
-    assert.equal(frame(b), CTRL);
+    assert.equal(b.press(NO_TEXT), false);              // Ctrl+A
+    assert.equal(b.press(NO_TEXT), true, "Ctrl+X waits for Ctrl+A's frame");
+});
+
+test("a key pressed twice waits for the frame of its first press", () => {
+    const b = createKeyBatch();
+    assert.equal(b.press(TYPES, false), false);         // a
+    assert.equal(b.press(TYPES, true), true, "the second a waits");
+    frame(b);
+    assert.equal(b.press(TYPES, false), false);         // the second a starts a batch
+    assert.equal(b.press(NO_TEXT, false), true);        // Backspace waits
+    frame(b);
+    assert.equal(b.press(NO_TEXT, false), false);       // Backspace
+    assert.equal(b.press(NO_TEXT, true), true, "a second Backspace waits too");
+});
+
+test("a modifier change still ends a batch of presses that type text", () => {
+    const b = createKeyBatch();
+    assert.equal(b.press(TYPES), false);                // a
+    b.modifiers(SHIFT);
+    assert.equal(b.press(TYPES), true, "Shift+B waits for a's frame");
+});
+
+test("a press that cannot wait joins its batch, which then takes no more", () => {
+    const b = createKeyBatch();
+    assert.equal(b.press(TYPES), false);                // a, during the start-up hold
+    assert.equal(b.press(NO_TEXT), true);               // Backspace: no frame can run
+    b.join(NO_TEXT);
+    assert.equal(b.press(TYPES), true, "x still waits: the batch holds a press that types no text");
+    b.join(TYPES);
+    assert.equal(frame(b), 0);
+    assert.equal(b.press(TYPES), false, "the next batch starts afresh");
 });
 
 test("a focus loss lets go of what is held, and an unread press keeps its modifiers", () => {
     const b = createKeyBatch();
     b.modifiers(CTRL);
-    b.press();
+    b.press(NO_TEXT);
     b.reset();
     assert.equal(frame(b), CTRL, "Ctrl+F keeps its Ctrl");
     assert.equal(frame(b), 0, "nothing is held after it");

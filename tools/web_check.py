@@ -946,6 +946,112 @@ def keys_scenario(report, chrome, base_url):
         "%s %s" % (n, read[n]) for n in cases)
     (report.line if ok else report.failure)("keys", "chrome", detail)
 
+    order_rows(report, chrome, base_url, js)
+
+
+def order_rows(report, chrome, base_url, js):
+    """Presses inside one frame are applied in the order they were made: a
+    press that types no text has a frame of its own, presses that type text
+    share one, and no key is pressed twice in one. Each row is read once a
+    task per press, so a frame runs between them, and once inside one task,
+    and the two must agree."""
+    c = chrome.cdp
+    offsets = json.dumps(_host_object(js, "INPUT_OFFSETS"))
+    all_keys = json.dumps(_host_object(js, "WLX_KEY"))
+
+    def key(t, target, code, k, shift=False, ctrl=False):
+        return ("%s.dispatchEvent(new KeyboardEvent('%s',{code:'%s',key:'%s',shiftKey:%s,ctrlKey:%s,"
+                "bubbles:true,cancelable:true}))" % (target, t, code, k, "true" if shift else "false",
+                                                     "true" if ctrl else "false"))
+
+    def tap(target, code, k, **m):
+        return [key("keydown", target, code, k, **m), key("keyup", target, code, k, **m)]
+
+    def typed(target, ch, proxy):
+        code = "Space" if ch == " " else ("Digit" + ch if ch.isdigit() else "Key" + ch.upper())
+        steps = [key("keydown", target, code, ch)]
+        if proxy:   # the text proxy's input event follows its keydown
+            steps.append("%s.dispatchEvent(new InputEvent('input',{inputType:'insertText',data:'%s',"
+                         "bubbles:true}))" % (target, ch))
+        return steps + [key("keyup", target, code, ch)]
+
+    def run(groups, each):
+        c.js("window.__wc.keys.log.length = 0")
+        if each:
+            for g in groups:
+                c.js("[%s]" % ", ".join(g))
+                c.wait(0.15)
+        else:
+            c.js("[%s]" % ", ".join(sum(groups, [])))
+        c.wait(0.4)
+        return c.js("window.__wc.keys.log")
+
+    # The canvas path: no field has the focus, so the host collects a key's
+    # text in its keydown. A frame is pumped before the key's text arrives.
+    chrome.open("%s?scenario=editor" % base_url)
+    c.js(KEYS_JS % (offsets, all_keys))
+    c.wait(0.3)
+    doc = "document"
+    groups = [typed(doc, "a", False), typed(doc, "b", False), tap(doc, "ArrowLeft", "ArrowLeft"),
+              typed(doc, "c", False)]
+    frames = [(f["pressed"], f["text"]) for f in run(groups, False) if f["pressed"] or f["text"]]
+    # A key pressed twice: its second press starts the next frame.
+    again = [typed(doc, "a", False), typed(doc, "a", False), typed(doc, "b", False)]
+    twice = [(f["pressed"], f["text"]) for f in run(again, False) if f["pressed"] or f["text"]]
+    ok = (frames == [(["A", "B"], "ab"), (["LEFT"], ""), (["C"], "c")]
+          and twice == [(["A"], "a"), (["A", "B"], "ab")])
+    (report.line if ok else report.failure)(
+        "keys", "chrome", "inside one task, no field focused: a, b, Left, c reads as frames %s; "
+        "a, a, b as %s" % (frames, twice))
+
+    # The text proxy's path, through a field: the clipboard scenario's first
+    # row ("field text"), the caret at its end.
+    tgt = "document.activeElement"
+    shift_left = ([key("keydown", tgt, "ShiftLeft", "Shift", shift=True)]
+                  + tap(tgt, "ArrowLeft", "ArrowLeft", shift=True) + [key("keyup", tgt, "ShiftLeft", "Shift")])
+    ctrl_a = [key("keydown", tgt, "ControlLeft", "Control", ctrl=True)] + tap(tgt, "KeyA", "a", ctrl=True)
+    ctrl_x = tap(tgt, "KeyX", "x", ctrl=True) + [key("keyup", tgt, "ControlLeft", "Control")]
+    bs, left, home = tap(tgt, "Backspace", "Backspace"), tap(tgt, "ArrowLeft", "ArrowLeft"), tap(tgt, "Home", "Home")
+    t = lambda ch: typed(tgt, ch, True)
+    rows = [
+        ("Shift+Left, Backspace, x", [shift_left, bs, t("x")], "field texx"),
+        ("a, b, Left, c", [t("a"), t("b"), left, t("c")], "field textacb"),
+        ("Backspace, x, y", [bs, t("x"), t("y")], "field texxy"),
+        ("Ctrl+A, Ctrl+X", [ctrl_a, ctrl_x], ""),
+        ("x, Backspace", [t("x"), bs], "field text"),
+        ("a, Home, b", [t("a"), home, t("b")], "bfield texta"),
+        ("Backspace three times", [bs, bs, bs], "field t"),
+    ]
+
+    def edit(groups, each):
+        chrome.open("%s?scenario=clipboard" % base_url)
+        c.js(KEYS_JS % (offsets, all_keys))
+        c.wait(0.3)
+        c.click(W / 2, 20)
+        c.wait(0.3)
+        if c.js("document.activeElement.tagName") != "TEXTAREA":
+            return None, []
+        c.js("[%s]" % ", ".join(tap(tgt, "End", "End")))
+        c.wait(0.3)
+        log = run(groups, each)
+        return wasm_text(c, "check_clip_text"), log
+
+    read = []
+    for name, groups, want_text in rows:
+        slow, fast = edit(groups, True)[0], edit(groups, False)[0]
+        read.append((name, slow, fast, slow == fast == want_text))
+    ok = all(r[3] for r in read)
+    detail = "the same edit a press per frame and inside one frame: %s" % "; ".join(
+        "%s %r/%r" % (n, a, b) for n, a, b, _ in read)
+    (report.line if ok else report.failure)("keys", "chrome", detail)
+
+    # Ten Backspaces inside one task: none is folded into another.
+    text, log = edit([bs] * 10, False)
+    erased = sum(1 for f in log if "BACKSPACE" in f["pressed"])
+    ok = text == "" and erased == 10
+    (report.line if ok else report.failure)(
+        "keys", "chrome", "ten Backspaces inside one task: %d frames read one, the field %r" % (erased, text))
+
 
 def shortcuts_scenario(report, chrome, base_url):
     """A module that names F, F3 and A in init. The page's events are synthetic,
