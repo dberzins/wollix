@@ -191,6 +191,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the release of a key let go while Cmd is down. The key counted as held, and its
   next press was lost: the first Left after Cmd+Left did nothing. Keys are now let
   go when Cmd comes up, and every press while Cmd is down counts.
+- **Web: a context bound after another no longer keeps its text field
+  engaged.** Binding a new context with `wlx_context_init_wasm` while the one
+  before had a text field focused left the page's hidden text box focused, so
+  typing went to no field. The binder now tells the page that no field has the
+  focus, as it already did for the input claims.
 - **Web: Ctrl+C with nothing to copy leaves the clipboard alone.** Once a page had
   copied or pasted a text, every later Ctrl+C or Ctrl+X that copied nothing put
   that old text on the system's clipboard, over what the user had copied in another

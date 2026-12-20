@@ -7927,6 +7927,18 @@ static void wlx_text_entry_frame_flush(WLX_Context *ctx) {
     }
 }
 
+// A context bound to a backend: the backend has forgotten what the core last
+// pushed to it, so the core forgets it too, and the next frame pushes again
+// what differs from nothing: the text-input anchor and the input claims
+// (WLX_Backend.set_text_input_area, .set_input_claims). Every adapter's
+// binder calls it; one whose platform outlives the binding also puts the
+// platform back on nothing.
+static inline void wlx_backend_bound(WLX_Context *ctx) {
+    wlx_zero_struct(ctx->text_entry.applied);
+    ctx->text_entry.applied_owner = 0;
+    wlx_zero_struct(ctx->input_claims.applied);
+}
+
 // ============================================================================
 // Interaction and focus
 //

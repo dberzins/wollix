@@ -1333,6 +1333,7 @@ static inline WLX_Font wlx_font_from_raylib(Font *font) {
 static inline void wlx_context_init_raylib(WLX_Context *ctx) {
     WLX_HARD_ASSERT(ctx != NULL, "wlx_context_init_raylib requires a non-NULL context");
     ctx->backend = wlx_backend_raylib();
+    wlx_backend_bound(ctx);
     // Key presses and text taken for a context bound before are not this
     // one's.
     g_wlx_raylib_frame.press_count = 0;

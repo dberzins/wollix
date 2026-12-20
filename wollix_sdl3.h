@@ -2238,10 +2238,10 @@ static inline void wlx_context_init_sdl3(WLX_Context *ctx, SDL_Window *window, S
     wlx_sdl3_destroy_text_cache();
 #endif
     // The core pushes the anchor only when it changes, and the adapter has
-    // just forgotten it: clear the last pushed one so a field that keeps
-    // its focus across the re-bind starts text input on this window.
-    wlx_zero_struct(ctx->text_entry.applied);
-    ctx->text_entry.applied_owner = 0;
+    // just forgotten it: the core forgets the last pushed one too, so a
+    // field that keeps its focus across the re-bind starts text input on
+    // this window.
+    wlx_backend_bound(ctx);
     wlx_sdl3_refresh_scale();
 #ifdef WLX_PERF
     wlx_perf_sdl3_install_timer(ctx);

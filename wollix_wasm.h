@@ -1068,11 +1068,13 @@ static inline void wlx_context_init_wasm(WLX_Context *ctx) {
     // instead of faulting (wlx_begin carries the same check).
     WLX_HARD_ASSERT(ctx != NULL, "wlx_context_init_wasm requires a non-NULL context");
     ctx->backend = wlx_backend_wasm();
-    // A context bound here and the host both go back to the zero claims
-    // (nothing claimed), so they agree and the next change is pushed: a host
-    // left with the claims of a context bound before would otherwise keep
-    // them while the new one claims nothing.
-    wlx_zero_struct(ctx->input_claims.applied);
+    // The page outlives the binding: a context bound here and the host both
+    // go back to no text-input anchor and no claims, so they agree and the
+    // next change is pushed. A host left with the anchor or the claims of a
+    // context bound before would keep its text proxy engaged, or keys from
+    // the page, while the new context has no field and claims nothing.
+    wlx_backend_bound(ctx);
+    wlx_wasm_import_set_text_input_area(0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 0);
     wlx_wasm_import_set_input_claims(0u);
     wlx_wasm_text_cache_clear();
 #if WLX_WASM_TEXT_CACHE_CAP > 0
