@@ -787,8 +787,9 @@ static inline int wlx_raylib_key_for(WLX_Key_Code key) {
     return 0;
 }
 
-// Raylib's character queue holds this many codepoints between two polls.
-#define WLX_RAYLIB_PENDING_CHARS 16
+// Typed characters taken from Raylib's queue (which holds 16 between two
+// polls), waiting for the frames that read them.
+#define WLX_RAYLIB_PENDING_CHARS 64
 // Key presses taken from Raylib's queue, waiting for the frames that read them.
 #define WLX_RAYLIB_PENDING_PRESSES 64
 
@@ -800,17 +801,23 @@ typedef struct {
     bool   frame_timed;  // this frame's time is frame_time, not GetFrameTime()
     bool   clock_set;    // frame_clock holds a reading
     bool   wait_used;    // the helper has run at least once
-    int    chars[WLX_RAYLIB_PENDING_CHARS];  // taken from Raylib's queue while looking for input
+    int    chars[WLX_RAYLIB_PENDING_CHARS];  // taken from Raylib's queue, in order
     int    char_count;
     bool   seen;         // focused and scale hold a reading
     bool   focused;
     float  scale;
     // Key presses taken from Raylib's key queue, each with the modifiers it
-    // was made with as far as Raylib tells (wlx_raylib_take_key_presses), in
-    // order, until a frame takes them.
-    struct { WLX_Key_Code key; uint32_t mods; } presses[WLX_RAYLIB_PENDING_PRESSES];
+    // was made with as far as Raylib tells (wlx_raylib_take_queues), in
+    // order, until a frame takes them. char_at is how many of chars come
+    // before the press's own poll ends: the text typed in later polls waits
+    // with the press when it waits.
+    struct { WLX_Key_Code key; uint32_t mods; int char_at; } presses[WLX_RAYLIB_PENDING_PRESSES];
     int      press_count;
     uint32_t held_last;  // the modifiers held after the poll before
+    // The keys the queue delivered since the frame before. A key Raylib's
+    // state reports pressed that is not here was taken from the queue by
+    // the application: the frame reads it from the state, as it once did.
+    bool     queued[WLX_KEY_COUNT];
 } WLX_Raylib_Frame_State;
 
 static WLX_Raylib_Frame_State g_wlx_raylib_frame = {0};
@@ -844,16 +851,19 @@ static inline WLX_Key_Code wlx_raylib_key_of(int raylib_key) {
     return WLX_KEY_NONE;
 }
 
-// Takes what the last poll put in Raylib's key queue, which the next poll
-// empties: call it after every poll. Raylib queues every key press in order,
-// modifier keys included, but no modifiers with them, and no releases. So a
-// press is taken with the modifiers held after the poll before, plus those
-// pressed ahead of it in this poll; a modifier pressed after it is not its.
-// What Raylib cannot tell: a modifier let go within the same poll, before
-// the press, still counts for it. True when the queue held any key.
-static inline bool wlx_raylib_take_key_presses(void) {
+// Takes what the last poll put in Raylib's key and character queues, which
+// the next poll empties: call it after every poll. Raylib queues every key
+// press in order, modifier keys included, but no modifiers with them, and no
+// releases. So a press is taken with the modifiers held after the poll
+// before, plus those pressed ahead of it in this poll; a modifier pressed
+// after it is not its. What Raylib cannot tell: a modifier let go within the
+// same poll, before the press, still counts for it. The two queues do not
+// interleave either, so the text typed in a press's own poll counts as typed
+// before it. True when either queue held anything.
+static inline bool wlx_raylib_take_queues(void) {
     WLX_Raylib_Frame_State *st = &g_wlx_raylib_frame;
     uint32_t mods = st->held_last;
+    int first_new = st->press_count;
     bool any = false;
     for (int key = GetKeyPressed(); key > 0; key = GetKeyPressed()) {
         any = true;
@@ -867,8 +877,16 @@ static inline bool wlx_raylib_take_key_presses(void) {
         st->presses[st->press_count].key = k;
         st->presses[st->press_count].mods = mods;
         st->press_count++;
+        st->queued[k] = true;
     }
     st->held_last = wlx_raylib_held_mods();
+    while (st->char_count < WLX_RAYLIB_PENDING_CHARS) {
+        int codepoint = GetCharPressed();
+        if (codepoint <= 0) break;
+        st->chars[st->char_count++] = codepoint;
+        any = true;
+    }
+    for (int i = first_new; i < st->press_count; i++) st->presses[i].char_at = st->char_count;
     return any;
 }
 
@@ -920,13 +938,17 @@ static inline void wlx_process_raylib_input(WLX_Context *ctx) {
     prev_middle_down = ctx->input.mouse_middle_down;
 
     // Held keys from Raylib's key state; presses from its key queue
-    // (wlx_raylib_take_key_presses), the ones at the head that share their
+    // (wlx_raylib_take_queues), the ones at the head that share their
     // modifiers, and no key twice, which become the frame's modifiers. The
-    // rest wait for the next frames. A pressed key may already be up.
+    // rest wait for the next frames. A pressed key may already be up. A key
+    // the state reports pressed that the queue did not deliver was taken
+    // from the queue by the application first; it is read from the state,
+    // with the modifiers held.
     WLX_Raylib_Frame_State *keys = &g_wlx_raylib_frame;
-    (void)wlx_raylib_take_key_presses();
+    (void)wlx_raylib_take_queues();
     wlx_zero_struct(ctx->input.keys_pressed);
     wlx_zero_struct(ctx->input.keys_repeated);
+    uint32_t held = wlx_raylib_held_mods();
     for (int key = 1; key < WLX_KEY_COUNT; key++) {
         int raylib_key = wlx_raylib_key_for((WLX_Key_Code)key);
         if (raylib_key == 0) continue;
@@ -934,7 +956,15 @@ static inline void wlx_process_raylib_input(WLX_Context *ctx) {
         if (IsKeyPressedRepeat(raylib_key)) {
             ctx->input.keys_repeated[key] = true;
         }
+        if (IsKeyPressed(raylib_key) && !keys->queued[key]
+                && keys->press_count < WLX_RAYLIB_PENDING_PRESSES) {
+            keys->presses[keys->press_count].key = (WLX_Key_Code)key;
+            keys->presses[keys->press_count].mods = held;
+            keys->presses[keys->press_count].char_at = keys->char_count;
+            keys->press_count++;
+        }
     }
+    wlx_zero_struct(keys->queued);
     if (keys->press_count > 0) {
         uint32_t mods = keys->presses[0].mods;
         int taken = 0;
@@ -949,23 +979,26 @@ static inline void wlx_process_raylib_input(WLX_Context *ctx) {
                 (size_t)keys->press_count * sizeof(keys->presses[0]));
         ctx->input.modifiers = mods;
     } else {
-        ctx->input.modifiers = wlx_raylib_held_mods();
+        ctx->input.modifiers = held;
     }
 
-    // Characters wlx_raylib_wait_frame took while it looked for input come
-    // first; they were typed before anything still in Raylib's queue. The
-    // first codepoint that does not fit ends the frame's burst; Raylib drops
-    // what is left in its queue when it polls the next frame.
+    // The frame's text: the characters taken before the first press still
+    // waiting (all of them when none waits); the text typed after it waits
+    // with it. The first codepoint that does not fit ends the frame's burst,
+    // and the rest of the frame's characters drop.
     WLX_Raylib_Frame_State *st = &g_wlx_raylib_frame;
+    int char_take = st->char_count;
+    if (st->press_count > 0 && st->presses[0].char_at < char_take) char_take = st->presses[0].char_at;
     wlx_zero_struct(ctx->input.text_input);
     size_t text_len = 0;
-    bool fits = true;
-    for (int i = 0; i < st->char_count && fits; i++) {
-        fits = wlx_raylib_text_input_push(ctx, &text_len, st->chars[i]);
+    for (int i = 0; i < char_take; i++) {
+        if (!wlx_raylib_text_input_push(ctx, &text_len, st->chars[i])) break;
     }
-    st->char_count = 0;
-    for (int key = fits ? GetCharPressed() : 0; key > 0; key = GetCharPressed()) {
-        if (!wlx_raylib_text_input_push(ctx, &text_len, key)) break;
+    st->char_count -= char_take;
+    memmove(st->chars, st->chars + char_take, (size_t)st->char_count * sizeof(st->chars[0]));
+    for (int i = 0; i < st->press_count; i++) {
+        int at = st->presses[i].char_at - char_take;
+        st->presses[i].char_at = at > 0 ? at : 0;
     }
 
     // Once wlx_raylib_wait_frame has run, the frame time is read off the
@@ -1050,14 +1083,7 @@ static inline bool wlx_raylib_frame_input_arrived(void) {
         if (IsKeyPressed(key) || IsKeyReleased(key) || IsKeyPressedRepeat(key)) any = true;
     }
     // A key pressed and let go within the poll shows only in the queue.
-    if (wlx_raylib_take_key_presses()) any = true;
-
-    while (st->char_count < WLX_RAYLIB_PENDING_CHARS) {
-        int codepoint = GetCharPressed();
-        if (codepoint <= 0) break;
-        st->chars[st->char_count++] = codepoint;
-    }
-    if (st->char_count > 0) any = true;
+    if (wlx_raylib_take_queues()) any = true;
 
     if (WindowShouldClose() || IsWindowResized()) any = true;
 
@@ -1234,9 +1260,12 @@ static inline WLX_Font wlx_font_from_raylib(Font *font) {
 static inline void wlx_context_init_raylib(WLX_Context *ctx) {
     WLX_HARD_ASSERT(ctx != NULL, "wlx_context_init_raylib requires a non-NULL context");
     ctx->backend = wlx_backend_raylib();
-    // Key presses taken for a context bound before are not this one's.
+    // Key presses and text taken for a context bound before are not this
+    // one's.
     g_wlx_raylib_frame.press_count = 0;
-    g_wlx_raylib_frame.held_last = 0;
+    g_wlx_raylib_frame.char_count = 0;
+    wlx_zero_struct(g_wlx_raylib_frame.queued);
+    g_wlx_raylib_frame.held_last = wlx_raylib_held_mods();
     wlx_raylib_text_cache_clear();
 #if WLX_RAYLIB_TEXT_CACHE_CAP > 0
     (void)wlx_cache_env_changed(&g_wlx_raylib_text_cache, ctx->text_env_generation);

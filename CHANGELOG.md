@@ -26,10 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   still lands in the application.
   - **Migration:** `data-wlx-page="whole"` on the canvas keeps the full-page
     behaviour.
-- **Raylib: the adapter drains Raylib's key queue.** `GetKeyPressed()` now returns
-  nothing to an application that reads it beside Wollix, as `GetCharPressed()`
-  already did: the adapter takes every press from it, so none is lost between
-  two frames.
+- **Raylib: the adapter drains Raylib's key queue.** It takes every press from
+  `GetKeyPressed()` after each poll it sees, so none is lost between two frames,
+  as it already took typed characters from `GetCharPressed()`. An application
+  that reads the queue itself gets what Wollix has not taken, which is nothing
+  most of the time. When the application reads first, Wollix reads those presses
+  from Raylib's key state, as it did before, and a quick tap inside one frame is
+  lost to it.
   - **Migration:** read keys through Wollix (`wlx_is_key_pressed`), or with
     Raylib's `IsKeyPressed`, which is unaffected.
 
@@ -129,8 +132,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and each press keeps its modifiers.** The adapter read presses from the key
   state and the modifiers when the frame ran: drawing every frame, a quick tap
   vanished, and Ctrl+F inside one frame read as F. Presses now come from Raylib's
-  key queue. Raylib does not report release order, so a modifier let go within
-  the same poll as a later press still counts for it.
+  key queue, and the text typed after a press that waits for the next frame
+  waits with it. Raylib does not report release order, so a modifier let go
+  within the same poll as a later press still counts for it.
 - **SDL3: a key pressed and released between two frames is no longer lost,
   and each press keeps its modifiers.** The adapter read presses from the polled
   key state and the modifiers when the frame ran: a quick tap vanished, and Ctrl

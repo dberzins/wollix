@@ -870,7 +870,7 @@ TEST(raylib_wait_returns_at_once_while_a_press_is_carried) {
     rl_push(9.00, EV_OTHER, 0, 0, 0);
     rk_run(&ctx, &log, 0.4, false, 0.0f);                 // settled, at rest
     while (rl.clock < 0.5) { rl.clock += RL_FRAME; PollInputEvents(); }
-    (void)wlx_raylib_take_key_presses();
+    (void)wlx_raylib_take_queues();
     wlx_process_raylib_input(&ctx);                       // takes F; G is carried
     ASSERT_TRUE(ctx.input.keys_pressed[WLX_KEY_F]);
     ASSERT_EQ_INT(1, g_wlx_raylib_frame.press_count);
@@ -883,7 +883,8 @@ TEST(raylib_wait_returns_at_once_while_a_press_is_carried) {
     wlx_context_destroy(&ctx);
 }
 
-// A context bound again does not get the presses taken for the one before.
+// A context bound again does not get the presses and text taken for the one
+// before, and starts from the modifiers held.
 TEST(raylib_rebind_forgets_taken_presses) {
     WLX_Context ctx;
     rl_reset();
@@ -891,12 +892,90 @@ TEST(raylib_rebind_forgets_taken_presses) {
     rl_push(0.0, EV_KEY_DOWN, KEY_F, 0, 0);
     rl_push(0.0, EV_KEY_DOWN, KEY_LEFT_CONTROL, 0, 0);
     rl_push(0.0, EV_KEY_DOWN, KEY_G, 0, 0);
+    rl_push(0.0, EV_CHAR, 'f', 0, 0);
     PollInputEvents();
-    (void)wlx_raylib_take_key_presses();
+    (void)wlx_raylib_take_queues();
     ASSERT_EQ_INT(2, g_wlx_raylib_frame.press_count);
+    ASSERT_EQ_INT(1, g_wlx_raylib_frame.char_count);
     wlx_context_init_raylib(&ctx);
     ASSERT_EQ_INT(0, g_wlx_raylib_frame.press_count);
-    ASSERT_EQ_INT(0, (int)g_wlx_raylib_frame.held_last);
+    ASSERT_EQ_INT(0, g_wlx_raylib_frame.char_count);
+    ASSERT_EQ_INT(WLX_MOD_CTRL, (int)g_wlx_raylib_frame.held_last);   // Ctrl is still down
+    wlx_context_destroy(&ctx);
+}
+
+// The text typed after a press that waits waits with it. Raylib's character
+// queue does not interleave with its key queue, so the cut falls between
+// polls: the text of the waiting press's own poll goes with the frame
+// before it, the text of later polls with the press.
+TEST(raylib_text_typed_in_a_later_poll_waits_with_a_waiting_press) {
+    WLX_Context ctx;
+    RK_Log log = {0};
+    rl_reset();
+    ra_ctx_init(&ctx);
+    rl_push(0.50, EV_KEY_DOWN, KEY_F, 0, 0);              // f typed, then Ctrl+G, in one poll
+    rl_push(0.50, EV_CHAR, 'f', 0, 0);
+    rl_push(0.50, EV_KEY_DOWN, KEY_LEFT_CONTROL, 0, 0);
+    rl_push(0.50, EV_KEY_DOWN, KEY_G, 0, 0);
+    rl_push(0.52, EV_CHAR, 'z', 0, 0);                    // the next poll: z
+    rl_push(9.00, EV_OTHER, 0, 0, 0);
+    rk_run(&ctx, &log, 0.4, false, 0.0f);                 // settled, at rest
+    while (rl.clock < 0.5) { rl.clock += RL_FRAME; PollInputEvents(); }
+    (void)wlx_raylib_take_queues();
+    rl.clock = 0.53; PollInputEvents();                   // a wait slice later
+    (void)wlx_raylib_take_queues();
+
+    wlx_process_raylib_input(&ctx);
+    ASSERT_TRUE(ctx.input.keys_pressed[WLX_KEY_F]);
+    ASSERT_FALSE(ctx.input.keys_pressed[WLX_KEY_G]);
+    ASSERT_EQ_INT(0, (int)ctx.input.modifiers);
+    ASSERT_EQ_STR("f", ctx.input.text_input);
+    wlx_process_raylib_input(&ctx);
+    ASSERT_TRUE(ctx.input.keys_pressed[WLX_KEY_G]);
+    ASSERT_EQ_INT(WLX_MOD_CTRL, (int)ctx.input.modifiers);
+    ASSERT_EQ_STR("z", ctx.input.text_input);
+    wlx_process_raylib_input(&ctx);
+    ASSERT_FALSE(ctx.input.keys_pressed[WLX_KEY_G]);
+    ASSERT_EQ_STR("", ctx.input.text_input);
+    ASSERT_EQ_INT(0, g_wlx_raylib_frame.char_count);
+    wlx_context_destroy(&ctx);
+}
+
+// An application that reads Raylib's key queue before its frame takes the
+// presses from it; the frame still reads them from Raylib's key state, with
+// the modifiers held, as the adapter did before it read the queue.
+static int rk_app_enters;
+static void rk_app_reads_queue(void) {
+    for (int k = GetKeyPressed(); k > 0; k = GetKeyPressed()) if (k == KEY_ENTER) rk_app_enters++;
+}
+
+TEST(raylib_presses_the_application_took_are_read_from_the_key_state) {
+    WLX_Context ctx;
+    int enters = 0;
+    uint32_t enter_mods = 0;
+    rl_reset();
+    ra_ctx_init(&ctx);
+    rk_app_enters = 0;
+    rl_push(0.10, EV_KEY_DOWN, KEY_ENTER, 0, 0);          // an ordinary press
+    rl_push(0.30, EV_KEY_UP, KEY_ENTER, 0, 0);
+    rl_push(0.50, EV_KEY_DOWN, KEY_LEFT_CONTROL, 0, 0);   // and Ctrl+Enter
+    rl_push(0.60, EV_KEY_DOWN, KEY_ENTER, 0, 0);
+    rl_push(0.70, EV_KEY_UP, KEY_ENTER, 0, 0);
+    rl_push(0.70, EV_KEY_UP, KEY_LEFT_CONTROL, 0, 0);
+    rl_push(1.00, EV_OTHER, 0, 0, 0);
+    for (int i = 0; i < 200 && rl.clock < 1.0; i++) {
+        rk_app_reads_queue();
+        wlx_begin(&ctx, (WLX_Rect){ 0, 0, 400, 300 }, wlx_process_raylib_input);
+        if (ctx.input.keys_pressed[WLX_KEY_ENTER]) { enters++; enter_mods |= ctx.input.modifiers << (enters * 4); }
+        wlx_layout_begin_s(&ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(40)), .padding = 0);
+        wlx_label(&ctx, "idle", .height = 40);
+        wlx_layout_end(&ctx);
+        wlx_end(&ctx);
+        rl_end_drawing();
+    }
+    ASSERT_EQ_INT(2, rk_app_enters);                      // the application had them
+    ASSERT_EQ_INT(2, enters);                             // and so did Wollix, once each
+    ASSERT_EQ_INT((int)((0u << 4) | ((uint32_t)WLX_MOD_CTRL << 8)), (int)enter_mods);
     wlx_context_destroy(&ctx);
 }
 
@@ -1407,6 +1486,8 @@ SUITE(adapter_raylib) {
     RUN_TEST(raylib_wait_keeps_presses_and_returns_for_a_carried_one);
     RUN_TEST(raylib_wait_returns_at_once_while_a_press_is_carried);
     RUN_TEST(raylib_rebind_forgets_taken_presses);
+    RUN_TEST(raylib_text_typed_in_a_later_poll_waits_with_a_waiting_press);
+    RUN_TEST(raylib_presses_the_application_took_are_read_from_the_key_state);
     RUN_TEST(raylib_rounded_outline_lies_inside_the_rect);
     RUN_TEST(raylib_rounded_outline_too_thick_fills);
     RUN_TEST(raylib_rounded_fill_and_outline_share_the_segment_count);

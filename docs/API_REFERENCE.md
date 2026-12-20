@@ -4539,12 +4539,16 @@ Raylib and populates `ctx->input`. The wheel is passed through raw on both
 axes (`GetMouseWheelMoveV`); the input contract forbids adapter-side
 quantizing or debouncing.
 
-Key presses come from Raylib's key queue (`GetKeyPressed`), which the
-adapter drains, as it drains `GetCharPressed`: an application that reads
-either queue itself beside Wollix gets nothing. Read keys through
-`wlx_is_key_pressed`, or with Raylib's own `IsKeyPressed`, which still
-works. So a key pressed and released between two frames is still
-reported, as pressed and no longer down.
+Key presses come from Raylib's key queue (`GetKeyPressed`), so a key
+pressed and released between two frames is still reported, as pressed and
+no longer down. The adapter drains the queue after every poll it sees, as
+it drains `GetCharPressed`: an application that reads either queue itself
+gets what Wollix has not taken, which is nothing most of the time. When
+the application reads the key queue first, before its frame, Wollix reads
+those presses from Raylib's key state with the modifiers held, as it did
+before it read the queue; a quick tap inside one frame is then lost to it.
+Read keys through `wlx_is_key_pressed`, or with Raylib's own
+`IsKeyPressed`, which still works.
 
 Raylib passes no modifiers with its queue, so each press takes the
 modifiers held after the poll before, plus those pressed ahead of it in
@@ -4554,6 +4558,11 @@ frames. What Raylib cannot tell is release order: a modifier let go within
 the same poll as a later press counts for that press (Ctrl up, then F,
 inside one poll, reads as Ctrl+F). A poll is a frame, or a slice of
 `wlx_raylib_wait_frame`.
+
+The text typed after a press that waits waits with it. Raylib's character
+queue does not interleave with its key queue, so the cut falls between
+polls: the text typed in the waiting press's own poll goes with the frame
+before it.
 
 ### `wlx_backend_raylib`
 
@@ -4660,8 +4669,9 @@ slice.
   Raylib call reports it. On an X server without a compositor the window
   is repainted when the wait ends, not before. The blocking wait wakes
   for it.
-- An application that reads `GetCharPressed` itself, beside Wollix, does
-  not see the characters the helper took.
+- An application that reads `GetCharPressed` or `GetKeyPressed` itself,
+  beside Wollix, does not see the characters and key presses the helper
+  took.
 - The helper leaves Raylib's event waiting switched off. It takes the
   place of `EnableEventWaiting`; the two do not combine.
 - Gamepads and gestures are not watched. An application that draws from
