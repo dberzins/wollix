@@ -11062,7 +11062,8 @@ WLXDEF void wlx_set_cull_offscreen(WLX_Context *ctx, bool enabled) {
 //
 // Internals the backend adapters may use besides the public API. Here: the
 // C-string scratch for a platform that needs a terminated string, the
-// measure-argument rule, and the text cache index with its frame counting.
+// measure-argument rule, the text cache index with its frame counting, and
+// the key queue every adapter's input path feeds.
 // Elsewhere: the allocation wrappers and wlx_utf8_append_whole (the public
 // part's internal section), wlx_color_lerp, wlx_hash_fnv1a64,
 // wlx_rect_round_edges, wlx_clipboard_cstr, the text section's UTF-8 decode
@@ -11328,6 +11329,129 @@ static inline bool wlx_cache_env_changed(WLX_Cache_Index *ix, uint32_t env) {
     (state).last.text_cache_collision_rejections = 0; \
 } while (0)
 #endif
+
+// ---------------------------------------------------------------------------
+// The key queue
+// ---------------------------------------------------------------------------
+// The key presses and the text an adapter has seen and no frame has read, in
+// the order they came; each frame takes the next batch. A frame carries one
+// flag per key and one text, which the core applies in its own order (the
+// command chords before the text, the text before Backspace and the arrows,
+// the Tab walk at the frame's start), so a batch keeps the order they were
+// made in: either a run of presses that type text, with their text, or one
+// press that types no text, with none. A batch also ends at a modifier
+// change and at a key already in it. Text that came before a press that
+// types no text has a frame of its own first; text after it waits for the
+// frame after it. Each press keeps the modifiers of its own event, and those
+// of the batch become the frame's.
+//
+// An adapter pushes presses and text as its platform delivers them, sets any
+// polled edges it reads for presses the queue had no room for
+// (press_overflow), then takes the frame's batch; its wait helper does not
+// block while the queue waits.
+
+// Presses the queue holds for the frames that read them.
+#define WLX_KEY_QUEUE_PRESSES 64
+
+typedef struct {
+    // text_at: how much text had come when the press did; a platform sends a
+    // key's press before the text it types.
+    struct { WLX_Key_Code key; uint32_t mods; size_t text_at; } presses[WLX_KEY_QUEUE_PRESSES];
+    int    press_count;
+    bool   press_overflow;    // a press found the queue full: the adapter reads edges
+    char   text[WLX_INPUT_TEXT_BYTES];
+    size_t text_len;
+    bool   text_overflowed;   // text did not fit: later text drops until it drains
+} WLX_Key_Queue;
+
+// A press types text: a letter, a digit or Space, with neither Ctrl nor
+// Super held.
+static inline bool wlx_key_types_text(WLX_Key_Code key, uint32_t mods) {
+    if (mods & (WLX_MOD_CTRL | WLX_MOD_SUPER)) return false;
+    return key == WLX_KEY_SPACE || (key >= WLX_KEY_A && key <= WLX_KEY_Z)
+        || (key >= WLX_KEY_0 && key <= WLX_KEY_9);
+}
+
+static inline void wlx_key_queue_press(WLX_Key_Queue *q, WLX_Key_Code key, uint32_t mods) {
+    if (q->press_count >= WLX_KEY_QUEUE_PRESSES) {
+        q->press_overflow = true;
+        return;
+    }
+    q->presses[q->press_count].key = key;
+    q->presses[q->press_count].mods = mods;
+    q->presses[q->press_count].text_at = q->text_len;
+    q->press_count++;
+}
+
+// Text appends in whole codepoints until the first that does not fit: that
+// ends the burst, so a later short piece cannot land after a gap.
+static inline void wlx_key_queue_text(WLX_Key_Queue *q, const char *bytes, size_t len) {
+    if (q->text_overflowed || bytes == NULL) return;
+    size_t at = wlx_utf8_append_whole(q->text, sizeof(q->text), q->text_len, bytes, len);
+    q->text_overflowed = at - q->text_len < len;
+    q->text_len = at;
+}
+
+// The next batch into in->keys_pressed (after any edges the adapter set),
+// in->modifiers and in->text_input; held_mods for a frame that takes no
+// press.
+static inline void wlx_key_queue_take(WLX_Key_Queue *q, WLX_Input_State *in, uint32_t held_mods) {
+    bool no_text = false;   // the frame carries a press that types no text
+    bool text_first = q->press_count > 0
+        && !wlx_key_types_text(q->presses[0].key, q->presses[0].mods)
+        && q->presses[0].text_at > 0;   // this frame has the text before it
+    if (q->press_count > 0 && !text_first) {
+        uint32_t mods = q->presses[0].mods;
+        bool typing = wlx_key_types_text(q->presses[0].key, mods);
+        no_text = !typing;
+        int taken = 0;
+        while (taken < q->press_count
+                && q->presses[taken].mods == mods
+                && !in->keys_pressed[q->presses[taken].key]
+                && (taken == 0 || (typing && wlx_key_types_text(q->presses[taken].key, mods)))) {
+            in->keys_pressed[q->presses[taken].key] = true;
+            taken++;
+        }
+        if (taken == 0) taken = 1;   // an overflow edge already reported it
+        q->press_count -= taken;
+        memmove(q->presses, q->presses + taken, (size_t)q->press_count * sizeof(q->presses[0]));
+        in->modifiers = mods;
+    } else {
+        in->modifiers = held_mods;
+    }
+
+    // The frame's text is what came before the first press still waiting;
+    // the text typed after it waits with it, so a frame never applies text
+    // typed after a key it does not report. A frame with a press that types
+    // no text takes none.
+    size_t take = q->text_len;
+    if (q->press_count > 0 && q->presses[0].text_at < take) take = q->presses[0].text_at;
+    if (no_text) take = 0;
+    wlx_zero_struct(in->text_input);
+    if (take > 0) {
+        size_t copy = take < sizeof(in->text_input) - 1 ? take : sizeof(in->text_input) - 1;
+        memcpy(in->text_input, q->text, copy);
+    }
+    size_t rest = q->text_len - take;
+    memmove(q->text, q->text + take, rest);
+    memset(q->text + rest, 0, sizeof(q->text) - rest);
+    q->text_len = rest;
+    for (int i = 0; i < q->press_count; i++) {
+        size_t at = q->presses[i].text_at;
+        q->presses[i].text_at = at > take ? at - take : 0;
+    }
+    // A burst that hit the cap stays over while its text still waits.
+    if (rest == 0) q->text_overflowed = false;
+}
+
+// A press or text waits for a frame: a wait helper returns at once.
+static inline bool wlx_key_queue_waiting(const WLX_Key_Queue *q) {
+    return q->press_count > 0 || q->text_len > 0;
+}
+
+static inline void wlx_key_queue_clear(WLX_Key_Queue *q) {
+    wlx_zero_struct(*q);
+}
 
 // ============================================================================
 // Text

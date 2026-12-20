@@ -147,6 +147,9 @@ static void *test_realloc(void *ptr, size_t size) {
 // WASM binding: the core and the host forget what was pushed for the context before
 #include "test_wasm_bind.c"
 
+// The key queue every adapter feeds: the order of presses and text, once
+#include "test_key_queue.c"
+
 // dyn_offsets arena isolation
 #include "test_dyn_offsets.c"
 
@@ -422,6 +425,7 @@ int main(int argc, char **argv) {
     RUN_SUITE(cache_index);
     RUN_SUITE(wasm_fonts);
     RUN_SUITE(wasm_bind);
+    RUN_SUITE(key_queue);
     RUN_SUITE(dyn_offsets);
     RUN_SUITE(text_layout);
     RUN_SUITE(text_probe);
