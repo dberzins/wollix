@@ -68,9 +68,11 @@ scenario as well, its page posting the results back to the script.
   and the two text capacities are compared with the asserts in
   `wollix_wasm.h`, which the compiler holds to `WLX_Input_State`; every
   field of the struct must be asserted. `WLX_KEY`, `WLX_KEY_COUNT` and
-  `WLX_MOD` are compared with the enums in `wollix.h`, entry by entry. A
-  struct re-pack or a key renumbering that leaves the host behind fails
-  here, whichever field it touches.
+  `WLX_MOD` are compared with the enums in `wollix.h`, entry by entry, and
+  `CLAIM_BITS` with the `WLX_WASM_CLAIM_*` bits in `wollix_wasm.h`. A
+  struct re-pack, a key renumbering or a claim bit moved that leaves the
+  host behind fails here, whichever entry it touches. `make test` runs
+  this scenario alone (`--host-tables`), with no browser and no module.
 - **accuracy**: at every unit end of 400 generated log lines, short UI
   strings and a mixed set (accents, combining marks, CJK, emoji
   sequences, Greek, Cyrillic, tabs), the host's `measure_text_advances`

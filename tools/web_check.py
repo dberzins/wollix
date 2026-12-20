@@ -98,10 +98,13 @@ switched on in the commit that makes the host meet it.
 Usage: python3 tools/web_check.py [--module PATH] [--module-nocache PATH]
                                   [--published PATH,PATH] [--report] [--no-firefox]
        python3 tools/web_check.py --serve [--module PATH]
+       python3 tools/web_check.py --host-tables
   --report      print every number, enforce no bound
   --no-firefox  skip the Firefox accuracy run
   --serve       run no scenario: serve the check pages on 127.0.0.1 and print
                 their addresses, to look at them in a browser (Ctrl-C stops)
+  --host-tables run only the comparison of the host's tables with the C side
+                (no browser, no module); make test runs it
 Environment: WEB_CHECK_CHROME, WEB_CHECK_FIREFOX name the browser binaries.
 Exit status: 0 all enforced bounds hold, 1 a bound failed, 2 the check could
 not run. Python 3, standard library only.
@@ -1779,10 +1782,11 @@ def _compare(report, what, host, c):
 
 def host_tables_scenario(report):
     """The web host writes WLX_Input_State at byte offsets from its own table
-    and mirrors the key codes and modifier bits by value. The module asserts
-    the offsets (the compiler holds the asserts to the struct); this check
-    holds the host to the asserts and to the enums, field by field, so a
-    re-pack or a renumbering cannot leave the host behind unnoticed."""
+    and mirrors the key codes, the modifier bits and the input-claim bits by
+    value. The module asserts the offsets (the compiler holds the asserts to
+    the struct); this check holds the host to the asserts, to the enums and to
+    the claim bits, entry by entry, so a re-pack or a renumbering cannot leave
+    the host behind unnoticed."""
     js = open(os.path.join(ROOT, "web", "wollix_wasm.js")).read()
     wasm_h = open(os.path.join(ROOT, "wollix_wasm.h")).read()
     core_h = open(os.path.join(ROOT, "wollix.h")).read()
@@ -1815,6 +1819,13 @@ def host_tables_scenario(report):
     _compare(report, "WLX_KEY", _host_object(js, "WLX_KEY"), keys)
     _compare(report, "WLX_MOD", _host_object(js, "WLX_MOD"),
              _c_enum(core_h, "WLX_Key_Mod", "WLX_MOD_"))
+    claims = {}
+    for name, shift in re.findall(r"#define WLX_WASM_CLAIM_(\w+)\s+\(1u << ([0-9]+)\)", wasm_h):
+        words = name.lower().split("_")
+        claims[words[0] + "".join(w.capitalize() for w in words[1:])] = 1 << int(shift)
+    if not claims:
+        raise SetupError("wollix_wasm.h: the WLX_WASM_CLAIM_* bits were not found")
+    _compare(report, "CLAIM_BITS", _host_object(js, "CLAIM_BITS"), claims)
 
 
 def serve_for_a_look(module):
@@ -1846,6 +1857,14 @@ def option(name, default=None):
 
 
 def main():
+    if "--host-tables" in sys.argv:
+        report = Report(enforce=True)
+        try:
+            host_tables_scenario(report)
+        except SetupError as e:
+            print("web_check: %s" % e)
+            return 2
+        return 1 if report.failed else 0
     module = option("--module", os.path.join(ROOT, "dist", "web-check", "text_check.wasm"))
     nocache = option("--module-nocache")
     published = [p for p in (option("--published") or "").split(",") if p]

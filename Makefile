@@ -239,7 +239,9 @@ pages-site: wasm-site gallery-wasm-site $(SITE_ROOT_TARGETS)
 # ── Browser check of the web host's text measuring (opt-in) ──────────────────
 # Builds a check module with the published modules' flags and runs it in
 # headless Chrome (and Firefox, when installed) through tools/web_check.py.
-# Needs a local browser, so it is not part of `make test` or CI.
+# Needs a local browser, so it is not part of `make test` or CI; its
+# comparison of the host's tables with the C side needs none, and `make test`
+# runs that part alone (--host-tables).
 WEB_CHECK_DIR = dist/web-check
 
 $(WEB_CHECK_DIR):
@@ -297,6 +299,7 @@ test: $(TEST_BIN) $(SINGLE_PASS_BIN) $(HARD_ASSERT_BIN) $(CONFIG_OVERRIDE_BIN) $
 	./$(DEFAULTS_ONCE_BIN)
 	./$(CPP_PATH_BIN)
 	node --test $(TEST_DIR)/web_host.test.mjs
+	python3 tools/web_check.py --host-tables
 
 $(TEST_BIN): $(TEST_DIR)/test_main.c $(wildcard $(TEST_DIR)/*.c) $(wildcard $(TEST_DIR)/*.h) $(wildcard $(TEST_DIR)/fixtures/*.h) $(DASHBOARD_HEADERS) wollix.h wollix_editor.h wollix_wasm.h
 	$(CC) $(BASE_CFLAGS) -I. -o $@ $(TEST_DIR)/test_main.c $(TEST_DIR)/test_second_tu.c -lm
