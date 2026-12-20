@@ -84,9 +84,12 @@ typedef struct {
     // own event, in order, until a frame takes them. A frame takes those at
     // the head that share their modifiers (and no key twice), so its
     // modifiers are the ones its presses were made with; the rest wait for
-    // the next frame. A press that finds the queue full sets press_overflow,
-    // and that frame also reports the presses the polled state shows.
-    struct { WLX_Key_Code key; uint32_t mods; } presses[WLX_SDL3_PRESS_QUEUE];
+    // the next frame, and the text typed after the first of them waits with
+    // them: text_at is how much text had come when the press's event did, and
+    // SDL sends a key's press before the text it types. A press that finds
+    // the queue full sets press_overflow, and that frame also reports the
+    // presses the polled state shows.
+    struct { WLX_Key_Code key; uint32_t mods; size_t text_at; } presses[WLX_SDL3_PRESS_QUEUE];
     int  press_count;
     bool press_overflow;
     // Set by the event watch when a quit or a window's close request is
@@ -1788,6 +1791,7 @@ static bool wlx_sdl3_event_watch(void *userdata, SDL_Event *event) {
             } else if (g_wlx_sdl3.press_count < WLX_SDL3_PRESS_QUEUE) {
                 g_wlx_sdl3.presses[g_wlx_sdl3.press_count].key = key;
                 g_wlx_sdl3.presses[g_wlx_sdl3.press_count].mods = wlx_sdl3_mods(event->key.mod);
+                g_wlx_sdl3.presses[g_wlx_sdl3.press_count].text_at = g_wlx_sdl3.text_len;
                 g_wlx_sdl3.press_count++;
             } else {
                 g_wlx_sdl3.press_overflow = true;
@@ -1882,17 +1886,31 @@ static inline void wlx_process_sdl3_input(WLX_Context *ctx) {
     ctx->input.wheel_delta_x = g_wlx_sdl3.wheel_delta_x;
     g_wlx_sdl3.wheel_delta_x = 0.0f;
 
+    // The frame's text is what came before the first press still waiting;
+    // the text typed after it waits with it, so a frame never applies text
+    // typed after a key it does not report.
+    size_t text_take = g_wlx_sdl3.text_len;
+    if (g_wlx_sdl3.press_count > 0 && g_wlx_sdl3.presses[0].text_at < text_take) {
+        text_take = g_wlx_sdl3.presses[0].text_at;
+    }
     wlx_zero_struct(ctx->input.text_input);
-    if (g_wlx_sdl3.text_len > 0) {
-        size_t copy_len = g_wlx_sdl3.text_len;
+    if (text_take > 0) {
+        size_t copy_len = text_take;
         if (copy_len > sizeof(ctx->input.text_input) - 1) {
             copy_len = sizeof(ctx->input.text_input) - 1;
         }
         memcpy(ctx->input.text_input, g_wlx_sdl3.text_input, copy_len);
     }
-    wlx_zero_struct(g_wlx_sdl3.text_input);
-    g_wlx_sdl3.text_len = 0;
-    g_wlx_sdl3.text_overflowed = false;
+    size_t text_rest = g_wlx_sdl3.text_len - text_take;
+    memmove(g_wlx_sdl3.text_input, g_wlx_sdl3.text_input + text_take, text_rest);
+    memset(g_wlx_sdl3.text_input + text_rest, 0, sizeof(g_wlx_sdl3.text_input) - text_rest);
+    g_wlx_sdl3.text_len = text_rest;
+    for (int i = 0; i < g_wlx_sdl3.press_count; i++) {
+        size_t at = g_wlx_sdl3.presses[i].text_at;
+        g_wlx_sdl3.presses[i].text_at = at > text_take ? at - text_take : 0;
+    }
+    // A burst that hit the cap stays over while its text still waits.
+    if (text_rest == 0) g_wlx_sdl3.text_overflowed = false;
 
     // The composition string persists between frames until the input
     // method replaces or ends it; it is state, not a per-frame stream.

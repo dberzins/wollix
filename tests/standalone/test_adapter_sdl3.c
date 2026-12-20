@@ -1387,6 +1387,100 @@ TEST(sdl3_press_queue_repeat_overflow_and_rebind) {
     sa_close(win);
 }
 
+static void sa_tap(SDL_Window *win, SDL_Scancode sc, SDL_Keymod mod) {
+    sa_push_key(win, sc, true, mod, false);
+    sa_push_key(win, sc, false, mod, false);
+}
+
+// The text typed after a press that waits for the next frame waits with it;
+// the text before the first press stays with the frame that reads it. Here
+// three frames' worth: a committed "a" with no key, Ctrl+F, then G typing
+// "g", then Shift+G typing "G".
+TEST(sdl3_text_typed_after_a_waiting_press_waits_with_it) {
+    SDL_Window *win = sa_open(200, 100);
+    ASSERT_TRUE(win != NULL);
+    WLX_Context *ctx = sa_key_ctx(win);
+
+    sa_push_text(win, "a");
+    sa_tap(win, SDL_SCANCODE_F, SDL_KMOD_LCTRL);
+    sa_tap(win, SDL_SCANCODE_G, SDL_KMOD_NONE);
+    sa_push_text(win, "g");
+    sa_tap(win, SDL_SCANCODE_G, SDL_KMOD_LSHIFT);
+    sa_push_text(win, "G");
+    sa_drain_events();
+
+    wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_STR(sa_pressed(ctx), "F");
+    ASSERT_EQ_INT((int)ctx->input.modifiers, WLX_MOD_CTRL);
+    ASSERT_EQ_STR(ctx->input.text_input, "a");
+    wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_STR(sa_pressed(ctx), "G");
+    ASSERT_EQ_INT((int)ctx->input.modifiers, 0);
+    ASSERT_EQ_STR(ctx->input.text_input, "g");
+    wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_STR(sa_pressed(ctx), "G");
+    ASSERT_EQ_INT((int)ctx->input.modifiers, WLX_MOD_SHIFT);
+    ASSERT_EQ_STR(ctx->input.text_input, "G");
+    wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_STR(sa_pressed(ctx), "");
+    ASSERT_EQ_STR(ctx->input.text_input, "");
+    ASSERT_EQ_INT((int)g_wlx_sdl3.text_len, 0);
+
+    wlx_context_destroy(ctx);
+    free(ctx);
+    sa_close(win);
+}
+
+// An edit typed into a field reads the same at a person's pace (a frame per
+// key) and inside one frame. The field applies a frame's text before its
+// arrow keys, so this holds only because the text typed after a waiting
+// press waits with it. "hello world", the caret at the end.
+static void sa_edit_frame(WLX_Context *ctx, char *buf, size_t cap, bool each) {
+    if (each) sa_field_frame(ctx, buf, cap);
+}
+
+static void sa_edit(int row, bool each, char *out, size_t out_cap) {
+    SDL_Window *win = sa_open(300, 100);
+    WLX_Context *ctx = calloc(1, sizeof *ctx);
+    wlx_context_init_sdl3(ctx, win, SDL_GetRenderer(win));
+    char buf[64] = "hello world";
+    sa_click = 0; sa_field_frame(ctx, buf, sizeof buf);
+    sa_click = 1; sa_field_frame(ctx, buf, sizeof buf);
+    sa_click = 0; sa_field_frame(ctx, buf, sizeof buf);
+    sa_click = -1;
+    sa_tap(win, SDL_SCANCODE_END, SDL_KMOD_NONE);
+    sa_field_frame(ctx, buf, sizeof buf);
+    sa_field_frame(ctx, buf, sizeof buf);
+
+    switch (row) {
+        case 0:     // Shift+Left selects the "d"; x, typed with Shift let go, replaces it
+            sa_tap(win, SDL_SCANCODE_LEFT, SDL_KMOD_LSHIFT); sa_edit_frame(ctx, buf, sizeof buf, each);
+            sa_tap(win, SDL_SCANCODE_X, SDL_KMOD_NONE); sa_push_text(win, "x");
+            break;
+        default:    // Ctrl+Left to the word's start, then x
+            sa_tap(win, SDL_SCANCODE_LEFT, SDL_KMOD_LCTRL); sa_edit_frame(ctx, buf, sizeof buf, each);
+            sa_tap(win, SDL_SCANCODE_X, SDL_KMOD_NONE); sa_push_text(win, "x");
+            break;
+    }
+    for (int i = 0; i < 4; i++) sa_field_frame(ctx, buf, sizeof buf);
+    snprintf(out, out_cap, "%s", buf);
+
+    wlx_context_destroy(ctx);
+    free(ctx);
+    sa_close(win);
+}
+
+TEST(sdl3_an_edit_reads_the_same_at_any_pace) {
+    static const char *want[] = { "hello worlx", "hello xworld" };
+    for (int row = 0; row < 2; row++) {
+        char each[64], one[64];
+        sa_edit(row, true, each, sizeof each);
+        sa_edit(row, false, one, sizeof one);
+        ASSERT_EQ_STR(each, want[row]);
+        ASSERT_EQ_STR(one, want[row]);
+    }
+}
+
 // ============================================================================
 // Suite
 // ============================================================================
@@ -1421,6 +1515,8 @@ SUITE(adapter_sdl3) {
     RUN_TEST(sdl3_presses_keep_the_modifiers_they_were_made_with);
     RUN_TEST(sdl3_presses_with_other_modifiers_wait_for_the_next_frame);
     RUN_TEST(sdl3_press_queue_repeat_overflow_and_rebind);
+    RUN_TEST(sdl3_text_typed_after_a_waiting_press_waits_with_it);
+    RUN_TEST(sdl3_an_edit_reads_the_same_at_any_pace);
 }
 
 int main(void) {

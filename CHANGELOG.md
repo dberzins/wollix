@@ -136,7 +136,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   key state and the modifiers when the frame ran: a quick tap vanished, and Ctrl
   let go just after F read as F. Presses now come from SDL's key events, with
   each event's modifiers; a press made with other modifiers waits for the next
-  frame, which follows at once.
+  frame, which follows at once, and the text typed after it waits with it.
 - **Web: a shortcut pressed and released before the next frame keeps its
   modifier.** The host wrote the modifiers held when the frame ran. So Ctrl+F
   let go quickly, or sent by a remote desktop or a test driver, reached the
