@@ -995,10 +995,13 @@ static inline void wlx_process_raylib_input(WLX_Context *ctx) {
 
     // Held keys from Raylib's key state; presses from its key queue
     // (wlx_raylib_take_queues). A frame carries one flag per key and one
-    // text, which the core applies in its own order (the text before
-    // Backspace and the arrows), so it takes the presses at the head that
-    // share their modifiers, no key twice, and either one press that types no
-    // text or a run of presses that do; their modifiers become the frame's.
+    // text, which the core applies in its own order (the command chords
+    // before the text, the text before Backspace and the arrows), so it takes
+    // the presses at the head that share their modifiers, no key twice, and
+    // either a run of presses that type text, with their text, or one press
+    // that types no text, with none: the text typed before that press has a
+    // frame of its own first, and the text after it waits for the frame after
+    // it. The batch's modifiers become the frame's.
     // The rest wait for the next frames. A pressed key may already be up. A key
     // the state reports pressed that the queue did not deliver was taken
     // from the queue by the application first; it is read from the state,
@@ -1024,9 +1027,14 @@ static inline void wlx_process_raylib_input(WLX_Context *ctx) {
         }
     }
     wlx_zero_struct(keys->queued);
-    if (keys->press_count > 0) {
+    bool no_text = false;   // the frame carries a press that types no text
+    bool text_first = keys->press_count > 0
+        && !wlx_raylib_types_text(keys->presses[0].key, keys->presses[0].mods)
+        && keys->presses[0].char_at > 0;   // this frame has the text before it
+    if (keys->press_count > 0 && !text_first) {
         uint32_t mods = keys->presses[0].mods;
         bool typing = wlx_raylib_types_text(keys->presses[0].key, mods);
+        no_text = !typing;
         int taken = 0;
         while (taken < keys->press_count
                 && keys->presses[taken].mods == mods
@@ -1045,11 +1053,13 @@ static inline void wlx_process_raylib_input(WLX_Context *ctx) {
 
     // The frame's text: the characters taken before the first press still
     // waiting (all of them when none waits); the text typed after it waits
-    // with it. The first codepoint that does not fit ends the frame's burst,
-    // and the rest of the frame's characters drop.
+    // with it. A frame with a press that types no text takes none. The first
+    // codepoint that does not fit ends the frame's burst, and the rest of the
+    // frame's characters drop.
     WLX_Raylib_Frame_State *st = &g_wlx_raylib_frame;
     int char_take = st->char_count;
     if (st->press_count > 0 && st->presses[0].char_at < char_take) char_take = st->presses[0].char_at;
+    if (no_text) char_take = 0;
     wlx_zero_struct(ctx->input.text_input);
     size_t text_len = 0;
     for (int i = 0; i < char_take; i++) {
@@ -1217,7 +1227,9 @@ static inline void wlx_raylib_wait_frame(WLX_Context *ctx) {
     WLX_UNUSED(ctx);
 #else
     g_wlx_raylib_frame.wait_used = true;
-    if (g_wlx_raylib_frame.press_count > 0) return;  // presses wait for their frames
+    // Presses, and text held back after a press that types no text, wait
+    // for their frames.
+    if (g_wlx_raylib_frame.press_count > 0 || g_wlx_raylib_frame.char_count > 0) return;
     float delay = wlx_frame_delay(ctx);
     if (delay == 0.0f) return;                       // due now
     if (wlx_raylib_frame_input_arrived()) return;    // EndDrawing's poll brought it

@@ -884,6 +884,39 @@ TEST(raylib_wait_returns_at_once_while_a_press_is_carried) {
     wlx_context_destroy(&ctx);
 }
 
+// Nor while text waits for its frame: Backspace, then a comma, in one poll.
+// Backspace's frame takes no text, and the comma is due at once.
+TEST(raylib_wait_returns_at_once_while_text_is_held_back) {
+    WLX_Context ctx;
+    RK_Log log = {0};
+    rl_reset();
+    ra_ctx_init(&ctx);
+    rl_push(0.50, EV_KEY_DOWN, KEY_BACKSPACE, 0, 0);
+    rl_push(0.50, EV_KEY_UP, KEY_BACKSPACE, 0, 0);
+    rl_push(0.50, EV_KEY_DOWN, KEY_COMMA, 0, 0);
+    rl_push(0.50, EV_CHAR, ',', 0, 0);
+    rl_push(0.50, EV_KEY_UP, KEY_COMMA, 0, 0);
+    rl_push(9.00, EV_OTHER, 0, 0, 0);
+    rk_run(&ctx, &log, 0.4, false, 0.0f);                 // settled, at rest
+    while (rl.clock < 0.5) { rl.clock += RL_FRAME; PollInputEvents(); }
+    (void)wlx_raylib_take_queues();
+    wlx_process_raylib_input(&ctx);
+    ASSERT_TRUE(ctx.input.keys_pressed[WLX_KEY_BACKSPACE]);
+    ASSERT_EQ_STR("", ctx.input.text_input);
+    ASSERT_EQ_INT(0, g_wlx_raylib_frame.press_count);
+    ASSERT_EQ_INT(1, g_wlx_raylib_frame.char_count);
+    rl.clock += RL_FRAME;                                 // EndDrawing's poll: nothing new
+    PollInputEvents();
+    wlx_request_frame_after(&ctx, 5.0f);
+    double before = rl.clock;
+    wlx_raylib_wait_frame(&ctx);
+    ASSERT_TRUE(rl.clock - before < 0.1);                 // not the five seconds
+    wlx_process_raylib_input(&ctx);
+    ASSERT_FALSE(ctx.input.keys_pressed[WLX_KEY_BACKSPACE]);
+    ASSERT_EQ_STR(",", ctx.input.text_input);
+    wlx_context_destroy(&ctx);
+}
+
 // A context bound again does not get the presses and text taken for the one
 // before, and starts from the modifiers held.
 TEST(raylib_rebind_forgets_taken_presses) {
@@ -905,10 +938,9 @@ TEST(raylib_rebind_forgets_taken_presses) {
     wlx_context_destroy(&ctx);
 }
 
-// The text typed after a press that waits waits with it. Raylib's character
-// queue does not interleave with its key queue, so the cut falls between
-// polls: the text of the waiting press's own poll goes with the frame
-// before it, the text of later polls with the press.
+// The text typed after a press that waits waits with it. Here f typed, then
+// Ctrl+G, then z in a later poll: Ctrl+G types no text, so its frame takes
+// none, and the z has the frame after it.
 TEST(raylib_text_typed_in_a_later_poll_waits_with_a_waiting_press) {
     WLX_Context ctx;
     RK_Log log = {0};
@@ -934,9 +966,11 @@ TEST(raylib_text_typed_in_a_later_poll_waits_with_a_waiting_press) {
     wlx_process_raylib_input(&ctx);
     ASSERT_TRUE(ctx.input.keys_pressed[WLX_KEY_G]);
     ASSERT_EQ_INT(WLX_MOD_CTRL, (int)ctx.input.modifiers);
-    ASSERT_EQ_STR("z", ctx.input.text_input);
+    ASSERT_EQ_STR("", ctx.input.text_input);
     wlx_process_raylib_input(&ctx);
     ASSERT_FALSE(ctx.input.keys_pressed[WLX_KEY_G]);
+    ASSERT_EQ_STR("z", ctx.input.text_input);
+    wlx_process_raylib_input(&ctx);
     ASSERT_EQ_STR("", ctx.input.text_input);
     ASSERT_EQ_INT(0, g_wlx_raylib_frame.char_count);
     wlx_context_destroy(&ctx);
@@ -960,7 +994,7 @@ static void rk_poll_frames(WLX_Context *ctx, double at, char *out, size_t cap) {
             if (ctx->input.keys_pressed[keys[i].k]) strncat(one, keys[i].name, sizeof one - strlen(one) - 1);
         }
         if (one[0] == 0 && ctx->input.text_input[0] == 0) break;
-        char entry[96];
+        char entry[1 + sizeof one + 12 + sizeof ctx->input.text_input];
         snprintf(entry, sizeof entry, "%s%s%u:%s", out[0] ? " " : "", one,
                  (unsigned)ctx->input.modifiers, ctx->input.text_input);
         strncat(out, entry, cap - strlen(out) - 1);
@@ -972,8 +1006,9 @@ static void rk_poll_frames(WLX_Context *ctx, double at, char *out, size_t cap) {
 
 // Raylib's character queue does not interleave with its key queue, so a
 // press's text is found by counting the keys ahead of it in the poll that type
-// a character. A press that types no text has a frame of its own, with the
-// text typed before the next press.
+// a character. A press that types no text has a frame of its own, with no
+// text: the text typed before it has a frame first, the text after it the
+// frame after it.
 TEST(raylib_a_polls_text_is_cut_by_the_keys_that_typed_it) {
     WLX_Context ctx;
     char got[256];
@@ -1021,7 +1056,13 @@ TEST(raylib_a_polls_text_is_cut_by_the_keys_that_typed_it) {
     rl_push(0.30, EV_KEY_UP, KEY_G, 0, 0);
     rk_poll_frames(&ctx, 0.30, got, sizeof got);
     char want[96];
+#ifdef __APPLE__
+    // With Cmd read as held the G is a command, which types no text, so its
+    // g has the frame after it.
+    snprintf(want, sizeof want, "A0:a F%u: Left%u: G%u: 0:g", held, held, held);
+#else
     snprintf(want, sizeof want, "A0:a F%u: Left%u: G%u:g", held, held, held);
+#endif
     ASSERT_EQ_STR(got, want);
 
     // AltGr (the right Alt) types: a, then AltGr+a typing "@", Left, b.
@@ -1053,6 +1094,30 @@ TEST(raylib_a_polls_text_is_cut_by_the_keys_that_typed_it) {
     rl_push(0.50, EV_KEY_UP, KEY_B, 0, 0);
     rk_poll_frames(&ctx, 0.50, got, sizeof got);
     ASSERT_EQ_STR(got, "Left0: B0:ab");
+
+    // A comma before Left and one after it, then b.
+    rl_push(0.60, EV_KEY_DOWN, KEY_COMMA, 0, 0);
+    rl_push(0.60, EV_CHAR, ',', 0, 0);
+    rl_push(0.60, EV_KEY_UP, KEY_COMMA, 0, 0);
+    rl_push(0.60, EV_KEY_DOWN, KEY_LEFT, 0, 0);
+    rl_push(0.60, EV_KEY_UP, KEY_LEFT, 0, 0);
+    rl_push(0.60, EV_KEY_DOWN, KEY_COMMA, 0, 0);
+    rl_push(0.60, EV_CHAR, ';', 0, 0);
+    rl_push(0.60, EV_KEY_UP, KEY_COMMA, 0, 0);
+    rl_push(0.60, EV_KEY_DOWN, KEY_B, 0, 0);
+    rl_push(0.60, EV_CHAR, 'b', 0, 0);
+    rl_push(0.60, EV_KEY_UP, KEY_B, 0, 0);
+    rk_poll_frames(&ctx, 0.60, got, sizeof got);
+    ASSERT_EQ_STR(got, "0:, Left0: B0:;b");
+
+    // Left, then a comma with no press after it: the comma has a frame alone.
+    rl_push(0.70, EV_KEY_DOWN, KEY_LEFT, 0, 0);
+    rl_push(0.70, EV_KEY_UP, KEY_LEFT, 0, 0);
+    rl_push(0.70, EV_KEY_DOWN, KEY_COMMA, 0, 0);
+    rl_push(0.70, EV_CHAR, ',', 0, 0);
+    rl_push(0.70, EV_KEY_UP, KEY_COMMA, 0, 0);
+    rk_poll_frames(&ctx, 0.70, got, sizeof got);
+    ASSERT_EQ_STR(got, "Left0: 0:,");
     wlx_context_destroy(&ctx);
 }
 
@@ -1060,7 +1125,8 @@ TEST(raylib_a_polls_text_is_cut_by_the_keys_that_typed_it) {
 // poll. The field applies a frame's text before its other keys, so this holds
 // only because a press that types no text has a frame of its own. "hello
 // world", the caret at the end. A press may be made with a modifier key held
-// around it.
+// around it. A comma, a period and a hyphen have no Wollix code: their text
+// comes with no press.
 typedef struct { int key; int mod; int ch; } RK_Press;
 #ifdef __APPLE__
 #define RK_COMMAND KEY_LEFT_SUPER       // select-all and cut take Cmd on Apple
@@ -1117,6 +1183,16 @@ TEST(raylib_presses_inside_one_poll_keep_their_order) {
           { { KEY_X, 0, 'x' }, { KEY_BACKSPACE, 0, 0 } }, "hello world" },
         { "a, Home, b",
           { { KEY_A, 0, 'a' }, { KEY_HOME, 0, 0 }, { KEY_B, 0, 'b' } }, "bhello worlda" },
+        { "Backspace, comma",
+          { { KEY_BACKSPACE, 0, 0 }, { KEY_COMMA, 0, ',' } }, "hello worl," },
+        { "Left, period",
+          { { KEY_LEFT, 0, 0 }, { KEY_PERIOD, 0, '.' } }, "hello worl.d" },
+        { "Backspace, comma, x",
+          { { KEY_BACKSPACE, 0, 0 }, { KEY_COMMA, 0, ',' }, { KEY_X, 0, 'x' } }, "hello worl,x" },
+        { "Home, hyphen",
+          { { KEY_HOME, 0, 0 }, { KEY_MINUS, 0, '-' } }, "-hello world" },
+        { "comma, Command+A, x",
+          { { KEY_COMMA, 0, ',' }, { KEY_A, RK_COMMAND, 0 }, { KEY_X, 0, 'x' } }, "x" },
     };
     for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
         char each[64], one[64], got[160], want[160];
@@ -1672,6 +1748,7 @@ SUITE(adapter_raylib) {
     RUN_TEST(raylib_modifier_let_go_in_the_poll_of_a_later_press_counts);
     RUN_TEST(raylib_wait_keeps_presses_and_returns_for_a_carried_one);
     RUN_TEST(raylib_wait_returns_at_once_while_a_press_is_carried);
+    RUN_TEST(raylib_wait_returns_at_once_while_text_is_held_back);
     RUN_TEST(raylib_rebind_forgets_taken_presses);
     RUN_TEST(raylib_text_typed_in_a_later_poll_waits_with_a_waiting_press);
     RUN_TEST(raylib_presses_the_application_took_are_read_from_the_key_state);
