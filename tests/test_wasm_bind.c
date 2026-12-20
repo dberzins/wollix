@@ -1,7 +1,8 @@
-// test_wasm_bind.c - binding a context to the WASM adapter. The core forgets
-// the text-input anchor and the input claims it pushed for the context bound
-// before, and the host is told the same (no field, nothing claimed), so the
-// two agree and the next change is pushed.
+// test_wasm_bind.c - binding a context to the WASM adapter, and what it pushes
+// to the host. Binding: the core forgets the text-input anchor and the input
+// claims it pushed for the context bound before, and the host is told the
+// same (no field, nothing claimed), so the two agree and the next change is
+// pushed. The claims: each reaches the host as the bit named for it.
 //
 // Off wasm the imports are plain prototypes. The two this test watches record
 // their calls; the others the adapter's backend refers to, which no other
@@ -95,6 +96,32 @@ TEST(wasm_bind_forgets_the_anchor_and_the_claims_pushed_before) {
     wlx_context_destroy(&ctx);
 }
 
+// The packer hands each claim to the host as its own bit, the one named for
+// it; tools/web_check.py --host-tables holds the names to the host's table.
+TEST(wasm_claims_each_reach_the_host_as_their_own_bit) {
+    static const struct { size_t offset; uint32_t bit; } claims[] = {
+        { offsetof(WLX_Input_Claims, tab),         WLX_WASM_CLAIM_TAB },
+        { offsetof(WLX_Input_Claims, shift_tab),   WLX_WASM_CLAIM_SHIFT_TAB },
+        { offsetof(WLX_Input_Claims, wheel_up),    WLX_WASM_CLAIM_WHEEL_UP },
+        { offsetof(WLX_Input_Claims, wheel_down),  WLX_WASM_CLAIM_WHEEL_DOWN },
+        { offsetof(WLX_Input_Claims, wheel_left),  WLX_WASM_CLAIM_WHEEL_LEFT },
+        { offsetof(WLX_Input_Claims, wheel_right), WLX_WASM_CLAIM_WHEEL_RIGHT },
+    };
+    uint32_t seen = 0;
+    for (size_t i = 0; i < sizeof claims / sizeof claims[0]; i++) {
+        WLX_Input_Claims c;
+        memset(&c, 0, sizeof c);
+        *(bool *)((char *)&c + claims[i].offset) = true;
+        g_twb_claims = 0xFFFFu;
+        wlx_wasm_set_input_claims(&c, NULL);
+        ASSERT_EQ_INT((long)claims[i].bit, (long)g_twb_claims);
+        ASSERT_EQ_INT(0, (long)(seen & claims[i].bit));
+        seen |= claims[i].bit;
+    }
+    ASSERT_EQ_INT(0x3F, (long)seen);
+}
+
 SUITE(wasm_bind) {
     RUN_TEST(wasm_bind_forgets_the_anchor_and_the_claims_pushed_before);
+    RUN_TEST(wasm_claims_each_reach_the_host_as_their_own_bit);
 }

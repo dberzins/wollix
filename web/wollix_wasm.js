@@ -69,6 +69,13 @@ const WHEEL_LINES_PER_DETENT  = 3;
 // WLX_Key_Mod bit flags (must match wollix.h)
 const WLX_MOD = { SHIFT: 1 << 0, CTRL: 1 << 1, ALT: 1 << 2, SUPER: 1 << 3 };
 
+// The input claims' bits (WLX_WASM_CLAIM_* in wollix_wasm.h), by the names
+// decodeClaims gives them.
+const CLAIM_BITS = {
+    tab: 1 << 0, shiftTab: 1 << 1,
+    wheelUp: 1 << 2, wheelDown: 1 << 3, wheelLeft: 1 << 4, wheelRight: 1 << 5,
+};
+
 // WLX_Key_Code enum values (must match wollix.h)
 const WLX_KEY = {
     NONE: 0, ESCAPE: 1, ENTER: 2, BACKSPACE: 3, TAB: 4, SPACE: 5,
@@ -396,14 +403,9 @@ export function pageMode(attribute, framed) {
 // from their bits: what the next frame would use. A shared page keeps from
 // the page what is claimed and leaves the rest.
 export function decodeClaims(bits) {
-    return {
-        tab: (bits & 1) !== 0,
-        shiftTab: (bits & 2) !== 0,
-        wheelUp: (bits & 4) !== 0,
-        wheelDown: (bits & 8) !== 0,
-        wheelLeft: (bits & 16) !== 0,
-        wheelRight: (bits & 32) !== 0,
-    };
+    const claims = {};
+    for (const [name, bit] of Object.entries(CLAIM_BITS)) claims[name] = (bits & bit) !== 0;
+    return claims;
 }
 
 // Whether a DOM wheel event with these deltas would move something in Wollix,

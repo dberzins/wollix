@@ -372,10 +372,16 @@ extern void wlx_wasm_import_set_text_input_area(int32_t active, float x, float y
                                                 float h, float cursor, int32_t multiline,
                                                 int32_t password);
 
-// Input claims (WLX_Input_Claims), as bits: 1 tab, 2 shift_tab, 4 wheel_up,
-// 8 wheel_down, 16 wheel_left, 32 wheel_right. A host that shares its page
-// keeps from the page what is claimed and leaves the rest. Called by the core
-// only when the claims change.
+// Input claims (WLX_Input_Claims), as the bits below; the host decodes them
+// with its CLAIM_BITS table, which tools/web_check.py --host-tables compares
+// with these. A host that shares its page keeps from the page what is claimed
+// and leaves the rest. Called by the core only when the claims change.
+#define WLX_WASM_CLAIM_TAB         (1u << 0)
+#define WLX_WASM_CLAIM_SHIFT_TAB   (1u << 1)
+#define WLX_WASM_CLAIM_WHEEL_UP    (1u << 2)
+#define WLX_WASM_CLAIM_WHEEL_DOWN  (1u << 3)
+#define WLX_WASM_CLAIM_WHEEL_LEFT  (1u << 4)
+#define WLX_WASM_CLAIM_WHEEL_RIGHT (1u << 5)
 WLX_WASM_IMPORT("set_input_claims")
 extern void wlx_wasm_import_set_input_claims(uint32_t bits);
 
@@ -860,9 +866,13 @@ static inline void wlx_wasm_set_text_input_area(const WLX_Text_Input_Area *area,
 static inline void wlx_wasm_set_input_claims(const WLX_Input_Claims *claims, void *user) {
     WLX_UNUSED(user);
     if (claims == NULL) return;
-    wlx_wasm_import_set_input_claims((claims->tab ? 1u : 0u) | (claims->shift_tab ? 2u : 0u)
-        | (claims->wheel_up ? 4u : 0u) | (claims->wheel_down ? 8u : 0u)
-        | (claims->wheel_left ? 16u : 0u) | (claims->wheel_right ? 32u : 0u));
+    wlx_wasm_import_set_input_claims(
+          (claims->tab         ? WLX_WASM_CLAIM_TAB         : 0u)
+        | (claims->shift_tab   ? WLX_WASM_CLAIM_SHIFT_TAB   : 0u)
+        | (claims->wheel_up    ? WLX_WASM_CLAIM_WHEEL_UP    : 0u)
+        | (claims->wheel_down  ? WLX_WASM_CLAIM_WHEEL_DOWN  : 0u)
+        | (claims->wheel_left  ? WLX_WASM_CLAIM_WHEEL_LEFT  : 0u)
+        | (claims->wheel_right ? WLX_WASM_CLAIM_WHEEL_RIGHT : 0u));
 }
 
 // ============================================================================
