@@ -812,7 +812,8 @@ TEST(raylib_presses_keep_the_modifiers_they_were_made_with) {
 }
 
 // What Raylib cannot tell: its queue holds no releases, so a modifier let go
-// within the poll that also holds a later press counts for that press.
+// within the poll that also holds a later press counts for that press. Ctrl+F
+// and the G read with Ctrl type no text, so each has a frame of its own.
 TEST(raylib_modifier_let_go_in_the_poll_of_a_later_press_counts) {
     WLX_Context ctx;
     RK_Log log = {0};
@@ -827,7 +828,7 @@ TEST(raylib_modifier_let_go_in_the_poll_of_a_later_press_counts) {
     rl_push(0.40, EV_KEY_UP, KEY_G, 0, 0);
     rl_push(0.60, EV_OTHER, 0, 0, 0);
     rk_run(&ctx, &log, 0.6, false, 0.0f);
-    ASSERT_EQ_STR(log.seen, "F2 FG2");
+    ASSERT_EQ_STR(log.seen, "F2 F2 G2");
     wlx_context_destroy(&ctx);
 }
 
@@ -939,6 +940,192 @@ TEST(raylib_text_typed_in_a_later_poll_waits_with_a_waiting_press) {
     ASSERT_EQ_STR("", ctx.input.text_input);
     ASSERT_EQ_INT(0, g_wlx_raylib_frame.char_count);
     wlx_context_destroy(&ctx);
+}
+
+// The frames one poll's presses make: each frame's keys among A, B, F, G and
+// Left, its modifiers and its text, as "AB0:ab", joined by spaces, each frame
+// followed by a poll that brings nothing new.
+static void rk_poll_frames(WLX_Context *ctx, double at, char *out, size_t cap) {
+    while (rl.clock < at) { rl.clock += RL_FRAME; PollInputEvents(); }
+    (void)wlx_raylib_take_queues();
+    out[0] = 0;
+    for (int frame = 0; frame < 8; frame++) {
+        wlx_process_raylib_input(ctx);
+        static const struct { WLX_Key_Code k; const char *name; } keys[] = {
+            { WLX_KEY_A, "A" }, { WLX_KEY_B, "B" }, { WLX_KEY_F, "F" }, { WLX_KEY_G, "G" },
+            { WLX_KEY_LEFT, "Left" },
+        };
+        char one[64] = "";
+        for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+            if (ctx->input.keys_pressed[keys[i].k]) strncat(one, keys[i].name, sizeof one - strlen(one) - 1);
+        }
+        if (one[0] == 0 && ctx->input.text_input[0] == 0) break;
+        char entry[96];
+        snprintf(entry, sizeof entry, "%s%s%u:%s", out[0] ? " " : "", one,
+                 (unsigned)ctx->input.modifiers, ctx->input.text_input);
+        strncat(out, entry, cap - strlen(out) - 1);
+        // A frame ends in a poll; at the same moment it brings nothing new.
+        PollInputEvents();
+        (void)wlx_raylib_take_queues();
+    }
+}
+
+// Raylib's character queue does not interleave with its key queue, so a
+// press's text is found by counting the keys ahead of it in the poll that type
+// a character. A press that types no text has a frame of its own, with the
+// text typed before the next press.
+TEST(raylib_a_polls_text_is_cut_by_the_keys_that_typed_it) {
+    WLX_Context ctx;
+    char got[256];
+    rl_reset();
+    ra_ctx_init(&ctx);
+    // a, then a comma (a key Wollix does not map, which types), Left, b.
+    rl_push(0.10, EV_KEY_DOWN, KEY_A, 0, 0);
+    rl_push(0.10, EV_CHAR, 'a', 0, 0);
+    rl_push(0.10, EV_KEY_DOWN, KEY_COMMA, 0, 0);
+    rl_push(0.10, EV_CHAR, ',', 0, 0);
+    rl_push(0.10, EV_KEY_DOWN, KEY_LEFT, 0, 0);
+    rl_push(0.10, EV_KEY_DOWN, KEY_B, 0, 0);
+    rl_push(0.10, EV_CHAR, 'b', 0, 0);
+    rl_push(0.20, EV_KEY_UP, KEY_A, 0, 0);
+    rl_push(0.20, EV_KEY_UP, KEY_COMMA, 0, 0);
+    rl_push(0.20, EV_KEY_UP, KEY_LEFT, 0, 0);
+    rl_push(0.20, EV_KEY_UP, KEY_B, 0, 0);
+    rk_poll_frames(&ctx, 0.10, got, sizeof got);
+    ASSERT_EQ_STR(got, "A0:a, Left0: B0:b");
+    rk_poll_frames(&ctx, 0.20, got, sizeof got);
+    ASSERT_EQ_STR(got, "");
+
+    // a, then F with a key held that stops its character (Cmd on Apple, the
+    // left Alt elsewhere), Left, then g once it is let go: no character is
+    // counted for F, so the g stays with the G. The G reads the key as held:
+    // Raylib does not tell when it went up.
+#ifdef __APPLE__
+    int silencing = KEY_LEFT_SUPER;
+    unsigned held = WLX_MOD_SUPER;
+#else
+    int silencing = KEY_LEFT_ALT;
+    unsigned held = WLX_MOD_ALT;
+#endif
+    rl_push(0.30, EV_KEY_DOWN, KEY_A, 0, 0);
+    rl_push(0.30, EV_CHAR, 'a', 0, 0);
+    rl_push(0.30, EV_KEY_UP, KEY_A, 0, 0);
+    rl_push(0.30, EV_KEY_DOWN, silencing, 0, 0);
+    rl_push(0.30, EV_KEY_DOWN, KEY_F, 0, 0);
+    rl_push(0.30, EV_KEY_UP, KEY_F, 0, 0);
+    rl_push(0.30, EV_KEY_UP, silencing, 0, 0);
+    rl_push(0.30, EV_KEY_DOWN, KEY_LEFT, 0, 0);
+    rl_push(0.30, EV_KEY_UP, KEY_LEFT, 0, 0);
+    rl_push(0.30, EV_KEY_DOWN, KEY_G, 0, 0);
+    rl_push(0.30, EV_CHAR, 'g', 0, 0);
+    rl_push(0.30, EV_KEY_UP, KEY_G, 0, 0);
+    rk_poll_frames(&ctx, 0.30, got, sizeof got);
+    char want[96];
+    snprintf(want, sizeof want, "A0:a F%u: Left%u: G%u:g", held, held, held);
+    ASSERT_EQ_STR(got, want);
+
+    // AltGr (the right Alt) types: a, then AltGr+a typing "@", Left, b.
+    rl_push(0.40, EV_KEY_DOWN, KEY_A, 0, 0);
+    rl_push(0.40, EV_CHAR, 'a', 0, 0);
+    rl_push(0.40, EV_KEY_UP, KEY_A, 0, 0);
+    rl_push(0.40, EV_KEY_DOWN, KEY_RIGHT_ALT, 0, 0);
+    rl_push(0.40, EV_KEY_DOWN, KEY_A, 0, 0);
+    rl_push(0.40, EV_CHAR, '@', 0, 0);
+    rl_push(0.40, EV_KEY_UP, KEY_A, 0, 0);
+    rl_push(0.40, EV_KEY_UP, KEY_RIGHT_ALT, 0, 0);
+    rl_push(0.40, EV_KEY_DOWN, KEY_LEFT, 0, 0);
+    rl_push(0.40, EV_KEY_UP, KEY_LEFT, 0, 0);
+    rl_push(0.40, EV_KEY_DOWN, KEY_B, 0, 0);
+    rl_push(0.40, EV_CHAR, 'b', 0, 0);
+    rl_push(0.40, EV_KEY_UP, KEY_B, 0, 0);
+    rk_poll_frames(&ctx, 0.40, got, sizeof got);
+    ASSERT_EQ_STR(got, "A0:a A4:@ Left4: B4:b");
+
+    // The stated limit: a character no key press in the poll typed (here an
+    // auto-repeat tick of a held a) is counted with nothing, so it goes with
+    // the poll's last frame rather than before the Left.
+    rl_push(0.50, EV_KEY_REPEAT, KEY_A, 0, 0);
+    rl_push(0.50, EV_CHAR, 'a', 0, 0);
+    rl_push(0.50, EV_KEY_DOWN, KEY_LEFT, 0, 0);
+    rl_push(0.50, EV_KEY_UP, KEY_LEFT, 0, 0);
+    rl_push(0.50, EV_KEY_DOWN, KEY_B, 0, 0);
+    rl_push(0.50, EV_CHAR, 'b', 0, 0);
+    rl_push(0.50, EV_KEY_UP, KEY_B, 0, 0);
+    rk_poll_frames(&ctx, 0.50, got, sizeof got);
+    ASSERT_EQ_STR(got, "Left0: B0:ab");
+    wlx_context_destroy(&ctx);
+}
+
+// Edits typed into an inputbox read the same a poll per press and inside one
+// poll. The field applies a frame's text before its other keys, so this holds
+// only because a press that types no text has a frame of its own. "hello
+// world", the caret at the end. A press may be made with a modifier key held
+// around it.
+typedef struct { int key; int mod; int ch; } RK_Press;
+#ifdef __APPLE__
+#define RK_COMMAND KEY_LEFT_SUPER       // select-all and cut take Cmd on Apple
+#else
+#define RK_COMMAND KEY_LEFT_CONTROL
+#endif
+
+static void rk_field_frame(WLX_Context *ctx, char *buf, size_t cap) {
+    wlx_begin(ctx, (WLX_Rect){ 0, 0, 400, 300 }, wlx_process_raylib_input);
+    wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+    wlx_inputbox(ctx, NULL, buf, cap, .height = 60);
+    wlx_layout_end(ctx);
+    wlx_end(ctx);
+    rl_end_drawing();
+}
+
+static void rk_edit(const RK_Press *p, bool each, char *out, size_t out_cap) {
+    WLX_Context ctx;
+    rl_reset();
+    ra_ctx_init(&ctx);
+    char buf[64] = "hello world";
+    rl_push(0.05, EV_MOVE, 0, 100.0f, 150.0f);   // the field, in the middle of its slot
+    rl_push(0.05, EV_BUTTON_DOWN, MOUSE_BUTTON_LEFT, 0, 0);
+    rl_push(0.10, EV_BUTTON_UP, MOUSE_BUTTON_LEFT, 0, 0);
+    rl_push(0.15, EV_KEY_DOWN, KEY_END, 0, 0);
+    rl_push(0.20, EV_KEY_UP, KEY_END, 0, 0);
+    double t = 0.30;
+    for (; p->key != 0; p++) {
+        if (p->mod) rl_push(t, EV_KEY_DOWN, p->mod, 0, 0);
+        rl_push(t, EV_KEY_DOWN, p->key, 0, 0);
+        if (p->ch) rl_push(t, EV_CHAR, p->ch, 0, 0);
+        rl_push(t, EV_KEY_UP, p->key, 0, 0);
+        if (p->mod) rl_push(t, EV_KEY_UP, p->mod, 0, 0);
+        if (each) t += 0.05;
+    }
+    rl_push(t + 0.10, EV_OTHER, 0, 0, 0);
+    while (rl.clock < t + 0.20) rk_field_frame(&ctx, buf, sizeof buf);
+    snprintf(out, out_cap, "%s", buf);
+    wlx_context_destroy(&ctx);
+}
+
+TEST(raylib_presses_inside_one_poll_keep_their_order) {
+    // Up to four presses; a zero entry ends them.
+    static const struct { const char *name; RK_Press p[5]; const char *want; } rows[] = {
+        { "Shift+Left, Backspace, x",
+          { { KEY_LEFT, KEY_LEFT_SHIFT, 0 }, { KEY_BACKSPACE, 0, 0 }, { KEY_X, 0, 'x' } }, "hello worlx" },
+        { "a, b, Left, c",
+          { { KEY_A, 0, 'a' }, { KEY_B, 0, 'b' }, { KEY_LEFT, 0, 0 }, { KEY_C, 0, 'c' } }, "hello worldacb" },
+        { "Backspace, x, y",
+          { { KEY_BACKSPACE, 0, 0 }, { KEY_X, 0, 'x' }, { KEY_Y, 0, 'y' } }, "hello worlxy" },
+        { "Command+A, Command+X",
+          { { KEY_A, RK_COMMAND, 0 }, { KEY_X, RK_COMMAND, 0 } }, "" },
+        { "x, Backspace",
+          { { KEY_X, 0, 'x' }, { KEY_BACKSPACE, 0, 0 } }, "hello world" },
+        { "a, Home, b",
+          { { KEY_A, 0, 'a' }, { KEY_HOME, 0, 0 }, { KEY_B, 0, 'b' } }, "bhello worlda" },
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+        char each[64], one[64], got[160], want[160];
+        rk_edit(rows[i].p, true, each, sizeof each);
+        rk_edit(rows[i].p, false, one, sizeof one);
+        snprintf(got, sizeof got, "%s: %s | %s", rows[i].name, each, one);
+        snprintf(want, sizeof want, "%s: %s | %s", rows[i].name, rows[i].want, rows[i].want);
+        ASSERT_EQ_STR(got, want);
+    }
 }
 
 // An application that reads Raylib's key queue before its frame takes the
@@ -1488,6 +1675,8 @@ SUITE(adapter_raylib) {
     RUN_TEST(raylib_rebind_forgets_taken_presses);
     RUN_TEST(raylib_text_typed_in_a_later_poll_waits_with_a_waiting_press);
     RUN_TEST(raylib_presses_the_application_took_are_read_from_the_key_state);
+    RUN_TEST(raylib_a_polls_text_is_cut_by_the_keys_that_typed_it);
+    RUN_TEST(raylib_presses_inside_one_poll_keep_their_order);
     RUN_TEST(raylib_rounded_outline_lies_inside_the_rect);
     RUN_TEST(raylib_rounded_outline_too_thick_fills);
     RUN_TEST(raylib_rounded_fill_and_outline_share_the_segment_count);
