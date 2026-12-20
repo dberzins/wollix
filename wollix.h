@@ -1077,8 +1077,9 @@ typedef struct {
     // ones the frame's key presses were made with, all of them, and the held
     // ones on a frame with no press. A backend that meets a modifier change
     // between two presses, or after a press no frame has read yet, ends the
-    // frame's presses there and gives the rest to the next frame. A key
-    // pressed and let go within those presses is pressed and not down.
+    // frame's presses there and gives the rest, with the text typed after
+    // them, to the next frame. A key pressed and let go within those presses
+    // is pressed and not down.
     bool keys_down[WLX_KEY_COUNT];     // current key states (held down)
     bool keys_pressed[WLX_KEY_COUNT];  // true for one frame when pressed; the key may already be up
     bool keys_repeated[WLX_KEY_COUNT]; // true on each OS auto-repeat tick (in addition to keys_pressed on first press)

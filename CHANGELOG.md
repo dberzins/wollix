@@ -112,8 +112,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - **The input contract says which modifiers a key press is read with.** A frame's
   `modifiers` are the ones its key presses were made with; a backend ends a
-  frame's presses at a modifier change and gives the rest to the next frame. A
-  key pressed and let go within the frame may be reported pressed and not down.
+  frame's presses at a modifier change and gives the rest, with the text typed
+  after them, to the next frame. A key pressed and let go within the frame may
+  be reported pressed and not down.
   The three adapters follow it (under Fixed). `WLX_Input_State` keeps its layout,
   and no contract version changes: a custom backend that reads the modifiers per
   frame behaves as before.
