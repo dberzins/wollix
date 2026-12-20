@@ -114,7 +114,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `modifiers` are the ones its key presses were made with; a backend ends a
   frame's presses at a modifier change and gives the rest, with the text typed
   after them, to the next frame. A key pressed and let go within the frame may
-  be reported pressed and not down.
+  be reported pressed and not down. A frame also keeps its presses in the order
+  they were made: it carries one press that types no text, or a run of presses
+  that do (a letter, a digit or Space, without Ctrl or Super), and no key twice.
   The three adapters follow it (under Fixed). `WLX_Input_State` keeps its layout,
   and no contract version changes: a custom backend that reads the modifiers per
   frame behaves as before.
@@ -129,6 +131,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Key presses inside one frame are applied in the order they were made,** on
+  every backend. A frame carries a set of presses and one text, and the core
+  applies the text before Backspace, Delete, the arrows, Home and End, and walks
+  the Tab ring at the frame's start. Presses made faster than the frames ran (a
+  remote desktop, a test driver, a slow frame) were applied in that order:
+  Backspace followed at once by x typed the x and deleted it, an arrow between
+  two letters moved after both, Ctrl+A then Ctrl+X cut nothing, and Space then
+  Tab on two buttons pressed the second button. A press that types no text now
+  has a frame of its own; presses that type text still share one.
+  - On the web, a key pressed twice inside one frame was one press, so three
+    quick Backspaces deleted one character. Each press now counts.
+  - Raylib finds each press's text by counting the keys that typed it, since its
+    character queue does not interleave with its key queue. An auto-repeated
+    character, a dead key or an input method's commit can throw the count off
+    within one poll.
 - **Raylib: a key pressed and released between two frames is no longer lost,
   and each press keeps its modifiers.** The adapter read presses from the key
   state and the modifiers when the frame ran: drawing every frame, a quick tap

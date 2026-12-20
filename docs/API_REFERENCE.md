@@ -935,19 +935,33 @@ presses is reported pressed and not down (`keys_pressed` without
 `keys_down`), so a quick tap is never lost. Auto-repeat ticks carry the
 held modifiers.
 
+**Presses in the order they were made.** The core applies a frame's text
+before its other keys (Backspace, Delete, the arrows, Home and End), and
+walks the Tab ring at the frame's start. So a frame carries either one
+press that types no text or a run of presses that do, and no key twice; a
+backend ends the frame's presses before and after a press that types no
+text, and at a key already among them. A press types text when its key is
+a letter, a digit or Space and the modifiers hold neither Ctrl nor Super.
+So Backspace followed at once by x deletes, then types, as it does a key
+per frame, and three quick Backspaces delete three characters. Presses
+that type text share a frame: their order is the text's.
+
 - **The web host** holds a modifier change back until the frame of the
   presses before it is written, and runs that frame at once when another
-  press comes, before that press types its text.
+  press must wait for it, before that press types its text.
 - **SDL3** takes presses from its key events, each with the event's
   modifiers, and cuts the text where the waiting presses begin.
 - **Raylib** takes presses from Raylib's key queue, which holds no
-  modifiers and no releases: see
+  modifiers and no releases, and its text from a character queue that does
+  not interleave with it: see
   [`wlx_process_raylib_input`](#wlx_process_raylib_input) for what it can
   tell.
 
 A custom backend that reads the modifiers per frame keeps working as
 before; to follow the rule, it reads each press with the modifiers of its
-own event, and holds back the text typed after a press it holds back.
+own event, ends a frame's presses at a modifier change, at a press that
+types no text and at a key already among them, and holds back the text
+typed after a press it holds back.
 
 **Wheel contract.** Both wheel fields carry *unquantized float detents*:
 `1.0` is one notch of a clicky mouse wheel, and precision trackpads report
@@ -4555,16 +4569,25 @@ Read keys through `wlx_is_key_pressed`, or with Raylib's own
 Raylib passes no modifiers with its queue, so each press takes the
 modifiers held after the poll before, plus those pressed ahead of it in
 the same poll; one pressed after it is not its. A frame takes the presses
-that share their modifiers, and no key twice; the rest wait for the next
-frames. What Raylib cannot tell is release order: a modifier let go within
-the same poll as a later press counts for that press (Ctrl up, then F,
-inside one poll, reads as Ctrl+F). A poll is a frame, or a slice of
+that share their modifiers, no key twice, and either one press that types
+no text or a run of presses that do; the rest wait for the next frames.
+What Raylib cannot tell is release order: a modifier let go within the
+same poll as a later press counts for that press (Ctrl up, then F, inside
+one poll, reads as Ctrl+F). A poll is a frame, or a slice of
 `wlx_raylib_wait_frame`.
 
 The text typed after a press that waits waits with it. Raylib's character
-queue does not interleave with its key queue, so the cut falls between
-polls: the text typed in the waiting press's own poll goes with the frame
-before it.
+queue does not interleave with its key queue, so a press's text is found
+by counting: within a poll, each key ahead of it that types a character
+takes the next one, keys Wollix does not map (the comma, the key beside
+the left Shift on ISO keyboards) included. A key types none with Ctrl
+held, or Cmd on Apple, or the left Alt elsewhere, which is when GLFW
+delivers none; the right Alt is taken as AltGr, which types. Keypad keys
+are not counted: whether they type depends on Num Lock, which Raylib does
+not expose. A character that no counted key typed throws the count off
+for the rest of its poll: a held key's auto-repeat, a dead key, an input
+method's commit, a keypad digit, the right Alt on a layout without AltGr,
+AltGr on Windows read as Ctrl+Alt, or a Raylib platform other than GLFW.
 
 ### `wlx_backend_raylib`
 
@@ -4973,8 +4996,9 @@ window coordinates to units through `SDL_RenderCoordinatesFromWindow`.
 
 Key presses come from the adapter's event watch, each with the modifiers
 of its own event (`key.mod`), not from the polled key state. A frame takes
-the presses that share their modifiers, and no key twice; those modifiers
-are the frame's. The rest wait, in order, for the next frames, and the
+the presses that share their modifiers, no key twice, and either one press
+that types no text or a run of presses that do; those modifiers are the
+frame's. The rest wait, in order, for the next frames, and the
 text typed after the first of them waits with them, so a frame never
 applies text typed after a key it does not report. So a key pressed and
 released between two frames is still reported, as pressed and no longer

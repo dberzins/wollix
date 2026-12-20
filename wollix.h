@@ -1080,6 +1080,14 @@ typedef struct {
     // frame's presses there and gives the rest, with the text typed after
     // them, to the next frame. A key pressed and let go within those presses
     // is pressed and not down.
+    //
+    // The core applies a frame's text before its other keys, so a frame also
+    // keeps its presses in the order they were made: it carries either one
+    // press that types no text or a run of presses that do, and no key
+    // twice. A press types text when its key is a letter, a digit or Space
+    // and the modifiers hold neither Ctrl nor Super. A backend ends the
+    // frame's presses before and after a press that types no text, and at a
+    // key already among them, the same way.
     bool keys_down[WLX_KEY_COUNT];     // current key states (held down)
     bool keys_pressed[WLX_KEY_COUNT];  // true for one frame when pressed; the key may already be up
     bool keys_repeated[WLX_KEY_COUNT]; // true on each OS auto-repeat tick (in addition to keys_pressed on first press)
