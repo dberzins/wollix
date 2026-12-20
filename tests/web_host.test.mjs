@@ -566,6 +566,44 @@ test("a press that cannot wait joins its batch, which then takes no more", () =>
     assert.equal(b.press(TYPES), false, "the next batch starts afresh");
 });
 
+// Text a key brings with no press of its own (a comma, a keypad digit, an
+// input method's commit). The core applies the command chords before a
+// frame's text and the text before Backspace and the arrows, so a press that
+// types no text shares its frame with no text at all.
+test("text typed after a press that types no text waits for that press's frame", () => {
+    const b = createKeyBatch();
+    assert.equal(b.press(NO_TEXT), false);              // Backspace
+    assert.equal(b.text(), true, "the comma waits for Backspace's frame");
+    frame(b);
+    assert.equal(b.text(), false);                      // the comma, in the next frame
+    assert.equal(b.text(), false, "more text joins it");
+    assert.equal(b.press(TYPES), false, "and so does a press that types text");
+    assert.equal(b.text(), false);
+});
+
+test("a press that types no text waits for the text typed before it", () => {
+    const b = createKeyBatch();
+    b.modifiers(CTRL);
+    assert.equal(b.text(), false);                      // a comma
+    assert.equal(b.press(NO_TEXT), true, "Ctrl+A waits for the comma's frame");
+    assert.equal(frame(b), CTRL, "a frame with no press carries the modifiers held");
+    assert.equal(b.press(NO_TEXT), false);              // Ctrl+A starts a batch
+    assert.equal(b.text(), true, "text after it waits again");
+});
+
+test("text that cannot wait joins its batch", () => {
+    const b = createKeyBatch();
+    assert.equal(b.text(), false);                      // a comma, during the start-up hold
+    assert.equal(b.press(NO_TEXT), true);               // Backspace: no frame can run
+    b.join(NO_TEXT);
+    assert.equal(b.text(), true);                       // another comma: no frame can run
+    b.joinText();
+    assert.equal(b.press(TYPES), true, "x still waits: the batch holds a press that types no text");
+    assert.equal(frame(b), 0);
+    assert.equal(b.text(), false, "the next batch starts afresh");
+    assert.equal(b.press(TYPES), false);
+});
+
 test("a focus loss lets go of what is held, and an unread press keeps its modifiers", () => {
     const b = createKeyBatch();
     b.modifiers(CTRL);

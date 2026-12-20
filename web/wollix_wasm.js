@@ -422,32 +422,45 @@ export function wheelClaimed(claims, deltaX, deltaY) {
 // carries one modifier set (WLX_Input_State.modifiers), so the first press a
 // frame has not read fixes it for its batch, and a modifier change after it is
 // held back until that frame is written. A frame also carries one flag per key
-// and one text, which the core applies in its own order (the text before
-// Backspace and the arrows), so a press that types no text has a frame of its
-// own, presses that type text share one, and no key is pressed twice in one.
-// press(typing, repeated) is true when the press must wait for the pending
-// frame to run: after a held-back change, beside a press that types no text,
-// or for a key already pressed in the batch. A frame with no press carries the
-// modifiers held.
+// and one text, which the core applies in its own order (the command chords
+// before the text, the text before Backspace and the arrows), so a press that
+// types no text has a frame of its own, with no text, presses that type text
+// share one, and no key is pressed twice in one. press(typing, repeated) is
+// true when the press must wait for the pending frame to run: after a
+// held-back change, beside a press that types no text or text typed before
+// it, or for a key already pressed in the batch. text() is true when text
+// must wait for it: after a press that types no text. A frame with no press
+// carries the modifiers held.
 export function createKeyBatch() {
     let held = 0;
     let batch = -1;     // the batch's modifiers; -1 when no press is unread
     let alone = false;  // the batch holds a press that types no text
+    let texted = false; // the unread frame holds text
     return {
         modifiers(m) { held = m; },
         press(typing, repeated) {
             if (batch < 0) {
+                if (!typing && texted) return true;
                 batch = held;
                 alone = !typing;
                 return false;
             }
             return batch !== held || alone || !typing || !!repeated;
         },
-        // The pending frame could not run (the start-up hold): the press
-        // joins the batch all the same.
-        join(typing) { if (!typing) alone = true; },
+        text() {
+            if (batch >= 0 && alone) return true;
+            texted = true;
+            return false;
+        },
+        // The pending frame could not run (the start-up hold): the press or
+        // the text joins the batch all the same.
+        join(typing) {
+            if (batch < 0) batch = held;
+            if (!typing) alone = true;
+        },
+        joinText() { texted = true; },
         frameModifiers() { return batch < 0 ? held : batch; },
-        written() { batch = -1; alone = false; },
+        written() { batch = -1; alone = false; texted = false; },
         // The focus went: nothing is held any more, and a press still unread
         // keeps the modifiers it was made with.
         reset() { held = 0; },
@@ -719,12 +732,18 @@ async function main() {
         // A composition the core ended by taking focus off the field (the
         // inactive anchor) is already settled there: the field kept its
         // string, so the browser's end text must not land a second time.
-        if (e.data && !proxyDiscardEnd) input.textInput += e.data;
+        if (e.data && !proxyDiscardEnd) {
+            noteText();
+            input.textInput += e.data;
+        }
         proxyDiscardEnd = false;
     });
     listen(proxy, "input", (e) => {
         if (e.isComposing || e.inputType !== "insertText") return;
-        if (e.data) input.textInput += e.data;
+        if (e.data) {
+            noteText();
+            input.textInput += e.data;
+        }
     });
     listen(proxy, "beforeinput", (e) => {
         // The widget pastes through clipboard_get from the cache the paste
@@ -1865,6 +1884,15 @@ async function main() {
         else keyBatch.join(typing);
     }
 
+    // Text about to be typed, from whichever path brings it (a key the host
+    // collects, the text proxy, an input method's commit): after a press
+    // that types no text it waits for that press's frame, as a press does.
+    function noteText() {
+        if (!keyBatch.text()) return;
+        if (pumpFrame()) keyBatch.text();
+        else keyBatch.joinText();
+    }
+
     // A press that types text: a letter, a digit or Space, with neither Ctrl
     // nor the command key held.
     function typesText(wlxKey, e) {
@@ -1964,6 +1992,7 @@ async function main() {
         // on / and ', and that bar takes what is typed next.
         if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !proxyFocused) {
             e.preventDefault();
+            noteText();
             input.textInput += e.key;
         }
     }

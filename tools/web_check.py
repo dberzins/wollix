@@ -951,10 +951,10 @@ def keys_scenario(report, chrome, base_url):
 
 def order_rows(report, chrome, base_url, js):
     """Presses inside one frame are applied in the order they were made: a
-    press that types no text has a frame of its own, presses that type text
-    share one, and no key is pressed twice in one. Each row is read once a
-    task per press, so a frame runs between them, and once inside one task,
-    and the two must agree."""
+    press that types no text has a frame of its own, with no text, presses
+    that type text share one, and no key is pressed twice in one. Each row is
+    read once a task per press, so a frame runs between them, and once inside
+    one task, and the two must agree."""
     c = chrome.cdp
     offsets = json.dumps(_host_object(js, "INPUT_OFFSETS"))
     all_keys = json.dumps(_host_object(js, "WLX_KEY"))
@@ -967,8 +967,9 @@ def order_rows(report, chrome, base_url, js):
     def tap(target, code, k, **m):
         return [key("keydown", target, code, k, **m), key("keyup", target, code, k, **m)]
 
-    def typed(target, ch, proxy):
-        code = "Space" if ch == " " else ("Digit" + ch if ch.isdigit() else "Key" + ch.upper())
+    def typed(target, ch, proxy, code=None):
+        if code is None:
+            code = "Space" if ch == " " else ("Digit" + ch if ch.isdigit() else "Key" + ch.upper())
         steps = [key("keydown", target, code, ch)]
         if proxy:   # the text proxy's input event follows its keydown
             steps.append("%s.dispatchEvent(new InputEvent('input',{inputType:'insertText',data:'%s',"
@@ -998,11 +999,16 @@ def order_rows(report, chrome, base_url, js):
     # A key pressed twice: its second press starts the next frame.
     again = [typed(doc, "a", False), typed(doc, "a", False), typed(doc, "b", False)]
     twice = [(f["pressed"], f["text"]) for f in run(again, False) if f["pressed"] or f["text"]]
+    # A comma (a key with no Wollix code) after Left: its text has the next
+    # frame, with no press.
+    comma = [tap(doc, "ArrowLeft", "ArrowLeft"), typed(doc, ",", False, "Comma")]
+    after = [(f["pressed"], f["text"]) for f in run(comma, False) if f["pressed"] or f["text"]]
     ok = (frames == [(["A", "B"], "ab"), (["LEFT"], ""), (["C"], "c")]
-          and twice == [(["A"], "a"), (["A", "B"], "ab")])
+          and twice == [(["A"], "a"), (["A", "B"], "ab")]
+          and after == [(["LEFT"], ""), ([], ",")])
     (report.line if ok else report.failure)(
         "keys", "chrome", "inside one task, no field focused: a, b, Left, c reads as frames %s; "
-        "a, a, b as %s" % (frames, twice))
+        "a, a, b as %s; Left, comma as %s" % (frames, twice, after))
 
     # The text proxy's path, through a field: the clipboard scenario's first
     # row ("field text"), the caret at its end.
@@ -1013,6 +1019,7 @@ def order_rows(report, chrome, base_url, js):
     ctrl_x = tap(tgt, "KeyX", "x", ctrl=True) + [key("keyup", tgt, "ControlLeft", "Control")]
     bs, left, home = tap(tgt, "Backspace", "Backspace"), tap(tgt, "ArrowLeft", "ArrowLeft"), tap(tgt, "Home", "Home")
     t = lambda ch: typed(tgt, ch, True)
+    comma, dot = typed(tgt, ",", True, "Comma"), typed(tgt, ".", True, "Period")
     rows = [
         ("Shift+Left, Backspace, x", [shift_left, bs, t("x")], "field texx"),
         ("a, b, Left, c", [t("a"), t("b"), left, t("c")], "field textacb"),
@@ -1021,6 +1028,10 @@ def order_rows(report, chrome, base_url, js):
         ("x, Backspace", [t("x"), bs], "field text"),
         ("a, Home, b", [t("a"), home, t("b")], "bfield texta"),
         ("Backspace three times", [bs, bs, bs], "field t"),
+        ("Backspace, comma", [bs, comma], "field tex,"),
+        ("Left, period", [left, dot], "field tex.t"),
+        ("Backspace, comma, x", [bs, comma, t("x")], "field tex,x"),
+        ("comma, Ctrl+A, x", [comma, ctrl_a, [key("keyup", tgt, "ControlLeft", "Control")], t("x")], "x"),
     ]
 
     def edit(groups, each):
