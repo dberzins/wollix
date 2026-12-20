@@ -115,8 +115,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   frame's presses at a modifier change and gives the rest, with the text typed
   after them, to the next frame. A key pressed and let go within the frame may
   be reported pressed and not down. A frame also keeps its presses in the order
-  they were made: it carries one press that types no text, or a run of presses
-  that do (a letter, a digit or Space, without Ctrl or Super), and no key twice.
+  they were made: it carries a run of presses that type text (a letter, a digit
+  or Space, without Ctrl or Super), or one press that types no text and no text
+  at all, and no key twice.
   The three adapters follow it (under Fixed). `WLX_Input_State` keeps its layout,
   and no contract version changes: a custom backend that reads the modifiers per
   frame behaves as before.
@@ -133,13 +134,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - **Key presses inside one frame are applied in the order they were made,** on
   every backend. A frame carries a set of presses and one text, and the core
-  applies the text before Backspace, Delete, the arrows, Home and End, and walks
-  the Tab ring at the frame's start. Presses made faster than the frames ran (a
-  remote desktop, a test driver, a slow frame) were applied in that order:
-  Backspace followed at once by x typed the x and deleted it, an arrow between
-  two letters moved after both, Ctrl+A then Ctrl+X cut nothing, and Space then
-  Tab on two buttons pressed the second button. A press that types no text now
-  has a frame of its own; presses that type text still share one.
+  applies the text before Backspace, Delete, the arrows, Home and End, the
+  command chords before the text, and walks the Tab ring at the frame's start.
+  Presses made faster than the frames ran (a remote desktop, a test driver, a
+  slow frame) were applied in that order: Backspace followed at once by x or a
+  comma typed it and deleted it, an arrow between two letters moved after both,
+  a comma typed before Ctrl+A was selected and replaced, Ctrl+A then Ctrl+X cut
+  nothing, and Space then Tab on two buttons pressed the second button. A press
+  that types no text now has a frame of its own, with no text: the text typed
+  before it, or after it, by a key Wollix has no code for (punctuation, a
+  keypad digit) or an input method, has a frame of its own too. Presses that
+  type text still share one.
   - On the web, a key pressed twice inside one frame was one press, so three
     quick Backspaces deleted one character. Each press now counts.
   - Raylib finds each press's text by counting the keys that typed it, since its

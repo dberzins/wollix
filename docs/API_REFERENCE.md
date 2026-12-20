@@ -936,19 +936,25 @@ presses is reported pressed and not down (`keys_pressed` without
 held modifiers.
 
 **Presses in the order they were made.** The core applies a frame's text
-before its other keys (Backspace, Delete, the arrows, Home and End), and
-walks the Tab ring at the frame's start. So a frame carries either one
-press that types no text or a run of presses that do, and no key twice; a
-backend ends the frame's presses before and after a press that types no
-text, and at a key already among them. A press types text when its key is
-a letter, a digit or Space and the modifiers hold neither Ctrl nor Super.
-So Backspace followed at once by x deletes, then types, as it does a key
-per frame, and three quick Backspaces delete three characters. Presses
-that type text share a frame: their order is the text's.
+before Backspace, Delete, the arrows, Home and End, applies the command
+chords (select-all, cut, copy, paste, undo) before the text, and walks the
+Tab ring at the frame's start. So a frame carries either a run of presses
+that type text, with their text, or one press that types no text, with no
+text at all, and no key twice; a backend ends the frame's presses before
+and after a press that types no text, and at a key already among them. A
+press types text when its key is a letter, a digit or Space and the
+modifiers hold neither Ctrl nor Super. Text that comes with no press (a
+key with no `WLX_Key_Code`, such as the comma, or an input method's
+commit) never shares a frame with a press that types no text: the text
+typed before such a press has a frame before it, and the text typed after
+it the frame after it. So Backspace followed at once by x, or by a comma,
+deletes, then types, as it does a key per frame, and three quick
+Backspaces delete three characters. Presses that type text share a frame:
+their order is the text's.
 
 - **The web host** holds a modifier change back until the frame of the
   presses before it is written, and runs that frame at once when another
-  press must wait for it, before that press types its text.
+  press, or text, must wait for it, before that press types its text.
 - **SDL3** takes presses from its key events, each with the event's
   modifiers, and cuts the text where the waiting presses begin.
 - **Raylib** takes presses from Raylib's key queue, which holds no
@@ -960,8 +966,9 @@ that type text share a frame: their order is the text's.
 A custom backend that reads the modifiers per frame keeps working as
 before; to follow the rule, it reads each press with the modifiers of its
 own event, ends a frame's presses at a modifier change, at a press that
-types no text and at a key already among them, and holds back the text
-typed after a press it holds back.
+types no text and at a key already among them, holds back the text typed
+after a press it holds back, and gives a frame with a press that types no
+text no text: the text before that press goes in a frame of its own.
 
 **Wheel contract.** Both wheel fields carry *unquantized float detents*:
 `1.0` is one notch of a clicky mouse wheel, and precision trackpads report
@@ -4569,16 +4576,18 @@ Read keys through `wlx_is_key_pressed`, or with Raylib's own
 Raylib passes no modifiers with its queue, so each press takes the
 modifiers held after the poll before, plus those pressed ahead of it in
 the same poll; one pressed after it is not its. A frame takes the presses
-that share their modifiers, no key twice, and either one press that types
-no text or a run of presses that do; the rest wait for the next frames.
+that share their modifiers, no key twice, and either a run of presses that
+type text or one press that types no text, with no text; the rest wait for
+the next frames.
 What Raylib cannot tell is release order: a modifier let go within the
 same poll as a later press counts for that press (Ctrl up, then F, inside
 one poll, reads as Ctrl+F). A poll is a frame, or a slice of
 `wlx_raylib_wait_frame`.
 
-The text typed after a press that waits waits with it. Raylib's character
-queue does not interleave with its key queue, so a press's text is found
-by counting: within a poll, each key ahead of it that types a character
+The text typed after a press that waits waits with it, and the text typed
+before or after a press that types no text has a frame of its own.
+Raylib's character queue does not interleave with its key queue, so a
+press's text is found by counting: within a poll, each key ahead of it that types a character
 takes the next one, keys Wollix does not map (the comma, the key beside
 the left Shift on ISO keyboards) included. A key types none with Ctrl
 held, or Cmd on Apple, or the left Alt elsewhere, which is when GLFW
@@ -4663,8 +4672,7 @@ keep their edges), typed characters, a close request, a resize, a focus
 change and a content-scale change. The characters and key presses it
 takes from Raylib's queues while looking reach the next frames through
 `wlx_process_raylib_input`, and while key presses wait for frames of their
-own (presses with other modifiers than the frame before them), it returns
-at once.
+own, or text waits after a press that types no text, it returns at once.
 
 **Frame time.** From the helper's first call on, the adapter reports frame
 time from its own clock (`GetTime`), the wait included, so timers see
@@ -4996,11 +5004,13 @@ window coordinates to units through `SDL_RenderCoordinatesFromWindow`.
 
 Key presses come from the adapter's event watch, each with the modifiers
 of its own event (`key.mod`), not from the polled key state. A frame takes
-the presses that share their modifiers, no key twice, and either one press
-that types no text or a run of presses that do; those modifiers are the
-frame's. The rest wait, in order, for the next frames, and the
+the presses that share their modifiers, no key twice, and either a run of
+presses that type text or one press that types no text; those modifiers
+are the frame's. The rest wait, in order, for the next frames, and the
 text typed after the first of them waits with them, so a frame never
-applies text typed after a key it does not report. So a key pressed and
+applies text typed after a key it does not report. A frame with a press
+that types no text takes no text: the text that came before that press has
+a frame of its own first, and the text after it the frame after it. So a key pressed and
 released between two frames is still reported, as pressed and no longer
 down, and Ctrl+F let go before its frame still reads as Ctrl+F. A frame
 with no press reads the held modifiers (`SDL_GetModState`).
@@ -5064,8 +5074,8 @@ frame, as before. It acts on [`wlx_frame_delay`](#wlx_frame_delay):
 **No input is lost.** The event that ends the wait stays in the queue for
 the application's own `SDL_PollEvent` loop, and the adapter's event watch
 sees wheel, text and key events as they arrive, whoever pumps. While key
-presses wait for frames of their own (presses with other modifiers than
-the frame before them), the helper returns at once.
+presses wait for frames of their own, or text waits after a press that
+types no text, the helper returns at once.
 
 **Frame time** needs nothing: the adapter's frame time is already the
 real time between frames, the wait included.
