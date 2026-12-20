@@ -1393,10 +1393,10 @@ static void sa_tap(SDL_Window *win, SDL_Scancode sc, SDL_Keymod mod) {
     sa_push_key(win, sc, false, mod, false);
 }
 
-// The text typed after a press that waits for the next frame waits with it;
-// the text before the first press stays with the frame that reads it. Here
-// three frames' worth: a committed "a" with no key, Ctrl+F, then G typing
-// "g", then Shift+G typing "G".
+// The text typed after a press that waits for the next frame waits with it.
+// Here four frames' worth: a committed "a" with no key, then Ctrl+F, which
+// types no text, so the "a" has a frame of its own first; then G typing "g",
+// then Shift+G typing "G".
 TEST(sdl3_text_typed_after_a_waiting_press_waits_with_it) {
     SDL_Window *win = sa_open(200, 100);
     ASSERT_TRUE(win != NULL);
@@ -1411,9 +1411,12 @@ TEST(sdl3_text_typed_after_a_waiting_press_waits_with_it) {
     sa_drain_events();
 
     wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_STR(sa_pressed(ctx), "");
+    ASSERT_EQ_STR(ctx->input.text_input, "a");
+    wlx_process_sdl3_input(ctx);
     ASSERT_EQ_STR(sa_pressed(ctx), "F");
     ASSERT_EQ_INT((int)ctx->input.modifiers, WLX_MOD_CTRL);
-    ASSERT_EQ_STR(ctx->input.text_input, "a");
+    ASSERT_EQ_STR(ctx->input.text_input, "");
     wlx_process_sdl3_input(ctx);
     ASSERT_EQ_STR(sa_pressed(ctx), "G");
     ASSERT_EQ_INT((int)ctx->input.modifiers, 0);
@@ -1526,12 +1529,78 @@ TEST(sdl3_a_press_that_types_no_text_has_a_frame_of_its_own) {
     sa_close(win);
 }
 
+// Text with no press of its own (a key with no Wollix code, such as the
+// comma, or an input method's commit) never shares a frame with a press that
+// types no text: the core applies the command chords before a frame's text
+// and the text before Backspace. The text after such a press has the next
+// frame, and the wait helper does not block while it waits; the text before
+// it has a frame of its own first.
+// The one key a frame reports pressed; WLX_KEY_NONE for none, -1 for more.
+static int sa_only_pressed(WLX_Context *ctx) {
+    int found = WLX_KEY_NONE;
+    for (int k = 1; k < WLX_KEY_COUNT; k++) {
+        if (!ctx->input.keys_pressed[k]) continue;
+        if (found != WLX_KEY_NONE) return -1;
+        found = k;
+    }
+    return found;
+}
+
+TEST(sdl3_text_beside_a_press_that_types_no_text_has_a_frame_of_its_own) {
+    SDL_Window *win = sa_open(200, 100);
+    ASSERT_TRUE(win != NULL);
+    WLX_Context *ctx = sa_key_ctx(win);
+    for (int i = 0; i < 4; i++) { sa_drain_events(); sa_static_frame(ctx); }
+
+    sa_tap(win, SDL_SCANCODE_BACKSPACE, SDL_KMOD_NONE);
+    sa_tap(win, SDL_SCANCODE_COMMA, SDL_KMOD_NONE); sa_push_text(win, ",");
+    sa_drain_events();
+    wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_INT(sa_only_pressed(ctx), WLX_KEY_BACKSPACE);
+    ASSERT_EQ_STR(ctx->input.text_input, "");
+    ASSERT_EQ_INT((int)g_wlx_sdl3.text_len, 1);
+
+    wlx_request_frame_after(ctx, 5.0f);
+    Uint64 t0 = SDL_GetTicks();
+    wlx_sdl3_wait_frame(ctx);
+    ASSERT_TRUE(SDL_GetTicks() - t0 < 1000);    // the comma is due, not in five seconds
+
+    wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_INT(sa_only_pressed(ctx), WLX_KEY_NONE);
+    ASSERT_EQ_STR(ctx->input.text_input, ",");
+
+    // A comma, then Ctrl+A, then x: the comma, Ctrl+A, x, in that order.
+    sa_tap(win, SDL_SCANCODE_COMMA, SDL_KMOD_NONE); sa_push_text(win, ",");
+    sa_tap(win, SDL_SCANCODE_A, SDL_KMOD_LCTRL);
+    sa_tap(win, SDL_SCANCODE_X, SDL_KMOD_NONE); sa_push_text(win, "x");
+    sa_drain_events();
+    wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_INT(sa_only_pressed(ctx), WLX_KEY_NONE);
+    ASSERT_EQ_STR(ctx->input.text_input, ",");
+    wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_INT(sa_only_pressed(ctx), WLX_KEY_A);
+    ASSERT_EQ_INT((int)ctx->input.modifiers, WLX_MOD_CTRL);
+    ASSERT_EQ_STR(ctx->input.text_input, "");
+    wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_INT(sa_only_pressed(ctx), WLX_KEY_X);
+    ASSERT_EQ_STR(ctx->input.text_input, "x");
+    wlx_process_sdl3_input(ctx);
+    ASSERT_EQ_INT(sa_only_pressed(ctx), WLX_KEY_NONE);
+    ASSERT_EQ_STR(ctx->input.text_input, "");
+    ASSERT_EQ_INT((int)g_wlx_sdl3.text_len, 0);
+
+    wlx_context_destroy(ctx);
+    free(ctx);
+    sa_close(win);
+}
+
 // Edits and button presses read the same a press per frame and inside one
 // frame. The core applies a frame's text before its other keys and walks the
 // Tab ring at the frame's start, so this holds only because a press that
 // types no text has a frame of its own. The inputbox holds "hello world" and
 // the editor "hello\nworld", the caret at the end; of the two buttons the
-// first has the focus.
+// first has the focus. A comma, a period, a hyphen and a keypad digit have
+// no Wollix code: their text comes with no press.
 enum { SA_FIELD, SA_EDITOR, SA_BUTTONS };
 typedef struct { SDL_Scancode sc; SDL_Keymod mod; const char *text; } SA_Press;
 static int    sa_order_mode;
@@ -1634,6 +1703,20 @@ TEST(sdl3_presses_inside_one_frame_keep_their_order) {
             { SDL_SCANCODE_SPACE, NONE, NULL } }, "1,1" },
         { "buttons: Tab, Enter", SA_BUTTONS,
           { { SDL_SCANCODE_TAB, NONE, NULL }, { SDL_SCANCODE_RETURN, NONE, NULL } }, "0,1" },
+        { "Backspace, comma", SA_FIELD,
+          { { SDL_SCANCODE_BACKSPACE, NONE, NULL }, { SDL_SCANCODE_COMMA, NONE, "," } }, "hello worl," },
+        { "Left, period", SA_FIELD,
+          { { SDL_SCANCODE_LEFT, NONE, NULL }, { SDL_SCANCODE_PERIOD, NONE, "." } }, "hello worl.d" },
+        { "Backspace, comma, x", SA_FIELD,
+          { { SDL_SCANCODE_BACKSPACE, NONE, NULL }, { SDL_SCANCODE_COMMA, NONE, "," },
+            { SDL_SCANCODE_X, NONE, "x" } }, "hello worl,x" },
+        { "Home, keypad 1", SA_FIELD,
+          { { SDL_SCANCODE_HOME, NONE, NULL }, { SDL_SCANCODE_KP_1, NONE, "1" } }, "1hello world" },
+        { "comma, Command+A, x", SA_FIELD,
+          { { SDL_SCANCODE_COMMA, NONE, "," }, { SDL_SCANCODE_A, COMMAND, NULL },
+            { SDL_SCANCODE_X, NONE, "x" } }, "x" },
+        { "editor: Enter, hyphen", SA_EDITOR,
+          { { SDL_SCANCODE_RETURN, NONE, NULL }, { SDL_SCANCODE_MINUS, NONE, "-" } }, "hello\nworld\n-" },
     };
     for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
         char each[64], one[64], got[160], want[160];
@@ -1682,6 +1765,7 @@ SUITE(adapter_sdl3) {
     RUN_TEST(sdl3_text_typed_after_a_waiting_press_waits_with_it);
     RUN_TEST(sdl3_an_edit_reads_the_same_at_any_pace);
     RUN_TEST(sdl3_a_press_that_types_no_text_has_a_frame_of_its_own);
+    RUN_TEST(sdl3_text_beside_a_press_that_types_no_text_has_a_frame_of_its_own);
     RUN_TEST(sdl3_presses_inside_one_frame_keep_their_order);
 }
 

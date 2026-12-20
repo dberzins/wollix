@@ -82,13 +82,14 @@ typedef struct {
     bool key_repeated[WLX_KEY_COUNT];
     // Key presses as the event watch saw them, each with the modifiers of its
     // own event, in order, until a frame takes them. A frame takes those at
-    // the head that share their modifiers (and no key twice), so its
-    // modifiers are the ones its presses were made with; the rest wait for
-    // the next frame, and the text typed after the first of them waits with
-    // them: text_at is how much text had come when the press's event did, and
-    // SDL sends a key's press before the text it types. A press that finds
-    // the queue full sets press_overflow, and that frame also reports the
-    // presses the polled state shows.
+    // the head that share their modifiers, no key twice, and either a run of
+    // presses that type text or one press that types no text
+    // (wlx_process_sdl3_input), so its modifiers are the ones its presses
+    // were made with; the rest wait for the next frame, and the text typed
+    // after the first of them waits with them: text_at is how much text had
+    // come when the press's event did, and SDL sends a key's press before the
+    // text it types. A press that finds the queue full sets press_overflow,
+    // and that frame also reports the presses the polled state shows.
     struct { WLX_Key_Code key; uint32_t mods; size_t text_at; } presses[WLX_SDL3_PRESS_QUEUE];
     int  press_count;
     bool press_overflow;
@@ -1851,8 +1852,8 @@ static inline void wlx_process_sdl3_input(WLX_Context *ctx) {
     g_wlx_sdl3.prev_middle_down = ctx->input.mouse_middle_down;
 
     // Held keys from the polled state; presses from the event watch's queue
-    // (g_wlx_sdl3.presses), the ones at its head that share their modifiers,
-    // which become the frame's modifiers. A pressed key may already be up.
+    // (g_wlx_sdl3.presses), a batch from its head, whose modifiers become the
+    // frame's. A pressed key may already be up.
     const bool *state = SDL_GetKeyboardState(NULL);
     bool overflow = g_wlx_sdl3.press_overflow;
     g_wlx_sdl3.press_overflow = false;
@@ -1872,13 +1873,21 @@ static inline void wlx_process_sdl3_input(WLX_Context *ctx) {
     wlx_zero_struct(g_wlx_sdl3.key_repeated);
 
     // A frame carries one flag per key and one text, which the core applies
-    // in its own order (the text before Backspace and the arrows). So the
-    // frame takes the presses at the head that share their modifiers, no key
-    // twice, and either one press that types no text or a run of presses that
-    // do; the rest wait for the next frames, in order.
-    if (g_wlx_sdl3.press_count > 0) {
+    // in its own order (the command chords before the text, the text before
+    // Backspace and the arrows). So the frame takes the presses at the head
+    // that share their modifiers, no key twice, and either a run of presses
+    // that type text, with their text, or one press that types no text, with
+    // none: the text that came before that press has a frame of its own
+    // first, and the text after it waits for the frame after it. The rest
+    // wait for the next frames, in order.
+    bool no_text = false;   // the frame carries a press that types no text
+    bool text_first = g_wlx_sdl3.press_count > 0
+        && !wlx_sdl3_types_text(g_wlx_sdl3.presses[0].key, g_wlx_sdl3.presses[0].mods)
+        && g_wlx_sdl3.presses[0].text_at > 0;   // this frame has the text before it
+    if (g_wlx_sdl3.press_count > 0 && !text_first) {
         uint32_t mods = g_wlx_sdl3.presses[0].mods;
         bool typing = wlx_sdl3_types_text(g_wlx_sdl3.presses[0].key, mods);
+        no_text = !typing;
         int taken = 0;
         while (taken < g_wlx_sdl3.press_count
                 && g_wlx_sdl3.presses[taken].mods == mods
@@ -1904,11 +1913,13 @@ static inline void wlx_process_sdl3_input(WLX_Context *ctx) {
 
     // The frame's text is what came before the first press still waiting;
     // the text typed after it waits with it, so a frame never applies text
-    // typed after a key it does not report.
+    // typed after a key it does not report. A frame with a press that types
+    // no text takes none.
     size_t text_take = g_wlx_sdl3.text_len;
     if (g_wlx_sdl3.press_count > 0 && g_wlx_sdl3.presses[0].text_at < text_take) {
         text_take = g_wlx_sdl3.presses[0].text_at;
     }
+    if (no_text) text_take = 0;
     wlx_zero_struct(ctx->input.text_input);
     if (text_take > 0) {
         size_t copy_len = text_take;
@@ -2073,7 +2084,9 @@ static inline void wlx_sdl3_wait_frame(WLX_Context *ctx) {
     WLX_UNUSED(ctx);
 #else
     if (SDL_SetAtomicInt(&g_wlx_sdl3.close_pending, 0) != 0) return;
-    if (g_wlx_sdl3.press_count > 0) return;   // presses wait for their frames
+    // Presses, and text held back after a press that types no text, wait
+    // for their frames.
+    if (g_wlx_sdl3.press_count > 0 || g_wlx_sdl3.text_len > 0) return;
     float delay = wlx_frame_delay(ctx);
     if (delay < 0.0f) {
         (void)SDL_WaitEvent(NULL);
