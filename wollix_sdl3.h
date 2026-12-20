@@ -1678,6 +1678,14 @@ static inline WLX_Key_Code wlx_sdl3_key_of(SDL_Scancode scancode) {
     return WLX_KEY_NONE;
 }
 
+// A press that types text: a letter, a digit or Space, with neither Ctrl nor
+// Super held. Every other press has a frame of its own (wlx_process_sdl3_input).
+static inline bool wlx_sdl3_types_text(WLX_Key_Code key, uint32_t mods) {
+    if (mods & (WLX_MOD_CTRL | WLX_MOD_SUPER)) return false;
+    return key == WLX_KEY_SPACE || (key >= WLX_KEY_A && key <= WLX_KEY_Z)
+        || (key >= WLX_KEY_0 && key <= WLX_KEY_9);
+}
+
 // SDL's modifier state as WLX_Key_Mod bits.
 static inline uint32_t wlx_sdl3_mods(SDL_Keymod mod) {
     uint32_t m = 0;
@@ -1863,12 +1871,20 @@ static inline void wlx_process_sdl3_input(WLX_Context *ctx) {
     }
     wlx_zero_struct(g_wlx_sdl3.key_repeated);
 
+    // A frame carries one flag per key and one text, which the core applies
+    // in its own order (the text before Backspace and the arrows). So the
+    // frame takes the presses at the head that share their modifiers, no key
+    // twice, and either one press that types no text or a run of presses that
+    // do; the rest wait for the next frames, in order.
     if (g_wlx_sdl3.press_count > 0) {
         uint32_t mods = g_wlx_sdl3.presses[0].mods;
+        bool typing = wlx_sdl3_types_text(g_wlx_sdl3.presses[0].key, mods);
         int taken = 0;
         while (taken < g_wlx_sdl3.press_count
                 && g_wlx_sdl3.presses[taken].mods == mods
-                && !ctx->input.keys_pressed[g_wlx_sdl3.presses[taken].key]) {
+                && !ctx->input.keys_pressed[g_wlx_sdl3.presses[taken].key]
+                && (taken == 0
+                    || (typing && wlx_sdl3_types_text(g_wlx_sdl3.presses[taken].key, mods)))) {
             ctx->input.keys_pressed[g_wlx_sdl3.presses[taken].key] = true;
             taken++;
         }
