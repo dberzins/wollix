@@ -125,6 +125,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import urllib.parse
 import urllib.request
 
@@ -1347,15 +1348,13 @@ SHARED_EMPTY = (3, 100)            # canvas left of the rows, in the padding: no
 TOUCH_PANS = ("pan-x pan-y pinch-zoom", "manipulation")   # one value, two spellings
 
 
-def shared_scenario(report, chrome, base_url):
-    """A page Wollix shares with other HTML. Only trusted keys (CDP input) move
-    the browser's focus, so these are; focus emulation keeps the headless page
-    focused. Each step reads where the browser's focus is, in the page and in the
-    window holding the module, and which row of check_shared holds the focus."""
+def shared_steps(report, chrome, base_url):
+    """The steps the shared-page scenario's parts take: a page opened, keys and
+    Tab, where the focus is, the wheel and the page's scroll, touch. F names
+    the window holding the module in framed.html, MOD the page's own in
+    beside.html."""
     c = chrome.cdp
     root = base_url.rsplit("/", 1)[0]
-    c.call("Emulation.setFocusEmulationEnabled", enabled=True)
-
     check = checker(report, "shared")
 
     def open_page(path, inner):
@@ -1413,6 +1412,63 @@ def shared_scenario(report, chrome, base_url):
     MOD = "window"
     first = lambda w: wasm_text(c, "check_shared_first", w)
     last = lambda w: wasm_text(c, "check_shared_last", w)
+
+    def frame_point(x, y):
+        r = rect_of(c, "#frame")
+        return r[0] + x, r[1] + y
+
+    def wheel(at_xy, dy):
+        x, y = frame_point(*at_xy)
+        c.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+        c.wait(0.3)             # the move's frame says what a wheel there would do
+        c.call("Input.dispatchMouseEvent", type="mouseWheel", x=x, y=y, deltaX=0, deltaY=dy)
+        c.wait(0.6)
+        return scrolled()
+
+    def scrolled():
+        return c.js("(() => { const ex = %s.__wc.ex; return { panel: ex.check_shared_scroll(),"
+                    " end: ex.check_shared_scroll_max(), page: window.scrollY }; })()" % F)
+
+    def page_to(y):
+        c.js("(() => { window.scrollTo(0, %d); return window.scrollY; })()" % y)
+        c.wait(0.3)
+
+    touch_action = lambda w: c.js("%s.getComputedStyle(%s.document.getElementById('wlx-canvas')).touchAction"
+                                  % (w, w))
+    clicks = lambda w: c.js("%s.__wc.ex.check_shared_clicks()" % w)
+
+    def tap(frame_sel, x, y):
+        b = rect_of(c, frame_sel)
+        touch_tap(c, b[0] + x, b[1] + y)
+
+    def swipe(frame_sel, x, y, dy):
+        """A finger that rests, so a frame sees the press, then moves 5 px a
+        step: the browser takes the swipe while the finger is still within a
+        row of where it started (Chrome's touch slop is 15-30 px)."""
+        b = rect_of(c, frame_sel)
+        x, y = b[0] + x, b[1] + y
+        c.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": x, "y": y}])
+        c.wait(0.1)
+        steps = int(abs(dy) / 5)
+        for i in range(1, steps + 1):
+            c.call("Input.dispatchTouchEvent", type="touchMove",
+                   touchPoints=[{"x": x, "y": y + dy * i / steps}])
+            time.sleep(0.016)
+        c.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+        c.wait(0.6)
+    return types.SimpleNamespace(c=c, check=check, open_page=open_page, press=press, tab=tab,
+                                 type_text=type_text, at=at, click_row=click_row, focus=focus, F=F,
+                                 MOD=MOD, first=first, last=last, frame_point=frame_point,
+                                 wheel=wheel, scrolled=scrolled, page_to=page_to,
+                                 touch_action=touch_action, clicks=clicks, tap=tap, swipe=swipe)
+
+
+def shared_tab(s):
+    """In a frame: Tab in and out both ways, an HTML field beside a focused
+    Wollix field, a click bringing the keyboard back, buttons only, a context
+    bound again, and a frame that keeps Tab."""
+    c, check, open_page, tab, type_text, at = s.c, s.check, s.open_page, s.tab, s.type_text, s.at
+    click_row, focus, F, first, last = s.click_row, s.focus, s.F, s.first, s.last
 
     # ---- In a frame: Tab in and out, both ways, from the fields at the ends.
     open_page("framed.html", F)
@@ -1523,28 +1579,14 @@ def shared_scenario(report, chrome, base_url):
     check(whole["page"] == "frame" and whole["innerFocus"] and whole["away"] == 0,
           "framed, data-wlx-page=\"whole\": six Tabs after a click stay in the frame (%s)" % whole)
 
+
+def shared_wheel(s):
+    """The wheel in a frame: Wollix's only where something would move."""
+    c, check, open_page, F, frame_point = s.c, s.check, s.open_page, s.F, s.frame_point
+    wheel, scrolled, page_to = s.wheel, s.scrolled, s.page_to
+
     # ---- The wheel in a frame: Wollix's only where something would move.
     open_page("framed.html", F)
-
-    def frame_point(x, y):
-        r = rect_of(c, "#frame")
-        return r[0] + x, r[1] + y
-
-    def wheel(at_xy, dy):
-        x, y = frame_point(*at_xy)
-        c.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
-        c.wait(0.3)             # the move's frame says what a wheel there would do
-        c.call("Input.dispatchMouseEvent", type="mouseWheel", x=x, y=y, deltaX=0, deltaY=dy)
-        c.wait(0.6)
-        return scrolled()
-
-    def scrolled():
-        return c.js("(() => { const ex = %s.__wc.ex; return { panel: ex.check_shared_scroll(),"
-                    " end: ex.check_shared_scroll_max(), page: window.scrollY }; })()" % F)
-
-    def page_to(y):
-        c.js("(() => { window.scrollTo(0, %d); return window.scrollY; })()" % y)
-        c.wait(0.3)
 
     # A trackpad gesture that starts over the gap above the list: the browser
     # gives the whole scroll to the page (only its first wheel event can be
@@ -1598,32 +1640,17 @@ def shared_scenario(report, chrome, base_url):
           "its top (%s) and from its middle (%s), to its end (%s); down at its end scrolls the page (%s)"
           % (empty, top, into, middle, to_end, past_end))
 
+
+def shared_touch(s):
+    """Touch in a frame: the page pans until a tap. On the framed page the
+    wheel part opened."""
+    c, check, at, click_row, focus, F = s.c, s.check, s.at, s.click_row, s.focus, s.F
+    frame_point, page_to, touch_action, clicks = s.frame_point, s.page_to, s.touch_action, s.clicks
+    tap, swipe = s.tap, s.swipe
+
     # ---- Touch in a frame: the page pans until a tap.
     page_to(0)
     c.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=1)
-    touch_action = lambda w: c.js("%s.getComputedStyle(%s.document.getElementById('wlx-canvas')).touchAction"
-                                  % (w, w))
-    clicks = lambda w: c.js("%s.__wc.ex.check_shared_clicks()" % w)
-
-    def tap(frame_sel, x, y):
-        b = rect_of(c, frame_sel)
-        touch_tap(c, b[0] + x, b[1] + y)
-
-    def swipe(frame_sel, x, y, dy):
-        """A finger that rests, so a frame sees the press, then moves 5 px a
-        step: the browser takes the swipe while the finger is still within a
-        row of where it started (Chrome's touch slop is 15-30 px)."""
-        b = rect_of(c, frame_sel)
-        x, y = b[0] + x, b[1] + y
-        c.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": x, "y": y}])
-        c.wait(0.1)
-        steps = int(abs(dy) / 5)
-        for i in range(1, steps + 1):
-            c.call("Input.dispatchTouchEvent", type="touchMove",
-                   touchPoints=[{"x": x, "y": y + dy * i / steps}])
-            time.sleep(0.016)
-        c.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
-        c.wait(0.6)
 
     # The canvas has the keyboard (a mouse click on a button), touch is not
     # engaged: a swipe from the first field presses nothing, so the field
@@ -1662,6 +1689,15 @@ def shared_scenario(report, chrome, base_url):
           "on the button clicks it and engages the canvas (%s); the keyboard leaving gives the page its "
           "panning back (%r); a mouse click then leaves it (%r), a pen tap engages it (%r)"
           % (before, field_swipe, swiped, tapped, left, by_mouse, by_pen))
+
+
+def shared_beside(s):
+    """Beside HTML in one page: a canvas focused before the module loaded, a
+    focus that comes late, a field of the page beside, Ctrl+wheel, and a tap
+    elsewhere in the page."""
+    c, check, open_page, press, tab = s.c, s.check, s.open_page, s.press, s.tab
+    type_text, at, click_row, focus, MOD = s.type_text, s.at, s.click_row, s.focus, s.MOD
+    first, touch_action, tap = s.first, s.touch_action, s.tap
 
     # ---- Beside HTML, the canvas focused by the page before the module
     # loaded: it has the keyboard, and Tab walks in it.
@@ -1743,7 +1779,20 @@ def shared_scenario(report, chrome, base_url):
           and outside["touch"] in TOUCH_PANS and outside["page"] == "wlx-canvas",
           "beside: a tap engages the canvas (%s); a tap on page content that keeps the focus on the "
           "canvas gives the page its panning back (%s)" % (engaged, outside))
-    c.call("Emulation.setFocusEmulationEnabled", enabled=False)
+
+
+def shared_scenario(report, chrome, base_url):
+    """A page Wollix shares with other HTML. Only trusted keys (CDP input) move
+    the browser's focus, so these are; focus emulation keeps the headless page
+    focused. Each step reads where the browser's focus is, in the page and in the
+    window holding the module, and which row of check_shared holds the focus."""
+    s = shared_steps(report, chrome, base_url)
+    s.c.call("Emulation.setFocusEmulationEnabled", enabled=True)
+    shared_tab(s)
+    shared_wheel(s)
+    shared_touch(s)
+    shared_beside(s)
+    s.c.call("Emulation.setFocusEmulationEnabled", enabled=False)
 
 
 def module_imports(path):
