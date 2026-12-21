@@ -191,9 +191,9 @@ HOOK = r"""
     const wrapped = Object.assign({}, ex);   // the exports object is frozen
     wrapped.wlx_wasm_frame = (...a) => {
       counts = {}; measureMs = 0;
-      if (W.keys) W.keys.read(ex);
       const t = performance.now();
       const v = ex.wlx_wasm_frame(...a);
+      if (W.keys) W.keys.read(ex);
       W.frames.push({ d: performance.now() - t, m: measureMs, c: counts });
       if (W.frames.length === 1) setTimeout(afterFirstFrame, 0);
       return v;
@@ -809,8 +809,10 @@ KEYS_JS = r"""
   const log = [];
   window.__wc.keys = {
     log,
+    // What a frame received, read after it: the check module's own input
+    // (check_frame_input), or the host's block where a module has none.
     read(ex) {
-      let p = ex.wlx_wasm_input_state;
+      let p = ex.check_frame_input ? ex.check_frame_input() : ex.wlx_wasm_input_state;
       if (p instanceof WebAssembly.Global) p = p.value;
       const u8 = new Uint8Array(ex.memory.buffer);
       const on = (at) => Object.keys(K).filter((k) => u8[p + O[at] + K[k]]);
@@ -991,7 +993,7 @@ def order_rows(report, chrome, base_url, js):
         return c.js("window.__wc.keys.log")
 
     # The canvas path: no field has the focus, so the host collects a key's
-    # text in its keydown. A frame is pumped before the key's text arrives.
+    # text in its keydown, in the module's key queue after the key's press.
     chrome.open("%s?scenario=editor" % base_url)
     c.js(KEYS_JS % (offsets, all_keys))
     c.wait(0.3)
@@ -1279,6 +1281,17 @@ def clipboard_scenario(report, chrome, base_url):
           "selected %r; Ctrl+X with a selection is given %r and leaves %r, and Ctrl+V brings back %r"
           % (pasted, *after_paste, cut, left, back))
 
+    # Select-all and copy inside one task: the copy event is given the whole
+    # field, so the frames of both presses ran inside the copy's key event.
+    chord("End")
+    both = c.js("((k) => { k.press('KeyA', 'a', true); k.press('KeyC', 'c', true);"
+                " return k.clipboard('copy', ''); })(window.__wc.keys)")
+    c.wait(0.1)
+    c.js("window.__wc.keys.release('KeyC', 'c'); window.__wc.keys.release('KeyA', 'a')")
+    c.wait(0.1)
+    check(both == "pasted here",
+          "Ctrl+A then Ctrl+C inside one task: the copy event is given %r" % both)
+
 
 SHARED_ROW = (26, 68, 110, 152)    # the middles of check_shared rows 1-4 (8 px padding, 36 + 6)
 SHARED_PANEL = (320, 284)          # inside check_shared's scroll panel (y 176-392 of a 400 px frame)
@@ -1387,6 +1400,25 @@ def shared_scenario(report, chrome, base_url):
           and back_in["page"] == "frame" and back_in["row"] == 4,
           "framed: Tab walks rows %s, then leaves from the last field to the page's button after "
           "the frame (%s); Shift+Tab from there comes back to the last row (%s)" % (rows, out_fwd, back_in))
+
+    # Two Tabs inside one frame from the third row: the second must read the
+    # claims after the first moved to the last row, and leave. The frame's
+    # animation frames are held while they are sent, so none falls between.
+    tab(shift=True)
+    on_three = at(F)
+    c.js("(() => { const w = %s; w.__heldRaf = []; w.__raf = w.requestAnimationFrame;"
+         " w.requestAnimationFrame = (cb) => { w.__heldRaf.push(cb); return 0; }; })()" % F)
+    for _ in range(2):
+        for kind in ("keyDown", "keyUp"):
+            c.call("Input.dispatchKeyEvent", type=kind, key="Tab", code="Tab",
+                   windowsVirtualKeyCode=9, nativeVirtualKeyCode=9)
+    c.js("(() => { const w = %s; w.requestAnimationFrame = w.__raf;"
+         " for (const cb of w.__heldRaf) w.__raf(cb); })()" % F)
+    c.wait(0.3)
+    twice = at(F)
+    check(on_three["row"] == 3 and twice["page"] == "after" and twice["away"] == 1,
+          "framed: two Tabs inside one frame from the third row (%s): the second reads the claims "
+          "after the first and leaves to the page's button (%s)" % (on_three, twice))
 
     # ---- An HTML field beside a focused Wollix field.
     focus("html_field")
@@ -1807,13 +1839,18 @@ def host_tables_scenario(report):
         report.line("host-tables", "-", "WLX_Input_State: all %d fields asserted" % len(fields))
 
     _compare(report, "INPUT_OFFSETS", _host_object(js, "INPUT_OFFSETS"), asserted)
+    queue = re.search(r"#define WLX_KEY_QUEUE_PRESSES ([0-9]+)", core_h)
+    if queue is None:
+        raise SetupError("wollix.h: WLX_KEY_QUEUE_PRESSES was not found")
     _compare(report, "sizes",
              {"INPUT_TEXT_BYTES": _host_const(js, "INPUT_TEXT_BYTES"),
               "INPUT_PREEDIT_BYTES": _host_const(js, "INPUT_PREEDIT_BYTES"),
-              "WLX_KEY_COUNT": _host_const(js, "WLX_KEY_COUNT")},
+              "WLX_KEY_COUNT": _host_const(js, "WLX_KEY_COUNT"),
+              "KEY_QUEUE_FRAMES": _host_const(js, "KEY_QUEUE_FRAMES")},
              {"INPUT_TEXT_BYTES": int(caps.group(1)),
               "INPUT_PREEDIT_BYTES": int(caps.group(2)),
-              "WLX_KEY_COUNT": _c_enum(core_h, "WLX_Key_Code", "WLX_KEY_")["COUNT"]})
+              "WLX_KEY_COUNT": _c_enum(core_h, "WLX_Key_Code", "WLX_KEY_")["COUNT"],
+              "KEY_QUEUE_FRAMES": int(queue.group(1))})
     keys = _c_enum(core_h, "WLX_Key_Code", "WLX_KEY_")
     keys.pop("COUNT")
     _compare(report, "WLX_KEY", _host_object(js, "WLX_KEY"), keys)

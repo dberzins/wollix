@@ -423,6 +423,10 @@ static void shortcuts_frame(void) {
 static char g_clip[64] = "field text", g_password[64] = "secret";
 
 __attribute__((export_name("check_clip_text")))     const char *check_clip_text(void)     { return g_clip; }
+// The input the last frame received, key presses and text included (the
+// adapter fills them from its key queue, not from the host's block).
+__attribute__((export_name("check_frame_input")))
+const WLX_Input_State *check_frame_input(void) { return &g_ctx.input; }
 __attribute__((export_name("check_clip_password"))) const char *check_clip_password(void) { return g_password; }
 
 static void clipboard_frame(void) {

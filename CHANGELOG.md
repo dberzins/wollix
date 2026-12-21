@@ -196,6 +196,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the release of a key let go while Cmd is down. The key counted as held, and its
   next press was lost: the first Left after Cmd+Left did nothing. Keys are now let
   go when Cmd comes up, and every press while Cmd is down counts.
+- **Web: a second quick Tab leaves a shared page's Wollix at its last stop.**
+  In a page Wollix shares, two Tabs inside one frame one stop from the end of
+  the focus ring decided the second on where the focus was before the first,
+  so the second wrapped back to the first stop instead of leaving to the
+  page. Key presses now wait in the same queue as on SDL3 and Raylib, and a
+  Tab runs the frames of those before it first.
 - **Web: a context bound after another no longer keeps its text field
   engaged.** Binding a new context with `wlx_context_init_wasm` while the one
   before had a text field focused left the page's hidden text box focused, so

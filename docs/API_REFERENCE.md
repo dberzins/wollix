@@ -952,15 +952,19 @@ deletes, then types, as it does a key per frame, and three quick
 Backspaces delete three characters. Presses that type text share a frame:
 their order is the text's.
 
-- **The web host** holds a modifier change back until the frame of the
-  presses before it is written, and runs that frame at once when another
-  press, or text, must wait for it, before that press types its text.
-- **SDL3 and Raylib** keep it with one key queue they share: each hands it
-  its presses, with their modifiers, and its text in the order they came,
-  and each frame takes the next batch from it. SDL3 takes presses from its
-  key events, each with the event's modifiers, and text from its text
-  events. Raylib takes presses from its key queue, which holds no modifiers
-  and no releases, and text from a character queue that does not interleave
+The three adapters keep it with one key queue they share: each hands it
+its presses, with their modifiers, and its text in the order they came, and
+each frame takes the next batch from it.
+
+- **The web host** takes presses from its key events, each with the event's
+  modifiers, and text from its key events, its text proxy and the end of a
+  composition; it runs the frames of the presses waiting inside a key event
+  that needs their result (the clipboard's copy and cut, a shared page's
+  Tab).
+- **SDL3** takes presses from its key events, each with the event's
+  modifiers, and text from its text events.
+- **Raylib** takes presses from its key queue, which holds no modifiers and
+  no releases, and text from a character queue that does not interleave
   with it: see [`wlx_process_raylib_input`](#wlx_process_raylib_input) for
   what it can tell.
 
@@ -5385,10 +5389,17 @@ static inline void wlx_process_wasm_input(WLX_Context *ctx);
 
 The host writes `WLX_Input_State` straight into wasm memory before each
 `wlx_wasm_frame` call (pointer events with pointer capture, touch, raw wheel
-on both axes, three buttons with one-frame press edges, key codes incl.
-F-keys, modifiers, whether the command key is Cmd, UTF-8 committed text and
-the composition string with its cursor and clause); `wlx_process_wasm_input`
-copies that block into `ctx->input`. The application defines `WLX_Input_State wlx_wasm_input_state`
+on both axes, three buttons with one-frame press edges, the keys held and
+their auto-repeat, the modifiers held, whether the command key is Cmd, and
+the composition string with its cursor and clause). Key presses, each with
+its own event's modifiers, and UTF-8 committed text it hands to the
+module's key queue as the browser delivers them, through functions the
+module exports itself (`wlx_wasm_key_press`, `wlx_wasm_key_text`,
+`wlx_wasm_keys_waiting`; no build flag). `wlx_process_wasm_input` copies the
+block into `ctx->input` and takes the frame's batch of presses and text from
+the queue, as every adapter does (see "Presses in the order they were made"
+under [`WLX_Input_State`](#wlx_input_state)); while presses or text wait, the
+host runs their frames in the same animation tick. The application defines `WLX_Input_State wlx_wasm_input_state`
 and the build exports it (`-Wl,--export=wlx_wasm_input_state`); the host
 reads the struct's address from that exported global once, at init. The
 header `_Static_assert`s every field offset the host's `INPUT_OFFSETS` table

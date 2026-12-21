@@ -57,6 +57,9 @@ export const INPUT_OFFSETS = {
 // Byte capacities of the two text channels, NUL included (WLX_INPUT_TEXT_BYTES,
 // WLX_INPUT_PREEDIT_BYTES in wollix.h; wollix_wasm.h asserts both).
 const INPUT_TEXT_BYTES = 128;
+// Presses the module's key queue holds (WLX_KEY_QUEUE_PRESSES in wollix.h): no
+// burst needs more frames than that to run.
+const KEY_QUEUE_FRAMES = 64;
 const INPUT_PREEDIT_BYTES = 128;
 const WLX_KEY_COUNT = 64;
 
@@ -420,55 +423,6 @@ export function wheelClaimed(claims, deltaX, deltaY) {
     return false;
 }
 
-// The presses a frame carries, and the modifiers they were made with. A frame
-// carries one modifier set (WLX_Input_State.modifiers), so the first press a
-// frame has not read fixes it for its batch, and a modifier change after it is
-// held back until that frame is written. A frame also carries one flag per key
-// and one text, which the core applies in its own order (the command chords
-// before the text, the text before Backspace and the arrows), so a press that
-// types no text has a frame of its own, with no text, presses that type text
-// share one, and no key is pressed twice in one. press(typing, repeated) is
-// true when the press must wait for the pending frame to run: after a
-// held-back change, beside a press that types no text or text typed before
-// it, or for a key already pressed in the batch. text() is true when text
-// must wait for it: after a press that types no text. A frame with no press
-// carries the modifiers held.
-export function createKeyBatch() {
-    let held = 0;
-    let batch = -1;     // the batch's modifiers; -1 when no press is unread
-    let alone = false;  // the batch holds a press that types no text
-    let texted = false; // the unread frame holds text
-    return {
-        modifiers(m) { held = m; },
-        press(typing, repeated) {
-            if (batch < 0) {
-                if (!typing && texted) return true;
-                batch = held;
-                alone = !typing;
-                return false;
-            }
-            return batch !== held || alone || !typing || !!repeated;
-        },
-        text() {
-            if (batch >= 0 && alone) return true;
-            texted = true;
-            return false;
-        },
-        // The pending frame could not run (the start-up hold): the press or
-        // the text joins the batch all the same.
-        join(typing) {
-            if (batch < 0) batch = held;
-            if (!typing) alone = true;
-        },
-        joinText() { texted = true; },
-        frameModifiers() { return batch < 0 ? held : batch; },
-        written() { batch = -1; alone = false; texted = false; },
-        // The focus went: nothing is held any more, and a press still unread
-        // keeps the modifiers it was made with.
-        reset() { held = 0; },
-    };
-}
-
 // Whether the command key is Cmd, from navigator.platform: on a Mac, an iPhone
 // and an iPad, which may call itself a Mac. A web build is compiled once for
 // every system, so the core learns it from the page.
@@ -654,7 +608,6 @@ async function main() {
     const shared = pageMode(canvas.dataset.wlxPage, window.self !== window.top) === "shared";
     if (shared && !canvas.hasAttribute("tabindex")) canvas.tabIndex = 0;
     let claims = decodeClaims(0);   // nothing claimed until the core says
-    const keyBatch = createKeyBatch();  // the modifiers of the presses a frame has not read
 
     // The text proxy: a hidden, focusable textarea the host focuses while an
     // editable text widget holds focus (set_text_input_area below). A canvas
@@ -734,18 +687,12 @@ async function main() {
         // A composition the core ended by taking focus off the field (the
         // inactive anchor) is already settled there: the field kept its
         // string, so the browser's end text must not land a second time.
-        if (e.data && !proxyDiscardEnd) {
-            noteText();
-            input.textInput += e.data;
-        }
+        if (e.data && !proxyDiscardEnd) keyText(e.data);
         proxyDiscardEnd = false;
     });
     listen(proxy, "input", (e) => {
         if (e.isComposing || e.inputType !== "insertText") return;
-        if (e.data) {
-            noteText();
-            input.textInput += e.data;
-        }
+        if (e.data) keyText(e.data);
     });
     listen(proxy, "beforeinput", (e) => {
         // The widget pastes through clipboard_get from the cache the paste
@@ -774,6 +721,7 @@ async function main() {
     let inClipboardFrame = false;
 
     let memory = null;    // WebAssembly.Memory, set after instantiation
+    let keyExports = null;  // the module's key queue exports, set after instantiation
     let inputPtr = 0;     // pointer into wasm memory for WLX_Input_State
     let lastTime = 0;     // for get_frame_time
     let frameTime = 0;
@@ -1552,6 +1500,12 @@ async function main() {
         throw new Error("wollix_wasm.js: missing input state export");
     }
     inputPtr = inputStateExport.value;
+    keyExports = {
+        press: instance.exports.wlx_wasm_key_press,
+        textBuffer: instance.exports.wlx_wasm_key_text_buffer(),
+        text: instance.exports.wlx_wasm_key_text,
+        waiting: instance.exports.wlx_wasm_keys_waiting,
+    };
 
     ctxFilterSupported = probeCtxFilterSupported();
 
@@ -1861,46 +1815,40 @@ async function main() {
         return true;
     }
 
-    // The copy/cut path runs a frame so the widget copies the current
-    // selection into copiedByKey (and fires the async clipboard write) while
-    // the browser is still inside the user gesture, before the native copy or
-    // cut event asks for it.
+    // The copy/cut path runs the frames of every press waiting, its own
+    // included, so the widget copies the current selection into copiedByKey
+    // (and fires the async clipboard write) while the browser is still inside
+    // the user gesture, before the native copy or cut event asks for it.
     function pumpClipboardFrame() {
         inClipboardFrame = true;
         try {
-            pumpFrame();
+            runWaitingKeys();
         } finally {
             inClipboardFrame = false;
         }
     }
 
-    // Key presses and their batches (createKeyBatch). A press that must wait
-    // runs the frame the earlier presses wait for, so each frame's presses
-    // share the modifiers they were made with and are applied in the order
-    // they were made. It runs before the press types its text, which then
-    // goes with the press. Before the start-up hold ends no frame runs, and
-    // the press joins the batch.
-    function notePress(typing, repeated) {
-        if (!keyBatch.press(typing, repeated)) return;
-        if (pumpFrame()) keyBatch.press(typing, false);
-        else keyBatch.join(typing);
+    // Key presses and text go to the module's key queue (wlx_wasm_key_press,
+    // wlx_wasm_key_text) as the browser delivers them, each press with the
+    // modifiers of its own event; each frame takes its batch, so the presses
+    // and the text keep the order they were made in. Before the module is
+    // ready there is no queue, and nothing reaches it.
+    function keyPress(wlxKey, mods) {
+        if (keyExports !== null) keyExports.press(wlxKey, mods);
+    }
+    function keyText(str) {
+        if (keyExports === null || !str) return;
+        const buf = new Uint8Array(memory.buffer, keyExports.textBuffer, INPUT_TEXT_BYTES);
+        keyExports.text(encoder.encodeInto(str, buf).written);
     }
 
-    // Text about to be typed, from whichever path brings it (a key the host
-    // collects, the text proxy, an input method's commit): after a press
-    // that types no text it waits for that press's frame, as a press does.
-    function noteText() {
-        if (!keyBatch.text()) return;
-        if (pumpFrame()) keyBatch.text();
-        else keyBatch.joinText();
-    }
-
-    // A press that types text: a letter, a digit or Space, with neither Ctrl
-    // nor the command key held.
-    function typesText(wlxKey, e) {
-        return (wlxKey === WLX_KEY.SPACE
-                || (wlxKey >= WLX_KEY.A && wlxKey <= WLX_KEY[9]))
-            && !e.ctrlKey && !e.metaKey;
+    // Runs the frames of the presses and text waiting, inside the key event
+    // that needs their result: the clipboard press, and a shared page's Tab,
+    // which reads the claims. During the start-up hold no frame runs.
+    function runWaitingKeys() {
+        for (let i = 0; i < KEY_QUEUE_FRAMES && keyExports !== null && keyExports.waiting(); i++) {
+            if (!pumpFrame()) break;
+        }
     }
 
     // The page lost the browser's focus (another window, the address bar, the
@@ -1913,7 +1861,6 @@ async function main() {
         letGoOfKeys = false;
         input.keysDown.fill(0);
         input.modifiers = 0;
-        keyBatch.reset();
     }
 
     // First in every key event. macOS reports no release for a key let go while
@@ -1925,7 +1872,6 @@ async function main() {
         const mods = readModifiers(e);
         if (input.modifiers & ~mods & WLX_MOD.SUPER) input.keysDown.fill(0);
         input.modifiers = mods;
-        keyBatch.modifiers(mods);
     }
 
     // A shared page's Tab. Past the ring's first or last stop (the core does
@@ -1949,6 +1895,9 @@ async function main() {
         // browser still dispatches its keydown. keyCode 229 also covers
         // Safari, which ends the composition before the keydown.
         if (e.isComposing || e.keyCode === 229) return;
+        // The claims are the last frame's: the presses still waiting run
+        // first, so a Tab after another inside one frame reads them after it.
+        if (shared && e.key === "Tab") runWaitingKeys();
         if (shared && e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey
                 && !(e.shiftKey ? claims.shiftTab : claims.tab)) {
             leavingByTab = true;
@@ -1977,8 +1926,7 @@ async function main() {
             if (e.repeat) {
                 input.keysRepeated[wlxKey] = 1;
             } else if (!input.keysDown[wlxKey] || e.metaKey) {
-                notePress(typesText(wlxKey, e), input.keysPressed[wlxKey] === 1);
-                input.keysPressed[wlxKey] = 1;
+                keyPress(wlxKey, readModifiers(e));
             }
             input.keysDown[wlxKey] = 1;
             // Copy/cut: run the widget now so copiedByKey holds the current
@@ -1994,8 +1942,7 @@ async function main() {
         // on / and ', and that bar takes what is typed next.
         if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !proxyFocused) {
             e.preventDefault();
-            noteText();
-            input.textInput += e.key;
+            keyText(e.key);
         }
     }
 
@@ -2006,8 +1953,7 @@ async function main() {
         if (shared && tabEntry && e.key === "Tab") {
             tabEntry = false;
             if (!e.ctrlKey && !e.altKey && !e.metaKey) {
-                notePress(false, input.keysPressed[WLX_KEY.TAB] === 1);
-                input.keysPressed[WLX_KEY.TAB] = 1;
+                keyPress(WLX_KEY.TAB, readModifiers(e));
             }
         }
         const wlxKey = KEY_MAP[e.code];
@@ -2119,13 +2065,9 @@ async function main() {
         }
         if (!proxyComposing && proxy.value !== "") proxy.value = "";
 
-        // The frame carries the modifiers its key presses were made with; the
-        // held ones apply again from the next frame.
-        const heldModifiers = input.modifiers;
-        input.modifiers = keyBatch.frameModifiers();
+        // The modifiers held: a frame that takes key presses from the queue
+        // reads the ones they were made with instead.
         writeInputState(memory.buffer, inputPtr, input);
-        input.modifiers = heldModifiers;
-        keyBatch.written();
         if (tapRelease >= 0) {
             setPointerButton(tapRelease, false);
             tapRelease = -1;
@@ -2194,6 +2136,18 @@ async function main() {
         try {
             wasmFrame(displayW, displayH);
             frameCount++;
+            // Presses and text still waiting take frames of their own in this
+            // tick, as they would have inside their key events: no animation
+            // time passes in them, the tick shows the last, and the last one's
+            // schedule is the one acted on.
+            for (let i = 0; i < KEY_QUEUE_FRAMES && keyExports !== null && keyExports.waiting(); i++) {
+                frameTime = 0;
+                ctx.clearRect(0, 0, displayW, displayH);
+                writeInputToWasm();
+                sched.state.scheduled = null;
+                wasmFrame(displayW, displayH);
+                frameCount++;
+            }
         } finally {
             sched.state.inFrame = false;
             sched.scheduleNext(lastTime);

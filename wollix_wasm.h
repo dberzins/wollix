@@ -932,7 +932,8 @@ static inline void wlx_wasm_font_unload(WLX_Font font) {
 // Input and the host's frame
 //
 // The input state the host writes (its layout pinned by static asserts), the
-// frame's input, the shortcuts kept from the browser, and frame scheduling.
+// key presses and text it hands over, the frame's input, the shortcuts kept
+// from the browser, and frame scheduling.
 // ============================================================================
 
 //
@@ -975,13 +976,56 @@ _Static_assert(WLX_KEY_ESCAPE == 1 && WLX_KEY_A == 10 && WLX_KEY_0 == 36
     && WLX_MOD_SHIFT == 1 && WLX_MOD_CTRL == 2 && WLX_MOD_ALT == 4 && WLX_MOD_SUPER == 8,
     "WASM WLX_KEY / WLX_MOD tables out of sync");
 
-// Copies the host's input block into the context. It also polls the host's
-// font count once a font was loaded (a face that arrived bumps the text
-// environment), and drops the measurement cache when the text environment
-// changed since the last frame (a font, a style transform, a content-scale
-// change).
+// Key presses and text, from the host to the core's key queue. The host hands
+// over each press, with its own event's modifiers, and each piece of text as
+// the browser delivers them, in that order; each frame takes its batch
+// (wlx_process_wasm_input). The host writes a piece of text, UTF-8, into the
+// buffer wlx_wasm_key_text_buffer() points at, then calls wlx_wasm_key_text.
+// Exported for the host by the module itself (no application build flag);
+// off wasm they are plain functions, for the tests.
+#ifdef __wasm__
+#define WLX_WASM_EXPORT(name) __attribute__((export_name(name)))
+#else
+#define WLX_WASM_EXPORT(name) static inline
+#endif
+
+static WLX_Key_Queue g_wlx_wasm_keys;
+static char g_wlx_wasm_key_text[WLX_INPUT_TEXT_BYTES];
+
+WLX_WASM_EXPORT("wlx_wasm_key_press")
+void wlx_wasm_key_press(uint32_t key, uint32_t mods) {
+    if (key == 0 || key >= (uint32_t)WLX_KEY_COUNT) return;
+    wlx_key_queue_press(&g_wlx_wasm_keys, (WLX_Key_Code)key, mods);
+}
+
+WLX_WASM_EXPORT("wlx_wasm_key_text_buffer")
+char *wlx_wasm_key_text_buffer(void) {
+    return g_wlx_wasm_key_text;
+}
+
+WLX_WASM_EXPORT("wlx_wasm_key_text")
+void wlx_wasm_key_text(uint32_t len) {
+    if (len > sizeof(g_wlx_wasm_key_text)) len = sizeof(g_wlx_wasm_key_text);
+    wlx_key_queue_text(&g_wlx_wasm_keys, g_wlx_wasm_key_text, len);
+}
+
+// Whether presses or text wait for frames of their own: the host runs them
+// before it shows the tick, and before a decision that reads a frame's
+// result inside a key event.
+WLX_WASM_EXPORT("wlx_wasm_keys_waiting")
+uint32_t wlx_wasm_keys_waiting(void) {
+    return wlx_key_queue_waiting(&g_wlx_wasm_keys) ? 1u : 0u;
+}
+
+// Copies the host's input block into the context and takes the frame's batch
+// of presses and text from the key queue; a frame that takes no press reads
+// the modifiers the block holds. It also polls the host's font count once a
+// font was loaded (a face that arrived bumps the text environment), and drops
+// the measurement cache when the text environment changed since the last
+// frame (a font, a style transform, a content-scale change).
 static inline void wlx_process_wasm_input(WLX_Context *ctx) {
     ctx->input = wlx_wasm_input_state;
+    wlx_key_queue_take(&g_wlx_wasm_keys, &ctx->input, ctx->input.modifiers);
     if (g_wlx_wasm_font_poll != NULL) g_wlx_wasm_font_poll(ctx);
 #if WLX_WASM_TEXT_CACHE_CAP > 0
     if (wlx_cache_env_changed(&g_wlx_wasm_text_cache, ctx->text_env_generation)) {
@@ -1086,6 +1130,9 @@ static inline void wlx_context_init_wasm(WLX_Context *ctx) {
     wlx_backend_bound(ctx);
     wlx_wasm_import_set_text_input_area(0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 0);
     wlx_wasm_import_set_input_claims(0u);
+    // Presses and text handed over for a context bound before are not this
+    // one's.
+    wlx_key_queue_clear(&g_wlx_wasm_keys);
     wlx_wasm_text_cache_clear();
 #if WLX_WASM_TEXT_CACHE_CAP > 0
     (void)wlx_cache_env_changed(&g_wlx_wasm_text_cache, ctx->text_env_generation);

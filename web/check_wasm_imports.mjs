@@ -1,5 +1,6 @@
 // check_wasm_imports.mjs - the packaged bare-WASM modules import exactly what
-// the JS host provides, with the parameter count it takes.
+// the JS host provides, with the parameter count it takes, and export what
+// the host reads from them.
 //
 // Usage: node check_wasm_imports.mjs <host.js> <module.wasm>...
 //
@@ -16,7 +17,8 @@
 // may span lines. A table with no members found fails the check, so a
 // layout change cannot pass it vacuously. The module's parameter counts
 // come from its type and import sections (the JS API reports an import's
-// kind only). Exits non-zero on any mismatch.
+// kind only). Every `instance.exports.<name>` the host reads must be one of
+// the module's exports. Exits non-zero on any mismatch.
 
 import { readFileSync } from "node:fs";
 
@@ -90,7 +92,13 @@ if (!hostPath || wasmPaths.length === 0) {
     process.exit(2);
 }
 
-const hostLines = readFileSync(hostPath, "utf8").split(/\r?\n/);
+const hostSource = readFileSync(hostPath, "utf8");
+const hostLines = hostSource.split(/\r?\n/);
+const hostReads = [...new Set([...hostSource.matchAll(/instance\.exports\.([A-Za-z_$][\w$]*)/g)].map((m) => m[1]))];
+if (hostReads.length === 0) {
+    console.error("check_wasm_imports: the host reads no module export");
+    process.exit(1);
+}
 const host = { wlx: hostTable(hostLines, "wlxImports"), env: hostTable(hostLines, "envImports") };
 let failures = 0;
 for (const [mod, members] of Object.entries(host)) {
@@ -102,7 +110,9 @@ for (const [mod, members] of Object.entries(host)) {
 
 for (const path of wasmPaths) {
     const bytes = readFileSync(path);
-    const imports = WebAssembly.Module.imports(new WebAssembly.Module(bytes));
+    const module = new WebAssembly.Module(bytes);
+    const imports = WebAssembly.Module.imports(module);
+    const exported = new Set(WebAssembly.Module.exports(module).map((e) => e.name));
     const params = importParamCounts(bytes);
     const env = imports.filter((i) => i.module === "env").map((i) => i.name).sort();
     const wlx = imports.filter((i) => i.module === "wlx").map((i) => i.name);
@@ -110,6 +120,9 @@ for (const path of wasmPaths) {
     const problems = [];
     if (env.join(",") !== ENV_EXPECTED.join(",")) {
         problems.push(`env imports [${env.join(", ")}], expected [${ENV_EXPECTED.join(", ")}]`);
+    }
+    for (const want of hostReads) {
+        if (!exported.has(want)) problems.push(`exports no ${want}, which the host reads`);
     }
     let checked = 0;
     for (const i of imports) {
@@ -130,7 +143,7 @@ for (const path of wasmPaths) {
         failures += problems.length;
         for (const p of problems) console.error(`check_wasm_imports: ${name}: ${p}`);
     } else {
-        console.log(`check_wasm_imports: ${name}: env [${env.join(", ")}], wlx ${wlx.length} (host ${host.wlx.size}), ${checked} parameter counts match`);
+        console.log(`check_wasm_imports: ${name}: env [${env.join(", ")}], wlx ${wlx.length} (host ${host.wlx.size}), ${checked} parameter counts match, the host's ${hostReads.length} exports present`);
     }
 }
 process.exit(failures === 0 ? 0 : 1);

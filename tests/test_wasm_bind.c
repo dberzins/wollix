@@ -121,7 +121,47 @@ TEST(wasm_claims_each_reach_the_host_as_their_own_bit) {
     ASSERT_EQ_INT(0x3F, (long)seen);
 }
 
+// The host hands each press and each piece of text to the module's key queue
+// as the browser delivers them; each frame takes its batch from it. Here
+// Backspace, a comma with no press, then Ctrl+A: three frames, the comma's
+// with the modifiers the host's block holds. Binding a context empties it.
+TEST(wasm_keys_reach_the_frames_through_the_queue) {
+    WLX_Context ctx;
+    memset(&ctx, 0, sizeof ctx);
+    wlx_context_init_wasm(&ctx);
+    memset(&wlx_wasm_input_state, 0, sizeof wlx_wasm_input_state);
+    wlx_wasm_input_state.modifiers = WLX_MOD_SHIFT;     // held now
+
+    wlx_wasm_key_press(WLX_KEY_BACKSPACE, 0);
+    memcpy(wlx_wasm_key_text_buffer(), ",", 1);
+    wlx_wasm_key_text(1);
+    wlx_wasm_key_press(WLX_KEY_A, WLX_MOD_CTRL);
+    wlx_wasm_key_press(0, 0);                           // no key: ignored
+    wlx_wasm_key_press(WLX_KEY_COUNT, 0);
+    ASSERT_TRUE(wlx_wasm_keys_waiting());
+
+    wlx_process_wasm_input(&ctx);
+    ASSERT_TRUE(ctx.input.keys_pressed[WLX_KEY_BACKSPACE]);
+    ASSERT_EQ_INT(0, (long)ctx.input.modifiers);
+    ASSERT_EQ_STR(ctx.input.text_input, "");
+    wlx_process_wasm_input(&ctx);
+    ASSERT_FALSE(ctx.input.keys_pressed[WLX_KEY_A]);
+    ASSERT_EQ_INT(WLX_MOD_SHIFT, (long)ctx.input.modifiers);
+    ASSERT_EQ_STR(ctx.input.text_input, ",");
+    wlx_process_wasm_input(&ctx);
+    ASSERT_TRUE(ctx.input.keys_pressed[WLX_KEY_A]);
+    ASSERT_EQ_INT(WLX_MOD_CTRL, (long)ctx.input.modifiers);
+    ASSERT_FALSE(wlx_wasm_keys_waiting());
+
+    wlx_wasm_key_press(WLX_KEY_X, 0);
+    wlx_context_init_wasm(&ctx);
+    ASSERT_FALSE(wlx_wasm_keys_waiting());
+    memset(&wlx_wasm_input_state, 0, sizeof wlx_wasm_input_state);
+    wlx_context_destroy(&ctx);
+}
+
 SUITE(wasm_bind) {
     RUN_TEST(wasm_bind_forgets_the_anchor_and_the_claims_pushed_before);
     RUN_TEST(wasm_claims_each_reach_the_host_as_their_own_bit);
+    RUN_TEST(wasm_keys_reach_the_frames_through_the_queue);
 }
