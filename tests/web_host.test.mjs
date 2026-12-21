@@ -2,13 +2,14 @@
 // a browser: the frame scheduler on a fake clock and fake timers, the command
 // key on platform names, the list of kept shortcuts on plain event records, the
 // input writer on a plain ArrayBuffer, the advances algorithm on stub
-// measures, and a shared page's mode and input claims. Run by `make test`.
+// measures, a shared page's mode and input claims, and the keyboard's browser
+// facts on plain event records. Run by `make test`.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     createScheduler, createShortcutList, isApplePlatform, writeInputState, fillAdvances, INPUT_OFFSETS,
-    pageMode, decodeClaims, wheelClaimed,
+    pageMode, decodeClaims, wheelClaimed, createKeyboard, WLX_KEY, WLX_MOD,
 } from "../web/wollix_wasm.js";
 
 // ----------------------------------------------------------------------------
@@ -438,4 +439,144 @@ test("a wheel is claimed by the direction of each moving component", () => {
     assert.equal(wheelClaimed(decodeClaims(63), 0, 0), false);
     assert.equal(wheelClaimed(decodeClaims(0), -5, 5), false);
     assert.equal(wheelClaimed(decodeClaims(3), 5, 5), false, "the Tab claims are no wheel claims");
+});
+
+// ----------------------------------------------------------------------------
+// The keyboard: what the browser's key events become
+// ----------------------------------------------------------------------------
+
+function keyboardWith(env = {}) {
+    const input = { keysDown: new Uint8Array(64), keysRepeated: new Uint8Array(64), modifiers: 0 };
+    const log = { presses: [], texts: [], clipboard: 0 };
+    const keyboard = createKeyboard({
+        input,
+        press: (key, mods) => log.presses.push([key, mods]),
+        text: (text) => log.texts.push(text),
+        keeps: env.keeps || (() => false),
+        proxyFocused: env.proxyFocused || (() => false),
+        tabLeaves: env.tabLeaves || (() => false),
+        clipboard: () => { log.clipboard++; },
+    });
+    return { keyboard, input, log };
+}
+
+// A key event record, as the browser hands it over.
+function keyEvent(code, key, more = {}) {
+    const e = { code, key, repeat: false, isComposing: false, keyCode: 0, shiftKey: false,
+                ctrlKey: false, altKey: false, metaKey: false, prevented: false, ...more };
+    e.preventDefault = () => { e.prevented = true; };
+    return e;
+}
+
+test("a press reaches the queue with its own event's modifiers, and its text after it", () => {
+    const { keyboard, input, log } = keyboardWith();
+    const e = keyEvent("KeyA", "A", { shiftKey: true });
+    keyboard.keydown(e);
+    assert.deepEqual(log.presses, [[WLX_KEY.A, WLX_MOD.SHIFT]]);
+    assert.deepEqual(log.texts, ["A"]);
+    assert.equal(input.keysDown[WLX_KEY.A], 1);
+    assert.equal(input.modifiers, WLX_MOD.SHIFT);
+    assert.equal(e.prevented, true);
+});
+
+test("a held key's repeat is no press", () => {
+    const { keyboard, input, log } = keyboardWith();
+    keyboard.keydown(keyEvent("Backspace", "Backspace"));
+    keyboard.keydown(keyEvent("Backspace", "Backspace", { repeat: true }));
+    assert.equal(log.presses.length, 1);
+    assert.equal(input.keysRepeated[WLX_KEY.BACKSPACE], 1);
+});
+
+test("a key still down is pressed again only with Cmd held, which macOS sends no key-up under", () => {
+    const { keyboard, log } = keyboardWith();
+    keyboard.keydown(keyEvent("KeyZ", "z", { ctrlKey: true }));
+    keyboard.keydown(keyEvent("KeyZ", "z", { ctrlKey: true }));
+    assert.equal(log.presses.length, 1, "Ctrl+Z with no release between is one press");
+    keyboard.keyup(keyEvent("KeyZ", "z", { ctrlKey: true }));
+    keyboard.keydown(keyEvent("KeyZ", "z", { metaKey: true }));
+    keyboard.keydown(keyEvent("KeyZ", "z", { metaKey: true }));
+    assert.equal(log.presses.length, 3, "Cmd+Z twice is two presses");
+});
+
+test("Cmd going up lets go of every key", () => {
+    const { keyboard, input } = keyboardWith();
+    keyboard.keydown(keyEvent("KeyZ", "z", { metaKey: true }));
+    assert.equal(input.keysDown[WLX_KEY.Z], 1);
+    keyboard.keyup(keyEvent("MetaLeft", "Meta"));
+    assert.equal(input.keysDown[WLX_KEY.Z], 0);
+    assert.equal(input.modifiers, 0);
+});
+
+test("a focus loss lets go of what is held once a frame has read it", () => {
+    const { keyboard, input } = keyboardWith();
+    keyboard.keydown(keyEvent("KeyF", "f", { ctrlKey: true }));
+    keyboard.focusLost();
+    assert.equal(input.keysDown[WLX_KEY.F], 1, "the frame still reads Ctrl+F");
+    assert.equal(input.modifiers, WLX_MOD.CTRL);
+    assert.equal(keyboard.frameWritten(), true);
+    assert.equal(input.keysDown[WLX_KEY.F], 0);
+    assert.equal(input.modifiers, 0);
+    assert.equal(keyboard.frameWritten(), false, "once");
+    keyboard.focusLost();
+    assert.equal(keyboard.frameWritten(), false, "nothing held: nothing to let go");
+});
+
+test("a key the input method consumed is the composition's", () => {
+    const { keyboard, input, log } = keyboardWith();
+    keyboard.keydown(keyEvent("KeyA", "a", { isComposing: true }));
+    keyboard.keydown(keyEvent("Enter", "Enter", { keyCode: 229 }));
+    assert.deepEqual(log.presses, []);
+    assert.deepEqual(log.texts, []);
+    assert.equal(input.keysDown[WLX_KEY.A], 0);
+});
+
+test("the browser keeps its shortcuts and F-keys unless the application names them", () => {
+    let kept = false;
+    const { keyboard } = keyboardWith({ keeps: () => kept });
+    const ctrlF = keyEvent("KeyF", "f", { ctrlKey: true });
+    const f5 = keyEvent("F5", "F5");
+    const left = keyEvent("ArrowLeft", "ArrowLeft");
+    for (const e of [ctrlF, f5, left]) keyboard.keydown(e);
+    assert.deepEqual([ctrlF.prevented, f5.prevented, left.prevented], [false, false, true]);
+    kept = true;
+    const ctrlFKept = keyEvent("KeyF", "f", { ctrlKey: true });
+    keyboard.keyup(keyEvent("KeyF", "f"));
+    keyboard.keydown(ctrlFKept);
+    assert.equal(ctrlFKept.prevented, true);
+});
+
+test("with the text proxy focused, a printable key reaches the proxy and types through it", () => {
+    const { keyboard, log } = keyboardWith({ proxyFocused: () => true });
+    const e = keyEvent("KeyA", "a");
+    keyboard.keydown(e);
+    assert.equal(e.prevented, false);
+    assert.deepEqual(log.presses, [[WLX_KEY.A, 0]]);
+    assert.deepEqual(log.texts, [], "the proxy's input event brings the text");
+});
+
+test("punctuation the key map does not name is the application's text", () => {
+    const { keyboard, log } = keyboardWith();
+    const e = keyEvent("Slash", "/");
+    keyboard.keydown(e);
+    assert.equal(e.prevented, true);
+    assert.deepEqual(log.presses, []);
+    assert.deepEqual(log.texts, ["/"]);
+});
+
+test("copy and cut run their frames inside the key event", () => {
+    const { keyboard, log } = keyboardWith();
+    keyboard.keydown(keyEvent("KeyC", "c", { ctrlKey: true }));
+    keyboard.keydown(keyEvent("KeyX", "x", { ctrlKey: true }));
+    keyboard.keydown(keyEvent("KeyV", "v", { ctrlKey: true }));
+    assert.equal(log.clipboard, 2);
+});
+
+test("a shared page's Tab left to the browser goes no further", () => {
+    const { keyboard, input, log } = keyboardWith({ tabLeaves: (e) => e.key === "Tab" });
+    const e = keyEvent("Tab", "Tab", { shiftKey: true });
+    keyboard.keydown(e);
+    assert.deepEqual(log.presses, []);
+    assert.equal(e.prevented, false);
+    assert.equal(input.keysDown[WLX_KEY.TAB], 0);
+    assert.equal(input.modifiers, WLX_MOD.SHIFT, "its modifiers are still read");
 });

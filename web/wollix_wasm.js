@@ -70,7 +70,7 @@ const WHEEL_PIXELS_PER_DETENT = 100;
 const WHEEL_LINES_PER_DETENT  = 3;
 
 // WLX_Key_Mod bit flags (must match wollix.h)
-const WLX_MOD = { SHIFT: 1 << 0, CTRL: 1 << 1, ALT: 1 << 2, SUPER: 1 << 3 };
+export const WLX_MOD = { SHIFT: 1 << 0, CTRL: 1 << 1, ALT: 1 << 2, SUPER: 1 << 3 };
 
 // The input claims' bits (WLX_WASM_CLAIM_* in wollix_wasm.h), by the names
 // decodeClaims gives them.
@@ -80,7 +80,7 @@ const CLAIM_BITS = {
 };
 
 // WLX_Key_Code enum values (must match wollix.h)
-const WLX_KEY = {
+export const WLX_KEY = {
     NONE: 0, ESCAPE: 1, ENTER: 2, BACKSPACE: 3, TAB: 4, SPACE: 5,
     LEFT: 6, RIGHT: 7, UP: 8, DOWN: 9,
     A: 10, B: 11, C: 12, D: 13, E: 14, F: 15, G: 16, H: 17,
@@ -423,6 +423,121 @@ export function wheelClaimed(claims, deltaX, deltaY) {
     return false;
 }
 
+// A key event's modifiers, as WLX_Key_Mod bits.
+export function readModifiers(e) {
+    let mods = 0;
+    if (e.shiftKey) mods |= WLX_MOD.SHIFT;
+    if (e.ctrlKey)  mods |= WLX_MOD.CTRL;
+    if (e.altKey)   mods |= WLX_MOD.ALT;
+    if (e.metaKey)  mods |= WLX_MOD.SUPER;
+    return mods;
+}
+
+// The keyboard as the browser reports it, with no page in it: which keys are
+// down and auto-repeating and which modifiers are held (the input record's
+// keysDown, keysRepeated and modifiers), the presses and text it hands to the
+// module's key queue, and which key events the browser does not get. The page
+// supplies env:
+//   input            the input record it writes into wasm memory
+//   press(key, mods) a key press, with its own event's modifiers, to the queue
+//   text(str)        text to the queue
+//   keeps(e, key)    a shortcut the application keeps from the browser
+//   proxyFocused()   the text proxy has the browser's focus
+//   tabLeaves(e)     a shared page's Tab, left to the browser: true ends it
+//   clipboard()      runs the frames of a copy or cut press inside its event
+export function createKeyboard(env) {
+    const input = env.input;
+    // Once the page lost the browser's focus (another window, the address bar,
+    // the find bar) with something held, its releases go elsewhere: a key
+    // would count as down for good and its next press go unreported. It is
+    // all let go, but only once a frame has read the press that may have
+    // moved the focus, or Ctrl would be gone from its Ctrl+F.
+    let letGo = false;
+    function release() {
+        letGo = false;
+        input.keysDown.fill(0);
+        input.modifiers = 0;
+    }
+
+    // First in every key event. macOS reports no release for a key let go
+    // while Cmd is held, so that key too would count as down for good: all
+    // keys are let go when Cmd comes up. One that is still held is down again
+    // with its next repeat.
+    function takeModifiers(e) {
+        if (letGo) release();
+        const mods = readModifiers(e);
+        if (input.modifiers & ~mods & WLX_MOD.SUPER) input.keysDown.fill(0);
+        input.modifiers = mods;
+    }
+
+    return {
+        keydown(e) {
+            takeModifiers(e);
+            // A key the input method consumed (confirming, editing or
+            // cancelling a composition) belongs to the composition, not to the
+            // widget: the browser still dispatches its keydown. keyCode 229
+            // also covers Safari, which ends the composition before the keydown.
+            if (e.isComposing || e.keyCode === 229) return;
+            if (env.tabLeaves(e)) return;
+            const wlxKey = KEY_MAP[e.code];
+            const proxyFocused = env.proxyFocused();
+            if (wlxKey !== undefined) {
+                const cmd = e.ctrlKey || e.metaKey;
+                // Let the browser handle command-modifier shortcuts (copy, cut,
+                // paste, select-all) so the native copy, cut and paste events
+                // can carry the system clipboard, and leave F-keys to the
+                // browser, except the shortcuts the application named; still
+                // record the key for the widget. Other mapped keys keep their
+                // default suppressed (arrows must not scroll the page), except
+                // printable keys while the proxy has focus, which must reach it
+                // so the browser turns them (and dead keys) into text.
+                const printable = e.key.length === 1;
+                if (env.keeps(e, wlxKey)
+                        || (!cmd && !BROWSER_OWNED_KEYS.has(wlxKey) && !(proxyFocused && printable))) {
+                    e.preventDefault();
+                }
+                // With Cmd held, a key that still counts as down may have been
+                // let go unreported: its next press is one.
+                if (e.repeat) {
+                    input.keysRepeated[wlxKey] = 1;
+                } else if (!input.keysDown[wlxKey] || e.metaKey) {
+                    env.press(wlxKey, readModifiers(e));
+                }
+                input.keysDown[wlxKey] = 1;
+                // Copy and cut: the widget copies the current selection before
+                // the browser's native copy or cut event asks for it.
+                if (cmd && (wlxKey === WLX_KEY.C || wlxKey === WLX_KEY.X)) env.clipboard();
+            }
+            // Text from printable keys, unless the proxy has focus, in which
+            // case the browser delivers the text through it. Collected here,
+            // the key is the application's alone, punctuation that KEY_MAP does
+            // not name included: Firefox opens its quick find on / and ', and
+            // that bar takes what is typed next.
+            if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !proxyFocused) {
+                e.preventDefault();
+                env.text(e.key);
+            }
+        },
+        keyup(e) {
+            takeModifiers(e);
+            const wlxKey = KEY_MAP[e.code];
+            if (wlxKey !== undefined) input.keysDown[wlxKey] = 0;
+        },
+        // The page lost the browser's focus: whatever is held is let go once
+        // a frame has read it.
+        focusLost() {
+            letGo = input.modifiers !== 0 || input.keysDown.includes(1);
+        },
+        // A frame's input was written. True when the keys were let go, so the
+        // next frame must report them up.
+        frameWritten() {
+            if (!letGo) return false;
+            release();
+            return true;
+        },
+    };
+}
+
 // Whether the command key is Cmd, from navigator.platform: on a Mac, an iPhone
 // and an iPad, which may call itself a Mac. A web build is compiled once for
 // every system, so the core learns it from the page.
@@ -738,6 +853,15 @@ async function main() {
         onFrame: (timestamp) => onFrame(timestamp),
     });
     const shortcuts = createShortcutList(input.commandIsSuper);
+    const keyboard = createKeyboard({
+        input,
+        press: keyPress,
+        text: keyText,
+        keeps: (e, key) => shortcuts.keeps(e, key),
+        proxyFocused: () => document.activeElement === proxy,
+        tabLeaves: sharedTabLeaves,
+        clipboard: pumpClipboardFrame,
+    });
     const requestFrame = sched.requestFrame;
     const wake = sched.wake;
     let frameCount = 0;           // frames run, for ?wlx_frame_stats=1
@@ -1783,15 +1907,6 @@ async function main() {
 
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
-    function readModifiers(e) {
-        let mods = 0;
-        if (e.shiftKey) mods |= WLX_MOD.SHIFT;
-        if (e.ctrlKey)  mods |= WLX_MOD.CTRL;
-        if (e.altKey)   mods |= WLX_MOD.ALT;
-        if (e.metaKey)  mods |= WLX_MOD.SUPER;
-        return mods;
-    }
-
     // Render one synchronous frame outside the rAF cadence, from inside an
     // input event. Its schedule is not acted on: the event that called it
     // wakes the loop. False when no frame could run.
@@ -1851,29 +1966,6 @@ async function main() {
         }
     }
 
-    // The page lost the browser's focus (another window, the address bar, the
-    // browser's find bar) with a key down: its release goes elsewhere, so the
-    // key would count as down for good and its next press would not be
-    // reported. All keys are let go, but only once a frame has read the press
-    // that may have moved the focus, or Ctrl would be gone from its Ctrl+F.
-    let letGoOfKeys = false;
-    function releaseKeys() {
-        letGoOfKeys = false;
-        input.keysDown.fill(0);
-        input.modifiers = 0;
-    }
-
-    // First in every key event. macOS reports no release for a key let go while
-    // Cmd is held, so that key too would count as down for good: all keys are
-    // let go when Cmd comes up. One that is still held is down again with its
-    // next repeat.
-    function takeModifiers(e) {
-        if (letGoOfKeys) releaseKeys();
-        const mods = readModifiers(e);
-        if (input.modifiers & ~mods & WLX_MOD.SUPER) input.keysDown.fill(0);
-        input.modifiers = mods;
-    }
-
     // A shared page's Tab. Past the ring's first or last stop (the core does
     // not claim that Tab) the browser moves the focus on, from the canvas: a
     // move that started at the proxy would land back on the canvas. Coming in,
@@ -1886,68 +1978,27 @@ async function main() {
         try { canvas.focus({ preventScroll: true }); } catch (_) { canvas.focus(); }
     }
 
+    // A shared page's Tab past the ring's edge: the claims are the last
+    // frame's, so the presses still waiting run first, and a Tab after
+    // another inside one frame reads them after it. True: the browser moves
+    // the focus on.
+    function sharedTabLeaves(e) {
+        if (!shared || e.key !== "Tab") return false;
+        runWaitingKeys();
+        if (e.ctrlKey || e.altKey || e.metaKey || (e.shiftKey ? claims.shiftTab : claims.tab)) return false;
+        leavingByTab = true;
+        if (document.activeElement === proxy) focusCanvas();
+        return true;
+    }
+
     function onKeyDown(e) {
         copiedByKey = null;
-        takeModifiers(e);
         tabEntry = false;
-        // A key the input method consumed (confirming, editing or cancelling
-        // a composition) belongs to the composition, not to the widget: the
-        // browser still dispatches its keydown. keyCode 229 also covers
-        // Safari, which ends the composition before the keydown.
-        if (e.isComposing || e.keyCode === 229) return;
-        // The claims are the last frame's: the presses still waiting run
-        // first, so a Tab after another inside one frame reads them after it.
-        if (shared && e.key === "Tab") runWaitingKeys();
-        if (shared && e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey
-                && !(e.shiftKey ? claims.shiftTab : claims.tab)) {
-            leavingByTab = true;
-            if (document.activeElement === proxy) focusCanvas();
-            return;
-        }
-        const wlxKey = KEY_MAP[e.code];
-        const proxyFocused = document.activeElement === proxy;
-        if (wlxKey !== undefined) {
-            const cmd = e.ctrlKey || e.metaKey;
-            // Let the browser handle command-modifier shortcuts (copy/cut/paste/
-            // select-all) so the native copy/cut/paste events can carry the
-            // system clipboard, and leave F-keys to the browser, except the
-            // shortcuts the application named; still record the key for the
-            // widget. Other mapped keys keep their default
-            // suppressed (e.g. arrows must not scroll the page) - except
-            // printable keys while the proxy has focus, which must reach it
-            // so the browser turns them (and dead keys) into text.
-            const printable = e.key.length === 1;
-            if (shortcuts.keeps(e, wlxKey)
-                    || (!cmd && !BROWSER_OWNED_KEYS.has(wlxKey) && !(proxyFocused && printable))) {
-                e.preventDefault();
-            }
-            // With Cmd held, a key that still counts as down may have been let
-            // go unreported: its next press is one.
-            if (e.repeat) {
-                input.keysRepeated[wlxKey] = 1;
-            } else if (!input.keysDown[wlxKey] || e.metaKey) {
-                keyPress(wlxKey, readModifiers(e));
-            }
-            input.keysDown[wlxKey] = 1;
-            // Copy/cut: run the widget now so copiedByKey holds the current
-            // selection before the browser's native copy/cut event fires below.
-            if (cmd && (wlxKey === WLX_KEY.C || wlxKey === WLX_KEY.X)) {
-                pumpClipboardFrame();
-            }
-        }
-        // Collect text input from printable keys - unless the proxy has
-        // focus, in which case the browser delivers the text through it.
-        // Collected here, the key is the application's alone, punctuation
-        // that KEY_MAP does not name included: Firefox opens its quick find
-        // on / and ', and that bar takes what is typed next.
-        if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !proxyFocused) {
-            e.preventDefault();
-            keyText(e.key);
-        }
+        keyboard.keydown(e);
     }
 
     function onKeyUp(e) {
-        takeModifiers(e);
+        keyboard.keyup(e);
         // Alt+Tab and Ctrl+Tab bring the window or the browser tab back; their
         // Tab is no move into the canvas.
         if (shared && tabEntry && e.key === "Tab") {
@@ -1955,10 +2006,6 @@ async function main() {
             if (!e.ctrlKey && !e.altKey && !e.metaKey) {
                 keyPress(WLX_KEY.TAB, readModifiers(e));
             }
-        }
-        const wlxKey = KEY_MAP[e.code];
-        if (wlxKey !== undefined) {
-            input.keysDown[wlxKey] = 0;
         }
     }
 
@@ -1977,7 +2024,7 @@ async function main() {
         tabEntry = false;
         if (touchEngaged) setTouchEngaged(false);
         if (input.keyboardAway) return;
-        letGoOfKeys = input.modifiers !== 0 || input.keysDown.includes(1);
+        keyboard.focusLost();
         input.keyboardAway = true;
         wake();
     }
@@ -2073,10 +2120,7 @@ async function main() {
             tapRelease = -1;
             wake();     // the next frame reports the tap's release
         }
-        if (letGoOfKeys) {
-            releaseKeys();
-            wake();     // the next frame reports them up
-        }
+        if (keyboard.frameWritten()) wake();     // the next frame reports them up
     }
 
     // ========================================================================
@@ -2171,7 +2215,7 @@ async function main() {
         wake();
     });
     window.addEventListener("blur", () => {
-        letGoOfKeys = input.modifiers !== 0 || input.keysDown.includes(1);
+        keyboard.focusLost();
         wake();
     });
     window.addEventListener("pageshow", wake);
