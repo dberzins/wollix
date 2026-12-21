@@ -1164,12 +1164,12 @@ TEST(raylib_a_polls_text_is_cut_by_the_keys_that_typed_it) {
     wlx_context_destroy(&ctx);
 }
 
-// Edits typed into an inputbox read the same a poll per press and inside one
-// poll. The field applies a frame's text before its other keys, so this holds
-// only because a press that types no text has a frame of its own. "hello
-// world", the caret at the end. A press may be made with a modifier key held
-// around it. A comma, a period and a hyphen have no Wollix code: their text
-// comes with no press.
+// Three edits through a real field read the same a poll per press and inside
+// one poll: the drain puts Raylib's presses and characters into the core's
+// key queue in the order they came, where the rule's cases are tested
+// (test_key_queue.c). "hello world", the caret at the end. A press may be
+// made with a modifier key held around it. A comma has no Wollix code: its
+// text comes with no press.
 typedef struct { int key; int mod; int ch; } RK_Press;
 #ifdef __APPLE__
 #define RK_COMMAND KEY_LEFT_SUPER       // select-all and cut take Cmd on Apple
@@ -1214,28 +1214,12 @@ static void rk_edit(const RK_Press *p, bool each, char *out, size_t out_cap) {
 TEST(raylib_presses_inside_one_poll_keep_their_order) {
     // Up to four presses; a zero entry ends them.
     static const struct { const char *name; RK_Press p[5]; const char *want; } rows[] = {
-        { "Shift+Left, Backspace, x",
-          { { KEY_LEFT, KEY_LEFT_SHIFT, 0 }, { KEY_BACKSPACE, 0, 0 }, { KEY_X, 0, 'x' } }, "hello worlx" },
         { "a, b, Left, c",
           { { KEY_A, 0, 'a' }, { KEY_B, 0, 'b' }, { KEY_LEFT, 0, 0 }, { KEY_C, 0, 'c' } }, "hello worldacb" },
-        { "Backspace, x, y",
-          { { KEY_BACKSPACE, 0, 0 }, { KEY_X, 0, 'x' }, { KEY_Y, 0, 'y' } }, "hello worlxy" },
-        { "Command+A, Command+X",
-          { { KEY_A, RK_COMMAND, 0 }, { KEY_X, RK_COMMAND, 0 } }, "" },
-        { "x, Backspace",
-          { { KEY_X, 0, 'x' }, { KEY_BACKSPACE, 0, 0 } }, "hello world" },
-        { "a, Home, b",
-          { { KEY_A, 0, 'a' }, { KEY_HOME, 0, 0 }, { KEY_B, 0, 'b' } }, "bhello worlda" },
-        { "Backspace, comma",
-          { { KEY_BACKSPACE, 0, 0 }, { KEY_COMMA, 0, ',' } }, "hello worl," },
-        { "Left, period",
-          { { KEY_LEFT, 0, 0 }, { KEY_PERIOD, 0, '.' } }, "hello worl.d" },
         { "Backspace, comma, x",
           { { KEY_BACKSPACE, 0, 0 }, { KEY_COMMA, 0, ',' }, { KEY_X, 0, 'x' } }, "hello worl,x" },
-        { "Home, hyphen",
-          { { KEY_HOME, 0, 0 }, { KEY_MINUS, 0, '-' } }, "-hello world" },
-        { "comma, Command+A, x",
-          { { KEY_COMMA, 0, ',' }, { KEY_A, RK_COMMAND, 0 }, { KEY_X, 0, 'x' } }, "x" },
+        { "Command+A, Command+X",
+          { { KEY_A, RK_COMMAND, 0 }, { KEY_X, RK_COMMAND, 0 } }, "" },
     };
     for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
         char each[64], one[64], got[160], want[160];

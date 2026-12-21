@@ -14,7 +14,6 @@
 #include "wollix.h"
 #include <SDL3_ttf/SDL_ttf.h>
 #include "wollix_sdl3.h"
-#include "wollix_editor.h"
 // The adapter keeps its timing macros to itself.
 #if defined(WLX_SDL3_SCOPE_BEGIN) || defined(WLX_SDL3_SCOPE_END) || defined(WLX_SDL3_PERF_INC)
 #error "the adapter header leaks its timing macros"
@@ -1435,56 +1434,6 @@ TEST(sdl3_text_typed_after_a_waiting_press_waits_with_it) {
     sa_close(win);
 }
 
-// An edit typed into a field reads the same at a person's pace (a frame per
-// key) and inside one frame. The field applies a frame's text before its
-// arrow keys, so this holds only because the text typed after a waiting
-// press waits with it. "hello world", the caret at the end.
-static void sa_edit_frame(WLX_Context *ctx, char *buf, size_t cap, bool each) {
-    if (each) sa_field_frame(ctx, buf, cap);
-}
-
-static void sa_edit(int row, bool each, char *out, size_t out_cap) {
-    SDL_Window *win = sa_open(300, 100);
-    WLX_Context *ctx = calloc(1, sizeof *ctx);
-    wlx_context_init_sdl3(ctx, win, SDL_GetRenderer(win));
-    char buf[64] = "hello world";
-    sa_click = 0; sa_field_frame(ctx, buf, sizeof buf);
-    sa_click = 1; sa_field_frame(ctx, buf, sizeof buf);
-    sa_click = 0; sa_field_frame(ctx, buf, sizeof buf);
-    sa_click = -1;
-    sa_tap(win, SDL_SCANCODE_END, SDL_KMOD_NONE);
-    sa_field_frame(ctx, buf, sizeof buf);
-    sa_field_frame(ctx, buf, sizeof buf);
-
-    switch (row) {
-        case 0:     // Shift+Left selects the "d"; x, typed with Shift let go, replaces it
-            sa_tap(win, SDL_SCANCODE_LEFT, SDL_KMOD_LSHIFT); sa_edit_frame(ctx, buf, sizeof buf, each);
-            sa_tap(win, SDL_SCANCODE_X, SDL_KMOD_NONE); sa_push_text(win, "x");
-            break;
-        default:    // Ctrl+Left to the word's start, then x
-            sa_tap(win, SDL_SCANCODE_LEFT, SDL_KMOD_LCTRL); sa_edit_frame(ctx, buf, sizeof buf, each);
-            sa_tap(win, SDL_SCANCODE_X, SDL_KMOD_NONE); sa_push_text(win, "x");
-            break;
-    }
-    for (int i = 0; i < 4; i++) sa_field_frame(ctx, buf, sizeof buf);
-    snprintf(out, out_cap, "%s", buf);
-
-    wlx_context_destroy(ctx);
-    free(ctx);
-    sa_close(win);
-}
-
-TEST(sdl3_an_edit_reads_the_same_at_any_pace) {
-    static const char *want[] = { "hello worlx", "hello xworld" };
-    for (int row = 0; row < 2; row++) {
-        char each[64], one[64];
-        sa_edit(row, true, each, sizeof each);
-        sa_edit(row, false, one, sizeof one);
-        ASSERT_EQ_STR(each, want[row]);
-        ASSERT_EQ_STR(one, want[row]);
-    }
-}
-
 // A press that types no text has a frame of its own, and presses that type
 // text share one with the text they typed: a, b, Left, c inside one frame
 // reads as three frames. Two chords never share a frame either.
@@ -1594,73 +1543,32 @@ TEST(sdl3_text_beside_a_press_that_types_no_text_has_a_frame_of_its_own) {
     sa_close(win);
 }
 
-// Edits and button presses read the same a press per frame and inside one
-// frame. The core applies a frame's text before its other keys and walks the
-// Tab ring at the frame's start, so this holds only because a press that
-// types no text has a frame of its own. The inputbox holds "hello world" and
-// the editor "hello\nworld", the caret at the end; of the two buttons the
-// first has the focus. A comma, a period, a hyphen and a keypad digit have
-// no Wollix code: their text comes with no press.
-enum { SA_FIELD, SA_EDITOR, SA_BUTTONS };
+// Three edits through a real field read the same a press per frame and
+// inside one frame: the event watch hands SDL's presses and text to the
+// core's key queue in the order they came, where the rule's cases are tested
+// (test_key_queue.c). "hello world", the caret at the end. A comma has no
+// Wollix code: its text comes with no press.
 typedef struct { SDL_Scancode sc; SDL_Keymod mod; const char *text; } SA_Press;
-static int    sa_order_mode;
-static int    sa_order_clicks[2];
-static size_t sa_order_len;
 
-static void sa_order_frame(WLX_Context *ctx, char *buf, size_t cap) {
-    wlx_begin(ctx, wlx_sdl3_root_rect(), sa_input);
-    if (sa_order_mode == SA_BUTTONS) {
-        wlx_layout_begin(ctx, 2, WLX_VERT, .padding = 0, .gap = 0);
-        if (wlx_button(ctx, "one", .height = 40)) sa_order_clicks[0]++;
-        if (wlx_button(ctx, "two", .height = 40)) sa_order_clicks[1]++;
-    } else if (sa_order_mode == SA_EDITOR) {
-        wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
-        wlx_editor(ctx, NULL, buf, cap, &sa_order_len, .height = 90);
-    } else {
-        wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
-        wlx_inputbox(ctx, NULL, buf, cap, .height = 60);
-    }
-    wlx_layout_end(ctx);
-    wlx_end(ctx);
-}
-
-static void sa_order_run(int mode, const SA_Press *p, bool each, char *out, size_t out_cap) {
+static void sa_order_run(const SA_Press *p, bool each, char *out, size_t out_cap) {
     SDL_Window *win = sa_open(300, 100);
     WLX_Context *ctx = calloc(1, sizeof *ctx);
     wlx_context_init_sdl3(ctx, win, SDL_GetRenderer(win));
-    char buf[64];
-    snprintf(buf, sizeof buf, "%s", mode == SA_EDITOR ? "hello\nworld" : "hello world");
-    sa_order_mode = mode;
-    sa_order_len = strlen(buf);
-    sa_order_clicks[0] = sa_order_clicks[1] = 0;
-    if (mode == SA_BUTTONS) {
-        sa_order_frame(ctx, buf, sizeof buf);
-        sa_tap(win, SDL_SCANCODE_TAB, SDL_KMOD_NONE);
-        sa_order_frame(ctx, buf, sizeof buf);
-        sa_order_frame(ctx, buf, sizeof buf);
-    } else {
-        sa_click = 0; sa_order_frame(ctx, buf, sizeof buf);
-        sa_click = 1; sa_order_frame(ctx, buf, sizeof buf);
-        sa_click = 0; sa_order_frame(ctx, buf, sizeof buf);
-        sa_click = -1;
-        sa_tap(win, SDL_SCANCODE_END, SDL_KMOD_LCTRL);
-        sa_order_frame(ctx, buf, sizeof buf);
-        sa_tap(win, SDL_SCANCODE_END, SDL_KMOD_NONE);
-        sa_order_frame(ctx, buf, sizeof buf);
-        sa_order_frame(ctx, buf, sizeof buf);
-    }
+    char buf[64] = "hello world";
+    sa_click = 0; sa_field_frame(ctx, buf, sizeof buf);
+    sa_click = 1; sa_field_frame(ctx, buf, sizeof buf);
+    sa_click = 0; sa_field_frame(ctx, buf, sizeof buf);
+    sa_click = -1;
+    sa_tap(win, SDL_SCANCODE_END, SDL_KMOD_NONE);
+    sa_field_frame(ctx, buf, sizeof buf);
+    sa_field_frame(ctx, buf, sizeof buf);
     for (; p->sc != SDL_SCANCODE_UNKNOWN; p++) {
         sa_tap(win, p->sc, p->mod);
         if (p->text) sa_push_text(win, p->text);
-        if (each) sa_order_frame(ctx, buf, sizeof buf);
+        if (each) sa_field_frame(ctx, buf, sizeof buf);
     }
-    for (int i = 0; i < 4; i++) sa_order_frame(ctx, buf, sizeof buf);
-    if (mode == SA_BUTTONS) {
-        snprintf(out, out_cap, "%d,%d", sa_order_clicks[0], sa_order_clicks[1]);
-    } else {
-        buf[mode == SA_EDITOR ? sa_order_len : strlen(buf)] = 0;
-        snprintf(out, out_cap, "%s", buf);
-    }
+    for (int i = 0; i < 4; i++) sa_field_frame(ctx, buf, sizeof buf);
+    snprintf(out, out_cap, "%s", buf);
 
     wlx_context_destroy(ctx);
     free(ctx);
@@ -1675,53 +1583,20 @@ TEST(sdl3_presses_inside_one_frame_keep_their_order) {
     enum { COMMAND = SDL_KMOD_LCTRL };
 #endif
     // Up to four presses; a zero entry ends them.
-    static const struct { const char *name; int mode; SA_Press p[5]; const char *want; } rows[] = {
-        { "Shift+Left, Backspace, x", SA_FIELD,
-          { { SDL_SCANCODE_LEFT, SDL_KMOD_LSHIFT, NULL }, { SDL_SCANCODE_BACKSPACE, NONE, NULL },
-            { SDL_SCANCODE_X, NONE, "x" } }, "hello worlx" },
-        { "a, b, Left, c", SA_FIELD,
+    static const struct { const char *name; SA_Press p[5]; const char *want; } rows[] = {
+        { "a, b, Left, c",
           { { SDL_SCANCODE_A, NONE, "a" }, { SDL_SCANCODE_B, NONE, "b" },
             { SDL_SCANCODE_LEFT, NONE, NULL }, { SDL_SCANCODE_C, NONE, "c" } }, "hello worldacb" },
-        { "Backspace, x, y", SA_FIELD,
-          { { SDL_SCANCODE_BACKSPACE, NONE, NULL }, { SDL_SCANCODE_X, NONE, "x" },
-            { SDL_SCANCODE_Y, NONE, "y" } }, "hello worlxy" },
-        { "Command+A, Command+X", SA_FIELD,
-          { { SDL_SCANCODE_A, COMMAND, NULL }, { SDL_SCANCODE_X, COMMAND, NULL } }, "" },
-        { "x, Backspace", SA_FIELD,
-          { { SDL_SCANCODE_X, NONE, "x" }, { SDL_SCANCODE_BACKSPACE, NONE, NULL } }, "hello world" },
-        { "a, Home, b", SA_FIELD,
-          { { SDL_SCANCODE_A, NONE, "a" }, { SDL_SCANCODE_HOME, NONE, NULL },
-            { SDL_SCANCODE_B, NONE, "b" } }, "bhello worlda" },
-        { "editor: a, Home, b", SA_EDITOR,
-          { { SDL_SCANCODE_A, NONE, "a" }, { SDL_SCANCODE_HOME, NONE, NULL },
-            { SDL_SCANCODE_B, NONE, "b" } }, "hello\nbworlda" },
-        { "editor: a, Up, b", SA_EDITOR,
-          { { SDL_SCANCODE_A, NONE, "a" }, { SDL_SCANCODE_UP, NONE, NULL },
-            { SDL_SCANCODE_B, NONE, "b" } }, "hellob\nworlda" },
-        { "buttons: Space, Tab, Space", SA_BUTTONS,
-          { { SDL_SCANCODE_SPACE, NONE, NULL }, { SDL_SCANCODE_TAB, NONE, NULL },
-            { SDL_SCANCODE_SPACE, NONE, NULL } }, "1,1" },
-        { "buttons: Tab, Enter", SA_BUTTONS,
-          { { SDL_SCANCODE_TAB, NONE, NULL }, { SDL_SCANCODE_RETURN, NONE, NULL } }, "0,1" },
-        { "Backspace, comma", SA_FIELD,
-          { { SDL_SCANCODE_BACKSPACE, NONE, NULL }, { SDL_SCANCODE_COMMA, NONE, "," } }, "hello worl," },
-        { "Left, period", SA_FIELD,
-          { { SDL_SCANCODE_LEFT, NONE, NULL }, { SDL_SCANCODE_PERIOD, NONE, "." } }, "hello worl.d" },
-        { "Backspace, comma, x", SA_FIELD,
+        { "Backspace, comma, x",
           { { SDL_SCANCODE_BACKSPACE, NONE, NULL }, { SDL_SCANCODE_COMMA, NONE, "," },
             { SDL_SCANCODE_X, NONE, "x" } }, "hello worl,x" },
-        { "Home, keypad 1", SA_FIELD,
-          { { SDL_SCANCODE_HOME, NONE, NULL }, { SDL_SCANCODE_KP_1, NONE, "1" } }, "1hello world" },
-        { "comma, Command+A, x", SA_FIELD,
-          { { SDL_SCANCODE_COMMA, NONE, "," }, { SDL_SCANCODE_A, COMMAND, NULL },
-            { SDL_SCANCODE_X, NONE, "x" } }, "x" },
-        { "editor: Enter, hyphen", SA_EDITOR,
-          { { SDL_SCANCODE_RETURN, NONE, NULL }, { SDL_SCANCODE_MINUS, NONE, "-" } }, "hello\nworld\n-" },
+        { "Command+A, Command+X",
+          { { SDL_SCANCODE_A, COMMAND, NULL }, { SDL_SCANCODE_X, COMMAND, NULL } }, "" },
     };
     for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
         char each[64], one[64], got[160], want[160];
-        sa_order_run(rows[i].mode, rows[i].p, true, each, sizeof each);
-        sa_order_run(rows[i].mode, rows[i].p, false, one, sizeof one);
+        sa_order_run(rows[i].p, true, each, sizeof each);
+        sa_order_run(rows[i].p, false, one, sizeof one);
         snprintf(got, sizeof got, "%s: %s | %s", rows[i].name, each, one);
         snprintf(want, sizeof want, "%s: %s | %s", rows[i].name, rows[i].want, rows[i].want);
         ASSERT_EQ_STR(got, want);
@@ -1763,7 +1638,6 @@ SUITE(adapter_sdl3) {
     RUN_TEST(sdl3_presses_with_other_modifiers_wait_for_the_next_frame);
     RUN_TEST(sdl3_press_queue_repeat_overflow_and_rebind);
     RUN_TEST(sdl3_text_typed_after_a_waiting_press_waits_with_it);
-    RUN_TEST(sdl3_an_edit_reads_the_same_at_any_pace);
     RUN_TEST(sdl3_a_press_that_types_no_text_has_a_frame_of_its_own);
     RUN_TEST(sdl3_text_beside_a_press_that_types_no_text_has_a_frame_of_its_own);
     RUN_TEST(sdl3_presses_inside_one_frame_keep_their_order);
