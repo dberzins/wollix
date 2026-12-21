@@ -1043,6 +1043,37 @@ TEST(span_back_stays_out_of_the_line_numbers) {
     wlx_context_destroy(&ctx);
 }
 
+// An unwrapped row is asked about up to the end of the character the view's
+// right edge falls in, so a character that starts exactly at that edge is
+// asked about too. Its background lies wholly outside the view: it draws
+// nothing and opens no clip.
+TEST(span_back_at_the_views_right_edge_draws_nothing) {
+    WLX_Context ctx;
+    sb_init(&ctx);
+    sb_reset(false);
+    sb_width = 217.0f;   // a text area of 200 px from x 9: column 40 starts at its edge
+    static char line[301];
+    memset(line, 'a', 300);
+    line[300] = 0;
+    sb_set(line);
+    for (size_t column = 39; column <= 40; column++) {
+        sb_mark(sb_one(column, 1));
+        sb_idle(&ctx);
+        sb_collect();
+        size_t clips = rec_count(WLX_CMD_SCISSOR_BEGIN);
+        if (column == 39) {
+            ASSERT_EQ_INT(1, sb_paint_count);   // the last column in view
+            SB_EXPECT_PAINT(0, sb_x(39), 4.0f, 5.0f);
+            ASSERT_EQ_INT(2, (long)clips);
+        } else {
+            ASSERT_EQ_INT(0, sb_paint_count);
+            ASSERT_EQ_INT(0, (long)rec_count_color(WLX_CMD_RECT, SB_CUR));
+            ASSERT_EQ_INT(1, (long)clips);      // the text's own
+        }
+    }
+    wlx_context_destroy(&ctx);
+}
+
 // No room for text: the callback is not asked.
 static void span_back_without_room_case(WLX_Context *ctx) {
     sb_set("one two");
@@ -1111,6 +1142,7 @@ SUITE(editor_span_back) {
     RUN_TEST(span_back_records_nothing_for_nothing);
     RUN_TEST(span_back_beside_text_colours);
     RUN_TEST(span_back_stays_out_of_the_line_numbers);
+    RUN_TEST(span_back_at_the_views_right_edge_draws_nothing);
     RUN_TEST(span_back_without_room);
     RUN_TEST(span_back_reads_this_frames_edit);
 }

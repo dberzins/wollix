@@ -334,6 +334,46 @@ TEST(wheel_reaches_the_field_under_the_pointer_while_another_is_focused) {
 // Not for it: while a press is held in the focused field (a selection passing
 // over), under an overlay, and when it is disabled. The panel takes the wheel in
 // the first and the last case.
+// A press elsewhere that ends over an editor (a slider dragged onto it) keeps
+// the wheel of its release frame from the editor: the press is its widget's
+// until that frame ends. The editor takes the wheel from the next frame on.
+static void ev_slider_frame(WLX_Context *ctx, char *buf, size_t *len, float *value,
+                            int my, bool down, bool clicked, float wheel) {
+    WLX_Input_State in = {0};
+    in.mouse_x = 100;
+    in.mouse_y = my;
+    in.mouse_down = down;
+    in.mouse_clicked = clicked;
+    in.wheel_delta = wheel;
+    in.preedit_cursor = in.preedit_sel_len = -1;
+    test_frame_begin_input(ctx, &in);
+    wlx_layout_begin(ctx, 2, WLX_VERT, .padding = 0, .gap = 0,
+        .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(30), WLX_SLOT_FLEX(1) });
+    wlx_slider(ctx, "", value, .height = 30);
+    wlx_editor(ctx, NULL, buf, 1024, len, .font_size = 10);
+    wlx_layout_end(ctx);
+    test_frame_end(ctx);
+}
+
+TEST(wheel_in_the_release_frame_of_a_press_elsewhere_stays_out_of_the_editor) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    static char buf[1024];
+    size_t len = ev_fill_lines(buf, sizeof buf, 60);
+    float value = 0.5f;
+    ev_slider_frame(&ctx, buf, &len, &value, 15, false, false, 0.0f);
+    ev_slider_frame(&ctx, buf, &len, &value, 15, true, true, 0.0f);     // press the slider
+    ev_slider_frame(&ctx, buf, &len, &value, 100, true, false, 0.0f);   // held, over the editor
+    ev_slider_frame(&ctx, buf, &len, &value, 100, false, false, -2.0f); // let go, with a wheel
+    WLX_Editor_State *st = ev_state(&ctx);
+    ASSERT_TRUE(st != NULL);
+    ASSERT_EQ_INT(0, (long)st->first_line);
+    ASSERT_EQ_F(st->y_frac, 0.0f, 0.001f);
+    ev_slider_frame(&ctx, buf, &len, &value, 100, false, false, -2.0f); // the next frame's wheel
+    ASSERT_TRUE(st->first_line > 0 || st->y_frac > 0.0f);
+    wlx_context_destroy(&ctx);
+}
+
 TEST(wheel_passes_by_a_field_that_is_not_under_the_pointer) {
     for (int textarea = 0; textarea < 2; textarea++) {
         for (int why = 0; why < 3; why++) {
@@ -1266,6 +1306,7 @@ SUITE(editor_view) {
     RUN_TEST(editor_wheel_unhovered_left_alone);
     RUN_TEST(wheel_reaches_the_field_under_the_pointer_while_another_is_focused);
     RUN_TEST(wheel_passes_by_a_field_that_is_not_under_the_pointer);
+    RUN_TEST(wheel_in_the_release_frame_of_a_press_elsewhere_stays_out_of_the_editor);
     RUN_TEST(editor_inside_scroll_panel_wheel_routing);
     RUN_TEST(editor_shift_wheel_scrolls_horizontally);
     RUN_TEST(editor_horizontal_wheel_scrolls_x);
