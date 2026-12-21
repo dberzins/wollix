@@ -955,13 +955,14 @@ their order is the text's.
 - **The web host** holds a modifier change back until the frame of the
   presses before it is written, and runs that frame at once when another
   press, or text, must wait for it, before that press types its text.
-- **SDL3** takes presses from its key events, each with the event's
-  modifiers, and cuts the text where the waiting presses begin.
-- **Raylib** takes presses from Raylib's key queue, which holds no
-  modifiers and no releases, and its text from a character queue that does
-  not interleave with it: see
-  [`wlx_process_raylib_input`](#wlx_process_raylib_input) for what it can
-  tell.
+- **SDL3 and Raylib** keep it with one key queue they share: each hands it
+  its presses, with their modifiers, and its text in the order they came,
+  and each frame takes the next batch from it. SDL3 takes presses from its
+  key events, each with the event's modifiers, and text from its text
+  events. Raylib takes presses from its key queue, which holds no modifiers
+  and no releases, and text from a character queue that does not interleave
+  with it: see [`wlx_process_raylib_input`](#wlx_process_raylib_input) for
+  what it can tell.
 
 A custom backend that reads the modifiers per frame keeps working as
 before; to follow the rule, it reads each press with the modifiers of its
@@ -4573,23 +4574,22 @@ before it read the queue; a quick tap inside one frame is then lost to it.
 Read keys through `wlx_is_key_pressed`, or with Raylib's own
 `IsKeyPressed`, which still works.
 
-Raylib passes no modifiers with its queue, so each press takes the
-modifiers held after the poll before, plus those pressed ahead of it in
-the same poll; one pressed after it is not its. A frame takes the presses
-that share their modifiers, no key twice, and either a run of presses that
-type text or one press that types no text, with no text; the rest wait for
-the next frames.
-What Raylib cannot tell is release order: a modifier let go within the
-same poll as a later press counts for that press (Ctrl up, then F, inside
-one poll, reads as Ctrl+F). A poll is a frame, or a slice of
+Each frame takes its batch of presses and text as every adapter does (see
+"Presses in the order they were made" under
+[`WLX_Input_State`](#wlx_input_state)); what is Raylib's own
+is how a press gets its modifiers and its text. Raylib passes no modifiers
+with its queue, so each press takes the modifiers held after the poll
+before, plus those pressed ahead of it in the same poll; one pressed after
+it is not its. What Raylib cannot tell is release order: a modifier let go
+within the same poll as a later press counts for that press (Ctrl up, then
+F, inside one poll, reads as Ctrl+F). A poll is a frame, or a slice of
 `wlx_raylib_wait_frame`.
 
-The text typed after a press that waits waits with it, and the text typed
-before or after a press that types no text has a frame of its own.
-Raylib's character queue does not interleave with its key queue, so a
-press's text is found by counting: within a poll, each key ahead of it that types a character
-takes the next one, keys Wollix does not map (the comma, the key beside
-the left Shift on ISO keyboards) included. A key types none with Ctrl
+Raylib's character queue does not interleave with its key queue, so the
+characters are put back between the presses by counting: within a poll,
+each key that types a character is followed by the next one, keys Wollix
+does not map (the comma, the key beside the left Shift on ISO keyboards)
+included. A key types none with Ctrl
 held, or Cmd on Apple, or the left Alt elsewhere, which is when GLFW
 delivers none; the right Alt is taken as AltGr, which types. Keypad keys
 are not counted: whether they type depends on Num Lock, which Raylib does
@@ -4671,8 +4671,8 @@ only the ones Wollix maps, so the application's own `IsKeyPressed` reads
 keep their edges), typed characters, a close request, a resize, a focus
 change and a content-scale change. The characters and key presses it
 takes from Raylib's queues while looking reach the next frames through
-`wlx_process_raylib_input`, and while key presses wait for frames of their
-own, or text waits after a press that types no text, it returns at once.
+`wlx_process_raylib_input`, and while key presses or text wait for frames
+of their own, it returns at once.
 
 **Frame time.** From the helper's first call on, the adapter reports frame
 time from its own clock (`GetTime`), the wait included, so timers see
@@ -5003,17 +5003,15 @@ mouse/keyboard state. Re-reads the window's display scale
 window coordinates to units through `SDL_RenderCoordinatesFromWindow`.
 
 Key presses come from the adapter's event watch, each with the modifiers
-of its own event (`key.mod`), not from the polled key state. A frame takes
-the presses that share their modifiers, no key twice, and either a run of
-presses that type text or one press that types no text; those modifiers
-are the frame's. The rest wait, in order, for the next frames, and the
-text typed after the first of them waits with them, so a frame never
-applies text typed after a key it does not report. A frame with a press
-that types no text takes no text: the text that came before that press has
-a frame of its own first, and the text after it the frame after it. So a key pressed and
-released between two frames is still reported, as pressed and no longer
-down, and Ctrl+F let go before its frame still reads as Ctrl+F. A frame
-with no press reads the held modifiers (`SDL_GetModState`).
+of its own event (`key.mod`), not from the polled key state, and wait with
+SDL's committed text, in the order they came, for the frames that take
+them; each frame takes its batch as every adapter does (see "Presses in
+the order they were made" under [`WLX_Input_State`](#wlx_input_state)).
+So a key pressed and released between two frames is still reported, as
+pressed and no longer down, and Ctrl+F let go before its frame still
+reads as Ctrl+F. A frame with no press reads the held modifiers
+(`SDL_GetModState`). A press made while 64 already wait is read from the
+polled state's edge.
 
 ### `wlx_backend_sdl3`
 
@@ -5074,8 +5072,7 @@ frame, as before. It acts on [`wlx_frame_delay`](#wlx_frame_delay):
 **No input is lost.** The event that ends the wait stays in the queue for
 the application's own `SDL_PollEvent` loop, and the adapter's event watch
 sees wheel, text and key events as they arrive, whoever pumps. While key
-presses wait for frames of their own, or text waits after a press that
-types no text, the helper returns at once.
+presses or text wait for frames of their own, the helper returns at once.
 
 **Frame time** needs nothing: the adapter's frame time is already the
 real time between frames, the wait included.
