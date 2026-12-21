@@ -1370,18 +1370,18 @@ TEST(sdl3_press_queue_repeat_overflow_and_rebind) {
     ASSERT_EQ_STR(sa_pressed(ctx), "");
     ASSERT_TRUE(ctx->input.keys_repeated[WLX_KEY_F]);
 
-    for (int i = 0; i < WLX_SDL3_PRESS_QUEUE + 6; i++)
+    for (int i = 0; i < WLX_KEY_QUEUE_PRESSES + 6; i++)
         sa_push_key(win, (i & 1) ? SDL_SCANCODE_G : SDL_SCANCODE_F, true, SDL_KMOD_NONE, false);
     sa_drain_events();
-    ASSERT_EQ_INT(g_wlx_sdl3.press_count, WLX_SDL3_PRESS_QUEUE);
-    ASSERT_TRUE(g_wlx_sdl3.press_overflow);
+    ASSERT_EQ_INT(g_wlx_sdl3.keys.press_count, WLX_KEY_QUEUE_PRESSES);
+    ASSERT_TRUE(g_wlx_sdl3.keys.press_overflow);
     wlx_process_sdl3_input(ctx);
-    ASSERT_FALSE(g_wlx_sdl3.press_overflow);
+    ASSERT_FALSE(g_wlx_sdl3.keys.press_overflow);
     ASSERT_EQ_STR(sa_pressed(ctx), "FG");
-    ASSERT_EQ_INT(g_wlx_sdl3.press_count, WLX_SDL3_PRESS_QUEUE - 2);
+    ASSERT_EQ_INT(g_wlx_sdl3.keys.press_count, WLX_KEY_QUEUE_PRESSES - 2);
 
     wlx_context_init_sdl3(ctx, win, SDL_GetRenderer(win));
-    ASSERT_EQ_INT(g_wlx_sdl3.press_count, 0);
+    ASSERT_EQ_INT(g_wlx_sdl3.keys.press_count, 0);
 
     wlx_context_destroy(ctx);
     free(ctx);
@@ -1428,7 +1428,7 @@ TEST(sdl3_text_typed_after_a_waiting_press_waits_with_it) {
     wlx_process_sdl3_input(ctx);
     ASSERT_EQ_STR(sa_pressed(ctx), "");
     ASSERT_EQ_STR(ctx->input.text_input, "");
-    ASSERT_EQ_INT((int)g_wlx_sdl3.text_len, 0);
+    ASSERT_EQ_INT((int)g_wlx_sdl3.keys.text_len, 0);
 
     wlx_context_destroy(ctx);
     free(ctx);
@@ -1522,7 +1522,7 @@ TEST(sdl3_a_press_that_types_no_text_has_a_frame_of_its_own) {
     ASSERT_EQ_INT((int)ctx->input.modifiers, WLX_MOD_CTRL);
     wlx_process_sdl3_input(ctx);
     ASSERT_FALSE(ctx->input.keys_pressed[WLX_KEY_X]);
-    ASSERT_EQ_INT(g_wlx_sdl3.press_count, 0);
+    ASSERT_EQ_INT(g_wlx_sdl3.keys.press_count, 0);
 
     wlx_context_destroy(ctx);
     free(ctx);
@@ -1558,7 +1558,7 @@ TEST(sdl3_text_beside_a_press_that_types_no_text_has_a_frame_of_its_own) {
     wlx_process_sdl3_input(ctx);
     ASSERT_EQ_INT(sa_only_pressed(ctx), WLX_KEY_BACKSPACE);
     ASSERT_EQ_STR(ctx->input.text_input, "");
-    ASSERT_EQ_INT((int)g_wlx_sdl3.text_len, 1);
+    ASSERT_EQ_INT((int)g_wlx_sdl3.keys.text_len, 1);
 
     wlx_request_frame_after(ctx, 5.0f);
     Uint64 t0 = SDL_GetTicks();
@@ -1587,7 +1587,7 @@ TEST(sdl3_text_beside_a_press_that_types_no_text_has_a_frame_of_its_own) {
     wlx_process_sdl3_input(ctx);
     ASSERT_EQ_INT(sa_only_pressed(ctx), WLX_KEY_NONE);
     ASSERT_EQ_STR(ctx->input.text_input, "");
-    ASSERT_EQ_INT((int)g_wlx_sdl3.text_len, 0);
+    ASSERT_EQ_INT((int)g_wlx_sdl3.keys.text_len, 0);
 
     wlx_context_destroy(ctx);
     free(ctx);
