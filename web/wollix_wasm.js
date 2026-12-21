@@ -61,7 +61,7 @@ const INPUT_TEXT_BYTES = 128;
 // burst needs more frames than that to run.
 const KEY_QUEUE_FRAMES = 64;
 const INPUT_PREEDIT_BYTES = 128;
-const WLX_KEY_COUNT = 64;
+export const WLX_KEY_COUNT = 64;
 
 // DOM wheel deltas arrive in pixels (deltaMode 0), lines (1), or pages (2).
 // The input contract carries float detents (1.0 = one notch); these divisors
@@ -423,6 +423,34 @@ export function wheelClaimed(claims, deltaX, deltaY) {
     return false;
 }
 
+// The input record the page's events write and writeInputState copies into
+// wasm memory each frame. Key presses and text do not go through it: they go
+// to the module's key queue as they come (keysPressed and textInput stay
+// empty).
+export function createInputRecord({ commandIsSuper = false, keyboardAway = false } = {}) {
+    return {
+        mouseX: 0, mouseY: 0,
+        mouseDown: false, prevMouseDown: false,
+        rightDown: false, prevRightDown: false,
+        middleDown: false, prevMiddleDown: false,
+        wheelDelta: 0, wheelDeltaX: 0,
+        keysDown: new Uint8Array(WLX_KEY_COUNT),
+        keysPressed: new Uint8Array(WLX_KEY_COUNT),
+        keysRepeated: new Uint8Array(WLX_KEY_COUNT),
+        modifiers: 0,
+        commandIsSuper,
+        keyboardAway,
+        textInput: "",
+        // Composition state (WLX_Input_State.preedit*): the whole current
+        // composition string, replaced on each update; empty = none. The
+        // cursor and clause are -1 (unknown): the caret sits at the string's
+        // end and no clause is marked.
+        preedit: "",
+        preeditCursor: -1,
+        preeditSel: -1,
+    };
+}
+
 // A key event's modifiers, as WLX_Key_Mod bits.
 export function readModifiers(e) {
     let mods = 0;
@@ -533,6 +561,135 @@ export function createKeyboard(env) {
         frameWritten() {
             if (!letGo) return false;
             release();
+            return true;
+        },
+    };
+}
+
+// The touch-action of a shared page's canvas while touch pans the page.
+const TOUCH_PANS = "pan-x pan-y pinch-zoom";
+
+// A page Wollix shares with other content, with no page in it: whether its
+// keyboard is away (the input record's keyboardAway), the Tab that comes in
+// and the one left to the browser, and whether touch pans the page or presses
+// Wollix. The page supplies env:
+//   input              the input record it writes into wasm memory
+//   setButton(b, down) a pointer button of the record
+//   setTouchAction(v)  the canvas's touch-action
+//   focusLost()        the keyboard lets go of what is held once a frame read it
+//   wake()             the loop runs a frame
+//
+// The canvas starts with the page's panning and zoom, so a swipe that starts
+// on it moves the page. A tap engages it: the canvas then takes every touch,
+// as on a full page, until it loses the keyboard or a press lands elsewhere in
+// its document. The browser reads the value when a gesture starts, so it
+// changes between gestures. Until then a touch or pen press is held back: the
+// browser decides whether it is a swipe only after the finger has moved, and
+// the frames in between would press whatever is under it (a field taking the
+// focus, a slider jumping to the finger). A press that ends on the canvas is a
+// tap: it is delivered then, and its release with the next frame. A swipe the
+// page took ends in pointercancel and delivers nothing.
+//
+// Tab: past the ring's first or last stop (the core does not claim that Tab)
+// the browser moves the focus on. Coming in, the keydown went to whatever had
+// the focus; the canvas gets the focus, then the keyup, which delivers one
+// Tab, with Shift as the keyup has it.
+export function createSharedPage(env) {
+    const input = env.input;
+    let touchEngaged = false;
+    let heldPress = -1;         // the button of a press held back, -1 for none
+    let tapRelease = -1;        // the button of a tap delivered, released after the next frame
+    let tabEntry = false;       // the canvas got the focus; no key went down since
+    let leavingByTab = false;   // a Tab was left to the browser at the ring's edge
+
+    function engage(on) {
+        touchEngaged = on;
+        env.setTouchAction(on ? "none" : TOUCH_PANS);
+    }
+    engage(false);
+
+    return {
+        // A press on the canvas. One delivered brings the keyboard back at
+        // once: the focus that follows from it may come frames later (Firefox
+        // moves it into a frame asynchronously), and frames that ran the press
+        // with the keyboard still away would let go of the field it focused.
+        pointerDown(e) {
+            if (e.pointerType !== "mouse" && !touchEngaged) {
+                heldPress = e.button;
+                return;
+            }
+            env.setButton(e.button, true);
+            input.keyboardAway = false;
+        },
+        // A press that ends on the canvas. One held back was a tap: delivered
+        // now, released after the next frame. A touch or a pen that ends here
+        // was a tap or a drag the page left to Wollix, and engages the canvas;
+        // one the page took as a swipe ends in pointercancel instead.
+        pointerUp(e) {
+            if (heldPress >= 0) {
+                env.setButton(heldPress, true);
+                tapRelease = heldPress;
+                heldPress = -1;
+                input.keyboardAway = false;
+            } else {
+                env.setButton(e.button, false);
+            }
+            if (e.pointerType !== "mouse" && !touchEngaged) engage(true);
+        },
+        // The browser took the pointer away: a press held back was the page's.
+        pointerCancel() {
+            heldPress = -1;
+        },
+        // A press landed elsewhere in the canvas's document.
+        pressElsewhere() {
+            if (touchEngaged) engage(false);
+        },
+        // The canvas got the browser's focus from outside (not from its proxy):
+        // the keyboard is back, and the Tab that may have brought it is
+        // delivered with its keyup.
+        canvasFocused() {
+            input.keyboardAway = false;
+            leavingByTab = false;
+            tabEntry = true;
+        },
+        // A key went down: the focus came by no Tab.
+        keyDown() {
+            tabEntry = false;
+        },
+        // A Tab's keyup: true when it delivers the Tab that brought the focus
+        // in. Alt+Tab and Ctrl+Tab bring the window or the browser tab back;
+        // their Tab is no move into the canvas.
+        tabUp(e) {
+            if (!tabEntry) return false;
+            tabEntry = false;
+            return !e.ctrlKey && !e.altKey && !e.metaKey;
+        },
+        // A Tab was left to the browser at the ring's edge.
+        tabLeft() {
+            leavingByTab = true;
+        },
+        // The focus is going because a Tab was left to the browser.
+        leavingByTab() {
+            return leavingByTab;
+        },
+        // The canvas and its proxy both lost the browser's focus: the keys are
+        // let go, the keyboard is away and the core drops its own focus; touch
+        // pans the page again until the next tap.
+        keyboardLeft() {
+            leavingByTab = false;
+            tabEntry = false;
+            if (touchEngaged) engage(false);
+            if (input.keyboardAway) return;
+            env.focusLost();
+            input.keyboardAway = true;
+            env.wake();
+        },
+        // A frame's input was written. True when a tap's release follows, for
+        // the next frame to report it.
+        frameWritten() {
+            if (tapRelease < 0) return false;
+            env.setButton(tapRelease, false);
+            tapRelease = -1;
             return true;
         },
     };
@@ -749,29 +906,12 @@ async function main() {
     let proxyComposing = false;   // between compositionstart and compositionend
     let proxyDiscardEnd = false;  // the core ended this composition itself: its end text is not a commit
 
-    // Shared state written by DOM events, read by writeInputToWasm()
-    const input = {
-        mouseX: 0, mouseY: 0,
-        mouseDown: false, prevMouseDown: false,
-        rightDown: false, prevRightDown: false,
-        middleDown: false, prevMiddleDown: false,
-        wheelDelta: 0, wheelDeltaX: 0,
-        keysDown: new Uint8Array(WLX_KEY_COUNT),
-        keysPressed: new Uint8Array(WLX_KEY_COUNT),
-        keysRepeated: new Uint8Array(WLX_KEY_COUNT),
-        modifiers: 0,
+    // Shared state written by DOM events, read by writeInputToWasm(). A shared
+    // page's canvas starts without the keyboard.
+    const input = createInputRecord({
         commandIsSuper: isApplePlatform(navigator.platform),
-        // A shared page's canvas starts without the keyboard.
         keyboardAway: shared,
-        textInput: "",
-        // Composition state (WLX_Input_State.preedit*): the whole current
-        // composition string, replaced on each update; empty = none. The
-        // cursor and clause are -1 (unknown): the caret sits at the string's
-        // end and no clause is marked.
-        preedit: "",
-        preeditCursor: -1,
-        preeditSel: -1,
-    };
+    });
 
     // The proxy's composition and text events. compositionupdate carries the
     // whole current string (state, like SDL's editing event); compositionend
@@ -1790,28 +1930,15 @@ async function main() {
     // instead of leaving a button stuck down. touch-action: none stops the
     // browser from panning/zooming the page on touch drags.
     //
-    // A shared page's canvas starts with the page's panning and zoom, so a
-    // swipe that starts on it moves the page. A tap engages it: the canvas
-    // then takes every touch, as on a full page, until it loses the keyboard
-    // or a press lands elsewhere in its document. The browser reads the value
-    // when a gesture starts, so it changes between gestures.
-    //
-    // Until then a touch or pen press is held back: the browser decides
-    // whether it is a swipe only after the finger has moved, and the frames
-    // in between would press whatever is under it (a field taking the focus,
-    // a slider jumping to the finger). A press that ends on the canvas is a
-    // tap: it is delivered then, and its release with the next frame. A
-    // swipe the page took ends in pointercancel and delivers nothing.
-    const TOUCH_PANS = "pan-x pan-y pinch-zoom";
-    let touchEngaged = false;
-    let heldPress = -1;      // the button of a press held back, -1 for none
-    let tapRelease = -1;     // the button of a tap delivered, released after the next frame
-    function setTouchEngaged(on) {
-        touchEngaged = on;
-        canvas.style.touchAction = on ? "none" : TOUCH_PANS;
-    }
-    if (shared) setTouchEngaged(false);
-    else canvas.style.touchAction = "none";
+    // A shared page's touch, keyboard and Tab: createSharedPage.
+    const sharedPage = shared ? createSharedPage({
+        input,
+        setButton: (button, down) => setPointerButton(button, down),
+        setTouchAction: (value) => { canvas.style.touchAction = value; },
+        focusLost: () => keyboard.focusLost(),
+        wake: () => wake(),
+    }) : null;
+    if (!shared) canvas.style.touchAction = "none";
 
     function updatePointerPos(e) {
         const rect = canvas.getBoundingClientRect();
@@ -1833,12 +1960,8 @@ async function main() {
     // still away would let go of the field it focused.
     listen(canvas, "pointerdown", (e) => {
         updatePointerPos(e);
-        if (shared && e.pointerType !== "mouse" && !touchEngaged) {
-            heldPress = e.button;
-        } else {
-            setPointerButton(e.button, true);
-            if (shared) input.keyboardAway = false;
-        }
+        if (sharedPage !== null) sharedPage.pointerDown(e);
+        else setPointerButton(e.button, true);
         try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* capture unsupported */ }
         // While a text field has focus the proxy must keep the browser's
         // focus through canvas clicks, or a click mid-composition would blur
@@ -1850,33 +1973,22 @@ async function main() {
 
     listen(canvas, "pointerup", (e) => {
         updatePointerPos(e);
-        if (heldPress >= 0) {
-            setPointerButton(heldPress, true);
-            tapRelease = heldPress;
-            heldPress = -1;
-            input.keyboardAway = false;
-        } else {
-            setPointerButton(e.button, false);
-        }
-        // A touch that ends here was a tap or a drag the page left to Wollix;
-        // one the page took as a swipe ends in pointercancel instead. A pen
-        // counts too: where the browser pans the page with a pen, as with a
-        // finger, touch-action decides for it as well.
-        if (shared && e.pointerType !== "mouse" && !touchEngaged) setTouchEngaged(true);
+        if (sharedPage !== null) sharedPage.pointerUp(e);
+        else setPointerButton(e.button, false);
     });
 
     // The browser took the pointer away (touch became a scroll, the window
     // lost the device): release every button so nothing stays latched. A
     // press held back is dropped: the page took it.
     listen(canvas, "pointercancel", () => {
-        heldPress = -1;
+        if (sharedPage !== null) sharedPage.pointerCancel();
         input.mouseDown = false;
         input.rightDown = false;
         input.middleDown = false;
     });
     if (shared) {
         document.addEventListener("pointerdown", (e) => {
-            if (touchEngaged && e.target !== canvas) setTouchEngaged(false);
+            if (e.target !== canvas) sharedPage.pressElsewhere();
         }, { capture: true });
     }
 
@@ -1966,14 +2078,6 @@ async function main() {
         }
     }
 
-    // A shared page's Tab. Past the ring's first or last stop (the core does
-    // not claim that Tab) the browser moves the focus on, from the canvas: a
-    // move that started at the proxy would land back on the canvas. Coming in,
-    // the keydown went to whatever had the focus; the canvas gets the focus,
-    // then the keyup, which delivers one Tab, with Shift as the keyup has it.
-    let tabEntry = false;       // the canvas got the focus; no key went down since
-    let leavingByTab = false;   // a Tab was left to the browser at the ring's edge
-
     function focusCanvas() {
         try { canvas.focus({ preventScroll: true }); } catch (_) { canvas.focus(); }
     }
@@ -1986,26 +2090,23 @@ async function main() {
         if (!shared || e.key !== "Tab") return false;
         runWaitingKeys();
         if (e.ctrlKey || e.altKey || e.metaKey || (e.shiftKey ? claims.shiftTab : claims.tab)) return false;
-        leavingByTab = true;
+        // The browser moves the focus on from the canvas: a move that started
+        // at the proxy would land back on the canvas.
+        sharedPage.tabLeft();
         if (document.activeElement === proxy) focusCanvas();
         return true;
     }
 
     function onKeyDown(e) {
         copiedByKey = null;
-        tabEntry = false;
+        if (sharedPage !== null) sharedPage.keyDown();
         keyboard.keydown(e);
     }
 
     function onKeyUp(e) {
         keyboard.keyup(e);
-        // Alt+Tab and Ctrl+Tab bring the window or the browser tab back; their
-        // Tab is no move into the canvas.
-        if (shared && tabEntry && e.key === "Tab") {
-            tabEntry = false;
-            if (!e.ctrlKey && !e.altKey && !e.metaKey) {
-                keyPress(WLX_KEY.TAB, readModifiers(e));
-            }
+        if (sharedPage !== null && e.key === "Tab" && sharedPage.tabUp(e)) {
+            keyPress(WLX_KEY.TAB, readModifiers(e));
         }
     }
 
@@ -2019,20 +2120,11 @@ async function main() {
     // losing it lets go of the keys and sets keyboard_away, and the core drops
     // its own focus; touch then pans the page again until the next tap. A move
     // between the two is neither.
-    function keyboardLeft() {
-        leavingByTab = false;
-        tabEntry = false;
-        if (touchEngaged) setTouchEngaged(false);
-        if (input.keyboardAway) return;
-        keyboard.focusLost();
-        input.keyboardAway = true;
-        wake();
-    }
     function onSharedBlur(e) {
         const to = e.relatedTarget;
         if (to === canvas || to === proxy) return;
-        if (to !== null || leavingByTab) {
-            keyboardLeft();
+        if (to !== null || sharedPage.leavingByTab()) {
+            sharedPage.keyboardLeft();
             return;
         }
         // Nothing in this document took the focus. A click on content that
@@ -2043,7 +2135,7 @@ async function main() {
         setTimeout(() => {
             const at = document.activeElement;
             if (at !== canvas && at !== proxy) {
-                keyboardLeft();
+                sharedPage.keyboardLeft();
                 return;
             }
             if (document.hasFocus()) return;
@@ -2051,15 +2143,13 @@ async function main() {
             try {
                 aroundHasIt = window.top !== window.self && window.top.document.hasFocus();
             } catch (_) { /* another origin */ }
-            if (aroundHasIt) keyboardLeft();
+            if (aroundHasIt) sharedPage.keyboardLeft();
         }, 0);
     }
     if (shared) {
         listen(canvas, "focus", (e) => {
             if (e.relatedTarget === proxy) return;
-            input.keyboardAway = false;
-            leavingByTab = false;
-            tabEntry = true;
+            sharedPage.canvasFocused();
         });
         listen(canvas, "blur", onSharedBlur);
         listen(proxy, "blur", onSharedBlur);
@@ -2115,11 +2205,7 @@ async function main() {
         // The modifiers held: a frame that takes key presses from the queue
         // reads the ones they were made with instead.
         writeInputState(memory.buffer, inputPtr, input);
-        if (tapRelease >= 0) {
-            setPointerButton(tapRelease, false);
-            tapRelease = -1;
-            wake();     // the next frame reports the tap's release
-        }
+        if (sharedPage !== null && sharedPage.frameWritten()) wake();     // the next frame reports the tap's release
         if (keyboard.frameWritten()) wake();     // the next frame reports them up
     }
 

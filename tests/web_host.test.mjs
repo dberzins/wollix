@@ -2,14 +2,16 @@
 // a browser: the frame scheduler on a fake clock and fake timers, the command
 // key on platform names, the list of kept shortcuts on plain event records, the
 // input writer on a plain ArrayBuffer, the advances algorithm on stub
-// measures, a shared page's mode and input claims, and the keyboard's browser
-// facts on plain event records. Run by `make test`.
+// measures, a shared page's mode and input claims, the keyboard's browser facts
+// on plain event records, and a shared page's touch, keyboard and Tab. Run by
+// `make test`.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
     createScheduler, createShortcutList, isApplePlatform, writeInputState, fillAdvances, INPUT_OFFSETS,
-    pageMode, decodeClaims, wheelClaimed, createKeyboard, WLX_KEY, WLX_MOD,
+    pageMode, decodeClaims, wheelClaimed, createKeyboard, createSharedPage, createInputRecord,
+    WLX_KEY, WLX_KEY_COUNT, WLX_MOD,
 } from "../web/wollix_wasm.js";
 
 // ----------------------------------------------------------------------------
@@ -151,20 +153,7 @@ test("continuous mode ignores the schedule; a hold requests no frame", () => {
 // The input writer
 // ----------------------------------------------------------------------------
 
-function freshInput() {
-    return {
-        mouseX: 0, mouseY: 0,
-        mouseDown: false, prevMouseDown: false,
-        rightDown: false, prevRightDown: false,
-        middleDown: false, prevMiddleDown: false,
-        wheelDelta: 0, wheelDeltaX: 0,
-        keysDown: new Uint8Array(64), keysPressed: new Uint8Array(64),
-        keysRepeated: new Uint8Array(64),
-        modifiers: 0,
-        textInput: "", preedit: "", preeditCursor: -1, preeditSel: -1,
-        keyboardAway: false,
-    };
-}
+const freshInput = () => createInputRecord();
 
 test("a click is the frame a button went down; the next frame holds it", () => {
     const buf = new ArrayBuffer(2048);
@@ -270,9 +259,8 @@ test("committed text past its field is cut at a sequence boundary and terminated
 // The shortcuts kept from the browser
 // ----------------------------------------------------------------------------
 
-// Key codes of wollix.h (tools/web_check.py holds the host's table to them).
-const KEY = { NONE: 0, ENTER: 2, SPACE: 5, A: 10, C: 12, F: 15, G: 16, V: 31, X: 33, Z: 35,
-              0: 36, 9: 45, DELETE: 46, F3: 53, F5: 55, INSERT: 63, COUNT: 64 };
+// The host's key codes (tools/web_check.py holds them to wollix.h).
+const KEY = { ...WLX_KEY, COUNT: WLX_KEY_COUNT };
 
 // The modifiers of a keydown event, held ones named: "ctrl shift".
 function held(names) {
@@ -446,7 +434,7 @@ test("a wheel is claimed by the direction of each moving component", () => {
 // ----------------------------------------------------------------------------
 
 function keyboardWith(env = {}) {
-    const input = { keysDown: new Uint8Array(64), keysRepeated: new Uint8Array(64), modifiers: 0 };
+    const input = createInputRecord();
     const log = { presses: [], texts: [], clipboard: 0 };
     const keyboard = createKeyboard({
         input,
@@ -579,4 +567,108 @@ test("a shared page's Tab left to the browser goes no further", () => {
     assert.equal(e.prevented, false);
     assert.equal(input.keysDown[WLX_KEY.TAB], 0);
     assert.equal(input.modifiers, WLX_MOD.SHIFT, "its modifiers are still read");
+});
+
+// ----------------------------------------------------------------------------
+// A shared page: touch, the keyboard coming and going, Tab
+// ----------------------------------------------------------------------------
+
+function sharedPageWith() {
+    const input = createInputRecord({ keyboardAway: true });
+    const log = { buttons: [], touchAction: [], focusLost: 0, wakes: 0 };
+    const page = createSharedPage({
+        input,
+        setButton: (button, down) => log.buttons.push([button, down]),
+        setTouchAction: (value) => log.touchAction.push(value),
+        focusLost: () => { log.focusLost++; },
+        wake: () => { log.wakes++; },
+    });
+    return { page, input, log };
+}
+const touch = (button = 0) => ({ pointerType: "touch", button });
+const mouse = (button = 0) => ({ pointerType: "mouse", button });
+
+test("a shared canvas starts with the page's panning", () => {
+    const { log } = sharedPageWith();
+    assert.deepEqual(log.touchAction, ["pan-x pan-y pinch-zoom"]);
+});
+
+test("a touch press is held back, and a tap delivers it, released after the next frame", () => {
+    const { page, input, log } = sharedPageWith();
+    page.pointerDown(touch());
+    assert.deepEqual(log.buttons, [], "the browser may still take it as a swipe");
+    assert.equal(input.keyboardAway, true);
+    page.pointerUp(touch());
+    assert.deepEqual(log.buttons, [[0, true]]);
+    assert.equal(input.keyboardAway, false);
+    assert.deepEqual(log.touchAction.at(-1), "none", "the tap engages the canvas");
+    assert.equal(page.frameWritten(), true);
+    assert.deepEqual(log.buttons.at(-1), [0, false]);
+    assert.equal(page.frameWritten(), false);
+});
+
+test("once engaged, a touch press is delivered at once, until a press lands elsewhere", () => {
+    const { page, log } = sharedPageWith();
+    page.pointerDown(touch());
+    page.pointerUp(touch());
+    page.frameWritten();
+    log.buttons.length = 0;
+    page.pointerDown(touch());
+    assert.deepEqual(log.buttons, [[0, true]]);
+    page.pressElsewhere();
+    assert.deepEqual(log.touchAction.at(-1), "pan-x pan-y pinch-zoom");
+});
+
+test("a swipe the page took delivers nothing", () => {
+    const { page, log } = sharedPageWith();
+    page.pointerDown(touch());
+    page.pointerCancel();
+    page.pointerUp(touch());
+    assert.deepEqual(log.buttons, [[0, false]], "only the release of a press never made");
+});
+
+test("a mouse press is delivered at once and brings the keyboard back", () => {
+    const { page, input, log } = sharedPageWith();
+    page.pointerDown(mouse());
+    assert.deepEqual(log.buttons, [[0, true]]);
+    assert.equal(input.keyboardAway, false);
+});
+
+// Not decided yet: a press whose focus never arrives (a page that cancels the
+// canvas's mousedown) leaves the keyboard here until a blur says otherwise.
+test("a press brings the keyboard back before its focus, and nothing takes it away again but a blur", () => {
+    const { page, input } = sharedPageWith();
+    page.pointerDown(mouse());
+    assert.equal(input.keyboardAway, false);
+    page.pointerUp(mouse());
+    assert.equal(input.keyboardAway, false);
+});
+
+test("the Tab that brought the focus in is delivered with its keyup, unless a key came first", () => {
+    const { page, input } = sharedPageWith();
+    page.canvasFocused();
+    assert.equal(input.keyboardAway, false);
+    assert.equal(page.tabUp({}), true);
+    assert.equal(page.tabUp({}), false, "once");
+    page.canvasFocused();
+    page.keyDown();
+    assert.equal(page.tabUp({}), false);
+    page.canvasFocused();
+    assert.equal(page.tabUp({ altKey: true }), false, "Alt+Tab brought the window back");
+});
+
+test("the keyboard leaving lets go of the keys, sets it away and pans again", () => {
+    const { page, input, log } = sharedPageWith();
+    page.pointerDown(touch());
+    page.pointerUp(touch());
+    page.tabLeft();
+    assert.equal(page.leavingByTab(), true);
+    page.keyboardLeft();
+    assert.equal(input.keyboardAway, true);
+    assert.equal(log.focusLost, 1);
+    assert.equal(log.wakes, 1);
+    assert.equal(page.leavingByTab(), false);
+    assert.deepEqual(log.touchAction.at(-1), "pan-x pan-y pinch-zoom");
+    page.keyboardLeft();
+    assert.equal(log.focusLost, 1, "away already: nothing more");
 });
