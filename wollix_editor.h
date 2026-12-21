@@ -3118,30 +3118,6 @@ static bool wlx_editor_span_record(const WLX_Editor_Call *f,
     return true;
 }
 
-// The rectangle behind the bytes [lo, hi) of the arguments' record, the one a
-// selection of those bytes has: the record's height, between the two x the
-// edge rule gives (wlx_text_record_x_at), both stored or both measured. False
-// when the range has no width.
-static bool wlx_text_span_rect(const WLX_Text_Span_Draw_Args *a, size_t lo, size_t hi,
-    WLX_Rect *out)
-{
-    if (lo >= hi) return false;
-    const WLX_Text_Line_Record *line = a->line;
-    size_t start = line->visible_start;
-    float x0 = 0.0f, x1 = 0.0f;
-    bool stored = a->entry != NULL
-        && wlx_text_record_x_at(NULL, a->entry, start, lo, &x0)
-        && wlx_text_record_x_at(NULL, a->entry, start, hi, &x1);
-    if (!stored) {
-        WLX_Text_Measure_Args m = { a->ctx, a->text, a->len, a->ts, a->tab_advance, line->line_h };
-        if (!wlx_text_record_x_at(&m, NULL, start, lo, &x0)
-            || !wlx_text_record_x_at(&m, NULL, start, hi, &x1)) return false;
-    }
-    if (x1 <= x0) return false;
-    *out = (WLX_Rect){ line->origin_x + x0, line->origin_y, x1 - x0, line->line_h };
-    return true;
-}
-
 // Where the stored units that end at or before x, from the record's start, end
 // themselves; the record's start when there is none. Stored advances never
 // decrease, so it is looked up.
@@ -3214,8 +3190,10 @@ static void wlx_editor_draw_backgrounds(const WLX_Editor_Call *f,
             size_t hi = wlx_text_unit_ceil(doc, len, pos);
             if (hi > ve) hi = ve;
             painted = hi;
-            WLX_Rect r;
-            if (!wlx_text_span_rect(&args, lo, hi, &r)) continue;
+            // The rectangle a selection of the same bytes has.
+            float x0, x1;
+            if (!wlx_text_range_extents(&f->margs, f->geom, &lines[i], lo, hi, &x0, &x1)) continue;
+            WLX_Rect r = { lines[i].origin_x + x0, lines[i].origin_y, x1 - x0, lines[i].line_h };
             if (r.x >= band.x + band.w || r.x + r.w <= band.x) continue;
             if (!clipped) {
                 sc = wlx_scissor_scope_begin(f->ctx, band);

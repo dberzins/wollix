@@ -896,7 +896,7 @@ TEST(span_back_is_the_selections_rectangle) {
 // A row without stored advances measures both edges from the row's start: tab
 // stops count, and a run keeps the spacing a sum of its parts would lose. No
 // other test gets here, since the editor stores every row it shows, so the
-// rectangle is asked for directly.
+// extents a background shares with the selection are asked for directly.
 TEST(span_back_measures_a_row_without_stored_advances) {
     WLX_Context ctx;
     sb_init(&ctx);
@@ -911,14 +911,9 @@ TEST(span_back_measures_a_row_without_stored_advances) {
     rec.origin_x = 9.0f;
     rec.origin_y = 4.0f;
     rec.line_h = 10.0f;
-    WLX_Text_Span_Draw_Args args;
-    memset(&args, 0, sizeof(args));
-    args.ctx = &ctx;
-    args.text = sb_doc;
-    args.len = sb_len;
-    args.line = &rec;
-    args.ts.font_size = 10;
-    args.tab_advance = 20.0f;
+    WLX_Text_Style ts = {0};
+    ts.font_size = 10;
+    WLX_Text_Measure_Args m = { &ctx, sb_doc, sb_len, ts, 20.0f, rec.line_h };
     static const struct { size_t lo, hi; float x, w; } cases[] = {
         { 1, 2, 0.0f, 5.25f },     // A
         { 2, 4, 5.25f, 8.0f },     // VA, in a run of 13.25
@@ -926,12 +921,13 @@ TEST(span_back_measures_a_row_without_stored_advances) {
         { 5, 7, 20.0f, 9.25f },    // To
         { 1, 7, 0.0f, 29.25f },
     };
-    WLX_Rect got;
+    float x0, x1;
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        ASSERT_TRUE(wlx_text_span_rect(&args, cases[i].lo, cases[i].hi, &got));
-        ASSERT_EQ_RECT(got, ((WLX_Rect){ 9.0f + cases[i].x, 4.0f, cases[i].w, 10.0f }), 0.01f);
+        ASSERT_TRUE(wlx_text_range_extents(&m, NULL, &rec, cases[i].lo, cases[i].hi, &x0, &x1));
+        ASSERT_EQ_F(x0, cases[i].x, 0.01f);
+        ASSERT_EQ_F(x1 - x0, cases[i].w, 0.01f);
     }
-    ASSERT_FALSE(wlx_text_span_rect(&args, 3, 3, &got));
+    ASSERT_FALSE(wlx_text_range_extents(&m, NULL, &rec, 3, 3, &x0, &x1));
     sb_kern = false;
     wlx_context_destroy(&ctx);
 }
