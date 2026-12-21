@@ -874,7 +874,7 @@ TEST(raylib_wait_returns_at_once_while_a_press_is_carried) {
     (void)wlx_raylib_take_queues();
     wlx_process_raylib_input(&ctx);                       // takes F; G is carried
     ASSERT_TRUE(ctx.input.keys_pressed[WLX_KEY_F]);
-    ASSERT_EQ_INT(1, g_wlx_raylib_frame.press_count);
+    ASSERT_EQ_INT(1, g_wlx_raylib_frame.keys.press_count);
     rl.clock += RL_FRAME;                                 // EndDrawing's poll: keys held,
     PollInputEvents();                                    // no edge, nothing queued
     wlx_request_frame_after(&ctx, 5.0f);
@@ -903,8 +903,8 @@ TEST(raylib_wait_returns_at_once_while_text_is_held_back) {
     wlx_process_raylib_input(&ctx);
     ASSERT_TRUE(ctx.input.keys_pressed[WLX_KEY_BACKSPACE]);
     ASSERT_EQ_STR("", ctx.input.text_input);
-    ASSERT_EQ_INT(0, g_wlx_raylib_frame.press_count);
-    ASSERT_EQ_INT(1, g_wlx_raylib_frame.char_count);
+    ASSERT_EQ_INT(0, g_wlx_raylib_frame.keys.press_count);
+    ASSERT_EQ_INT(1, (int)g_wlx_raylib_frame.keys.text_len);
     rl.clock += RL_FRAME;                                 // EndDrawing's poll: nothing new
     PollInputEvents();
     wlx_request_frame_after(&ctx, 5.0f);
@@ -914,6 +914,49 @@ TEST(raylib_wait_returns_at_once_while_text_is_held_back) {
     wlx_process_raylib_input(&ctx);
     ASSERT_FALSE(ctx.input.keys_pressed[WLX_KEY_BACKSPACE]);
     ASSERT_EQ_STR(",", ctx.input.text_input);
+    wlx_context_destroy(&ctx);
+}
+
+// A press the queue has no room for is read from its polled edge on the
+// frame that finds the queue full, as on SDL3: 64 presses over four polls
+// fill the queue, and Z, still held in the fifth, is the 65th.
+TEST(raylib_a_press_past_the_queue_is_read_from_its_edge) {
+    WLX_Context ctx;
+    rl_reset();
+    ra_ctx_init(&ctx);
+    static const int sixteen[16] = { KEY_A, KEY_B, KEY_C, KEY_D, KEY_E, KEY_F, KEY_G, KEY_H,
+                                     KEY_I, KEY_J, KEY_K, KEY_L, KEY_M, KEY_N, KEY_O, KEY_P };
+    for (int poll = 0; poll < 4; poll++)
+        for (int i = 0; i < 16; i++) rl_push(0.10 + 0.01 * poll, EV_KEY_DOWN, sixteen[i], 0, 0);
+    rl_push(0.14, EV_KEY_DOWN, KEY_Z, 0, 0);
+    rl_push(9.00, EV_OTHER, 0, 0, 0);
+    for (int poll = 0; poll < 5; poll++) {
+        rl.clock = 0.10 + 0.01 * poll;          // a wait helper's slices, no frame
+        PollInputEvents();
+        (void)wlx_raylib_take_queues();
+    }
+    wlx_process_raylib_input(&ctx);
+    ASSERT_TRUE(ctx.input.keys_pressed[WLX_KEY_Z]);
+    ASSERT_TRUE(ctx.input.keys_pressed[WLX_KEY_A]);
+    wlx_context_destroy(&ctx);
+}
+
+// Text typed over several polls before a frame waits for it up to what one
+// frame's text holds (127 bytes), as on SDL3: 80 characters, 16 a poll.
+TEST(raylib_text_over_several_polls_waits_up_to_a_frames_text) {
+    WLX_Context ctx;
+    rl_reset();
+    ra_ctx_init(&ctx);
+    for (int poll = 0; poll < 5; poll++)
+        for (int i = 0; i < 16; i++) rl_push(0.10 + 0.01 * poll, EV_CHAR, 'x', 0, 0);
+    rl_push(9.00, EV_OTHER, 0, 0, 0);
+    for (int poll = 0; poll < 5; poll++) {
+        rl.clock = 0.10 + 0.01 * poll;
+        PollInputEvents();
+        (void)wlx_raylib_take_queues();
+    }
+    wlx_process_raylib_input(&ctx);
+    ASSERT_EQ_INT(80, (long)strlen(ctx.input.text_input));
     wlx_context_destroy(&ctx);
 }
 
@@ -929,11 +972,11 @@ TEST(raylib_rebind_forgets_taken_presses) {
     rl_push(0.0, EV_CHAR, 'f', 0, 0);
     PollInputEvents();
     (void)wlx_raylib_take_queues();
-    ASSERT_EQ_INT(2, g_wlx_raylib_frame.press_count);
-    ASSERT_EQ_INT(1, g_wlx_raylib_frame.char_count);
+    ASSERT_EQ_INT(2, g_wlx_raylib_frame.keys.press_count);
+    ASSERT_EQ_INT(1, (int)g_wlx_raylib_frame.keys.text_len);
     wlx_context_init_raylib(&ctx);
-    ASSERT_EQ_INT(0, g_wlx_raylib_frame.press_count);
-    ASSERT_EQ_INT(0, g_wlx_raylib_frame.char_count);
+    ASSERT_EQ_INT(0, g_wlx_raylib_frame.keys.press_count);
+    ASSERT_EQ_INT(0, (int)g_wlx_raylib_frame.keys.text_len);
     ASSERT_EQ_INT(WLX_MOD_CTRL, (int)g_wlx_raylib_frame.held_last);   // Ctrl is still down
     wlx_context_destroy(&ctx);
 }
@@ -972,7 +1015,7 @@ TEST(raylib_text_typed_in_a_later_poll_waits_with_a_waiting_press) {
     ASSERT_EQ_STR("z", ctx.input.text_input);
     wlx_process_raylib_input(&ctx);
     ASSERT_EQ_STR("", ctx.input.text_input);
-    ASSERT_EQ_INT(0, g_wlx_raylib_frame.char_count);
+    ASSERT_EQ_INT(0, (int)g_wlx_raylib_frame.keys.text_len);
     wlx_context_destroy(&ctx);
 }
 
@@ -1749,6 +1792,8 @@ SUITE(adapter_raylib) {
     RUN_TEST(raylib_wait_keeps_presses_and_returns_for_a_carried_one);
     RUN_TEST(raylib_wait_returns_at_once_while_a_press_is_carried);
     RUN_TEST(raylib_wait_returns_at_once_while_text_is_held_back);
+    RUN_TEST(raylib_a_press_past_the_queue_is_read_from_its_edge);
+    RUN_TEST(raylib_text_over_several_polls_waits_up_to_a_frames_text);
     RUN_TEST(raylib_rebind_forgets_taken_presses);
     RUN_TEST(raylib_text_typed_in_a_later_poll_waits_with_a_waiting_press);
     RUN_TEST(raylib_presses_the_application_took_are_read_from_the_key_state);

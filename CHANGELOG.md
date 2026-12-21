@@ -121,6 +121,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   The three adapters follow it (under Fixed). `WLX_Input_State` keeps its layout,
   and no contract version changes: a custom backend that reads the modifiers per
   frame behaves as before.
+- **Raylib keeps key presses and typed text past its old limits as SDL3 does.**
+  A press past the 64 waiting for frames is read from Raylib's key state, where
+  it was dropped, and the text typed before a frame waits for it up to the 127
+  bytes one frame carries, where 64 characters did. Only presses and text piled
+  up inside one frame reach either.
 - **The project has a site at https://wollix.lv.** A front page at the root says
   what Wollix is and runs the demos in place; the live dashboard moved from the
   root to https://wollix.lv/dashboard/ and the gallery is at
