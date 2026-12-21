@@ -832,19 +832,73 @@ KEYS_JS = r"""
 """
 
 
-def wasm_text(c, export):
-    """The C string this export of the check module points at."""
-    return c.js("(() => { const ex = window.__wc.ex, u8 = new Uint8Array(ex.memory.buffer); let s = '';"
+# --- helpers the browser scenarios share ----------------------------------------
+
+_HOST_JS = None
+
+
+def host_js():
+    """The web host's source, read once."""
+    global _HOST_JS
+    if _HOST_JS is None:
+        with open(os.path.join(ROOT, "web", "wollix_wasm.js"), encoding="utf-8") as f:
+            _HOST_JS = f.read()
+    return _HOST_JS
+
+
+def install_keys(c, keys=None):
+    """The page's key helpers (KEYS_JS), reading the input record at the
+    host's INPUT_OFFSETS; keys are the WLX_KEY entries its log names."""
+    c.js(KEYS_JS % (json.dumps(_host_object(host_js(), "INPUT_OFFSETS")), json.dumps(keys or {})))
+
+
+def input_offset(field):
+    """The byte offset of a WLX_Input_State field, from the host's table."""
+    return _host_object(host_js(), "INPUT_OFFSETS")[field]
+
+
+def checker(report, name):
+    """A scenario's check: its line when ok, else its failure."""
+    def check(ok, detail):
+        (report.line if ok else report.failure)(name, "chrome", detail)
+    return check
+
+
+def key_code(ch):
+    """The KeyboardEvent code of the key that types ch."""
+    if ch == " ":
+        return "Space"
+    return "Digit" + ch if ch.isdigit() else "Key" + ch.upper()
+
+
+def rect_of(c, selector):
+    """An element's box in the page's viewport: [left, top, width, height]."""
+    return c.js("(() => { const b = document.querySelector(%s).getBoundingClientRect();"
+                " return [b.left, b.top, b.width, b.height]; })()" % json.dumps(selector))
+
+
+def touch_tap(c, x, y):
+    """A finger on (x, y) for 150 ms, then 400 ms of frames after it lifts."""
+    c.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": x, "y": y}])
+    c.wait(0.15)
+    c.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+    c.wait(0.4)
+
+
+def wasm_text(c, export, win="window"):
+    """The C string this export of the check module points at, in the window
+    the expression win names (a frame's contentWindow, say)."""
+    return c.js("(() => { const ex = %s.__wc.ex, u8 = new Uint8Array(ex.memory.buffer); let s = '';"
                 " for (let p = ex.%s(); u8[p]; p++) s += String.fromCharCode(u8[p]);"
-                " return s; })()" % export)
+                " return s; })()" % (win, export))
 
 
 def keys_scenario(report, chrome, base_url):
     c = chrome.cdp
     chrome.open("%s?scenario=editor" % base_url)
-    js = open(os.path.join(ROOT, "web", "wollix_wasm.js"), encoding="utf-8").read()
-    keys = {k: v for k, v in _host_object(js, "WLX_KEY").items() if k in ("F", "F3", "A", "G")}
-    c.js(KEYS_JS % (json.dumps(_host_object(js, "INPUT_OFFSETS")), json.dumps(keys)))
+    keys = {k: v for k, v in _host_object(host_js(), "WLX_KEY").items() if k in ("F", "F3", "A", "G")}
+    install_keys(c, keys)
+    check = checker(report, "keys")
 
     def frames(expr):
         """Runs expr in the page within one task, then the frames it led to."""
@@ -877,7 +931,7 @@ def keys_scenario(report, chrome, base_url):
     detail = ("Ctrl+F whose release went elsewhere: read as %s, let go %s, after a rest %s; "
               "the next presses read as %s and %s"
               % (presses(first), let_go(first), let_go(resting), presses(again), presses(at_once)))
-    (report.line if ok else report.failure)("keys", "chrome", detail)
+    check(ok, detail)
 
     # A Mac: no release is reported for a key let go while Cmd is held.
     CMD = 8
@@ -907,7 +961,7 @@ def keys_scenario(report, chrome, base_url):
               "still down as %s; down after Shift+A came and went %s"
               % (chords, presses(repeat), one_up[-1]["down"], let_go(up), presses(after), presses(unseen),
                  presses(twice), other[-1]["down"]))
-    (report.line if ok else report.failure)("keys", "chrome", detail)
+    check(ok, detail)
 
     # No field has the focus. (code, key, Ctrl): whether the browser may act.
     want = [("Slash", "/", False, True), ("Quote", "'", False, True), ("KeyA", "a", False, True),
@@ -921,7 +975,7 @@ def keys_scenario(report, chrome, base_url):
     ok = got == [w[3] for w in want] and typed == "/'a"
     detail = ("no field focused: kept from the browser %s; typed %r"
               % (" ".join("%s%s" % ("Ctrl+" if w[2] else "", w[1]) for w, g in zip(want, got) if g), typed))
-    (report.line if ok else report.failure)("keys", "chrome", detail)
+    check(ok, detail)
 
     # Each press is read with the modifiers it was made with, whatever comes
     # before its frame. One list item is one task, so its events land before
@@ -949,20 +1003,20 @@ def keys_scenario(report, chrome, base_url):
     ok = read == want
     detail = "presses and the modifiers they were made with: %s" % "; ".join(
         "%s %s" % (n, read[n]) for n in cases)
-    (report.line if ok else report.failure)("keys", "chrome", detail)
+    check(ok, detail)
 
-    order_rows(report, chrome, base_url, js)
+    order_rows(report, chrome, base_url)
 
 
-def order_rows(report, chrome, base_url, js):
+def order_rows(report, chrome, base_url):
     """Presses inside one frame are applied in the order they were made: a
     press that types no text has a frame of its own, with no text, presses
     that type text share one, and no key is pressed twice in one. Each row is
     read once a task per press, so a frame runs between them, and once inside
     one task, and the two must agree."""
     c = chrome.cdp
-    offsets = json.dumps(_host_object(js, "INPUT_OFFSETS"))
-    all_keys = json.dumps(_host_object(js, "WLX_KEY"))
+    all_keys = _host_object(host_js(), "WLX_KEY")
+    check = checker(report, "keys")
 
     def key(t, target, code, k, shift=False, ctrl=False):
         return ("%s.dispatchEvent(new KeyboardEvent('%s',{code:'%s',key:'%s',shiftKey:%s,ctrlKey:%s,"
@@ -974,7 +1028,7 @@ def order_rows(report, chrome, base_url, js):
 
     def typed(target, ch, proxy, code=None):
         if code is None:
-            code = "Space" if ch == " " else ("Digit" + ch if ch.isdigit() else "Key" + ch.upper())
+            code = key_code(ch)
         steps = [key("keydown", target, code, ch)]
         if proxy:   # the text proxy's input event follows its keydown
             steps.append("%s.dispatchEvent(new InputEvent('input',{inputType:'insertText',data:'%s',"
@@ -995,7 +1049,7 @@ def order_rows(report, chrome, base_url, js):
     # The canvas path: no field has the focus, so the host collects a key's
     # text in its keydown, in the module's key queue after the key's press.
     chrome.open("%s?scenario=editor" % base_url)
-    c.js(KEYS_JS % (offsets, all_keys))
+    install_keys(c, all_keys)
     c.wait(0.3)
     doc = "document"
     groups = [typed(doc, "a", False), typed(doc, "b", False), tap(doc, "ArrowLeft", "ArrowLeft"),
@@ -1011,8 +1065,7 @@ def order_rows(report, chrome, base_url, js):
     ok = (frames == [(["A", "B"], "ab"), (["LEFT"], ""), (["C"], "c")]
           and twice == [(["A"], "a"), (["A", "B"], "ab")]
           and after == [(["LEFT"], ""), ([], ",")])
-    (report.line if ok else report.failure)(
-        "keys", "chrome", "inside one task, no field focused: a, b, Left, c reads as frames %s; "
+    check(ok, "inside one task, no field focused: a, b, Left, c reads as frames %s; "
         "a, a, b as %s; Left, comma as %s" % (frames, twice, after))
 
     # The text proxy's path, through a field: the clipboard scenario's first
@@ -1041,7 +1094,7 @@ def order_rows(report, chrome, base_url, js):
 
     def edit(groups, each):
         chrome.open("%s?scenario=clipboard" % base_url)
-        c.js(KEYS_JS % (offsets, all_keys))
+        install_keys(c, all_keys)
         c.wait(0.3)
         c.click(W / 2, 20)
         c.wait(0.3)
@@ -1059,14 +1112,13 @@ def order_rows(report, chrome, base_url, js):
     ok = all(r[3] for r in read)
     detail = "the same edit a press per frame and inside one frame: %s" % "; ".join(
         "%s %r/%r" % (n, a, b) for n, a, b, _ in read)
-    (report.line if ok else report.failure)("keys", "chrome", detail)
+    check(ok, detail)
 
     # Ten Backspaces inside one task: none is folded into another.
     text, log = edit([bs] * 10, False)
     erased = sum(1 for f in log if "BACKSPACE" in f["pressed"])
     ok = text == "" and erased == 10
-    (report.line if ok else report.failure)(
-        "keys", "chrome", "ten Backspaces inside one task: %d frames read one, the field %r" % (erased, text))
+    check(ok, "ten Backspaces inside one task: %d frames read one, the field %r" % (erased, text))
 
 
 def shortcuts_scenario(report, chrome, base_url):
@@ -1074,7 +1126,6 @@ def shortcuts_scenario(report, chrome, base_url):
     as in the keys scenario, except the text typed into the field: headless
     Chrome has no find bar, so what a bar would take cannot be seen here."""
     c = chrome.cdp
-    js = open(os.path.join(ROOT, "web", "wollix_wasm.js"), encoding="utf-8").read()
     ex = "window.__wc.ex"
     agent, own_platform = c.js("[navigator.userAgent, navigator.platform]")
 
@@ -1082,7 +1133,7 @@ def shortcuts_scenario(report, chrome, base_url):
         """The scenario's page in a browser that names this platform."""
         c.call("Emulation.setUserAgentOverride", userAgent=agent, platform=platform)
         chrome.open("%s?scenario=shortcuts" % base_url)
-        c.js(KEYS_JS % (json.dumps(_host_object(js, "INPUT_OFFSETS")), "{}"))
+        install_keys(c)
 
     def press(code, key, mods="", repeat=False):
         """Whether the host kept this press from the browser."""
@@ -1104,7 +1155,7 @@ def shortcuts_scenario(report, chrome, base_url):
 
     def type_text(text):
         for ch in text:
-            code = "Digit" + ch if ch.isdigit() else "Key" + ch.upper()
+            code = key_code(ch)
             c.call("Input.dispatchKeyEvent", type="keyDown", key=ch, text=ch, code=code,
                    windowsVirtualKeyCode=ord(ch.upper()))
             c.call("Input.dispatchKeyEvent", type="keyUp", key=ch, code=code,
@@ -1136,8 +1187,7 @@ def shortcuts_scenario(report, chrome, base_url):
                     " document.dispatchEvent(new ClipboardEvent('copy', { clipboardData: d, cancelable: true }));"
                     " return d.getData('text'); })()" % more)
 
-    def check(ok, detail):
-        (report.line if ok else report.failure)("shortcuts", "chrome", detail)
+    check = checker(report, "shortcuts")
 
     open_on("Linux x86_64")
     answers = c.js("%s.check_kept()" % ex)
@@ -1166,7 +1216,7 @@ def shortcuts_scenario(report, chrome, base_url):
             ("F3", "F3", "alt", False), ("F5", "F5", "", False), ("KeyG", "g", "ctrl", False),
             ("KeyC", "c", "ctrl", False), ("KeyX", "x", "ctrl", False), ("KeyV", "v", "ctrl", False)]
     got = [tap(code, key, mods) for code, key, mods, _ in want]
-    late = [c.js("%s.check_keep_shortcut(%d)" % (ex, _host_object(js, "WLX_KEY")["G"])), tap("KeyG", "g", "ctrl")]
+    late = [c.js("%s.check_keep_shortcut(%d)" % (ex, _host_object(host_js(), "WLX_KEY")["G"])), tap("KeyG", "g", "ctrl")]
     check(got == [w[3] for w in want] and late == [1, True],
           "kept: %s; Ctrl+G once it is named: %s"
           % (" ".join((w[2] + "+" if w[2] else "") + w[1] for w, g in zip(want, got) if g), late[1]))
@@ -1197,8 +1247,7 @@ def clipboard_scenario(report, chrome, base_url):
     host does not answer is left to the browser: None here."""
     c = chrome.cdp
     chrome.open("%s?scenario=clipboard" % base_url)
-    js = open(os.path.join(ROOT, "web", "wollix_wasm.js"), encoding="utf-8").read()
-    c.js(KEYS_JS % (json.dumps(_host_object(js, "INPUT_OFFSETS")), "{}"))
+    install_keys(c)
     FIELD, PASSWORD, BUTTON = 20, 60, 100       # the rows' middles
 
     def click(y):
@@ -1219,7 +1268,7 @@ def clipboard_scenario(report, chrome, base_url):
     def chord(key, then=None, text=""):
         """What the browser is given for Ctrl and a key and the clipboard event
         it sends with it: one task, so no frame of the loop runs between."""
-        code = "Key" + key.upper() if len(key) == 1 else key
+        code = key_code(key) if len(key) == 1 else key
         given = c.js("((k) => { k.press(%s, %s, true); return %s; })(window.__wc.keys)"
                      % (json.dumps(code), json.dumps(key),
                         "k.clipboard(%s, %s)" % (json.dumps(then), json.dumps(text)) if then else "null"))
@@ -1228,8 +1277,7 @@ def clipboard_scenario(report, chrome, base_url):
         c.wait(0.1)
         return given
 
-    def check(ok, detail):
-        (report.line if ok else report.failure)("clipboard", "chrome", detail)
+    check = checker(report, "clipboard")
 
     # The application's own button, before any key and after one: the host has a
     # text then.
@@ -1308,8 +1356,7 @@ def shared_scenario(report, chrome, base_url):
     root = base_url.rsplit("/", 1)[0]
     c.call("Emulation.setFocusEmulationEnabled", enabled=True)
 
-    def check(ok, detail):
-        (report.line if ok else report.failure)("shared", "chrome", detail)
+    check = checker(report, "shared")
 
     def open_page(path, inner):
         c.console = []
@@ -1340,7 +1387,7 @@ def shared_scenario(report, chrome, base_url):
 
     def type_text(text):
         for ch in text:
-            press(ch, "Key" + ch.upper(), ord(ch.upper()), text=ch)
+            press(ch, key_code(ch), ord(ch.upper()), text=ch)
 
     def at(inner):
         """Where the focus is: the page's active element, the module window's,
@@ -1350,12 +1397,11 @@ def shared_scenario(report, chrome, base_url):
             const w = %s, ex = w.__wc.ex;
             return { page: name(document.activeElement), inner: name(w.document.activeElement),
                      innerFocus: w.document.hasFocus(), row: ex.check_shared_focus(),
-                     away: new Uint8Array(ex.memory.buffer)[ex.wlx_wasm_input_state.value + 15] };
-            })()""" % inner)
+                     away: new Uint8Array(ex.memory.buffer)[ex.wlx_wasm_input_state.value + %d] };
+            })()""" % (inner, input_offset("keyboard_away")))
 
     def click_row(frame_sel, row):
-        r = c.js("(() => { const b = document.querySelector(%s).getBoundingClientRect();"
-                 " return [b.left, b.top]; })()" % json.dumps(frame_sel))
+        r = rect_of(c, frame_sel)
         c.click(r[0] + 100, r[1] + SHARED_ROW[row - 1])
         c.wait(0.3)
 
@@ -1365,12 +1411,8 @@ def shared_scenario(report, chrome, base_url):
 
     F = "document.getElementById('frame').contentWindow"
     MOD = "window"
-    first = lambda w: c.js("(() => { const ex = %s.__wc.ex, u8 = new Uint8Array(ex.memory.buffer); let s = '';"
-                           " for (let p = ex.check_shared_first(); u8[p]; p++) s += String.fromCharCode(u8[p]);"
-                           " return s; })()" % w)
-    last = lambda w: c.js("(() => { const ex = %s.__wc.ex, u8 = new Uint8Array(ex.memory.buffer); let s = '';"
-                          " for (let p = ex.check_shared_last(); u8[p]; p++) s += String.fromCharCode(u8[p]);"
-                          " return s; })()" % w)
+    first = lambda w: wasm_text(c, "check_shared_first", w)
+    last = lambda w: wasm_text(c, "check_shared_last", w)
 
     # ---- In a frame: Tab in and out, both ways, from the fields at the ends.
     open_page("framed.html", F)
@@ -1485,8 +1527,7 @@ def shared_scenario(report, chrome, base_url):
     open_page("framed.html", F)
 
     def frame_point(x, y):
-        r = c.js("(() => { const b = document.getElementById('frame').getBoundingClientRect();"
-                 " return [b.left, b.top]; })()")
+        r = rect_of(c, "#frame")
         return r[0] + x, r[1] + y
 
     def wheel(at_xy, dy):
@@ -1565,20 +1606,14 @@ def shared_scenario(report, chrome, base_url):
     clicks = lambda w: c.js("%s.__wc.ex.check_shared_clicks()" % w)
 
     def tap(frame_sel, x, y):
-        b = c.js("(() => { const b = document.querySelector(%s).getBoundingClientRect();"
-                 " return [b.left, b.top]; })()" % json.dumps(frame_sel))
-        point = [{"x": b[0] + x, "y": b[1] + y}]
-        c.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=point)
-        c.wait(0.15)
-        c.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
-        c.wait(0.4)
+        b = rect_of(c, frame_sel)
+        touch_tap(c, b[0] + x, b[1] + y)
 
     def swipe(frame_sel, x, y, dy):
         """A finger that rests, so a frame sees the press, then moves 5 px a
         step: the browser takes the swipe while the finger is still within a
         row of where it started (Chrome's touch slop is 15-30 px)."""
-        b = c.js("(() => { const b = document.querySelector(%s).getBoundingClientRect();"
-                 " return [b.left, b.top]; })()" % json.dumps(frame_sel))
+        b = rect_of(c, frame_sel)
         x, y = b[0] + x, b[1] + y
         c.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": x, "y": y}])
         c.wait(0.1)
@@ -1683,8 +1718,7 @@ def shared_scenario(report, chrome, base_url):
     c.js("(() => { window.__wp = []; window.__wl = (e) => { window.__wp.push([e.ctrlKey, e.defaultPrevented]);"
          " e.preventDefault(); }; window.addEventListener('wheel', window.__wl, { passive: false });"
          " return true; })()")
-    b = c.js("(() => { const b = document.getElementById('wlx-canvas').getBoundingClientRect();"
-             " return [b.left, b.top]; })()")
+    b = rect_of(c, "#wlx-canvas")
     x, y = b[0] + SHARED_PANEL[0], b[1] + SHARED_PANEL[1]
     c.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
     c.wait(0.3)
@@ -1701,12 +1735,8 @@ def shared_scenario(report, chrome, base_url):
     c.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=1)
     tap("#wlx-canvas", 100, SHARED_ROW[1])
     engaged = {"touch": touch_action(MOD), "page": at(MOD)["page"]}
-    keeps = c.js("(() => { const b = document.getElementById('keeps_focus').getBoundingClientRect();"
-                 " return [b.left + 4, b.top + b.height / 2]; })()")
-    c.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": keeps[0], "y": keeps[1]}])
-    c.wait(0.15)
-    c.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
-    c.wait(0.4)
+    keeps = rect_of(c, "#keeps_focus")
+    touch_tap(c, keeps[0] + 4, keeps[1] + keeps[3] / 2)
     outside = {"touch": touch_action(MOD), "page": at(MOD)["page"]}
     c.call("Emulation.setTouchEmulationEnabled", enabled=False)
     check(engaged["touch"] == "none" and engaged["page"] == "wlx-canvas"
@@ -1819,7 +1849,7 @@ def host_tables_scenario(report):
     the struct); this check holds the host to the asserts, to the enums and to
     the claim bits, entry by entry, so a re-pack or a renumbering cannot leave
     the host behind unnoticed."""
-    js = open(os.path.join(ROOT, "web", "wollix_wasm.js")).read()
+    js = host_js()
     wasm_h = open(os.path.join(ROOT, "wollix_wasm.h")).read()
     core_h = open(os.path.join(ROOT, "wollix.h")).read()
 
