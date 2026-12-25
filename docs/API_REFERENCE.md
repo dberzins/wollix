@@ -2741,7 +2741,8 @@ WLX_Id wlx_focused_id(WLX_Context *ctx);
 ```
 
 Id of the widget holding the keyboard (Tab) focus ring, or `0`. Compare
-against `WLX_Interaction.id`. Tab / Shift-Tab move it through the previous
+against `WLX_Interaction.id` in a custom widget; a built-in widget reports the
+ring through its `.out_focused` option. Tab / Shift-Tab move it through the previous
 frame's Tab stops in declaration order (topmost layer only, wrapping at both
 ends), and so does a widget that asks for the focus (`.take_focus`, or
 `WLX_INTERACT_TAKE_FOCUS`), except that a text field takes it only when it is
@@ -3439,7 +3440,7 @@ no caret, selection edge, delete or truncation ever lands inside one):
 | `image_placement` | `WLX_Image_Placement` | `WLX_IMAGE_PLACEMENT_LEFT` | Interior edge for the icon. Only `LEFT`/`RIGHT` meaningful; `TOP`/`BOTTOM` treated as `LEFT` |
 | `image_size` | `float` | `0` | Reserved square icon size. `<= 0` = auto from `font_size`, clamped to the field interior |
 | `image_text_gap` | `float` | `WLX_UNSET` | Gap between the icon band and text. `< 0` = `font_size * 0.5` |
-| `out_focused` | `bool *` | `NULL` | Optional out-param: receives this frame's focus state. `NULL` = not reported |
+| `out_focused` | `bool *` | `NULL` | Receives whether the field takes typing. False after Enter or Escape, although the focus ring stays. `NULL` = not reported |
 | `id` | `const char *` | `NULL` | Explicit widget ID. `NULL` = auto from call-site |
 
 `content_padding*` controls the outer gutter (label area, input rect
@@ -3557,7 +3558,7 @@ and survive runtime mode toggles.
 | `selection_color` | `WLX_Color` | `{0}` | Selection fill. `{0}` = theme `input.selection`, then translucent accent |
 | `span_color` / `span_color_user` | `WLX_Text_Span_Color_Fn` / `void *` | `NULL` | Per-span colour callback (syntax highlighting): asked at draw time for the visible records only, never retained; zero colour = `front_color`; span colours take the disabled shift and opacity. See "Per-span colour" in the text section |
 | `span_back_color` / `span_back_color_user` | `WLX_Text_Span_Color_Fn` / `void *` | `NULL` | Per-span background callback (search hits): asked like `span_color` and independent of it, drawn under the selection and the text; a zero or fully transparent colour paints nothing. See "Per-span colour" in the text section |
-| `out_focused` | `bool *` | `NULL` | Receives this frame's focus state |
+| `out_focused` | `bool *` | `NULL` | Receives whether the editor takes typing. False after Escape, although the focus ring stays |
 | `out_view` | `WLX_Editor_View *` | `NULL` | Receives the caret, the selection, the caret's line, the line count and the visible lines (below) |
 | `request` | `WLX_Editor_Request *` | `NULL` | Asks the editor to set the selection or to bring a range into view; applied and zeroed by the call (below) |
 | `read_only` | `bool` | `false` | Rejects mutations; focus, caret, selection, copy keep working |
@@ -4183,6 +4184,7 @@ nothing. Persistent state: `WLX_Menu_State`
 |-------|------|---------|-------------|
 | `disabled` | `bool` | `false` | Disable the item |
 | `take_focus` | `bool` | `false` | Ask for the keyboard focus, once each time it turns on |
+| `out_focused` | `bool *` | `NULL` | Receives whether the item holds the focus ring, on every frame that draws it |
 | `front_color` | `WLX_Color` | `{0}` | `{0}` = menu `front_color` |
 | `keep_open` | `bool` | `false` | Clicking does not close the menu. Required on submenu trigger items; also for checkable items |
 

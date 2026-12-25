@@ -139,9 +139,6 @@ typedef struct {
     WLX_Text_Span_Color_Fn span_back_color;  // [Z]
     void *span_back_color_user;  // [Z]
 
-    // Optional out-param: receives this frame's focus state.
-    bool *out_focused;  // [Z]
-
     // Optional out-param: receives the caret, the selection, the caret's
     // line, the line count and the visible lines (see WLX_Editor_View). Every
     // call writes it whole, a skipped widget's included.
@@ -208,7 +205,6 @@ typedef struct {
         .span_color_user = NULL, \
         .span_back_color = NULL, \
         .span_back_color_user = NULL, \
-        .out_focused = NULL, \
         .out_view = NULL, \
         .request = NULL, \
         .read_only = false, \

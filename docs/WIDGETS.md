@@ -60,6 +60,7 @@ Embedded by every widget that can hold the keyboard focus: `wlx_button`,
 |-------|------|---------|-------------|
 | `disabled` | `bool` | `false` | When `true`, the widget skips active-state interaction (click/press/focus/drag), suppresses hover tint, shifts its resolved colors by `theme->disabled_brightness`, and multiplies its effective opacity by `theme->disabled_opacity`. Hover is still reported for tooltip anchoring. The same flag is mirrored on `WLX_Interaction.disabled` so widget impls can branch consistently. |
 | `take_focus` | `bool` | `false` | Ask for the keyboard focus. It moves to the widget at the start of the next frame, once each time the option turns on. See [Focusing a widget from code](#focusing-a-widget-from-code). |
+| `out_focused` | `bool *` | `NULL` | Receives whether the widget has the keyboard focus, on every frame that draws it. `NULL` = not reported. A text field reports whether it takes typing. See [Which widget has the focus](#which-widget-has-the-focus). |
 
 ### Typography fields (`WLX_TEXT_TYPOGRAPHY_FIELDS`)
 
@@ -470,13 +471,60 @@ button, a checkbox, a slider or a scrollbar, Tab still moves the ring between
 widgets of that kind, but a Tab that would go to a text field is dropped, so the
 press can finish.
 
-Read the focused widget's id with `wlx_focused_id(ctx)` and compare it with
-`WLX_Interaction.id` (for example to scroll the focused control into view).
 Custom widgets built on `wlx_get_interaction` join the ring automatically
 when they query `WLX_INTERACT_FOCUS` or `WLX_INTERACT_CLICK |
 WLX_INTERACT_KEYBOARD`; add `WLX_INTERACT_TAB_SKIP` to opt out,
 `WLX_INTERACT_FOCUS_HOLD_TAB` to keep Tab while focused, or
 `WLX_INTERACT_TAKE_FOCUS` to ask for the focus from code.
+
+### Which widget has the focus
+
+`.out_focused` tells you, on every widget that can hold the keyboard focus. Here
+a start screen gives the button that Enter would press the theme's accent colour,
+and remembers it for the next visit:
+
+```c
+typedef struct {
+    bool on_play, on_quit;
+    int  last;                  // the button to focus on the next visit
+} Start_Menu;
+
+// Returns 1 for Play, 2 for Quit, 0 for neither.
+int start_menu(WLX_Context *ctx, Start_Menu *m) {
+    int chosen = 0;
+    WLX_Color plain = {0}, accent = ctx->theme->accent;
+    wlx_layout_begin(ctx, 2, WLX_VERT);
+        if (wlx_button(ctx, "Play", .out_focused = &m->on_play,
+                .back_color = m->on_play ? accent : plain)) chosen = 1;
+        if (wlx_button(ctx, "Quit", .out_focused = &m->on_quit,
+                .back_color = m->on_quit ? accent : plain)) chosen = 2;
+    wlx_layout_end(ctx);
+    if (m->on_play) m->last = 1;
+    if (m->on_quit) m->last = 2;
+    return chosen;
+}
+```
+
+| Widget | `.out_focused` is true while |
+|--------|------------------------------|
+| button, checkbox, toggle, radio, slider, dropdown, menu item, menu button | it holds the focus ring |
+| inputbox, textarea, editor | it takes typing |
+
+- **A field that Enter or Escape has left reports false,** although the ring
+  stays on it. The moment it turns false is the moment to save the text.
+- **A widget that is not drawn reports nothing.** Its variable keeps the last
+  value: a menu item that had the focus when its menu closed still reads `true`.
+  Set the variable to `false` before the call, or where you do not draw the
+  widget.
+- A dropdown or a menu button reports for its face. Once Tab has moved on into the
+  open list, the face reports false.
+- A disabled widget reports false.
+- **The colour follows one frame later** than the outline, since you choose it
+  before the call. The library asks for that frame, also in an application that
+  draws on demand.
+
+A custom widget compares `wlx_focused_id(ctx)` with its own
+`WLX_Interaction.id`.
 
 ### Focusing a widget from code
 
@@ -602,15 +650,18 @@ click/focus/active result and an end-user could meaningfully want it
 greyed-out and inert:
 
 1. Embed `WLX_WIDGET_STATE_FIELDS` in the option struct (adds
-   `bool disabled` and `bool take_focus`) and `WLX_WIDGET_STATE_DEFAULTS` in
-   the default-opt macro.
+   `bool disabled`, `bool take_focus` and `bool *out_focused`) and
+   `WLX_WIDGET_STATE_DEFAULTS` in the default-opt macro.
 2. Route the interaction call through the library's internal
    `wlx_get_interaction_for(ctx, rect, flags, opt.disabled, file, line)`, and
    add `wlx_take_focus_flag(opt.take_focus)` to the flags: without it the
    `.take_focus` option does nothing.
-3. Use `wlx_color_hover_tint(c, inter.hover, inter.disabled, brightness)`
+3. After the query, call `wlx_report_ring(ctx, &inter, opt.out_focused)`:
+   without it the `.out_focused` option does nothing. A widget that takes typing
+   writes `inter.focused` there instead.
+4. Use `wlx_color_hover_tint(c, inter.hover, inter.disabled, brightness)`
    for any hover tint; the helper applies the disabled gate.
-4. End the resolver with
+5. End the resolver with
    `WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled, /*colors...*/)`
    so disabled-brightness and disabled-opacity flow through the standard
    tail.
@@ -1700,7 +1751,7 @@ In `WLX_Editor_Opt`:
 | `border_color` / `border_focus_color` / `cursor_color` / `selection_color` | `WLX_Color` | `{0}` | Chrome colors with the same theme fallbacks as `wlx_inputbox`. |
 | `span_color` / `span_color_user` | `WLX_Text_Span_Color_Fn` / `void *` | `NULL` | Per-span colour callback (syntax highlighting), asked at draw time for the visible records only and never retained; a zero colour is `front_color`. See "Per-span colour" below. |
 | `span_back_color` / `span_back_color_user` | `WLX_Text_Span_Color_Fn` / `void *` | `NULL` | Per-span background callback (search hits), asked the same way and drawn under the selection and the text; a zero colour paints nothing. See "Per-span background" below. |
-| `out_focused` | `bool *` | `NULL` | Receives this frame's focus state. |
+| `out_focused` | `bool *` | `NULL` | Receives whether the editor takes typing. |
 | `out_view` | `WLX_Editor_View *` | `NULL` | Receives the caret, the selection, the caret's line, the line count and the visible lines. See "Reading the caret and the view" below. |
 | `request` | `WLX_Editor_Request *` | `NULL` | Asks the editor to set the selection or to bring a range into view; applied and zeroed by the call. See "Going to a place" below. |
 | `read_only` | `bool` | `false` | Rejects all edits while focus, caret, selection, and copy keep working. |
@@ -3059,6 +3110,7 @@ if (wlx_menu_begin(ctx, &open, 200, 80)) {
 |-------|------|---------|-------------|
 | `disabled` | `bool` | `false` | Disable the item |
 | `take_focus` | `bool` | `false` | Ask for the keyboard focus. See [Focusing a widget from code](#focusing-a-widget-from-code) |
+| `out_focused` | `bool *` | `NULL` | Receives whether the item has the keyboard focus. Clear the variable before the call: a closed menu does not draw the item, and the value stays. See [Which widget has the focus](#which-widget-has-the-focus) |
 | `front_color` | `WLX_Color` | `{0}` | Per-item text color. `{0}` = menu `front_color` |
 | `keep_open` | `bool` | `false` | Clicking does not close the menu — for submenu triggers and checkable items |
 

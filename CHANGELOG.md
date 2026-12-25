@@ -102,6 +102,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   under the pointer. It is for a platform that shares its page with other content.
   - A table that leaves it `NULL` computes nothing and behaves as before; the
     contract version stays 3.
+- **Every widget says whether it has the focus.** `.out_focused`, so far an option
+  of the text fields, is on every widget that can hold the keyboard focus:
+  button, checkbox, toggle, radio, slider, dropdown, menu item and menu button.
+  An application can colour the button that Enter would press, or remember it for
+  the next visit, without building the button itself. The text fields report what
+  they did, whether they take typing. C code that fills `WLX_Inputbox_Opt` or
+  `WLX_Editor_Opt` by position instead of by name has to move the field.
 - **A custom widget can tell a key press from a click.** `by_key`, last in
   `WLX_Interaction`, is true when `clicked` came from Enter or Space. A widget
   that asks where it was clicked, such as a stepper with a "less" and a "more"

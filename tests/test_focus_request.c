@@ -9,8 +9,9 @@
 //
 // The rules are tested on raw wlx_get_interaction queries with fixed rects and
 // stable string ids, one below the other, in the test_tab_traversal.c style. The
-// second half is the .take_focus option: that every widget passes it on, and a
-// search bar over an editor, where what counts is which field the text reaches.
+// second half is the .take_focus and .out_focused options: that every widget
+// passes them on, and a search bar over an editor, where what counts is which
+// field the text reaches.
 
 #define FRQ_FIELD  (WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS)
 #define FRQ_BUTTON (WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD)
@@ -833,35 +834,47 @@ typedef struct {
     size_t len;
 } FRQ_Widget;
 
-// Draw one widget of the named option struct, with .take_focus set or not.
+// Draw one widget of the named option struct, with .take_focus set or not; its
+// .out_focused goes to w->focused.
 // False when there is no case for it.
 static bool frq_widget(WLX_Context *ctx, const char *kind, bool take, FRQ_Widget *w) {
     static const char *rows[] = { "x", "y" };
     if (strcmp(kind, "button") == 0)
-        w->hits += wlx_button(ctx, "w", .take_focus = take);
+        w->hits += wlx_button(ctx, "w", .take_focus = take,
+            .out_focused = &w->focused);
     else if (strcmp(kind, "checkbox") == 0)
-        wlx_checkbox(ctx, "w", &w->on, .take_focus = take);
+        wlx_checkbox(ctx, "w", &w->on, .take_focus = take,
+            .out_focused = &w->focused);
     else if (strcmp(kind, "toggle") == 0)
-        wlx_toggle(ctx, "w", &w->on, .take_focus = take);
+        wlx_toggle(ctx, "w", &w->on, .take_focus = take,
+            .out_focused = &w->focused);
     else if (strcmp(kind, "radio") == 0)
-        wlx_radio(ctx, "w", &w->radio, 1, .take_focus = take);
+        wlx_radio(ctx, "w", &w->radio, 1, .take_focus = take,
+            .out_focused = &w->focused);
     else if (strcmp(kind, "slider") == 0)
-        wlx_slider(ctx, "w", &w->v, .take_focus = take);
+        wlx_slider(ctx, "w", &w->v, .take_focus = take,
+            .out_focused = &w->focused);
     else if (strcmp(kind, "inputbox") == 0)
-        wlx_inputbox(ctx, NULL, w->buf, sizeof w->buf, .font_size = 10, .take_focus = take);
+        wlx_inputbox(ctx, NULL, w->buf, sizeof w->buf, .font_size = 10, .take_focus = take,
+            .out_focused = &w->focused);
     else if (strcmp(kind, "textarea") == 0)
-        wlx_textarea(ctx, NULL, w->buf, sizeof w->buf, .font_size = 10, .take_focus = take);
+        wlx_textarea(ctx, NULL, w->buf, sizeof w->buf, .font_size = 10, .take_focus = take,
+            .out_focused = &w->focused);
     else if (strcmp(kind, "editor") == 0)
-        wlx_editor(ctx, NULL, w->buf, sizeof w->buf, &w->len, .font_size = 10, .take_focus = take);
+        wlx_editor(ctx, NULL, w->buf, sizeof w->buf, &w->len, .font_size = 10, .take_focus = take,
+            .out_focused = &w->focused);
     else if (strcmp(kind, "dropdown") == 0)
-        wlx_dropdown(ctx, "w", &w->sel, rows, 2, .take_focus = take);
+        wlx_dropdown(ctx, "w", &w->sel, rows, 2, .take_focus = take,
+            .out_focused = &w->focused);
     else if (strcmp(kind, "menu_button") == 0) {
-        if (wlx_menu_button_begin(ctx, "w", &w->open, .take_focus = take)) wlx_menu_end(ctx);
+        if (wlx_menu_button_begin(ctx, "w", &w->open, .take_focus = take,
+            .out_focused = &w->focused)) wlx_menu_end(ctx);
     } else if (strcmp(kind, "menu_item") == 0) {
         bool open = true;
         if (wlx_menu_begin(ctx, &open, 200, 100, .width = 100)) {
             wlx_menu_item(ctx, "first");
-            w->hits += wlx_menu_item(ctx, "w", .take_focus = take);
+            w->hits += wlx_menu_item(ctx, "w", .take_focus = take,
+            .out_focused = &w->focused);
             wlx_menu_end(ctx);
         }
     } else if (strcmp(kind, "container") == 0) {
@@ -871,6 +884,7 @@ static bool frq_widget(WLX_Context *ctx, const char *kind, bool take, FRQ_Widget
                 | (take ? (uint32_t)WLX_INTERACT_TAKE_FOCUS : 0u),
             .interact_out = &it);
         wlx_layout_end(ctx);
+        w->focused = it.id == wlx_focused_id(ctx);
         w->hits += it.clicked;
     } else {
         return false;
@@ -940,6 +954,247 @@ TEST(take_focus_works_on_every_widget_that_has_it) {
         ASSERT_FALSE(frq_widget_reacts(all[i].name, false, &known));   // the key alone does nothing
     }
     ASSERT_EQ_INT(12, widgets);
+}
+
+// ============================================================================
+// .out_focused
+// ============================================================================
+
+#define G(group) #group " "
+#define X(name, type, groups) { #name, "" groups },
+static const struct { const char *name, *groups; } ofc_all[] = {
+    OPTION_STRUCTS(X)
+    { "textarea", "WIDGET_STATE " },
+};
+#undef X
+#undef G
+#define OFC_ALL ((int)(sizeof ofc_all / sizeof ofc_all[0]))
+
+typedef struct {
+    WLX_Context ctx;
+    WLX_Input_State in;             // the next frame's; keys and the press last one frame
+    FRQ_Widget w[OFC_ALL];
+} OFC;
+
+// Every widget with the shared state fields, one below the other, but the menu
+// item, which lives in a menu.
+static bool ofc_has(int i) {
+    return strstr(ofc_all[i].groups, "WIDGET_STATE ") != NULL && strcmp(ofc_all[i].name, "menu_item") != 0;
+}
+
+static void ofc_frame(OFC *t) {
+    test_frame_begin_input(&t->ctx, &t->in);
+    wlx_layout_begin(&t->ctx, OFC_ALL, WLX_VERT, .padding = 0, .gap = 0);
+    for (int i = 0; i < OFC_ALL; i++) {
+        if (ofc_has(i)) ASSERT_TRUE(frq_widget(&t->ctx, ofc_all[i].name, false, &t->w[i]));
+        else (void)wlx_slot_rect(&t->ctx);
+    }
+    wlx_layout_end(&t->ctx);
+    test_frame_end(&t->ctx);
+    memset(t->in.keys_pressed, 0, sizeof t->in.keys_pressed);
+    t->in.mouse_clicked = false;
+}
+
+static void ofc_key(OFC *t, WLX_Key_Code key) {
+    t->in.keys_pressed[key] = true;
+    ofc_frame(t);
+}
+
+static void ofc_init(OFC *t) {
+    memset(t, 0, sizeof *t);
+    test_ctx_init(&t->ctx, 400, 1200);
+    t->in.mouse_x = t->in.mouse_y = -50;
+    t->in.preedit_cursor = t->in.preedit_sel_len = -1;
+    ofc_frame(t);
+}
+
+// The one widget that reports the focus, -1 for none, -2 for several.
+static int ofc_holder(const OFC *t) {
+    int found = -1;
+    for (int i = 0; i < OFC_ALL; i++) {
+        if (t->w[i].focused) found = found == -1 ? i : -2;
+    }
+    return found;
+}
+
+// Tab through every widget that has the option: one at a time reports it, in
+// the order they are declared, in the frame of the Tab already.
+TEST(out_focused_names_the_one_widget_tab_reached) {
+    OFC t;
+    ofc_init(&t);
+    ASSERT_EQ_INT(-1, ofc_holder(&t));
+    int seen = 0;
+    for (int i = 0; i < OFC_ALL; i++) {
+        if (!ofc_has(i)) continue;
+        ofc_key(&t, WLX_KEY_TAB);
+        if (ofc_holder(&t) != i) printf("    %s: %d reports\n", ofc_all[i].name, ofc_holder(&t));
+        ASSERT_EQ_INT(i, ofc_holder(&t));
+        ofc_frame(&t);
+        ASSERT_EQ_INT(i, ofc_holder(&t));
+        if (strcmp(ofc_all[i].name, "editor") == 0) ofc_key(&t, WLX_KEY_ESCAPE);   // it keeps Tab
+        seen++;
+    }
+    ASSERT_EQ_INT(10, seen);
+    wlx_context_destroy(&t.ctx);
+}
+
+// The pointer takes the ring away, and so does a keyboard that goes elsewhere.
+TEST(out_focused_ends_with_a_press_and_with_the_keyboard_away) {
+    for (int away = 0; away < 2; away++) {
+        OFC t;
+        ofc_init(&t);
+        for (int i = 0; i < 3; i++) {
+            ofc_key(&t, WLX_KEY_TAB);
+            ASSERT_TRUE(ofc_holder(&t) >= 0);
+            if (away) t.in.keyboard_away = true;
+            else t.in.mouse_clicked = t.in.mouse_down = true;     // beside them all
+            ofc_frame(&t);
+            ASSERT_EQ_INT(-1, ofc_holder(&t));
+            t.in.keyboard_away = t.in.mouse_down = false;
+            ofc_frame(&t);
+        }
+        wlx_context_destroy(&t.ctx);
+    }
+}
+
+TEST(out_focused_of_a_disabled_widget_is_false) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    bool focused[4] = { true, true, true, true }, on = false;
+    float v = 0.0f;
+    char buf[8] = "";
+    test_frame_begin(&ctx, -50, -50, false, false);
+    wlx_layout_begin(&ctx, 4, WLX_VERT);
+    wlx_button(&ctx, "b", .disabled = true, .take_focus = true, .out_focused = &focused[0]);
+    wlx_checkbox(&ctx, "c", &on, .disabled = true, .take_focus = true, .out_focused = &focused[1]);
+    wlx_slider(&ctx, "s", &v, .disabled = true, .take_focus = true, .out_focused = &focused[2]);
+    wlx_inputbox(&ctx, NULL, buf, sizeof buf, .disabled = true, .take_focus = true, .out_focused = &focused[3]);
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    for (int i = 0; i < 4; i++) ASSERT_FALSE(focused[i]);
+    wlx_context_destroy(&ctx);
+
+    // One that is disabled while it has the focus.
+    bool off = false, f = false;
+    test_ctx_init(&ctx, 400, 300);
+    for (int i = 0; i < 4; i++) {
+        off = i == 3;
+        test_frame_begin(&ctx, -50, -50, false, false);
+        wlx_layout_begin(&ctx, 1, WLX_VERT);
+        wlx_button(&ctx, "b", .disabled = off, .take_focus = true, .out_focused = &f);
+        wlx_layout_end(&ctx);
+        test_frame_end(&ctx);
+        if (i == 2) ASSERT_TRUE(f);
+    }
+    ASSERT_FALSE(f);
+    wlx_context_destroy(&ctx);
+}
+
+// A field that a key has left keeps the ring, and no longer reports the focus:
+// an application that saves the text at that moment saves it, once.
+TEST(out_focused_of_a_field_ends_with_its_typing) {
+    static const char *const kinds[] = { "inputbox", "textarea", "editor" };
+    for (int k = 0; k < 3; k++) {
+        for (int enter = 0; enter < (k == 0 ? 2 : 1); enter++) {
+            WLX_Context ctx;
+            test_ctx_init(&ctx, 400, 300);
+            FRQ_Widget w;
+            memset(&w, 0, sizeof w);
+            bool was = false;
+            int saves = 0;
+            for (int f = 0; f < 12; f++) {
+                bool keys[WLX_KEY_COUNT] = {0};
+                if (f == 5) keys[enter ? WLX_KEY_ENTER : WLX_KEY_ESCAPE] = true;
+                test_frame_begin_ex(&ctx, -50, -50, false, false, 0.0f, NULL, keys, f == 3 ? "k" : NULL);
+                wlx_layout_begin(&ctx, 2, WLX_VERT);
+                wlx_button(&ctx, "first", .take_focus = f == 0);        // so that the ring shows
+                ASSERT_TRUE(frq_widget(&ctx, kinds[k], f == 2, &w));
+                wlx_layout_end(&ctx);
+                test_frame_end(&ctx);
+                if (was && !w.focused) saves++;
+                was = w.focused;
+                ASSERT_EQ_INT(f >= 3 && f < 5, w.focused);
+                ASSERT_TRUE(f == 0 || wlx_focused_id(&ctx) != 0);       // never without the ring
+            }
+            ASSERT_EQ_INT(1, saves);
+            ASSERT_EQ_STR("k", w.buf);
+            wlx_context_destroy(&ctx);
+        }
+    }
+}
+
+// The face of a dropdown or a menu button reports until Tab moves on into its
+// open list. A menu's item reports for itself.
+TEST(out_focused_in_an_open_list_and_menu) {
+    static const char *rows[] = { "x", "y" };
+    for (int menu = 0; menu < 2; menu++) {
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 400, 300);
+        bool face = false, item = false, open = false;
+        int sel = 0;
+        for (int f = 0; f < 8; f++) {
+            bool keys[WLX_KEY_COUNT] = {0};
+            if (f == 1 || f == 5 || f == 6) keys[WLX_KEY_TAB] = true;
+            if (f == 3) keys[WLX_KEY_ENTER] = true;
+            test_frame_begin_ex(&ctx, -50, -50, false, false, 0.0f, NULL, keys, NULL);
+            wlx_layout_begin(&ctx, 1, WLX_VERT, .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(30) });
+            if (!menu) {
+                wlx_dropdown(&ctx, "d", &sel, rows, 2, .out_focused = &face);
+            } else if (wlx_menu_button_begin(&ctx, "m", &open, .out_focused = &face)) {
+                wlx_menu_item(&ctx, "first");
+                wlx_menu_item(&ctx, "second", .out_focused = &item);
+                wlx_menu_end(&ctx);
+            }
+            wlx_layout_end(&ctx);
+            test_frame_end(&ctx);
+            ASSERT_EQ_INT(f >= 1 && f < 5, face);       // from the Tab to the one into the list
+            ASSERT_EQ_INT(menu && f >= 6, item);
+            if (f >= 1) ASSERT_TRUE(wlx_focused_id(&ctx) != 0);
+        }
+        wlx_context_destroy(&ctx);
+    }
+}
+
+// The documentation's example, as it stands there, in a loop that draws on
+// demand: the button Tab is on has the accent colour by the time the loop
+// rests, and the other one lost it.
+#include "fixtures/example_out_focused.h"
+
+static WLX_Color ofc_fill[2];       // of the two buttons, from the last frame's drawing
+static void ofc_draw_rect(WLX_Rect r, WLX_Color c, void *user) {
+    (void)user;
+    if (r.w > 100.0f && r.h > 20.0f) ofc_fill[r.y >= 100.0f] = c;
+}
+static void ofc_draw_rounded(WLX_Rect r, float roundness, int segments, WLX_Color c, void *user) {
+    (void)roundness; (void)segments;
+    ofc_draw_rect(r, c, user);
+}
+
+TEST(out_focused_example_of_the_docs) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 200);
+    ctx.backend.draw_rect = ofc_draw_rect;
+    ctx.backend.draw_rect_rounded = ofc_draw_rounded;
+    Start_Menu m = {0};
+    WLX_Color accent = wlx_theme_dark.accent;
+    for (int step = 0; step < 5; step++) {
+        bool keys[WLX_KEY_COUNT] = {0};
+        if (step > 0) keys[WLX_KEY_TAB] = true;
+        int frames = 0;
+        do {
+            test_frame_begin_ex(&ctx, -50, -50, false, false, 0.0f, NULL, keys, NULL);
+            ASSERT_EQ_INT(0, start_menu(&ctx, &m));
+            test_frame_end(&ctx);
+            keys[WLX_KEY_TAB] = false;
+        } while (wlx_frame_delay(&ctx) == 0.0f && ++frames < 10);
+        ASSERT_TRUE(frames < 10);
+        ASSERT_TRUE(wlx_frame_delay(&ctx) < 0.0f);
+        int on = step == 0 ? 0 : 1 + (step - 1) % 2;
+        ASSERT_EQ_INT(on, m.last);
+        ASSERT_EQ_INT(on == 1, wlx_color_eq(ofc_fill[0], accent));
+        ASSERT_EQ_INT(on == 2, wlx_color_eq(ofc_fill[1], accent));
+    }
+    wlx_context_destroy(&ctx);
 }
 
 // ============================================================================
@@ -1313,6 +1568,12 @@ SUITE(focus_request) {
     RUN_TEST(focus_request_reaches_below_an_overlay);
     RUN_TEST(focus_request_random_run);
     RUN_TEST(take_focus_works_on_every_widget_that_has_it);
+    RUN_TEST(out_focused_names_the_one_widget_tab_reached);
+    RUN_TEST(out_focused_ends_with_a_press_and_with_the_keyboard_away);
+    RUN_TEST(out_focused_of_a_disabled_widget_is_false);
+    RUN_TEST(out_focused_of_a_field_ends_with_its_typing);
+    RUN_TEST(out_focused_in_an_open_list_and_menu);
+    RUN_TEST(out_focused_example_of_the_docs);
     RUN_TEST(take_focus_enter_in_a_menu_and_a_dialog);
     RUN_TEST(take_focus_search_and_back);
     RUN_TEST(take_focus_example_of_the_docs);

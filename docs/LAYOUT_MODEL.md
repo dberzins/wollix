@@ -845,6 +845,7 @@ Widget option structs share these field groups, depending on widget type:
 |-------|---------|-------------|
 | `disabled` | `false` | Disable click/focus/drag activation while preserving hover arbitration |
 | `take_focus` | `false` | Ask for the keyboard focus, once each time it turns on. See [Focus from code](#focus-from-code) |
+| `out_focused` | `NULL` | Receives whether the widget holds the focus ring, or, for a text field, takes typing |
 
 **Typography** (text widgets, from `WLX_TEXT_TYPOGRAPHY_FIELDS`; `wrap` is a
 separate opt-in field):

@@ -1963,14 +1963,19 @@ typedef enum {
 // `theme->disabled_opacity`. Hover arbitration is preserved (tooltip anchor).
 // `take_focus`: the widget asks for the keyboard focus, once each time the
 // option turns on (see WLX_INTERACT_TAKE_FOCUS, which its query has to carry).
+// `out_focused`: receives, on every frame that draws the widget, whether it
+// holds the focus ring (wlx_report_ring); a text field reports whether it takes
+// typing instead, which ends with Enter or Escape while the ring stays.
 #define WLX_WIDGET_STATE_FIELDS \
     bool disabled; /* [literal] */ \
-    bool take_focus /* [literal] */
+    bool take_focus; /* [literal] */ \
+    bool *out_focused /* [Z] */
 
 #define WLX_WIDGET_STATE_DEFAULTS \
-    .disabled = false, .take_focus = false
+    .disabled = false, .take_focus = false, .out_focused = NULL
 #define WLX_WIDGET_STATE_COPY(src) \
-    .disabled = (src).disabled, .take_focus = (src).take_focus
+    .disabled = (src).disabled, .take_focus = (src).take_focus, \
+    .out_focused = (src).out_focused
 
 #define WLX_TEXT_TYPOGRAPHY_FIELDS \
     WLX_Font font; /* [Z] */ \
@@ -2911,10 +2916,6 @@ typedef struct {
     float               image_size;  // [Z]
     float               image_text_gap;  // [U]
 
-    // Optional out-param: receives this frame's focus state. NULL = not
-    // reported.
-    bool *out_focused;  // [Z]
-
     // Password mode: renders one mask character per text unit (grapheme
     // cluster) while the buffer keeps the plaintext. Forces single-line (wrap off) and
     // suppresses copy/cut so the plaintext cannot leave the field.
@@ -2972,7 +2973,6 @@ typedef struct {
         .image_placement = WLX_IMAGE_PLACEMENT_LEFT, \
         .image_size = 0, \
         .image_text_gap = WLX_UNSET, \
-        .out_focused = NULL, \
         .password = false, \
         .read_only = false, \
         .multiline = false, \
@@ -8560,6 +8560,14 @@ static void wlx_focus_request(WLX_Context *ctx, WLX_Id id, bool field) {
 // The query flag behind a widget's .take_focus option.
 static inline uint32_t wlx_take_focus_flag(bool take_focus) {
     return take_focus ? (uint32_t)WLX_INTERACT_TAKE_FOCUS : 0u;
+}
+
+// A widget's .out_focused, after its query: whether it holds the focus ring.
+// A text field reports inter.focused instead: its ring outlasts its typing, and
+// an application that saves when typing ends listens for that.
+static inline void wlx_report_ring(const WLX_Context *ctx, const WLX_Interaction *inter, bool *out_focused) {
+    if (out_focused == NULL) return;
+    *out_focused = !inter->disabled && ctx->interaction.focus_id == inter->id;
 }
 
 // Internal variant of wlx_get_interaction() that adds an explicit `disabled`
@@ -17478,6 +17486,7 @@ static WLX_Interaction wlx_button_face(WLX_Context *ctx,
         opt->disabled,
         file, line
     );
+    wlx_report_ring(ctx, &inter, opt->out_focused);
 
     // Per-call hover override: an explicit hover_back_color replaces the fill
     // while hovered; otherwise the resolved hover_brightness drives the tint
@@ -17629,6 +17638,7 @@ typedef struct {
     bool      wrap;
     bool      disabled;
     bool      take_focus;
+    bool     *out_focused;
     float     glyph_aspect;         // glyph width over its height: 1 for a box or a ring
     bool      reserve_empty_label;  // see wlx_layout_glyph_row
     bool      center_glyph;         // see wlx_layout_glyph_row
@@ -17640,7 +17650,8 @@ typedef struct {
 #define WLX_GLYPH_WIDGET_TEXT(o) \
     .font = (o).font, .font_size = (o).font_size, .spacing = (o).spacing, \
     .front_color = (o).front_color, .align = (o).content_align, \
-    .wrap = (o).wrap, .disabled = (o).disabled, .take_focus = (o).take_focus
+    .wrap = (o).wrap, .disabled = (o).disabled, .take_focus = (o).take_focus, \
+    .out_focused = (o).out_focused
 
 // An open glyph widget, between wlx_glyph_widget_begin and _end. The widget
 // draws its glyph in row.glyph and acts on inter.
@@ -17678,6 +17689,7 @@ static WLX_Glyph_Widget wlx_glyph_widget_begin(WLX_Context *ctx, const char *id,
         WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD
             | wlx_take_focus_flag(spec->take_focus),
         spec->disabled, file, line);
+    wlx_report_ring(ctx, &gw.inter, spec->out_focused);
     gw.label = label;
     gw.label_len = label_len;
     gw.wrap = spec->wrap;
@@ -18251,6 +18263,7 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
         opt.disabled,
         file, line
     );
+    wlx_report_ring(ctx, &inter, opt.out_focused);
 
     if (wlx_slider_input(ctx, &opt, &g, inter, range, value)) changed = true;
     // The thumb follows the value the input left.
@@ -20695,6 +20708,7 @@ WLXDEF bool wlx_menu_item_impl(WLX_Context *ctx, const char *text,
     ropt.content_padding_left  = mf->style.item_padding;
     ropt.content_padding_right = mf->style.item_padding;
     ropt.take_focus            = opt.take_focus;
+    ropt.out_focused           = opt.out_focused;
 
     bool clicked = wlx_button_impl(ctx, text, ropt, file, line);
     if (clicked && !opt.keep_open) {

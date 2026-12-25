@@ -43,7 +43,8 @@ WLX_Interaction inter = wlx_get_interaction_for(
     wr,
     WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD,
     // widgets that carry WLX_WIDGET_STATE_FIELDS pass opt.disabled here, and
-    // add wlx_take_focus_flag(opt.take_focus) to the flags above
+    // add wlx_take_focus_flag(opt.take_focus) to the flags above; after the
+    // query they call wlx_report_ring(ctx, &inter, opt.out_focused)
     false,
     file, line
 );

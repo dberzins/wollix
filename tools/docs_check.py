@@ -289,6 +289,7 @@ def check_blocks():
 # Examples a test runs. The block under the heading has to be the text of the
 # file the test includes, whose comment at the top does not count.
 RUN_EXAMPLES = [
+    ("docs/WIDGETS.md", "### Which widget has the focus", "tests/fixtures/example_out_focused.h"),
     ("docs/WIDGETS.md", "### Focusing a widget from code", "tests/fixtures/example_take_focus.h"),
 ]
 
