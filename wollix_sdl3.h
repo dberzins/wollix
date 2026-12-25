@@ -238,16 +238,9 @@ static inline void wlx_perf_sdl3_present_end(void) {
 // ============================================================================
 // Units and conversions
 //
-// Colours, rects and pixel snapping at the display scale, and textures from
-// SDL.
+// Colours and rects, units to device pixels at the display scale, and
+// textures from SDL.
 // ============================================================================
-
-// SDL_ttf can show a lower-row smear on tiny text when draw origins land on
-// fractional pixels. Snap to integer coordinates to stabilize rasterization,
-// and use floor so tight scissors do not clip descenders by shifting text down.
-static inline float wlx_sdl3_snap_text_coord(float value) {
-    return floorf(value);
-}
 
 static inline SDL_Color wlx_sdl3_to_color(WLX_Color c) {
     return (SDL_Color){ c.r, c.g, c.b, c.a };
@@ -1197,8 +1190,9 @@ static inline void wlx_sdl3_draw_ttf_text(
         TTF_Font *base_font, const char *text, size_t slice_len,
         float x, float y, WLX_Text_Style style)
 {
-    float draw_x = wlx_sdl3_snap_text_coord(WLX_SDL3_PX(x));
-    float draw_y = wlx_sdl3_snap_text_coord(WLX_SDL3_PX(y));
+    // SDL_ttf can show a lower-row smear on tiny text drawn between pixels.
+    float draw_x = wlx_floor_to_pixel(WLX_SDL3_PX(x));
+    float draw_y = wlx_floor_to_pixel(WLX_SDL3_PX(y));
     TTF_Font *variant = wlx_sdl3_get_font_variant(base_font, style.font_size, style.spacing, g_wlx_sdl3.scale);
     TTF_Font *font = (variant != NULL) ? variant : base_font;
     if (variant == NULL) {
@@ -1382,7 +1376,7 @@ static inline void wlx_sdl3_draw_text_slice(
         SDL_SetRenderDrawBlendMode(g_wlx_sdl3.renderer, SDL_BLENDMODE_BLEND);
         SDL_SetRenderDrawColor(g_wlx_sdl3.renderer, sc.r, sc.g, sc.b, sc.a);
         SDL_RenderDebugText(g_wlx_sdl3.renderer,
-            wlx_sdl3_snap_text_coord(WLX_SDL3_PX(x)), wlx_sdl3_snap_text_coord(WLX_SDL3_PX(y)), cstr);
+            wlx_floor_to_pixel(WLX_SDL3_PX(x)), wlx_floor_to_pixel(WLX_SDL3_PX(y)), cstr);
         wlx_cstr_tmp_end(&tmp);
     }
     WLX_SDL3_SCOPE_END(text_draw_ns);

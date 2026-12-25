@@ -696,7 +696,13 @@ Pieces are separate backend runs. A kerning or shaping pair across a
 colour edge is therefore lost in the drawn glyphs, while the caret and
 hit geometry stay on the whole-run stored advances — a sub-pixel
 offset between a glyph and the caret at a span edge on a proportional
-font, zero on the monospace fonts code editors use. It is an x-space
+font, zero on the monospace fonts code editors use. The native backends
+also start each piece on a whole device pixel. With whole advances every
+piece of a line rounds by the same amount and nothing shifts: SDL_ttf's
+are whole, and so are Raylib's when the atlas is loaded at the size it is
+drawn at. A Raylib font drawn at another size has fractional advances, and
+the gap at an edge can then be up to a pixel off, on a monospace font too.
+It is an x-space
 approximation of the class already documented for tab stops (Section
 8) and the advances chunk splice; byte offsets are never approximate.
 

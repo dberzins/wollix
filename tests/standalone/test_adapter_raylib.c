@@ -202,6 +202,7 @@ static struct {
     int     lookups;            // GetGlyphIndex calls
     int     draw_text_ex;       // DrawTextEx calls
     char    draw_text_ex_text[64];
+    Vector2 draw_text_ex_at;
     int     measure_text_ex;    // MeasureTextEx calls: measurement-cache misses
 } rt;
 
@@ -253,8 +254,9 @@ Vector2 MeasureTextEx(Font font, const char *text, float fontSize, float spacing
 }
 
 void DrawTextEx(Font font, const char *text, Vector2 position, float fontSize, float spacing, Color tint) {
-    (void)font; (void)position; (void)fontSize; (void)spacing; (void)tint;
+    (void)font; (void)fontSize; (void)spacing; (void)tint;
     rt.draw_text_ex++;
+    rt.draw_text_ex_at = position;
     snprintf(rt.draw_text_ex_text, sizeof rt.draw_text_ex_text, "%s", text != NULL ? text : "");
 }
 
@@ -296,9 +298,13 @@ static WLX_Text_Style rt_style(RT_Font *f) {
                              .color = { 10, 20, 30, 255 }, .spacing = 3 };
 }
 
-// Draws at (100, 50), size 20 (scale 2) with 3 px of spacing.
+// Draws at size 20 (scale 2) with 3 px of spacing.
+static void rt_draw_at(RT_Font *f, const char *text, float x, float y) {
+    wlx_raylib_draw_text_slice(text, strlen(text), x, y, rt_style(f), NULL);
+}
+
 static void rt_draw(RT_Font *f, const char *text) {
-    wlx_raylib_draw_text_slice(text, strlen(text), 100.0f, 50.0f, rt_style(f), NULL);
+    rt_draw_at(f, text, 100.0f, 50.0f);
 }
 
 // The atlas rect a quad was cut from names its glyph: src.x is 10k - 1.
@@ -1392,6 +1398,72 @@ TEST(raylib_text_hands_line_breaks_and_bad_fonts_to_raylib) {
     ASSERT_EQ_INT(0, rt.quad_count);
 }
 
+// Where a run drawn at (x, y) started, in device pixels: glyph 0's quad lies
+// (-2, +2) units from the pen.
+static Vector2 rt_start_px(RT_Font *f, float x, float y, float scale) {
+    rt.quad_count = 0;
+    rt_draw_at(f, "A", x, y);
+    return (Vector2){ (rt.quads[0].dst.x + 2.0f) * scale, (rt.quads[0].dst.y - 2.0f) * scale };
+}
+
+// Centring and scrolling leave text between pixels; the run starts on the
+// device pixel it lies in.
+TEST(raylib_text_starts_on_a_device_pixel) {
+    RT_Font f;
+    rl_reset();
+    rt_reset();
+    rt_font_set(&f, (int[]){ 'A', 'b' }, 2);
+
+    Vector2 at = rt_start_px(&f, 36.5f, 10.5f, 1.0f);
+    ASSERT_EQ_F(36.0f, at.x, 0.0f);
+    ASSERT_EQ_F(10.0f, at.y, 0.0f);
+    at = rt_start_px(&f, -0.25f, 7.75f, 1.0f);
+    ASSERT_EQ_F(-1.0f, at.x, 0.0f);
+    ASSERT_EQ_F(7.0f, at.y, 0.0f);
+
+    // Text that goes to DrawTextEx starts there too.
+    rt_draw_at(&f, "A\nb", 36.5f, 10.5f);
+    ASSERT_EQ_INT(1, rt.draw_text_ex);
+    ASSERT_EQ_F(36.0f, rt.draw_text_ex_at.x, 0.0f);
+    ASSERT_EQ_F(10.0f, rt.draw_text_ex_at.y, 0.0f);
+
+    // The pixel is the display's, not the unit's: 7 units are 10.5 pixels at
+    // 1.5, and 7.5 units are 15 at 2.
+    rl.high_dpi = true;
+    rl.dpi = 1.5f;
+    at = rt_start_px(&f, 7.0f, 4.0f, 1.5f);
+    ASSERT_EQ_F(10.0f, at.x, 0.001f);
+    ASSERT_EQ_F(6.0f, at.y, 0.001f);
+    rl.dpi = 2.0f;
+    at = rt_start_px(&f, 7.5f, 7.75f, 2.0f);
+    ASSERT_EQ_F(15.0f, at.x, 0.001f);
+    ASSERT_EQ_F(15.0f, at.y, 0.001f);
+    rl_reset();
+}
+
+// A start that is on the device grid already stays there: a slot boundary is
+// a whole number of pixels, and its product with the scale can come back just
+// under it.
+TEST(raylib_text_on_the_device_grid_stays) {
+    static const float scales[] = { 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.25f };
+    RT_Font f;
+    rl_reset();
+    rt_reset();
+    rt_font_set(&f, (int[]){ 'A', 'b' }, 2);
+    int moved = 0;
+    for (size_t k = 0; k < sizeof scales / sizeof scales[0]; k++) {
+        float s = scales[k];
+        rl.high_dpi = s != 1.0f;
+        rl.dpi = s;
+        for (int n = 20; n < 1500; n++) {
+            Vector2 at = rt_start_px(&f, (float)n / s, 17.0f / s + (float)(n - 17) / s, s);
+            if (fabsf(at.x - (float)n) > 0.01f || fabsf(at.y - (float)n) > 0.01f) moved++;
+        }
+    }
+    ASSERT_EQ_INT(0, moved);
+    rl_reset();
+}
+
 // A font without a texture draws from Raylib's default font, as DrawTextEx
 // has it.
 TEST(raylib_text_without_a_texture_uses_the_default_font) {
@@ -1792,6 +1864,8 @@ SUITE(adapter_raylib) {
     RUN_TEST(raylib_text_missing_codepoint_is_not_remembered);
     RUN_TEST(raylib_text_codepoint_above_the_table_is_searched);
     RUN_TEST(raylib_text_hands_line_breaks_and_bad_fonts_to_raylib);
+    RUN_TEST(raylib_text_starts_on_a_device_pixel);
+    RUN_TEST(raylib_text_on_the_device_grid_stays);
     RUN_TEST(raylib_text_without_a_texture_uses_the_default_font);
     RUN_TEST(raylib_text_more_fonts_than_tables);
     RUN_TEST(raylib_text_cache_clear_releases_the_tables);

@@ -1817,7 +1817,9 @@ Geometry is untouched: caret, hit-test, selection and wrap are the same
 with the hook on and off, and pieces are placed from the retained
 advances, so colouring costs no extra measure. The one approximation is
 that a kerning pair across a colour edge is lost in the drawn glyphs
-(zero on monospace fonts). Nothing is retained between frames — the
+(zero on monospace fonts). On Raylib, a font drawn at another size than
+its atlas can also show a gap up to a pixel off at an edge, since each
+piece starts on a whole device pixel. Nothing is retained between frames — the
 tokenizer and its state are the application's; the query's `line` and
 `line_start` let a line-oriented tokenizer keep a per-line cache. A
 minimal callback that greys out `//` comments:

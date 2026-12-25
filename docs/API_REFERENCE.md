@@ -292,7 +292,16 @@ the result is bit-identical), and
 Origins (padding, alignment, the scroll offset) are not snapped, so at 1.5
 a padding of 5 units puts the boundaries inside it on half device pixels.
 Nothing else in the core reads it: no unit constant is multiplied, and
-text sizes stay in units. Where the number comes from:
+text sizes stay in units.
+
+Centring leaves text on a half pixel whenever a slot and its line differ in
+parity, at 1.0 too, and vertical centring is the default. The core passes
+`draw_text` that position and the backend rounds it: Raylib and SDL3 start each
+run on the whole device pixel at or before it, and the browser draws text
+between pixels itself. A caret, a selection and an underline are shapes and keep
+the fraction, so they can sit up to a pixel off the text.
+
+Where the content scale comes from:
 
 | Backend | Source | Root rect helper |
 |---|---|---|
@@ -513,7 +522,7 @@ change is pushed. With the callback `NULL`, nothing is computed.
 | `draw_circle` | Optional native circle fill; `NULL` falls back through rounded-rect drawing |
 | `draw_ring` | Optional native ring draw; `NULL` falls back through rounded-outline drawing |
 | `draw_line` | Draw a line segment |
-| `draw_text` | Render a byte span `(text, len)` at a position with the given style; read exactly `len` bytes. Spacing behavior follows the support matrix above |
+| `draw_text` | Render a byte span `(text, len)` with its top-left corner at `(x, y)` in the given style; read exactly `len` bytes. `x` and `y` may fall between device pixels: a backend whose text has to start on a whole one floors them itself, and leaves a position that is on one already where it is, though its product with the scale can come back just under the pixel. Spacing behavior follows the support matrix above |
 | `measure_text` | Measure a byte span `(text, len)`: write its width and line height to `out_w` and `out_h`, which are never `NULL`. Spacing behavior follows the support matrix above |
 | `draw_texture` | Draw a texture from `src` rect to `dst` rect with a tint |
 | `begin_scissor` | Begin a rectangular clip region |
@@ -649,7 +658,9 @@ nothing more.
   draws in two colours and `q->offset` is always a cluster boundary. The
   context's style transform still applies afterwards, at the boundary. A
   kerning pair across a colour edge is lost in the drawn glyphs (zero on
-  monospace fonts).
+  monospace fonts). On Raylib each piece starts on a whole device pixel, so with
+  a font drawn at another size than its atlas, whose advances are fractional,
+  the gap at an edge can be up to a pixel off.
 - **As a background,** a zero or fully transparent colour paints nothing. A
   span that covers part of a cluster paints the whole cluster, and `q->offset`
   is where the last answer ended, which can be inside one. The text is not cut
@@ -4765,7 +4776,10 @@ Text crispness stays with the application, because it owns the atlas:
 load each font at its nominal size times `GetWindowScaleDPI().x` and
 keep a bilinear filter on the texture, and ask widgets for the nominal
 size as before. Raylib's built-in bitmap font has no scaled variant and
-stays soft on a scaled display. Raylib's scissor takes whole screen
+stays soft on a scaled display. The adapter starts each run of text on a
+whole device pixel, at 1.0 too; the glyphs after the first follow the font's
+advances, which are whole pixels when the atlas is loaded at the size it is
+drawn at. Raylib's scissor takes whole screen
 units, so a clip edge on a device-grid boundary between units (33.5 at
 2x) is rounded and may sit one device pixel off; the adapter rounds each
 edge on its own so the error never compounds. Requires Raylib 5.6 (5.5

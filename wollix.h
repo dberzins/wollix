@@ -605,7 +605,8 @@ typedef struct {
 // content scale (WLX_Backend.get_content_scale, 1.0 when absent); at 1.0 a
 // unit is a device pixel. Slot boundaries snap to the device-pixel grid,
 // measured from their layout's origin; origins (padding, alignment, the
-// scroll offset) are not snapped.
+// scroll offset) are not snapped. Text between pixels is the backend's to
+// round (WLX_Backend.draw_text).
 typedef struct {
     float x;
     float y;
@@ -719,6 +720,13 @@ typedef struct {
     // so a backend reads exactly len bytes. text is never NULL (an empty
     // span is ("", 0)). measure_text always receives non-NULL out_w and
     // out_h.
+    //
+    // draw_text's x and y are the run's top-left corner, in units, and may
+    // fall between device pixels: alignment, padding and the scroll offset
+    // are not snapped. A backend whose text has to start on a whole device
+    // pixel floors them to one itself, and leaves a position that is on one
+    // already where it is (its product with the scale can come back just
+    // under the pixel).
     //
     // Every text callback receives the style after the context's style
     // transform (wlx_set_style_transform), the one place an application
@@ -5985,6 +5993,16 @@ static inline void wlx_rect_round_edges(WLX_Rect r, int *x0, int *y0, int *x1, i
     *y1 = (int)floorf(r.y + r.h + 0.5f);
 }
 
+// The whole device pixel a text run starts on, for a backend whose text
+// cannot start between pixels; px is a position in device pixels. Floor, not
+// nearest: a run moved down can lose its descenders to a tight clip. The
+// 1/64 keeps a position the core put on the device grid where it is, since
+// units times the scale can come back just under the pixel (109.777771 * 2.25
+// = 246.99998).
+static inline float wlx_floor_to_pixel(float px) {
+    return floorf(px + 1.0f / 64.0f);
+}
+
 WLXDEF WLX_Rect wlx_rect(float x, float y, float w, float h)
 {
     WLX_Rect r = {0};
@@ -11066,9 +11084,9 @@ WLXDEF void wlx_set_cull_offscreen(WLX_Context *ctx, bool enabled) {
 // the key queue every adapter's input path feeds.
 // Elsewhere: the allocation wrappers and wlx_utf8_append_whole (the public
 // part's internal section), wlx_color_lerp, wlx_hash_fnv1a64,
-// wlx_rect_round_edges, wlx_clipboard_cstr, the text section's UTF-8 decode
-// and encode helpers, and under WLX_PERF the perf scope macros and the
-// backend perf helpers.
+// wlx_rect_round_edges, wlx_floor_to_pixel, wlx_clipboard_cstr, the text
+// section's UTF-8 decode and encode helpers, and under WLX_PERF the perf scope
+// macros and the backend perf helpers.
 // ============================================================================
 
 // Temporary NUL-terminated copy of a byte span, for an adapter whose

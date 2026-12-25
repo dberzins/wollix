@@ -2,6 +2,7 @@
 // wlx_buf_reserve (grow-and-reuse flat buffer), wlx_utf8_floor (boundary
 // floor), wlx_clipboard_cstr (the clipboard transports' C string),
 // wlx_rect_round_edges (the scissors' whole-number clip),
+// wlx_floor_to_pixel (where a text run starts),
 // wlx_hash_fnv1a64 (byte-content hash of the measurement caches);
 // plus the small pure helpers the widget code shares (sub-pixel outline
 // rule, reference line height, glyph-row block width) and the layout axis
@@ -69,6 +70,30 @@ TEST(rect_round_edges_rounds_each_edge_alone) {
     ASSERT_EQ_INT(-1, x1);
     ASSERT_EQ_INT(0, y0);
     ASSERT_EQ_INT(1, y1);
+}
+
+TEST(floor_to_pixel_floors_and_keeps_the_grid) {
+    ASSERT_EQ_F(10.0f, wlx_floor_to_pixel(10.0f), 0.0f);
+    ASSERT_EQ_F(10.0f, wlx_floor_to_pixel(10.5f), 0.0f);
+    ASSERT_EQ_F(10.0f, wlx_floor_to_pixel(10.97f), 0.0f);      // the allowance is small
+    ASSERT_EQ_F(-1.0f, wlx_floor_to_pixel(-0.5f), 0.0f);
+    ASSERT_EQ_F(247.0f, wlx_floor_to_pixel(246.99998f), 0.0f); // 109.777771 * 2.25
+
+    // An origin plus an offset, both whole device pixels, in units and back.
+    static const float scales[] = { 1.0f, 1.1f, 1.25f, 1.5f, 1.75f, 2.0f, 2.25f, 3.0f };
+    int plain = 0, missed = 0;
+    for (size_t k = 0; k < sizeof scales / sizeof scales[0]; k++) {
+        for (int a = 0; a < 2000; a += 7) {
+            for (int b = 0; b < 2000; b += 13) {
+                volatile float units = (float)a / scales[k] + (float)b / scales[k];
+                volatile float px = units * scales[k];
+                if (floorf(px) != (float)(a + b)) plain++;
+                if (wlx_floor_to_pixel(px) != (float)(a + b)) missed++;
+            }
+        }
+    }
+    ASSERT_TRUE(plain > 0);     // a plain floor loses a pixel on some of them
+    ASSERT_EQ_INT(0, missed);
 }
 
 TEST(fnv1a64_matches_known_vectors) {
@@ -213,6 +238,7 @@ SUITE(core_utils) {
     RUN_TEST(utf8_floor_lands_on_boundaries);
     RUN_TEST(clipboard_cstr_terminates_and_caps_on_a_boundary);
     RUN_TEST(rect_round_edges_rounds_each_edge_alone);
+    RUN_TEST(floor_to_pixel_floors_and_keeps_the_grid);
     RUN_TEST(fnv1a64_matches_known_vectors);
     RUN_TEST(outline_subpixel_scales_alpha_below_one_px);
     RUN_TEST(text_line_height_falls_back_to_font_size);

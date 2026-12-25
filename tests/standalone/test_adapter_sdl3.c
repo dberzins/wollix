@@ -598,6 +598,67 @@ TEST(sdl3_scissor_edges_at_scale_one_and_a_half) {
 
 #define SA_FONT_PATH "demos/assets/DejaVuSans.ttf"
 
+enum { SA_TEXT_W = 400, SA_TEXT_H = 80 };
+
+// The first column and row with ink of an "H" drawn at (x, y) units.
+static SDL_Point sa_text_corner(SDL_Window *win, WLX_Context *ctx, WLX_Font font, float x, float y) {
+    static Uint8 px[SA_TEXT_W * SA_TEXT_H * 4];
+    WLX_Text_Style style = { .font = font, .font_size = 16, .color = { 255, 255, 255, 255 } };
+    SDL_Point corner = { -1, -1 };
+    sa_clear(win);
+    ctx->backend.draw_text("H", 1, x, y, style, ctx->backend.user);
+    if (!sa_read(win, (SDL_Rect){ 0, 0, SA_TEXT_W, SA_TEXT_H }, px)) return corner;
+    for (int row = 0; row < SA_TEXT_H; row++) {
+        for (int col = 0; col < SA_TEXT_W; col++) {
+            if (px[(row * SA_TEXT_W + col) * 4] == 0) continue;
+            if (corner.y < 0) corner.y = row;
+            if (corner.x < 0 || col < corner.x) corner.x = col;
+        }
+    }
+    return corner;
+}
+
+// Text starts on the device pixel its position lies in, and a position on
+// the device grid already stays there: at 1.75 pixel 31 is 17.714285 units,
+// whose product with the scale comes back just under 31. Over SDL_ttf and
+// over the debug font.
+TEST(sdl3_text_starts_on_a_device_pixel) {
+    ASSERT_TRUE(TTF_Init());
+    TTF_Font *ttf = TTF_OpenFont(SA_FONT_PATH, 16.0f);
+    ASSERT_TRUE(ttf != NULL);
+    SDL_Window *win = sa_open(SA_TEXT_W, SA_TEXT_H);
+    ASSERT_TRUE(win != NULL);
+    WLX_Context *ctx = calloc(1, sizeof *ctx);
+    wlx_context_init_sdl3(ctx, win, SDL_GetRenderer(win));
+    const WLX_Font fonts[] = { wlx_font_from_sdl3(ttf), WLX_FONT_DEFAULT };
+    static const float scales[] = { 1.0f, 1.5f, 1.75f, 2.0f };
+    for (size_t i = 0; i < 2; i++) {
+        for (size_t k = 0; k < 4; k++) {
+            float s = scales[k];
+            g_wlx_sdl3.scale = s;
+            SDL_Point ink = sa_text_corner(win, ctx, fonts[i], 0.0f, 0.0f);   // the glyph's own bearing
+            ASSERT_TRUE(ink.x >= 0 && ink.y >= 0);
+            int moved = 0;
+            for (int n = 1; n <= 130; n++) {
+                SDL_Point at = sa_text_corner(win, ctx, fonts[i], (float)n / s, (float)(n % 40) / s);
+                if (at.x != n + ink.x || at.y != n % 40 + ink.y) moved++;
+            }
+            ASSERT_EQ_INT(0, moved);
+            // Between pixels: the one it lies in.
+            SDL_Point at = sa_text_corner(win, ctx, fonts[i], 20.5f / s, 12.75f / s);
+            ASSERT_EQ_INT(20 + ink.x, at.x);
+            ASSERT_EQ_INT(12 + ink.y, at.y);
+        }
+    }
+    g_wlx_sdl3.scale = 1.0f;
+    wlx_sdl3_text_cache_clear();
+    wlx_context_destroy(ctx);
+    free(ctx);
+    sa_close(win);
+    TTF_CloseFont(ttf);
+    TTF_Quit();
+}
+
 // The unit ends of a string, as the core derives them.
 static size_t sa_unit_ends(const char *s, size_t *ends, size_t cap) {
     size_t len = strlen(s), n = 0, pos = 0;
@@ -1619,6 +1680,7 @@ SUITE(adapter_sdl3) {
     RUN_TEST(sdl3_field_move_clears_preedit);
     RUN_TEST(sdl3_preedit_keeps_whole_codepoints);
     RUN_TEST(sdl3_scissor_edges_at_scale_one_and_a_half);
+    RUN_TEST(sdl3_text_starts_on_a_device_pixel);
     RUN_TEST(sdl3_ttf_advances_registered_with_font_variants);
     RUN_TEST(sdl3_ttf_advances_end_at_the_measure);
     RUN_TEST(sdl3_ttf_measure_holds_across_scale);

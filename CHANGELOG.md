@@ -121,6 +121,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   The three adapters follow it (under Fixed). `WLX_Input_State` keeps its layout,
   and no contract version changes: a custom backend that reads the modifiers per
   frame behaves as before.
+- **The backend contract says who rounds a text position.** `draw_text`'s `x` and
+  `y` may fall between device pixels, as they always could. A backend whose text
+  has to start on a whole pixel floors them itself, and leaves a position that is
+  on a pixel already where it is. Raylib and SDL3 follow it (under Fixed). No
+  signature and no contract version changes: a custom backend draws as before.
 - **Raylib keeps key presses and typed text past its old limits as SDL3 does.**
   A press past the 64 waiting for frames is read from Raylib's key state, where
   it was dropped, and the text typed before a frame waits for it up to the 127
@@ -137,6 +142,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Raylib: text is sharp wherever it lands.** Centred text starts on a half pixel
+  whenever a slot and its line differ in parity, and vertical centring is the
+  default. Raylib drew it there: a smooth font went soft, and a pixel font could
+  have a row or column of a letter doubled or missing, depending on the graphics
+  driver. Each run of text now starts on a whole device pixel, as on SDL3.
+  - Text moves up or left by less than a pixel, at a scale of 1.0 too. The caret,
+    the selection and underlines do not, so they can sit up to a pixel off it.
+  - In an editor with `.span_color`, a font drawn at another size than its atlas
+    can show a gap up to a pixel off at a colour edge, since each coloured piece
+    starts on a whole pixel. Load the atlas at the size it is drawn at to avoid
+    it.
+- **SDL3: text does not slip a pixel at fractional display scales.** At scales such
+  as 1.5 and 1.75, some text placed exactly on a pixel was drawn one pixel to the
+  left or above it.
 - **Key presses inside one frame are applied in the order they were made,** on
   every backend. A frame carries a set of presses and one text, and the core
   applies the text before Backspace, Delete, the arrows, Home and End, the

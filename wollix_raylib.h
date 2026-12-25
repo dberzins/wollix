@@ -581,9 +581,16 @@ static inline void wlx_raylib_text_cache_clear(void) {
 // measuring it through the cache.
 // ============================================================================
 
+static inline float wlx_raylib_get_content_scale(void *user);
+
 // The draw_text callback. Raylib's codepoint decoder walks a C string, so
 // the span is copied through WLX_CStr_Tmp first: probing text[len] for an
 // existing terminator would read past the span. Draws are uncached.
+//
+// The run starts on a whole device pixel. Raylib draws a glyph wherever it is
+// put, and between two pixels a bilinear filter softens it, while a point
+// filter can double or drop a row or column of it. Only the start is floored:
+// the glyphs after it follow the font's own advances.
 static inline void wlx_raylib_draw_text_slice(const char *text, size_t len,
         float x, float y, WLX_Text_Style style, void *user) {
     WLX_UNUSED(user);
@@ -595,7 +602,10 @@ static inline void wlx_raylib_draw_text_slice(const char *text, size_t len,
     Font font = (style.font != WLX_FONT_DEFAULT)
               ? *(Font *)(uintptr_t)style.font
               : GetFontDefault();
-    wlx_raylib_draw_glyph_run(font, cstr, (Vector2){x, y}, (float)style.font_size,
+    float scale = wlx_raylib_get_content_scale(NULL);
+    Vector2 start = { wlx_floor_to_pixel(x * scale) / scale,
+                      wlx_floor_to_pixel(y * scale) / scale };
+    wlx_raylib_draw_glyph_run(font, cstr, start, (float)style.font_size,
                               wlx_raylib_effective_spacing(style),
                               (Color){style.color.r, style.color.g, style.color.b, style.color.a});
     WLX_RAYLIB_SCOPE_END(text_draw_ns);
