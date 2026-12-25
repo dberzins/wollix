@@ -156,6 +156,26 @@ static void check_v09_entries(void) {
     wlx_context_destroy(&ctx);
 }
 
+// The six drawing functions, each from C++ once.
+static void check_drawing(void) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    test_frame_begin(&ctx, 0, 0, false, false);
+    WLX_Rect r = { 10, 10, 100, 50 };
+    WLX_Rect src = { 0, 0, 8, 8 };
+    WLX_Texture texture = { 7, 8, 8 };
+    size_t first = ctx.arena.commands.count;
+    wlx_draw_rect(&ctx, r, WLX_WHITE);
+    wlx_draw_rect_lines(&ctx, r, 2.0f, WLX_WHITE);
+    wlx_draw_rect_rounded(&ctx, r, 0.5f, 8, WLX_WHITE);
+    wlx_draw_rect_rounded_lines(&ctx, r, 0.5f, 8, 2.0f, WLX_WHITE);
+    wlx_draw_line(&ctx, 10, 10, 110, 60, 2.0f, WLX_WHITE);
+    wlx_draw_texture(&ctx, texture, src, r, WLX_WHITE);
+    CHECK(ctx.arena.commands.count - first == 6);
+    test_frame_end(&ctx);
+    wlx_context_destroy(&ctx);
+}
+
 // The three auto begins, struct form.
 static void check_auto_begins(void) {
     WLX_Context ctx;
@@ -263,6 +283,7 @@ int main(void) {
     check_v09_entries();
     check_take_focus();
     check_auto_begins();
+    check_drawing();
     check_frame();
     if (g_failures == 0) {
         printf("test_cpp_path: OK (C++11 caller over a C11 implementation, %d checks)\n", g_checks);

@@ -3278,6 +3278,41 @@ given, so the slot holds what the call asks for and nothing more. See
 [`wlx_slot_rect`](API_REFERENCE.md#wlx_slot_rect) and
 [`wlx_rect_divide`](API_REFERENCE.md#wlx_rect_divide).
 
+### Shapes in a slot of your own
+
+Rects, outlines, lines and textures are drawn like the text above, with the
+functions the widgets use:
+
+```c
+// A battery that is `level` full, 0 to 1.
+void battery(WLX_Context *ctx, float level) {
+    WLX_Rect r = wlx_slot_rect(ctx, .width = 48, .height = 22);
+    WLX_Color line = ctx->theme->foreground, fill = ctx->theme->accent;
+    line.a = (uint8_t)(line.a * wlx_opacity(ctx));
+    fill.a = (uint8_t)(fill.a * wlx_opacity(ctx));
+
+    WLX_Rect body = { r.x, r.y, r.w - 4, r.h };
+    WLX_Rect contact = { r.x + r.w - 4, r.y + 7, 4, r.h - 14 };
+    WLX_Rect charge = { body.x + 4, body.y + 4, (body.w - 8) * level, body.h - 8 };
+    wlx_draw_rect_rounded_lines(ctx, body, 0.4f, 8, 2, line);
+    wlx_draw_rect(ctx, contact, line);
+    wlx_draw_rect(ctx, charge, fill);
+}
+```
+
+What you draw keeps its place among the widgets: over what came before it, clipped
+by the panel around it, and on the menu or overlay it is drawn in.
+
+These functions take what you give them. An option a widget would fill in from the
+theme is yours to fill in, so a `{0}` colour is invisible, and so is the opacity: the
+example applies `wlx_opacity`, and the battery fades with the widgets around it. A box
+whose width or height went below 0 draws nothing, so `level` needs no check at the low
+end.
+
+An outline lies inside its box. One thinner than 1 is drawn 1 unit thick and fainter,
+one of 0 not at all, and one too thick for its box fills it. All six are in
+[Drawing Functions](API_REFERENCE.md#drawing-functions).
+
 ---
 
 ## `wlx_image`

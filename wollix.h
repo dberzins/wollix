@@ -1660,11 +1660,40 @@ WLXDEF WLX_Rect wlx_last_rect(WLX_Context *ctx);
 WLXDEF bool wlx_rect_contains(WLX_Rect r, float px, float py);
 
 // ============================================================================
-// Text and effects from application code
+// Drawing from application code
 //
-// Measuring and drawing text spans, and recording the shadow, glow and
-// gradient effects, as the widgets do.
+// Shapes, lines, textures and text spans, and the shadow, glow and gradient
+// effects, drawn as the widgets draw them.
 // ============================================================================
+
+// Shapes for custom widgets, called between wlx_begin and wlx_end like the
+// widgets: what they draw goes into the frame's command buffer, in order
+// with the widgets around it, clipped by the same panels and on the same
+// overlay layer. The arguments are taken as they are. No theme colour stands
+// in for a {0} colour, which is invisible, and the caller applies wlx_opacity
+// to the colour. A box without a positive width and height draws nothing.
+//
+// An outline lies inside its box. One rule holds for every thickness, a
+// line's included: below 1 it is drawn 1 unit thick and fainter to match,
+// and at 0 or less nothing shows. An outline at least half as thick as its
+// box fills the box.
+//
+// `roundness` is the corner radius as a fraction of half the shorter side, 0
+// to 1 (a square box at 1 is a circle), `segments` how finely a corner is
+// drawn where the backend draws it from triangles.
+WLXDEF void wlx_draw_rect(WLX_Context *ctx, WLX_Rect rect, WLX_Color color);
+WLXDEF void wlx_draw_rect_lines(WLX_Context *ctx, WLX_Rect rect, float thick, WLX_Color color);
+WLXDEF void wlx_draw_rect_rounded(WLX_Context *ctx, WLX_Rect rect, float roundness,
+    int segments, WLX_Color color);
+WLXDEF void wlx_draw_rect_rounded_lines(WLX_Context *ctx, WLX_Rect rect, float roundness,
+    int segments, float thick, WLX_Color color);
+WLXDEF void wlx_draw_line(WLX_Context *ctx, float x1, float y1, float x2, float y2,
+    float thick, WLX_Color color);
+// `src` is in the texture's pixels, and an empty one draws nothing, as does a
+// texture without a width or a height. A `tint` of WLX_WHITE leaves the
+// colours alone; a {0} tint is invisible.
+WLXDEF void wlx_draw_texture(WLX_Context *ctx, WLX_Texture texture, WLX_Rect src, WLX_Rect dst,
+    WLX_Color tint);
 
 // Text for custom widgets. The _slice entries measure and draw an explicit
 // byte span; the C-string entries call strlen once and forward to them. NULL
@@ -6391,7 +6420,21 @@ WLXDEF void wlx_draw_text(WLX_Context *ctx, const char *text, float x, float y, 
     wlx_draw_text_slice(ctx, text, strlen(text), x, y, style);
 }
 
-static inline void wlx_draw_rect(WLX_Context *ctx, WLX_Rect rect, WLX_Color color) {
+// A box with a side below 0, or a NaN one. An application computes its boxes by
+// subtraction, and such a one stops a browser's canvas (a negative corner
+// radius) and is drawn mirrored elsewhere: nothing is recorded for it. A fill
+// of an empty box is recorded and shows nothing; an outline is not, because
+// its stroke would show beside the box.
+static inline bool wlx_rect_inverted(WLX_Rect r) {
+    return !(r.w >= 0.0f && r.h >= 0.0f);
+}
+
+static inline bool wlx_rect_empty(WLX_Rect r) {
+    return !(r.w > 0.0f && r.h > 0.0f);
+}
+
+WLXDEF void wlx_draw_rect(WLX_Context *ctx, WLX_Rect rect, WLX_Color color) {
+    if (wlx_rect_inverted(rect)) return;
     wlx_cmd_record_rect(ctx, rect, color);
 }
 
@@ -6408,12 +6451,14 @@ static inline bool wlx_outline_subpixel(float *thick, WLX_Color *color) {
     return true;
 }
 
-static inline void wlx_draw_rect_lines(WLX_Context *ctx, WLX_Rect rect, float thick, WLX_Color color) {
+WLXDEF void wlx_draw_rect_lines(WLX_Context *ctx, WLX_Rect rect, float thick, WLX_Color color) {
+    if (wlx_rect_empty(rect)) return;
     if (!wlx_outline_subpixel(&thick, &color)) return;
     wlx_cmd_record_rect_lines(ctx, rect, thick, color);
 }
 
-static inline void wlx_draw_rect_rounded(WLX_Context *ctx, WLX_Rect rect, float roundness, int segments, WLX_Color color) {
+WLXDEF void wlx_draw_rect_rounded(WLX_Context *ctx, WLX_Rect rect, float roundness, int segments, WLX_Color color) {
+    if (wlx_rect_inverted(rect)) return;
     if (roundness >= 1.0f && fabsf(rect.w - rect.h) < 0.5f
             && ctx->backend.draw_circle) {
         float r = rect.w * 0.5f;
@@ -6423,7 +6468,8 @@ static inline void wlx_draw_rect_rounded(WLX_Context *ctx, WLX_Rect rect, float 
     wlx_cmd_record_rect_rounded(ctx, rect, roundness, segments, color);
 }
 
-static inline void wlx_draw_rect_rounded_lines(WLX_Context *ctx, WLX_Rect rect, float roundness, int segments, float thick, WLX_Color color) {
+WLXDEF void wlx_draw_rect_rounded_lines(WLX_Context *ctx, WLX_Rect rect, float roundness, int segments, float thick, WLX_Color color) {
+    if (wlx_rect_empty(rect)) return;
     if (!wlx_outline_subpixel(&thick, &color)) return;
     if (roundness >= 1.0f && fabsf(rect.w - rect.h) < 0.5f
             && ctx->backend.draw_ring) {
@@ -6436,12 +6482,16 @@ static inline void wlx_draw_rect_rounded_lines(WLX_Context *ctx, WLX_Rect rect, 
     wlx_cmd_record_rect_rounded_lines(ctx, rect, roundness, segments, thick, color);
 }
 
-static inline void wlx_draw_line(WLX_Context *ctx, float x1, float y1, float x2, float y2, float thick, WLX_Color color) {
+WLXDEF void wlx_draw_line(WLX_Context *ctx, float x1, float y1, float x2, float y2, float thick, WLX_Color color) {
     if (!wlx_outline_subpixel(&thick, &color)) return;
     wlx_cmd_record_line(ctx, x1, y1, x2, y2, thick, color);
 }
 
-static inline void wlx_draw_texture(WLX_Context *ctx, WLX_Texture texture, WLX_Rect src, WLX_Rect dst, WLX_Color tint) {
+WLXDEF void wlx_draw_texture(WLX_Context *ctx, WLX_Texture texture, WLX_Rect src, WLX_Rect dst, WLX_Color tint) {
+    // Not loaded (SDL3 stops on its handle), or nothing of it asked for (Raylib
+    // would smear one texel over dst).
+    if (texture.width <= 0 || texture.height <= 0) return;
+    if (wlx_rect_empty(src) || wlx_rect_inverted(dst)) return;
     wlx_cmd_record_texture(ctx, texture, src, dst, tint);
 }
 

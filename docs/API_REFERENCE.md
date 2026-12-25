@@ -2987,6 +2987,89 @@ The helper computes `strlen(text)` once and forwards to
 
 ---
 
+## Drawing Functions
+
+Shapes, lines and textures between your widgets, drawn as the widgets draw theirs.
+Call them between `wlx_begin` and `wlx_end`. What they draw takes its place in the
+frame's order, under the clip of the panels around it and on the overlay it is
+called in.
+
+The arguments are taken as they are:
+
+- No theme colour stands in for a `{0}` colour, which is invisible.
+- The opacity is the caller's: scale the colour's alpha by
+  [`wlx_opacity`](#wlx_push_opacity--wlx_pop_opacity--wlx_opacity).
+- A box whose width or height is below 0 draws nothing. One of 0 is an empty box, and
+  an outline round it draws nothing either.
+
+One rule holds for the thickness of an outline or a line. Below 1 it is drawn 1 unit
+thick with its alpha scaled (0.5 → 1 at half the alpha); at 0 or less nothing shows.
+
+[Shapes in a slot of your own](WIDGETS.md#shapes-in-a-slot-of-your-own) has an example.
+
+### `wlx_draw_rect`
+
+```c
+void wlx_draw_rect(WLX_Context *ctx, WLX_Rect rect, WLX_Color color);
+```
+
+Fill a rect.
+
+### `wlx_draw_rect_lines`
+
+```c
+void wlx_draw_rect_lines(WLX_Context *ctx, WLX_Rect rect, float thick, WLX_Color color);
+```
+
+Outline a rect. The outline lies inside it, and fills it when `thick` is at least half
+its shorter side.
+
+### `wlx_draw_rect_rounded`
+
+```c
+void wlx_draw_rect_rounded(WLX_Context *ctx, WLX_Rect rect, float roundness,
+    int segments, WLX_Color color);
+```
+
+Fill a rect with rounded corners. `roundness`, 0 to 1, is the corner's radius as a
+fraction of half the shorter side: a square box at 1 is a circle. `segments` is how
+finely a corner is drawn on a backend that builds it from triangles; the themes use 8
+(`theme->rounded_segments`).
+
+### `wlx_draw_rect_rounded_lines`
+
+```c
+void wlx_draw_rect_rounded_lines(WLX_Context *ctx, WLX_Rect rect, float roundness,
+    int segments, float thick, WLX_Color color);
+```
+
+Outline a rect with rounded corners, inside it like `wlx_draw_rect_lines`. A square box
+at `roundness` 1 gives a ring.
+
+### `wlx_draw_line`
+
+```c
+void wlx_draw_line(WLX_Context *ctx, float x1, float y1, float x2, float y2,
+    float thick, WLX_Color color);
+```
+
+Draw a line from one point to the other, half of `thick` on each side of it. A level
+line 1 thick covers one row of pixels when its `y` ends in `.5`.
+
+### `wlx_draw_texture`
+
+```c
+void wlx_draw_texture(WLX_Context *ctx, WLX_Texture texture, WLX_Rect src, WLX_Rect dst,
+    WLX_Color tint);
+```
+
+Draw the `src` part of a texture, in its pixels, stretched over `dst`. `WLX_WHITE`
+leaves the colours alone; any other tint multiplies them. A texture that is not loaded
+(a `width` or `height` of 0) draws nothing, and so does an empty `src`. To fit or crop a
+picture to its box, use [`wlx_image`](WIDGETS.md#wlx_image).
+
+---
+
 ## Deferred Effect Commands
 
 The glow/shadow widget and container fields (see

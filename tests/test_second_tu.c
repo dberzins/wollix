@@ -29,6 +29,17 @@ void second_tu_record(WLX_Context *ctx, WLX_Text_Style style, WLX_Rect r) {
     wlx_cmd_record_gradient_v(ctx, r, c, bottom, 0.0f, 0);
 }
 
+void second_tu_draw(WLX_Context *ctx, WLX_Texture texture, WLX_Rect r) {
+    WLX_Color c = { 10, 20, 30, 255 };
+    wlx_draw_rect(ctx, r, c);
+    wlx_draw_rect_lines(ctx, r, 2.0f, c);
+    wlx_draw_rect_rounded(ctx, r, 0.5f, 7, c);
+    wlx_draw_rect_rounded_lines(ctx, r, 0.25f, 6, 3.0f, c);
+    wlx_draw_line(ctx, r.x, r.y, r.x + r.w, r.y + r.h, 4.0f, c);
+    WLX_Rect src = { 0, 0, (float)texture.width, (float)texture.height };
+    wlx_draw_texture(ctx, texture, src, r, WLX_WHITE);
+}
+
 float second_tu_frame_time(const WLX_Context *ctx) {
     return wlx_frame_time(ctx);
 }

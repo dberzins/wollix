@@ -109,6 +109,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the next visit, without building the button itself. The text fields report what
   they did, whether they take typing. C code that fills `WLX_Inputbox_Opt` or
   `WLX_Editor_Opt` by position instead of by name has to move the field.
+- **An application can draw shapes and textures between its widgets.**
+  `wlx_draw_rect`, `wlx_draw_rect_lines`, `wlx_draw_rect_rounded`,
+  `wlx_draw_rect_rounded_lines`, `wlx_draw_line` and `wlx_draw_texture` draw as
+  the widgets do: in their order, inside the panel's clip and on the overlay they
+  are called in. A custom widget no longer has to call the backend itself, which
+  drew under the whole interface.
+  - The arguments are taken as they are. The colours and the opacity
+    (`wlx_opacity`) are the caller's.
+  - A box with a side below 0, an outline of 0 and a texture that is not loaded
+    draw nothing.
 - **A custom widget can tell a key press from a click.** `by_key`, last in
   `WLX_Interaction`, is true when `clicked` came from Enter or Space. A widget
   that asks where it was clicked, such as a stepper with a "less" and a "more"

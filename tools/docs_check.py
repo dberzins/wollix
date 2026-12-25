@@ -291,6 +291,7 @@ def check_blocks():
 RUN_EXAMPLES = [
     ("docs/WIDGETS.md", "### Which widget has the focus", "tests/fixtures/example_out_focused.h"),
     ("docs/WIDGETS.md", "### Focusing a widget from code", "tests/fixtures/example_take_focus.h"),
+    ("docs/WIDGETS.md", "### Shapes in a slot of your own", "tests/fixtures/example_draw_shapes.h"),
 ]
 
 

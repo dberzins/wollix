@@ -87,7 +87,7 @@ static inline void dashboard_draw_scanlines(WLX_Context *ctx, WLX_Rect r,
                                             WLX_Color color, float spacing) {
     if (spacing < 1.0f) spacing = 1.0f;
     for (float y = r.y + 0.5f; y < r.y + r.h; y += spacing) {
-        wlx_cmd_record_line(ctx, r.x, y, r.x + r.w, y, 1.0f, color);
+        wlx_draw_line(ctx, r.x, y, r.x + r.w, y, 1.0f, color);
     }
 }
 
