@@ -1170,6 +1170,7 @@ typedef struct {
     bool just_focused;    // Became focused this frame
     bool just_unfocused;  // Lost focus this frame
     bool disabled;        // The widget was queried as disabled
+    bool by_key;          // clicked came from Enter or Space, not from the mouse
 } WLX_Interaction;
 ```
 
@@ -1187,6 +1188,12 @@ set: the previous frame's topmost candidate under the pointer owns a fresh
 right press (so popup content wins over the base widget it covers), and the
 edge fires on the press frame, not on release. A right press never blurs a
 focused widget and never disturbs a left press or drag in progress.
+
+`by_key` says how a `clicked` came about, for a widget to which the place of
+a click matters: a stepper that goes down on its left half and up on its
+right half goes up on Enter. When the mouse completes a click on the widget
+in the frame of the key press, the click is the mouse's. It is never true
+without `clicked`.
 
 ---
 

@@ -1158,6 +1158,7 @@ FOCUS, or DRAG) optionally combined with HOVER and KEYBOARD:
 | `just_focused` | Became focused this frame |
 | `just_unfocused` | Lost focus this frame |
 | `disabled` | Interaction was queried through the disabled gate; active/click/focus results are forced false |
+| `by_key` | `clicked` came from Enter or Space, not from the mouse |
 
 ### Layers
 

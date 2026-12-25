@@ -102,6 +102,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   under the pointer. It is for a platform that shares its page with other content.
   - A table that leaves it `NULL` computes nothing and behaves as before; the
     contract version stays 3.
+- **A custom widget can tell a key press from a click.** `by_key`, last in
+  `WLX_Interaction`, is true when `clicked` came from Enter or Space. A widget
+  that asks where it was clicked, such as a stepper with a "less" and a "more"
+  side, no longer reads the pointer's place for a key.
 - **A backend can say the keyboard is elsewhere.** `keyboard_away` on
   `WLX_Input_State`, while true, drops the focus ring and lets go of a field being
   typed in, and a request for the focus waits until it is false again.

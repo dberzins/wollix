@@ -569,6 +569,51 @@ TEST(keyboard_enter) {
     wlx_context_destroy(&ctx);
 }
 
+// How a click on a button-like widget came about. Frames: the pointer rests on
+// it; then the press under test, a mouse press that a second frame completes.
+static WLX_Interaction by_key_click(WLX_Key_Code key, uint32_t mods, bool mouse, bool disabled) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 800, 600);
+    WLX_Rect r = wlx_rect(100, 100, 200, 50);
+    uint32_t flags = WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD;
+    WLX_Interaction s = {0};
+    for (int f = 0; f < 3; f++) {
+        WLX_Input_State in = { .mouse_x = 150, .mouse_y = 120 };
+        in.mouse_clicked = in.mouse_down = mouse && f == 1;
+        if (f == 2 && key != WLX_KEY_NONE) {
+            in.modifiers = mods;
+            in.keys_down[key] = in.keys_pressed[key] = true;
+        }
+        test_frame_begin_input(&ctx, &in);
+        s = wlx_get_interaction_for(&ctx, r, flags, disabled, "by_key", 1);
+        test_frame_end(&ctx);
+    }
+    wlx_context_destroy(&ctx);
+    return s;
+}
+
+TEST(clicked_says_whether_a_key_made_it) {
+    const struct { WLX_Key_Code key; uint32_t mods; bool mouse, disabled, clicked, by_key; } t[] = {
+        { WLX_KEY_ENTER, 0,             false, false, true,  true  },
+        { WLX_KEY_SPACE, 0,             false, false, true,  true  },
+        { WLX_KEY_ENTER, WLX_MOD_SHIFT, false, false, true,  true  },
+        { WLX_KEY_NONE,  0,             true,  false, true,  false },
+        { WLX_KEY_ENTER, 0,             true,  false, true,  false },   // both in one frame
+        { WLX_KEY_SPACE, 0,             true,  false, true,  false },
+        { WLX_KEY_ENTER, WLX_MOD_ALT,   false, false, false, false },   // refused
+        { WLX_KEY_ENTER, WLX_MOD_ALT,   true,  false, true,  false },
+        { WLX_KEY_ENTER, 0,             false, true,  false, false },   // disabled
+        { WLX_KEY_NONE,  0,             false, false, false, false },
+        { WLX_KEY_TAB,   0,             false, false, false, false },
+    };
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        WLX_Interaction s = by_key_click(t[i].key, t[i].mods, t[i].mouse, t[i].disabled);
+        if (s.clicked != t[i].clicked || s.by_key != t[i].by_key) fprintf(stderr, "  case %zu\n", i);
+        ASSERT_EQ_INT(t[i].clicked, s.clicked);
+        ASSERT_EQ_INT(t[i].by_key, s.by_key);
+    }
+}
+
 TEST(keyboard_not_hot) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 800, 600);
@@ -957,6 +1002,7 @@ SUITE(interaction) {
     // Keyboard
     RUN_TEST(keyboard_space);
     RUN_TEST(keyboard_enter);
+    RUN_TEST(clicked_says_whether_a_key_made_it);
     RUN_TEST(keyboard_not_hot);
     RUN_TEST(keyboard_focused_not_hot);
 

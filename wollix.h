@@ -1391,6 +1391,7 @@ typedef struct {
     bool just_focused;   // Became focused this frame
     bool just_unfocused; // Lost focus this frame
     bool disabled;       // Widget was queried with the disabled gate; clicked/pressed/focused/active are forced false
+    bool by_key;         // clicked came from Enter or Space, not from the mouse
 } WLX_Interaction;
 
 typedef void (*WLX_Input_Handler)(WLX_Context *ctx);
@@ -8512,6 +8513,8 @@ static inline void wlx_interaction_handle_keyboard(WLX_Context *ctx, WLX_Id id, 
     if (ctx->interaction.active_id != 0 && ctx->interaction.active_id != id) return;
     bool enter_hit = wlx_is_key_pressed(ctx, WLX_KEY_ENTER) && !ctx->interaction.enter_consumed;
     if (wlx_is_key_pressed(ctx, WLX_KEY_SPACE) || enter_hit) {
+        // A click the mouse completed in this frame stays the mouse's.
+        result->by_key = !result->clicked;
         result->clicked = true;
     }
 }
