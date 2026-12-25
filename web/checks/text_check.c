@@ -44,7 +44,8 @@
 //                   over the panel and asks for the panel's offset, and it
 //                   binds the context again to see the host's claims reset.
 //   CHECK_SHAPES    Outlines and lines of every thickness, white on black, one in
-//                   each cell of a grid; the driver reads the canvas back.
+//                   each cell of a grid, and a row of flipped and tinted textures;
+//                   the driver reads the canvas back.
 //
 // Faces: 0 is the default face; 1 is JetBrains Mono, loaded in init in
 // every scenario; 2 is JetBrains Mono Bold and 3 a missing file, both only
@@ -583,9 +584,51 @@ static void shared_frame(void) {
 #define SHAPE_CELL 64.0f
 static const float SHAPE_THICK[] = { 2.0f, 1.0f, 0.5f, 0.0f, -1.0f, 15.0f, 30.0f, 50.0f };
 
+// Two textures of four bands, a red, a green, a blue and a yellow one from the top:
+// a small one, and one with more pixels than the host keeps tinted copies of.
+#define BAND_BIG_W 1025
+#define BAND_BIG_H 1024
+static uint8_t g_band_pixels[BAND_BIG_W * BAND_BIG_H * 4];
+static WLX_Texture g_bands, g_bands_big;
+
+static WLX_Texture bands_texture(int w, int h) {
+    static const uint8_t band[4][3] = { { 200, 40, 40 }, { 40, 200, 40 }, { 40, 40, 200 }, { 200, 200, 40 } };
+    for (int i = 0; i < w * h; i++) {
+        const uint8_t *c = band[i / w * 4 / h];
+        uint8_t *p = &g_band_pixels[i * 4];
+        p[0] = c[0]; p[1] = c[1]; p[2] = c[2]; p[3] = 255;
+    }
+    return wlx_wasm_texture_create(g_band_pixels, w, h);
+}
+
+// The grid's last row, drawn first: a transform the host left behind would move
+// the shapes. tools/web_check.py (TEXTURE_CELLS) says what each cell shows.
+static void textures_row(void) {
+    if (g_bands.handle == 0) {
+        g_bands = bands_texture(16, 16);
+        g_bands_big = bands_texture(BAND_BIG_W, BAND_BIG_H);
+    }
+    WLX_Rect big = { 0, 0, BAND_BIG_W, -BAND_BIG_H };
+    WLX_Color tint = { 128, 255, 64, 255 };
+    const struct { WLX_Texture t; WLX_Rect src; WLX_Color tint; } cells[] = {
+        { g_bands,     { 0, 0, 16, 16 },  WLX_WHITE },
+        { g_bands,     { 0, 0, 16, -16 }, WLX_WHITE },
+        { g_bands,     { 0, 4, 16, -8 },  WLX_WHITE },
+        { g_bands,     { 0, 0, 16, -16 }, tint },
+        { g_bands,     { 0, 0, 16, -16 }, { 255, 255, 255, 128 } },
+        { g_bands_big, big,               WLX_WHITE },
+        { g_bands_big, big,               tint },
+    };
+    for (uint32_t i = 0; i < CHECK_COUNT(cells); i++) {
+        WLX_Rect dst = { (float)i * SHAPE_CELL + 12.0f, 4.0f * SHAPE_CELL + 12.0f, 40, 40 };
+        wlx_draw_texture(&g_ctx, cells[i].t, cells[i].src, dst, cells[i].tint);
+    }
+}
+
 static void shapes_frame(float width, float height) {
     WLX_Color white = { 255, 255, 255, 255 };
     wlx_draw_rect(&g_ctx, (WLX_Rect){ 0, 0, width, height }, (WLX_Color){ 0, 0, 0, 255 });
+    textures_row();
     for (uint32_t i = 0; i < CHECK_COUNT(SHAPE_THICK); i++) {
         float t = SHAPE_THICK[i], x = (float)i * SHAPE_CELL + 12.0f;
         wlx_draw_rect_lines(&g_ctx, (WLX_Rect){ x, 12, 40, 40 }, t, white);

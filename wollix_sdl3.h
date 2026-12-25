@@ -306,7 +306,12 @@ static inline void wlx_sdl3_draw_texture(WLX_Texture texture, WLX_Rect src, WLX_
     SDL_FRect s = wlx_sdl3_to_frect(src);
     SDL_FRect d = wlx_sdl3_to_frect(wlx_sdl3_px_rect(dst));   // src stays in texture pixels
     WLX_SDL3_PERF_INC(render_texture_calls);
-    SDL_RenderTexture(g_wlx_sdl3.renderer, tex, &s, &d);
+    if (s.h < 0.0f) {   // the rows bottom up
+        s.h = -s.h;
+        SDL_RenderTextureRotated(g_wlx_sdl3.renderer, tex, &s, &d, 0.0, NULL, SDL_FLIP_VERTICAL);
+    } else {
+        SDL_RenderTexture(g_wlx_sdl3.renderer, tex, &s, &d);
+    }
     WLX_SDL3_SCOPE_END(texture_ns);
 }
 

@@ -84,7 +84,9 @@ Scenarios:
                the canvas, and the keyboard leaving or a press elsewhere lets go
   shapes       outlines and lines of every thickness, read back from the canvas:
                below 1 px as wide as 1 px and fainter, nothing at 0 or less, and
-               at half its box or more an outline fills the box and stays in it
+               at half its box or more an outline fills the box and stays in it;
+               and textures with a negative source height, upside down: whole, a
+               part of one, tinted and see-through, a large one included
   imports      the published modules (--published) import no font import and not
                keep_shortcut; the check module, which uses both, does
   first-frame  the editor's first frame, and the measuring inside it
@@ -226,6 +228,13 @@ HOOK = r"""
     }
     return out;
   }
+  // The color in the middle of each quarter, top to bottom, of the 40 px box in
+  // each cell of one row.
+  function readBands(cols, row, cell) {
+    const g = document.getElementById("wlx-canvas").getContext("2d");
+    return Array.from({ length: cols }, (_, col) => [5, 15, 25, 35].map((y) =>
+      Array.from(g.getImageData(col * cell + cell / 2, row * cell + 12 + y, 1, 1).data.slice(0, 3))));
+  }
   function afterFirstFrame() {
     try {
       if (W.scenario === "accuracy") {
@@ -239,7 +248,8 @@ HOOK = r"""
         }
         W.result = { accuracy: rows };
       }
-      if (W.scenario === "shapes") W.result = { shapes: readCells(8, 4, 64) };
+      if (W.scenario === "shapes")
+        W.result = { shapes: readCells(8, 4, 64), textures: readBands(7, 4, 64) };
     } catch (e) { W.error = String(e && e.stack || e); }
     W.ready = true;
     if (q.get("post") === "1") {
@@ -674,6 +684,33 @@ def shapes_rows(report, browser, cells):
                                                                 m["top"], m["outside"], m["middle"]))
     if not bad:
         report.line("shapes", browser, "outlines and lines from -1 to 50 px as thick and as bright as asked")
+
+
+# textures_row in text_check.c: what each cell shows from the top, as bands of
+# the texture (red, green, blue, yellow), and its tint.
+BANDS = ((200, 40, 40), (40, 200, 40), (40, 40, 200), (200, 200, 40))
+TEXTURE_CELLS = (
+    ("upright", (0, 1, 2, 3), (255, 255, 255, 255)),
+    ("flipped", (3, 2, 1, 0), (255, 255, 255, 255)),
+    ("the middle half flipped", (2, 2, 1, 1), (255, 255, 255, 255)),
+    ("flipped, tinted", (3, 2, 1, 0), (128, 255, 64, 255)),
+    ("flipped, half see-through", (3, 2, 1, 0), (255, 255, 255, 128)),
+    ("large, flipped", (3, 2, 1, 0), (255, 255, 255, 255)),
+    ("large, flipped, tinted", (3, 2, 1, 0), (128, 255, 64, 255)),
+)
+
+
+def textures_row(report, browser, cells):
+    bad = 0
+    for (name, bands, tint), got in zip(TEXTURE_CELLS, cells):
+        want = [[c * t / 255 * tint[3] / 255 for c, t in zip(BANDS[b], tint)] for b in bands]
+        if any(abs(g - w) > 3 for gs, ws in zip(got, want) for g, w in zip(gs, ws)):
+            bad += 1
+            report.failure("shapes", browser, "texture %s: %s for %s" % (
+                name, got, [[round(c) for c in b] for b in want]))
+    if not bad:
+        report.line("shapes", browser, "%d textures, upright and flipped, show their rows in order"
+                    % len(TEXTURE_CELLS))
 
 
 SET_NAMES = ("log", "ui", "mixed")
@@ -2088,6 +2125,7 @@ def main():
         shared_scenario(report, chrome, base_url)
         chrome.open(base_url + "?scenario=shapes")
         shapes_rows(report, "chrome", chrome.cdp.js("window.__wc.result.shapes"))
+        textures_row(report, "chrome", chrome.cdp.js("window.__wc.result.textures"))
         if nocache:
             chrome.open("%s?module=text_check_nocache.wasm&scenario=accuracy&faces=%s"
                         % (base_url, ",".join(map(str, FACES))))
@@ -2101,6 +2139,7 @@ def main():
             accuracy_rows(report, "firefox", got["accuracy"])
             _, got = run_firefox(firefox_bin, base_url, "scenario=shapes")
             shapes_rows(report, "firefox", got["shapes"])
+            textures_row(report, "firefox", got["textures"])
         else:
             print("web_check: Firefox not run")
         imports_scenario(report, module, published)

@@ -524,7 +524,7 @@ change is pushed. With the callback `NULL`, nothing is computed.
 | `draw_line` | Draw a line segment, `thick` wide with half on each side; `thick` is at least 1 |
 | `draw_text` | Render a byte span `(text, len)` with its top-left corner at `(x, y)` in the given style; read exactly `len` bytes. `x` and `y` may fall between device pixels: a backend whose text has to start on a whole one floors them itself, and leaves a position that is on one already where it is, though its product with the scale can come back just under the pixel. Spacing behavior follows the support matrix above |
 | `measure_text` | Measure a byte span `(text, len)`: write its width and line height to `out_w` and `out_h`, which are never `NULL`. Spacing behavior follows the support matrix above |
-| `draw_texture` | Draw a texture from `src` rect to `dst` rect with a tint |
+| `draw_texture` | Draw a texture from `src` rect to `dst` rect with a tint. A negative `src.h` draws the rows bottom up, and `src.y` is still the top edge of the region: `{ 0, 0, 64, -64 }` is a whole 64 px texture upside down. Only the height is ever negative, and only where the application asks for a flip |
 | `begin_scissor` | Begin a rectangular clip region |
 | `end_scissor` | End the current clip region |
 | `get_frame_time` | Return frame delta in seconds. Called by the core exactly once per frame (in `wlx_begin`), which caches the value for every `wlx_frame_time` read — an adapter may measure elapsed time since its own previous call. The value is the real time since the previous frame: where the loop waits between frames the wait is part of it, because timers and frame requests are measured against it |
@@ -3068,6 +3068,15 @@ leaves the colours alone; any other tint multiplies them. A texture that is not 
 (a `width` or `height` of 0) draws nothing, and so does an empty `src`. To fit or crop a
 picture to its box, use [`wlx_image`](WIDGETS.md#wlx_image).
 
+A negative `src.h` turns the picture upside down, as a
+[render texture](WIDGETS.md#a-render-texture) needs. `src.y` stays the top edge of the
+part to draw:
+
+```c
+wlx_draw_texture(ctx, texture,
+    (WLX_Rect){ 0, 0, (float)texture.width, -(float)texture.height }, box, WLX_WHITE);
+```
+
 ---
 
 ## Deferred Effect Commands
@@ -3231,6 +3240,7 @@ prefer [`wlx_image`](#widget--wlx_image). Mode is selected by the inputs:
 | `show_background` | `bool` | `false` | Draw filled background behind content. Hover brightens the fill only when this is `true`. |
 | `texture` | `WLX_Texture` | zero handle | Optional image content. `width/height <= 0` means no image. |
 | `texture_src` | `WLX_Rect` | `{0}` | Source sub-rect. `w/h <= 0` means the full texture. |
+| `texture_flip_y` | `bool` | `false` | Show the image upside down, as [`wlx_image`'s `.flip_y`](WIDGETS.md#a-render-texture) does |
 | `texture_scale` | `WLX_Image_Scale` | `WLX_IMAGE_SCALE_FIT` | How the texture fits its image rect. |
 | `texture_tint` | `WLX_Color` | `{0}` | Tint applied to the texture. `{0}` resolves to `WLX_WHITE`; alpha multiplied by the opacity stack. |
 | `image_placement` | `WLX_Image_Placement` | `WLX_IMAGE_PLACEMENT_LEFT` | Image position relative to text in text + image mode. |
@@ -3288,6 +3298,7 @@ widget's intrinsic width is `src.w`, or the texture's width when
 | `content_align` | `WLX_Align` | `WLX_CENTER` | Positions the image inside the widget rect under `FIT` and `NONE`, and anchors the crop under `FILL`; no effect under `STRETCH`. |
 | `tint` | `WLX_Color` | `{0}` | Tint applied to the texture. `{0}` resolves to `WLX_WHITE`; alpha multiplied by the opacity stack. |
 | `src` | `WLX_Rect` | `{0}` | Source sub-rect. `w` or `h <= 0` means the full texture. |
+| `flip_y` | `bool` | `false` | Show the picture upside down, for a [render texture](WIDGETS.md#a-render-texture) stored bottom up. The crop and `content_align` go by the picture as seen, `src` by the rows as stored |
 | `id` | `const char *` | `NULL` | Explicit widget ID. `NULL` = auto from call-site |
 
 The image has no border, background or content padding; `slot_align`
@@ -3337,6 +3348,7 @@ Mode is selected by the inputs:
 | `hover_back_color` | `WLX_Color` | `{0}` | Per-call hover fill replacement. When set, replaces `back_color` while hovered instead of using the brightness path. `{0}` = unset. |
 | `texture` | `WLX_Texture` | zero handle | Optional image content. `width/height <= 0` means no image. |
 | `texture_src` | `WLX_Rect` | `{0}` | Source sub-rect. `w/h <= 0` means the full texture. |
+| `texture_flip_y` | `bool` | `false` | Show the image upside down, as [`wlx_image`'s `.flip_y`](WIDGETS.md#a-render-texture) does |
 | `texture_scale` | `WLX_Image_Scale` | `WLX_IMAGE_SCALE_FIT` | How the texture fits its image rect. |
 | `texture_tint` | `WLX_Color` | `{0}` | Tint applied to the texture. `{0}` resolves to `WLX_WHITE`; alpha multiplied by the opacity stack. |
 | `image_placement` | `WLX_Image_Placement` | `WLX_IMAGE_PLACEMENT_LEFT` | Image position relative to text in image+text mode. |

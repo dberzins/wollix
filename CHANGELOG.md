@@ -119,6 +119,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     (`wlx_opacity`) are the caller's.
   - A box with a side below 0, an outline of 0 and a texture that is not loaded
     draw nothing.
+- **An image can be shown upside down.** OpenGL, and so Raylib, stores a render
+  texture's rows bottom up, and an application had to draw one into a second
+  texture before `wlx_image` showed it the right way. `.flip_y` on `wlx_image`
+  and `.texture_flip_y` on a label and a button turn it over; the alignment and
+  the crop go by the picture as it is seen.
+  - A backend is handed a negative source height for it, which draws the rows
+    bottom up with `src.y` still the top edge of the region. Raylib, SDL3 and the
+    web follow it. **A custom backend** has to learn it before an application on
+    it can use the option; nothing else sends one, and no contract version
+    changes.
 - **A custom widget can tell a key press from a click.** `by_key`, last in
   `WLX_Interaction`, is true when `clicked` came from Enter or Space. A widget
   that asks where it was clicked, such as a stepper with a "less" and a "more"

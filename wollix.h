@@ -738,6 +738,9 @@ typedef struct {
     // repoint `backend.user`, which every other callback of the table reads.
     void (*draw_text)(const char *text, size_t len, float x, float y, WLX_Text_Style style, void *user);
     void (*measure_text)(const char *text, size_t len, WLX_Text_Style style, float *out_w, float *out_h, void *user);
+    // src is in the texture's pixels. A negative src.h draws its rows bottom up,
+    // for a render texture stored that way; src.y is still the top edge of the
+    // region. src.w and both sides of dst are never negative, and src.h is never 0.
     void (*draw_texture)(WLX_Texture texture, WLX_Rect src, WLX_Rect dst, WLX_Color tint, void *user);
     // Scissor contract: begin_scissor installs rect as the current clip.
     // Core code explicitly restores parent clipping after ending nested child
@@ -1690,8 +1693,10 @@ WLXDEF void wlx_draw_rect_rounded_lines(WLX_Context *ctx, WLX_Rect rect, float r
 WLXDEF void wlx_draw_line(WLX_Context *ctx, float x1, float y1, float x2, float y2,
     float thick, WLX_Color color);
 // `src` is in the texture's pixels, and an empty one draws nothing, as does a
-// texture without a width or a height. A `tint` of WLX_WHITE leaves the
-// colours alone; a {0} tint is invisible.
+// texture without a width or a height. A negative src.h turns the picture
+// upside down, as a render texture stored bottom up needs (an OpenGL one, so
+// Raylib's); src.y stays the top edge of the region. A `tint` of WLX_WHITE
+// leaves the colours alone; a {0} tint is invisible.
 WLXDEF void wlx_draw_texture(WLX_Context *ctx, WLX_Texture texture, WLX_Rect src, WLX_Rect dst,
     WLX_Color tint);
 
@@ -2444,6 +2449,7 @@ typedef struct {
     // Optional image content. .texture = {0} means text-only.
     WLX_Texture         texture;  // [Z]
     WLX_Rect            texture_src;     // [Z] src.w <= 0 -> full texture
+    bool                texture_flip_y;  // [literal] upside down, as wlx_image's .flip_y
     WLX_Image_Scale     texture_scale;   // [literal] default WLX_IMAGE_SCALE_FIT
     WLX_Color           texture_tint;    // [Z] {0} -> WLX_WHITE
     WLX_Image_Placement image_placement; // [literal] default WLX_IMAGE_PLACEMENT_LEFT
@@ -2476,6 +2482,7 @@ typedef struct {
         /* Image content (inert by default) */ \
         .texture = {0}, \
         .texture_src = {0}, \
+        .texture_flip_y = false, \
         .texture_scale = WLX_IMAGE_SCALE_FIT, \
         .texture_tint = {0}, \
         .image_placement = WLX_IMAGE_PLACEMENT_LEFT, \
@@ -2517,6 +2524,7 @@ typedef struct {
     // Optional image content. .texture = {0} means text-only.
     WLX_Texture         texture;  // [Z]
     WLX_Rect            texture_src;     // [Z] src.w <= 0 -> full texture
+    bool                texture_flip_y;  // [literal] upside down, as wlx_image's .flip_y
     WLX_Image_Scale     texture_scale;   // [literal] default WLX_IMAGE_SCALE_FIT
     WLX_Color           texture_tint;    // [Z] {0} -> WLX_WHITE
     WLX_Image_Placement image_placement; // [literal] default WLX_IMAGE_PLACEMENT_LEFT
@@ -2559,6 +2567,7 @@ typedef struct {
         /* Image content (inert by default) */ \
         .texture = {0}, \
         .texture_src = {0}, \
+        .texture_flip_y = false, \
         .texture_scale = WLX_IMAGE_SCALE_FIT, \
         .texture_tint = {0}, \
         .image_placement = WLX_IMAGE_PLACEMENT_LEFT, \
@@ -2883,6 +2892,10 @@ typedef struct {
     WLX_Align content_align;  // [literal]
     WLX_Color       tint;    // [Z] {0} -> WLX_WHITE
     WLX_Rect        src;     // [Z] src.w <= 0 -> full texture
+    // Shows the picture upside down, as a texture whose rows are stored bottom
+    // up needs. .content_align and the crop go by the picture as it is seen;
+    // .src picks rows as they are stored.
+    bool            flip_y;  // [literal]
 
     const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
@@ -2896,6 +2909,7 @@ typedef struct {
         .content_align = WLX_CENTER, \
         .tint  = {0}, \
         .src   = {0}, \
+        .flip_y = false, \
         __VA_ARGS__ \
     }
 
@@ -6489,9 +6503,9 @@ WLXDEF void wlx_draw_line(WLX_Context *ctx, float x1, float y1, float x2, float 
 
 WLXDEF void wlx_draw_texture(WLX_Context *ctx, WLX_Texture texture, WLX_Rect src, WLX_Rect dst, WLX_Color tint) {
     // Not loaded (SDL3 stops on its handle), or nothing of it asked for (Raylib
-    // would smear one texel over dst).
+    // would smear one texel over dst). A negative src.h is a flip.
     if (texture.width <= 0 || texture.height <= 0) return;
-    if (wlx_rect_empty(src) || wlx_rect_inverted(dst)) return;
+    if (!(src.w > 0.0f && fabsf(src.h) > 0.0f) || wlx_rect_inverted(dst)) return;
     wlx_cmd_record_texture(ctx, texture, src, dst, tint);
 }
 
@@ -17018,6 +17032,7 @@ static void wlx_resolve_opt_widget(const WLX_Context *ctx, WLX_Widget_Opt *opt) 
 typedef struct {
     WLX_Texture         texture;
     WLX_Rect            texture_src;
+    bool                texture_flip_y;
     WLX_Image_Scale     texture_scale;
     WLX_Color           texture_tint;
     WLX_Image_Placement image_placement;
@@ -17252,6 +17267,15 @@ static inline void wlx_widget_layout_image_text(
     *out_text_rect = txt;
 }
 
+// Turn a picture upside down after it was fitted and cropped. `picture` is the
+// whole of it in the texture, `src` the part to show, picked as if it were seen
+// upright: the same part from the picture's other end, with the negative height
+// that tells the backend to draw the rows bottom up.
+static inline void wlx_flip_src(WLX_Rect picture, WLX_Rect *src) {
+    src->y = 2.0f * picture.y + picture.h - src->y - src->h;
+    src->h = -src->h;
+}
+
 // Crop a textured blit (src -> dst) to `bounds` geometrically, without a
 // scissor: intersect dst with bounds, then narrow src proportionally so the
 // surviving destination still samples the matching sub-rectangle of the
@@ -17314,8 +17338,10 @@ static void wlx_draw_widget_content(WLX_Context *ctx, WLX_Rect content_rect,
         WLX_Rect src = wlx_widget_image_src(c.texture, c.texture_src);
         WLX_Rect tex_src, tex_dst;
         wlx_resolve_image_fit(image_rect, src, c.texture_scale, WLX_CENTER, &tex_src, &tex_dst);
-        if (wlx_clip_textured_blit(content_rect, &tex_src, &tex_dst))
+        if (wlx_clip_textured_blit(content_rect, &tex_src, &tex_dst)) {
+            if (c.texture_flip_y) wlx_flip_src(src, &tex_src);
             wlx_draw_texture(ctx, c.texture, tex_src, tex_dst, c.texture_tint);
+        }
 
         wlx_draw_text_fitted_slice(ctx, text_rect, text, text_len, ts,
             (WLX_Text_Prepare_Opt){ .align = c.align, .wrap = c.wrap, .vmetric = c.vmetric });
@@ -17329,6 +17355,7 @@ static void wlx_draw_widget_content(WLX_Context *ctx, WLX_Rect content_rect,
         WLX_Rect src = wlx_widget_image_src(c.texture, c.texture_src);
         WLX_Rect tex_src, tex_dst;
         wlx_resolve_image_fit(target, src, c.texture_scale, c.align, &tex_src, &tex_dst);
+        if (c.texture_flip_y) wlx_flip_src(src, &tex_src);
         wlx_draw_texture(ctx, c.texture, tex_src, tex_dst, c.texture_tint);
     } else if (has_text) {
         wlx_draw_text_fitted_slice(ctx, content_rect, text, text_len, ts,
@@ -17492,6 +17519,7 @@ WLXDEF void wlx_label_impl(WLX_Context *ctx, const char *text, WLX_Label_Opt opt
     wlx_draw_widget_content(ctx, content_rect, text, text_len, ts, (WLX_Widget_Content){
         .texture         = opt.texture,
         .texture_src     = opt.texture_src,
+        .texture_flip_y  = opt.texture_flip_y,
         .texture_scale   = opt.texture_scale,
         .texture_tint    = opt.texture_tint,
         .image_placement = opt.image_placement,
@@ -17572,6 +17600,7 @@ static WLX_Interaction wlx_button_face(WLX_Context *ctx,
     wlx_draw_widget_content(ctx, content_rect, text, text_len, ts, (WLX_Widget_Content){
         .texture         = opt->texture,
         .texture_src     = opt->texture_src,
+        .texture_flip_y  = opt->texture_flip_y,
         .texture_scale   = opt->texture_scale,
         .texture_tint    = opt->texture_tint,
         .image_placement = opt->image_placement,
@@ -18530,7 +18559,7 @@ WLXDEF void wlx_image_impl(WLX_Context *ctx, WLX_Texture texture, WLX_Image_Opt 
         s = (WLX_Rect){ 0, 0, (float)texture.width, (float)texture.height };
     }
 
-    WLX_Rect dst;
+    WLX_Rect dst, picture = s;
     wlx_resolve_image_fit(wr, s, opt.scale, opt.content_align, &s, &dst);
 
     assert(s.x >= 0.0f && s.y >= 0.0f
@@ -18538,6 +18567,7 @@ WLXDEF void wlx_image_impl(WLX_Context *ctx, WLX_Texture texture, WLX_Image_Opt 
            && s.y + s.h <= (float)texture.height + 0.5f
            && "wlx_image: FILL crop produced out-of-bounds src rect");
 
+    if (opt.flip_y) wlx_flip_src(picture, &s);
     wlx_draw_texture(ctx, texture, s, dst, opt.tint);
 
     wlx_widget_close(ctx, call);

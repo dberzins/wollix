@@ -253,6 +253,55 @@ TEST(sdl3_outline_of_any_thickness) {
     sa_close(win);
 }
 
+// A negative source height draws the rows bottom up, of the whole texture, of a
+// part of it, and tinted; the next upright one is upright again.
+TEST(sdl3_texture_flips_with_a_negative_source_height) {
+    SDL_Window *win = sa_open(200, 200);
+    ASSERT_TRUE(win != NULL);
+    WLX_Context *ctx = calloc(1, sizeof *ctx);
+    wlx_context_init_sdl3(ctx, win, SDL_GetRenderer(win));
+    static const Uint8 band[4][3] = { { 200, 40, 40 }, { 40, 200, 40 }, { 40, 40, 200 }, { 200, 200, 40 } };
+    Uint8 texels[8 * 8 * 4];
+    for (int i = 0; i < 64; i++) {
+        memcpy(&texels[i * 4], band[i / 16], 3);
+        texels[i * 4 + 3] = 255;
+    }
+    SDL_Texture *tex = SDL_CreateTexture(SDL_GetRenderer(win), SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, 8, 8);
+    ASSERT_TRUE(tex != NULL);
+    SDL_UpdateTexture(tex, NULL, texels, 8 * 4);
+    SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
+    WLX_Texture texture = { .handle = (uintptr_t)tex, .width = 8, .height = 8 };
+    static const struct { WLX_Rect src; WLX_Color tint; int bands[4]; } t[] = {
+        { { 0, 0, 8, -8 }, { 255, 255, 255, 255 }, { 3, 2, 1, 0 } },
+        { { 0, 2, 8, -4 }, { 255, 255, 255, 255 }, { 2, 2, 1, 1 } },
+        { { 0, 0, 8, -8 }, { 128, 255, 64, 255 },  { 3, 2, 1, 0 } },
+        { { 0, 0, 8, 8 },  { 255, 255, 255, 255 }, { 0, 1, 2, 3 } },
+    };
+    static const float scales[] = { 1.0f, 1.5f, 2.0f };
+    for (int s = 0; s < 3; s++) {
+        sa_scale = scales[s];
+        sa_clear(win);
+        wlx_begin(ctx, wlx_sdl3_root_rect(), sa_input);
+        for (int i = 0; i < 4; i++)
+            wlx_draw_texture(ctx, texture, t[i].src, (WLX_Rect){ 4.0f + 24.0f * (float)i, 12, 20, 40 }, t[i].tint);
+        wlx_end(ctx);
+        for (int i = 0; i < 4; i++) for (int b = 0; b < 4; b++) {
+            Uint8 px[4];
+            SDL_Rect at = { (int)((14.0f + 24.0f * (float)i) * scales[s]), (int)((17.0f + 10.0f * (float)b) * scales[s]), 1, 1 };
+            ASSERT_TRUE(sa_read(win, at, px));
+            const Uint8 *c = band[t[i].bands[b]];
+            ASSERT_TRUE(abs(px[0] - c[0] * t[i].tint.r / 255) <= 2);
+            ASSERT_TRUE(abs(px[1] - c[1] * t[i].tint.g / 255) <= 2);
+            ASSERT_TRUE(abs(px[2] - c[2] * t[i].tint.b / 255) <= 2);
+        }
+    }
+    sa_scale = 0.0f;
+    SDL_DestroyTexture(tex);
+    wlx_context_destroy(ctx);
+    free(ctx);
+    sa_close(win);
+}
+
 // A span cut out of a longer string measures and draws exactly as the
 // whole short string does: the adapter reads len bytes, never past them.
 // (No SDL_ttf here: the debug-font path.)
@@ -1752,6 +1801,7 @@ SUITE(adapter_sdl3) {
     RUN_TEST(sdl3_outline_honours_thickness);
     RUN_TEST(sdl3_diagonal_line_honours_thickness);
     RUN_TEST(sdl3_outline_of_any_thickness);
+    RUN_TEST(sdl3_texture_flips_with_a_negative_source_height);
     RUN_TEST(sdl3_text_span_matches_the_whole_string);
     RUN_TEST(sdl3_rebound_context_restarts_text_input);
     RUN_TEST(sdl3_event_watch_survives_sdl_reinit);

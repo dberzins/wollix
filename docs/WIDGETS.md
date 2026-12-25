@@ -784,6 +784,7 @@ In `WLX_Label_Opt`:
 | `show_background` | `bool` | `false` | Draw a filled background rectangle behind the content. When `true`, hover brightens the fill using the theme's `hover_brightness`. |
 | `texture` | `WLX_Texture` | zero handle | Optional image content. `width <= 0` or `height <= 0` means no image. |
 | `texture_src` | `WLX_Rect` | `{0}` | Source sub-rect. `w <= 0` or `h <= 0` means full texture. |
+| `texture_flip_y` | `bool` | `false` | Show the image upside down, as [`wlx_image`'s `.flip_y`](#a-render-texture) does |
 | `texture_scale` | `WLX_Image_Scale` | `WLX_IMAGE_SCALE_FIT` | How the texture fits its image rect (same modes as `wlx_image`). |
 | `texture_tint` | `WLX_Color` | `{0}` | Tint applied to the texture. `{0}` resolves to `WLX_WHITE`. The alpha is multiplied by the opacity stack. |
 | `image_placement` | `WLX_Image_Placement` | `WLX_IMAGE_PLACEMENT_LEFT` | Where the image sits relative to text (`LEFT`, `RIGHT`, `TOP`, `BOTTOM`). |
@@ -964,6 +965,7 @@ In `WLX_Button_Opt`:
 | `hover_back_color` | `WLX_Color` | `{0}` | Per-call hover fill replacement. When set, replaces `back_color` while hovered instead of using the brightness path. `{0}` = unset. |
 | `texture` | `WLX_Texture` | zero handle | Optional image content. `width <= 0` or `height <= 0` means no image. |
 | `texture_src` | `WLX_Rect` | `{0}` | Source sub-rect. `w <= 0` or `h <= 0` means full texture. |
+| `texture_flip_y` | `bool` | `false` | Show the image upside down, as [`wlx_image`'s `.flip_y`](#a-render-texture) does |
 | `texture_scale` | `WLX_Image_Scale` | `WLX_IMAGE_SCALE_FIT` | How the texture fits its image rect (same modes as `wlx_image`). |
 | `texture_tint` | `WLX_Color` | `{0}` | Tint applied to the texture. `{0}` resolves to `WLX_WHITE`. The alpha is multiplied by the opacity stack. |
 | `image_placement` | `WLX_Image_Placement` | `WLX_IMAGE_PLACEMENT_LEFT` | Where the image sits relative to text (`LEFT`, `RIGHT`, `TOP`, `BOTTOM`). |
@@ -3360,6 +3362,7 @@ In `WLX_Image_Opt`:
 | `content_align` | `WLX_Align` | `WLX_CENTER` | Positions the image content within the widget rect for `FIT` and `NONE`; selects the crop anchor for `FILL`. Has no effect for `STRETCH`. |
 | `tint` | `WLX_Color` | `{0}` | Tint applied to the texture. `{0}` resolves to `WLX_WHITE` (no tint). The alpha component is multiplied by the opacity stack. |
 | `src` | `WLX_Rect` | `{0}` | Source sub-rect within the texture. `{0}` (or `src.w <= 0`) means the full texture. Use this for spritesheet cells. |
+| `flip_y` | `bool` | `false` | Show the picture upside down: a render texture is often stored that way. See [A render texture](#a-render-texture). |
 | `id` | `const char *` | `NULL` | Optional widget ID for persistent state and scoping. |
 
 Shared placement and sizing fields (`slot_align`, `width`, `height`, etc.)
@@ -3411,6 +3414,23 @@ wlx_image(ctx, icon_texture,
     .tint  = (WLX_Color){ 255, 255, 255, 128 }
 );
 ```
+
+### A render texture
+
+OpenGL, and so Raylib, stores the rows of a render texture bottom up, and drawn as it
+is, the picture stands on its head. `.flip_y` turns it over:
+
+```c
+// BeginTextureMode(minimap); ... EndTextureMode();   before wlx_begin
+wlx_image(ctx, minimap_texture,
+    .scale = WLX_IMAGE_SCALE_FIT,
+    .flip_y = true
+);
+```
+
+`.content_align` and the crop go by the picture as you see it: with
+`WLX_IMAGE_SCALE_FILL`, `WLX_TOP` keeps its upper edge. `.src` still names a part of the
+texture as it is stored. On a label and a button the option is `.texture_flip_y`.
 
 ### Notes
 

@@ -1566,10 +1566,17 @@ async function main() {
         draw_texture(handle, sx, sy, sw, sh, dx, dy, dw, dh, tint) {
             const entry = textures.get(handle);
             if (!entry) return;
-            if (sw <= 0 || sh <= 0 || dw === 0 || dh === 0) return;
+            if (sw <= 0 || sh === 0 || dw === 0 || dh === 0) return;
             const { r, g, b, a } = unpackColor(tint);
             if (a === 0) return;
 
+            const flip = sh < 0;   // the rows bottom up: mirrored about dst's middle
+            if (flip) {
+                sh = -sh;
+                ctx.save();
+                ctx.translate(0, 2 * dy + dh);
+                ctx.scale(1, -1);
+            }
             const prevAlpha = ctx.globalAlpha;
             ctx.globalAlpha = a / 255;
 
@@ -1587,6 +1594,10 @@ async function main() {
             }
 
             ctx.globalAlpha = prevAlpha;
+            if (flip) {
+                ctx.restore();
+                fontStateLost();
+            }
         },
 
         begin_scissor(x, y, w, h) {

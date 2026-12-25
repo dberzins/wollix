@@ -179,7 +179,12 @@ TEST(draw_a_texture_that_is_not_there) {
     WLX_Texture texture = { .handle = 7, .width = 8, .height = 8 };
     ASSERT_EQ_INT(0, (long)ad_draws(&ctx, 3, box, texture, (WLX_Rect){ 0, 0, 0, 8 }));
     ASSERT_EQ_INT(0, (long)ad_draws(&ctx, 3, box, texture, (WLX_Rect){ 0, 0, 8, 0 }));
+    ASSERT_EQ_INT(0, (long)ad_draws(&ctx, 3, box, texture, (WLX_Rect){ 0, 0, -8, 8 }));
+    ASSERT_EQ_INT(0, (long)ad_draws(&ctx, 3, box, texture, (WLX_Rect){ 0, 0, 8, NAN }));
     ASSERT_EQ_INT(1, (long)ad_draws(&ctx, 3, box, texture, all));
+    // A negative source height is a flip, and reaches the backend as it is.
+    ASSERT_EQ_INT(1, (long)ad_draws(&ctx, 3, box, texture, (WLX_Rect){ 0, 2, 8, -4 }));
+    ASSERT_EQ_RECT(rec_last(WLX_CMD_TEXTURE)->src, ((WLX_Rect){ 0, 2, 8, -4 }), 0.0f);
     wlx_context_destroy(&ctx);
 }
 
