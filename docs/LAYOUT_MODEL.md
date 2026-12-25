@@ -1140,7 +1140,7 @@ FOCUS, or DRAG) optionally combined with HOVER and KEYBOARD:
 | `WLX_INTERACT_CLICK` | Button-like: activate on press, fire `clicked` on release while hovering |
 | `WLX_INTERACT_FOCUS` | Input-like: click to focus, click away or press Enter to unfocus |
 | `WLX_INTERACT_DRAG` | Slider-like: activate on mouse-down, stay active while held |
-| `WLX_INTERACT_KEYBOARD` | Space/Enter triggers `clicked` while the widget has the focus ring, or is hot and no ring shows |
+| `WLX_INTERACT_KEYBOARD` | Space/Enter triggers `clicked` while the widget has the focus ring, or is hot and no ring shows; not with Ctrl, Alt or Super held |
 | `WLX_INTERACT_TAKE_FOCUS` | Ask for the keyboard focus. See [Focus from code](#focus-from-code) |
 
 ### Result Fields
@@ -1245,6 +1245,8 @@ own query that frame (`just_focused`), exactly as a click would.
 
 Keyboard activation (`WLX_INTERACT_KEYBOARD`) fires on Space/Enter for one
 widget: the one that holds the ring, or the hovered one while no ring shows.
+Pressed with Ctrl, Alt or Super they activate nothing: the press is the
+application's.
 A widget queried with `WLX_INTERACT_FOCUS_HOLD_TAB` (the editor) keeps Tab for itself while
 it is typing-focused - Tab inserts, traversal is skipped - and the user
 leaves it with Escape, then Tab; the Tab that *enters* such a widget never

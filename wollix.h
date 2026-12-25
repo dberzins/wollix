@@ -1372,7 +1372,7 @@ typedef enum {
     WLX_INTERACT_CLICK       = 1 << 1,  // Click-to-activate (button-like: press, release while hovering = clicked)
     WLX_INTERACT_FOCUS       = 1 << 2,  // Click-to-focus (input-like: stays focused until click elsewhere, Escape, or Enter (unless FOCUS_HOLD_ENTER))
     WLX_INTERACT_DRAG        = 1 << 3,  // Click-to-drag (slider-like: active while mouse held after click)
-    WLX_INTERACT_KEYBOARD    = 1 << 4,  // Keyboard operation: Space/Enter triggers clicked while the widget has the focus ring, or is hot and no ring shows; with CLICK or DRAG, a Tab stop
+    WLX_INTERACT_KEYBOARD    = 1 << 4,  // Keyboard operation: Space/Enter triggers clicked while the widget has the focus ring, or is hot and no ring shows (not with Ctrl, Alt or Super held); with CLICK or DRAG, a Tab stop
     WLX_INTERACT_FOCUS_HOLD_ENTER = 1 << 5,  // Modifies FOCUS: Enter does not blur (multiline input); inert without FOCUS
     WLX_INTERACT_TEXT_CURSOR = 1 << 6,  // Show the I-beam while this rect owns the pointer (text-editing surfaces)
     WLX_INTERACT_FOCUS_HOLD_TAB = 1 << 7,  // Modifies FOCUS: while focused, Tab stays with the widget (editor indent) instead of traversing
@@ -4357,6 +4357,7 @@ typedef struct WLX_Context {
         WLX_Id active_id;
         bool   active_id_seen; // true if any widget matched active_id this frame
         bool   enter_consumed; // Enter already used this frame (focus blur or newline insert); blocks keyboard activation
+        bool   enter_refused;  // the last Enter press came with Ctrl, Alt or Super: its auto-repeat adds no line breaks either
         // Frame-begin ownership arbitration (computed from the previous
         // frame's candidate list): press_owner is the topmost candidate
         // under a fresh press, latched until mouse release; hot_id holds
@@ -7802,6 +7803,13 @@ WLXDEF bool wlx_is_key_actuated(WLX_Context *ctx, WLX_Key_Code key) {
            (ctx->input.keys_pressed[key] || ctx->input.keys_repeated[key]);
 }
 
+// Enter and Space pressed with Ctrl, Alt or Super belong to the application
+// (Alt+Enter for fullscreen, Ctrl+Enter to send): no widget reacts to them.
+// Shift does not count. Every reader of the two keys goes by this.
+static inline bool wlx_chord_held(const WLX_Context *ctx) {
+    return (ctx->input.modifiers & (WLX_MOD_CTRL | WLX_MOD_ALT | WLX_MOD_SUPER)) != 0;
+}
+
 WLXDEF bool wlx_mod_down(WLX_Context *ctx, uint32_t mask) {
     return (ctx->input.modifiers & mask) == mask;
 }
@@ -8451,7 +8459,8 @@ static inline void wlx_interaction_handle_focus(WLX_Context *ctx, WLX_Id id, boo
     // cancels with those keys (the text handler runs no keys on it either).
     bool composed = ctx->text_entry.composing_prev_id != 0 && ctx->text_entry.composing_prev_id == id;
 
-    if (result->focused && !hold_enter && !composed && wlx_is_key_pressed(ctx, WLX_KEY_ENTER)) {
+    if (result->focused && !hold_enter && !composed
+            && wlx_is_key_pressed(ctx, WLX_KEY_ENTER) && !wlx_chord_held(ctx)) {
         wlx_interaction_blur(ctx, result);
         // The same Enter press must not also keyboard-activate a widget
         // processed later this frame.
@@ -8497,6 +8506,7 @@ static inline void wlx_interaction_handle_keyboard(WLX_Context *ctx, WLX_Id id, 
     if (ctx->interaction.focus_id != 0) reader = ctx->interaction.focus_id;
     if (ctx->interaction.focus_gained_id != 0) reader = ctx->interaction.focus_gained_id;
     if (reader != id) return;
+    if (wlx_chord_held(ctx)) return;
     // Keyboard activation is only valid when no other widget owns active_id
     // (a focused input field owns the keyboard).
     if (ctx->interaction.active_id != 0 && ctx->interaction.active_id != id) return;
@@ -10440,6 +10450,9 @@ static void wlx_frame_reset_interaction(WLX_Context *ctx) {
     ctx->interaction.hot_id = 0;
     ctx->interaction.active_id_seen = false;
     ctx->interaction.enter_consumed = false;
+    // Kept until the next press: a tick carries the modifiers held now, and
+    // Ctrl is often let go before Enter.
+    if (ctx->input.keys_pressed[WLX_KEY_ENTER]) ctx->interaction.enter_refused = wlx_chord_held(ctx);
     ctx->interaction.focus_id_seen = false;
     ctx->interaction.focus_gained_id = 0;
     ctx->interaction.tab_consumed = false;
@@ -16314,7 +16327,8 @@ static bool wlx_text_edit_handle_keys(WLX_Context *ctx, const WLX_Text_Edit *e)
         // Enter inserts a hard newline (replacing a live selection). Actuated
         // on press and OS auto-repeat. The widget owns the press: it must
         // not double as a keyboard activation elsewhere this frame.
-        if (e->caps.allow_newline && wlx_is_key_actuated(ctx, WLX_KEY_ENTER)) {
+        if (e->caps.allow_newline && wlx_is_key_actuated(ctx, WLX_KEY_ENTER)
+                && !ctx->interaction.enter_refused) {
             if (wlx_text_edit_replace(e, WLX_TEXT_UNDO_CLS_NEWLINE, "\n", 1)) changed = true;
             ctx->interaction.enter_consumed = true;
         }

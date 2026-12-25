@@ -110,6 +110,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Enter and Space with Ctrl, Alt or Super held are the application's.** Alt+Enter
+  for fullscreen also pressed the focused button, or the one under the pointer,
+  took the focus from a single-line field, and added a line to a textarea or an
+  editor, and the application could not prevent it. No widget reacts to those
+  presses now. The application reads them as before, with `wlx_is_key_pressed` and
+  `wlx_mod_down`.
+  - Ctrl+Enter, Alt+Enter and Super+Enter no longer insert a line break. Enter and
+    Shift+Enter do.
+  - The auto-repeat follows the press: Enter still held after Ctrl is let go
+    inserts nothing.
 - **The input contract says which modifiers a key press is read with.** A frame's
   `modifiers` are the ones its key presses were made with; a backend ends a
   frame's presses at a modifier change and gives the rest, with the text typed

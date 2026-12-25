@@ -1055,7 +1055,7 @@ typedef enum {
     WLX_INTERACT_CLICK    = 1 << 1,  // Button-like: press + release while hovering = clicked
     WLX_INTERACT_FOCUS    = 1 << 2,  // Input-like: stays focused until click elsewhere, Escape, or Enter (unless FOCUS_HOLD_ENTER)
     WLX_INTERACT_DRAG     = 1 << 3,  // Slider-like: active while mouse held after click
-    WLX_INTERACT_KEYBOARD = 1 << 4,  // Space/Enter while keyboard-focused, or hot and no focus ring shows, triggers clicked; with CLICK or DRAG, a Tab stop
+    WLX_INTERACT_KEYBOARD = 1 << 4,  // Space/Enter while keyboard-focused, or hot and no focus ring shows, triggers clicked (not with Ctrl, Alt or Super held); with CLICK or DRAG, a Tab stop
     WLX_INTERACT_FOCUS_HOLD_ENTER = 1 << 5,  // Modifies FOCUS: Enter does not blur (multiline input); inert without FOCUS
     WLX_INTERACT_TEXT_CURSOR = 1 << 6,  // Show the I-beam while this rect owns the pointer
     WLX_INTERACT_FOCUS_HOLD_TAB = 1 << 7,  // Modifies FOCUS: while focused, Tab stays with the widget (editor indent)
@@ -1077,6 +1077,9 @@ not `TAB_SKIP`. `KEYBOARD`
 activation fires on Space/Enter for **one widget**: the one with the focus
 ring, or the hovered one while no ring shows. A Tab-focused button clicks
 without the pointer near it, and the button the pointer rests on does not.
+Pressed with Ctrl, Alt or Super, the two keys activate nothing and Enter blurs no
+`FOCUS` widget: the press is the application's, which reads it with
+`wlx_is_key_pressed` and `wlx_mod_down`. Shift makes no difference.
 `FOCUS_HOLD_TAB` makes a focused widget keep Tab for itself (the editor
 inserts `\t`); the user leaves it with Escape, then Tab. A Tab-focused
 `FOCUS` widget also acquires typing focus (`focused = true`), exactly as a

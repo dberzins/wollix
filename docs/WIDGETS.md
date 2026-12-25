@@ -434,6 +434,12 @@ The keys go to one widget. With no outline on the screen that is the button
 under the pointer; while an outline shows, it is the outlined widget alone,
 wherever the pointer rests.
 
+With Ctrl, Alt or Super held, Enter and Space press no button, a single-line
+field keeps the focus on Enter, and a textarea or an editor gets no line break.
+The press is the application's, for a shortcut such as Alt+Enter, which it reads
+with `wlx_is_key_pressed(ctx, WLX_KEY_ENTER)` and `wlx_mod_down(ctx, WLX_MOD_ALT)`.
+Shift+Enter and Shift+Space work as the plain keys do.
+
 **Slider.** While a slider holds the ring, Left/Down move it down by
 `.step` and Right/Up up by `.step`, PageDown/PageUp by ten steps, and
 Home/End to `min_value`/`max_value`. A held key repeats, and a key that
@@ -1473,7 +1479,9 @@ For several rows, use `wlx_textarea` (or set `.multiline = true,
 - **Enter** deletes a live selection and inserts `"\n"` at the caret; the
   field **keeps focus**, and OS auto-repeat inserts further newlines while
   held. The Enter press is consumed — it never doubles as a keyboard
-  activation of another widget in the same frame.
+  activation of another widget in the same frame. With Ctrl, Alt or Super
+  held, Enter inserts nothing, however long it is held, so an application can
+  send on Ctrl+Enter; Shift+Enter inserts as Enter does.
 - **Escape** or a **click elsewhere** leaves the field. (Escape-blur applies
   to single-line fields too.)
 - **UP / DOWN** move the caret to the adjacent visual line — hard (`\n`) and
@@ -1940,7 +1948,8 @@ Ctrl/Cmd+Home/End to the document ends, UP/DOWN with a sticky column, PageUp/Pag
 viewport. Mouse: click places the caret, double-click selects the word,
 triple-click selects all, dragging extends the selection with auto-scroll on
 both axes past the band edges. Focus follows the inputbox contract (click to
-focus, Escape or click-elsewhere to blur; Enter never blurs).
+focus, Escape or click-elsewhere to blur; Enter never blurs, and inserts
+nothing with Ctrl, Alt or Super held).
 
 Composition input (input methods and dead keys) works as in the inputbox
 ([Composition input](#composition-input)): the string is a tentative span
