@@ -114,7 +114,7 @@ directly even though it does not use the macro.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `border_color` | `WLX_Color` | `{0}` | Border color. `{0}` = theme or widget-specific border fallback |
-| `border_width` | `float` | `WLX_UNSET` | Border width. unset = theme/widget default, `0` = no border |
+| `border_width` | `float` | `WLX_UNSET` | Border width. unset = theme/widget default, `0` = no border. Below 1 it is drawn 1 unit wide and fainter to match, a circle's border included; at half the widget's shorter side or more it fills the widget |
 | `roundness` | `float` | `WLX_UNSET` | Corner roundness (fraction of the shorter side). unset = theme default |
 | `corner_radius` | `float` | `0` | Absolute corner radius in **units**. `> 0` overrides `roundness`; `0` = unset |
 | `rounded_segments` | `int` | `WLX_UNSET` | Segment count for rounded drawing. unset = theme default |
@@ -2232,7 +2232,7 @@ In `WLX_Separator_Opt`:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `back_color` | `WLX_Color` | `{0}` | Divider color. `{0}` = theme `border` |
-| `thickness` | `float` | `1.0` | Line thickness in units |
+| `thickness` | `float` | `1.0` | Line thickness in units. Below 1 it is drawn 1 unit thick and fainter to match |
 
 Shared placement and sizing fields also apply.
 

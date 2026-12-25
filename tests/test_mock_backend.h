@@ -1,5 +1,6 @@
 // test_mock_backend.h - no-op WLX_Backend stubs and frame simulation helpers
-// Include after wollix.h (with WOLLIX_IMPLEMENTATION) and tests.h.
+// Include after wollix.h (with WOLLIX_IMPLEMENTATION), and after tests.h where
+// a program uses it.
 //
 // Provides:
 //   mock_backend()                 - fully populated WLX_Backend with no-op draws
@@ -10,6 +11,49 @@
 
 #ifndef TEST_MOCK_BACKEND_H_
 #define TEST_MOCK_BACKEND_H_
+
+#include <stdio.h>
+#include <stdlib.h>
+
+// ============================================================================
+// What no backend is handed
+// ============================================================================
+//
+// An outline or a line below 1 px, or a ring with a negative inner radius: the
+// core turns those into what every backend can draw. Whatever a test draws is
+// checked, in the stubs below and, for a test with callbacks of its own, in the
+// frame's commands (test_frame_end). It fails the test, or stops a standalone
+// program that does without tests.h.
+
+#ifdef TESTS_H_
+#define MOCK_CHECK_FAIL() (_test_current_failed = 1)
+#else
+#define MOCK_CHECK_FAIL() abort()
+#endif
+
+static void mock_check_stroke(const char *what, float thick) {
+    if (thick >= 1.0f) return;
+    fprintf(stderr, "    the backend is handed %s %g px thick\n", what, (double)thick);
+    MOCK_CHECK_FAIL();
+}
+
+static void mock_check_ring(float inner_r, float outer_r) {
+    if (inner_r >= 0.0f && (inner_r == 0.0f || outer_r - inner_r >= 0.999f)) return;
+    fprintf(stderr, "    the backend is handed a ring from %g to %g\n", (double)inner_r, (double)outer_r);
+    MOCK_CHECK_FAIL();
+}
+
+static void mock_check_commands(const WLX_Context *ctx) {
+    const WLX_Cmd *cmds = wlx_pool_commands(ctx);
+    for (size_t i = 0; i < ctx->arena.commands.count; i++) {
+        const WLX_Cmd *c = &cmds[i];
+        if (c->type == WLX_CMD_RECT_LINES) mock_check_stroke("an outline", c->data.rect_lines.thick);
+        if (c->type == WLX_CMD_RECT_ROUNDED_LINES)
+            mock_check_stroke("a rounded outline", c->data.rect_rounded_lines.thick);
+        if (c->type == WLX_CMD_LINE) mock_check_stroke("a line", c->data.line.thick);
+        if (c->type == WLX_CMD_RING) mock_check_ring(c->data.ring.inner_r, c->data.ring.outer_r);
+    }
+}
 
 // ============================================================================
 // No-op draw stubs
@@ -24,6 +68,7 @@ static float _mock_last_border_thick = 0.0f;
 static WLX_Color _mock_last_border_color = {0};
 static void noop_draw_rect_lines(WLX_Rect r, float thick, WLX_Color c, void *user) {
     (void)user;
+    mock_check_stroke("an outline", thick);
     _mock_last_border_thick = thick;
     _mock_last_border_color = c;
     (void)r;
@@ -36,7 +81,8 @@ static void noop_draw_rect_rounded(WLX_Rect r, float roundness, int segments, WL
 
 static void noop_draw_rect_rounded_lines(WLX_Rect r, float roundness, int segments, float thick, WLX_Color c, void *user) {
     (void)user;
-    (void)r; (void)roundness; (void)segments; (void)thick; (void)c;
+    mock_check_stroke("a rounded outline", thick);
+    (void)r; (void)roundness; (void)segments; (void)c;
 }
 
 static int _mock_circle_call_count = 0;
@@ -59,6 +105,7 @@ static float _mock_last_ring_inner_r = 0;
 static float _mock_last_ring_outer_r = 0;
 static void noop_draw_ring(float cx, float cy, float inner_r, float outer_r, int segments, WLX_Color c, void *user) {
     (void)user;
+    mock_check_ring(inner_r, outer_r);
     _mock_ring_call_count++;
     _mock_last_ring_cx = cx;
     _mock_last_ring_cy = cy;
@@ -69,7 +116,8 @@ static void noop_draw_ring(float cx, float cy, float inner_r, float outer_r, int
 
 static void noop_draw_line(float x1, float y1, float x2, float y2, float thick, WLX_Color c, void *user) {
     (void)user;
-    (void)x1; (void)y1; (void)x2; (void)y2; (void)thick; (void)c;
+    mock_check_stroke("a line", thick);
+    (void)x1; (void)y1; (void)x2; (void)y2; (void)c;
 }
 
 static void noop_draw_text(const char *text, size_t text_len, float x, float y, WLX_Text_Style style, void *user) {
@@ -540,6 +588,7 @@ static inline void test_frame_end(WLX_Context *ctx) {
         else                                       wlx_layout_end(ctx);
     }
     wlx_end(ctx);
+    mock_check_commands(ctx);
 }
 
 #endif // TEST_MOCK_BACKEND_H_

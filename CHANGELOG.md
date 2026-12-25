@@ -147,6 +147,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   has to start on a whole pixel floors them itself, and leaves a position that is
   on a pixel already where it is. Raylib and SDL3 follow it (under Fixed). No
   signature and no contract version changes: a custom backend draws as before.
+- **Thin outlines and lines look the same everywhere.** A square or rounded
+  outline below 1 px is drawn 1 px wide and fainter to match. Circles and lines
+  now follow the same rule: a circle's 0.5 px border was broken and at full
+  brightness on Raylib and SDL3, and a line of 0 px still showed on SDL3 and the
+  web. A circle's outline is never thicker than its radius: one of 50 px in a
+  40 px box left its box on SDL3 and stopped the application in a browser. No
+  built-in theme has such a border. A backend is handed no outline or line below
+  1 px, and no ring with a negative inner radius.
 - **Raylib keeps key presses and typed text past its old limits as SDL3 does.**
   A press past the 64 waiting for frames is read from Raylib's key state, where
   it was dropped, and the text typed before a frame waits for it up to the 127
@@ -174,6 +182,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     can show a gap up to a pixel off at a colour edge, since each coloured piece
     starts on a whole pixel. Load the atlas at the size it is drawn at to avoid
     it.
+- **SDL3: a thick border on a rounded widget has its full width.** Wider than its
+  corner's radius, it stopped at that radius, and one that should have filled the
+  widget left a hole.
 - **SDL3: text does not slip a pixel at fractional display scales.** At scales such
   as 1.5 and 1.75, some text placed exactly on a pixel was drawn one pixel to the
   left or above it.

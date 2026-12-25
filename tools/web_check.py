@@ -5,8 +5,8 @@
 flags and runs this script from the repository root. It assembles a
 temporary site (the host, a generated page, the module), serves it on
 127.0.0.1, and runs each scenario in headless Chrome over the DevTools
-protocol. Firefox, when installed, runs the accuracy scenario too: its page
-posts the results back to the server, so no Firefox protocol is needed.
+protocol. Firefox, when installed, runs the accuracy and shapes scenarios too:
+its page posts the results back to the server, so no Firefox protocol is needed.
 
 Scenarios:
   host-tables  no browser: the values the host keeps by hand in
@@ -82,6 +82,9 @@ Scenarios:
                and a scroll gesture that starts on the page stays the page's; a
                swipe pans the page and presses nothing, a tap or a pen engages
                the canvas, and the keyboard leaving or a press elsewhere lets go
+  shapes       outlines and lines of every thickness, read back from the canvas:
+               below 1 px as wide as 1 px and fainter, nothing at 0 or less, and
+               at half its box or more an outline fills the box and stays in it
   imports      the published modules (--published) import no font import and not
                keep_shortcut; the check module, which uses both, does
   first-frame  the editor's first frame, and the measuring inside it
@@ -100,7 +103,7 @@ Usage: python3 tools/web_check.py [--module PATH] [--module-nocache PATH]
        python3 tools/web_check.py --serve [--module PATH]
        python3 tools/web_check.py --host-tables
   --report      print every number, enforce no bound
-  --no-firefox  skip the Firefox accuracy run
+  --no-firefox  skip the Firefox runs
   --serve       run no scenario: serve the check pages on 127.0.0.1 and print
                 their addresses, to look at them in a browser (Ctrl-C stops)
   --host-tables run only the comparison of the host's tables with the C side
@@ -173,7 +176,7 @@ HOOK = r"""
                             scenario: q.get("scenario") || "editor",
                             face: Number(q.get("face") || 0) };
   const SCENARIOS = { accuracy: 1, editor: 2, fonts: 3, "fonts-schedule": 4, "fonts-copy": 5,
-                      shortcuts: 6, clipboard: 7, shared: 8 };
+                      shortcuts: 6, clipboard: 7, shared: 8, shapes: 9 };
   const orig = WebAssembly.instantiateStreaming;
   WebAssembly.instantiateStreaming = async (src, imports) => {
     let counts = {}, measureMs = 0;
@@ -201,6 +204,28 @@ HOOK = r"""
     };
     return { module: r.module, instance: { exports: wrapped } };
   };
+  // What each cell of the drawing holds: the light in it (in whole pixels), the
+  // brightest value, the light outside the 40 px box 12 px inside it, and the
+  // value at the middle.
+  function readCells(cols, rows, cell) {
+    const canvas = document.getElementById("wlx-canvas");
+    if (canvas.width !== innerWidth) throw new Error("the canvas is not at pixel ratio 1");
+    const px = canvas.getContext("2d").getImageData(0, 0, cols * cell, rows * cell).data;
+    const at = (x, y) => px[(y * cols * cell + x) * 4];
+    const out = [];
+    for (let row = 0; row < rows; row++) for (let col = 0; col < cols; col++) {
+      const m = { light: 0, top: 0, outside: 0, middle: 0 };
+      for (let y = 0; y < cell; y++) for (let x = 0; x < cell; x++) {
+        const v = at(col * cell + x, row * cell + y);
+        m.light += v / 255;
+        m.top = Math.max(m.top, v);
+        if (x < 12 || x >= 52 || y < 12 || y >= 52) m.outside += v / 255;
+      }
+      m.middle = at(col * cell + cell / 2, row * cell + cell / 2);
+      out.push(m);
+    }
+    return out;
+  }
   function afterFirstFrame() {
     try {
       if (W.scenario === "accuracy") {
@@ -214,6 +239,7 @@ HOOK = r"""
         }
         W.result = { accuracy: rows };
       }
+      if (W.scenario === "shapes") W.result = { shapes: readCells(8, 4, 64) };
     } catch (e) { W.error = String(e && e.stack || e); }
     W.ready = true;
     if (q.get("post") === "1") {
@@ -565,14 +591,15 @@ class Chrome:
         shutil.rmtree(self.profile, ignore_errors=True)
 
 
-def run_firefox(binary, base_url, faces):
+def run_firefox(binary, base_url, query):
+    """One page in a fresh Firefox; the browser's name and what the page posted."""
     # A snap Firefox has a private /tmp; its own common directory is reachable.
     snap_common = os.path.expanduser("~/snap/firefox/common")
     profile = tempfile.mkdtemp(prefix="wlx_web_check_firefox_",
                                dir=snap_common if os.path.isdir(snap_common) else None)
     Handler.posted = None
     Handler.got.clear()
-    url = "%s?scenario=accuracy&faces=%s&post=1" % (base_url, ",".join(map(str, faces)))
+    url = "%s?%s&post=1" % (base_url, query)
     proc = subprocess.Popen([binary, "--headless", "--no-remote", "--profile", profile,
                              "--window-size=%d,%d" % (W, H), url],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -586,7 +613,7 @@ def run_firefox(binary, base_url, faces):
     p = Handler.posted
     if p.get("error"):
         raise SetupError("Firefox page error: " + p["error"])
-    return p["ua"], p["result"]["accuracy"]
+    return p["ua"], p["result"]
 
 
 # ---- Scenarios and the report -------------------------------------------------------
@@ -614,6 +641,39 @@ class Report:
     def failure(self, name, browser, detail):
         print("%-11s %-8s %s  FAILED" % (name, browser, detail))
         self.failed += 1
+
+
+# text_check.c draws one row a shape and one column a thickness.
+SHAPE_ROWS = (("square outline", 0.0), ("rounded outline", 10.0), ("circle outline", 20.0), ("line", None))
+SHAPE_THICK = (2.0, 1.0, 0.5, 0.0, -1.0, 15.0, 30.0, 50.0)
+
+
+def shapes_rows(report, browser, cells):
+    """Each cell's light against the shape's area: an outline of a 40 px box with
+    the corner radius of its row, or a 40 px line. A browser's anti-aliasing takes
+    up to 13 % off a 1 px arc."""
+    bad = 0
+    for i, m in enumerate(cells):
+        (name, r), asked = SHAPE_ROWS[i // len(SHAPE_THICK)], SHAPE_THICK[i % len(SHAPE_THICK)]
+        if r is None and asked > 2.0:
+            continue
+        t, alpha = max(asked, 1.0), min(max(asked, 0.0), 1.0)
+        if r is None:
+            area = 40.0 * t
+        else:
+            hole, inner = max(40.0 - 2.0 * t, 0.0), max(r - t, 0.0)
+            area = 1600.0 - 0.8584 * r * r - (hole * hole - 0.8584 * inner * inner)
+        filled = r is not None and asked >= 20.0
+        ok = (abs(m["light"] - area * alpha) <= (0.03 if t > 1.0 else 0.15) * area * alpha
+              and m["outside"] == 0 and abs(m["top"] - 255 * alpha) <= 5
+              and (r is None or (m["middle"] == 255) == filled))
+        if not ok:
+            bad += 1
+            report.failure("shapes", browser, "%s, %g px: light %.1f for %.1f, brightest %d, "
+                           "outside its box %.1f, middle %d" % (name, asked, m["light"], area * alpha,
+                                                                m["top"], m["outside"], m["middle"]))
+    if not bad:
+        report.line("shapes", browser, "outlines and lines from -1 to 50 px as thick and as bright as asked")
 
 
 SET_NAMES = ("log", "ui", "mixed")
@@ -2026,6 +2086,8 @@ def main():
         shortcuts_scenario(report, chrome, base_url)
         clipboard_scenario(report, chrome, base_url)
         shared_scenario(report, chrome, base_url)
+        chrome.open(base_url + "?scenario=shapes")
+        shapes_rows(report, "chrome", chrome.cdp.js("window.__wc.result.shapes"))
         if nocache:
             chrome.open("%s?module=text_check_nocache.wasm&scenario=accuracy&faces=%s"
                         % (base_url, ",".join(map(str, FACES))))
@@ -2033,9 +2095,12 @@ def main():
         chrome.close()
         chrome = None
         if firefox_bin:
-            ua, rows = run_firefox(firefox_bin, base_url, FACES)
+            ua, got = run_firefox(firefox_bin, base_url,
+                                  "scenario=accuracy&faces=" + ",".join(map(str, FACES)))
             print("web_check: %s" % ua.split(") ", 1)[-1])
-            accuracy_rows(report, "firefox", rows)
+            accuracy_rows(report, "firefox", got["accuracy"])
+            _, got = run_firefox(firefox_bin, base_url, "scenario=shapes")
+            shapes_rows(report, "firefox", got["shapes"])
         else:
             print("web_check: Firefox not run")
         imports_scenario(report, module, published)

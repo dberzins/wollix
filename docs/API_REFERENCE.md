@@ -516,12 +516,12 @@ change is pushed. With the callback `NULL`, nothing is computed.
 | Callback | Purpose |
 |----------|---------|
 | `draw_rect` | Fill a rectangle with a solid color |
-| `draw_rect_lines` | Draw a rectangle outline with given thickness, inside the rect: the stroke's outer edge is the rect's edge, and a stroke too thick for the rect (`w` or `h` at most `2 * thick`) fills it. Sub-pixel values (`thick < 1`) are rendered as 1px with alpha scaled proportionally (e.g. 0.3 → 1px at 30% opacity) |
+| `draw_rect_lines` | Draw a rectangle outline with given thickness, inside the rect: the stroke's outer edge is the rect's edge, and a stroke too thick for the rect (`w` or `h` at most `2 * thick`) fills it. `thick` is at least 1, here and in the next two stroke callbacks: the core turns a thinner outline or line into one of 1 with its alpha scaled (0.3 → 1 at 30% opacity), and draws none at 0 or less |
 | `draw_rect_rounded` | Fill a rounded rectangle |
-| `draw_rect_rounded_lines` | Draw a rounded rectangle outline, inside the rect like `draw_rect_lines`. The corner keeps its outer radius (`roundness` times half the shorter side); the inner radius is that less `thick`, never below 0. The core never hands a fill and an outline the same edge: a fill under an opaque border stops at the border's centre line |
+| `draw_rect_rounded_lines` | Draw a rounded rectangle outline, inside the rect like `draw_rect_lines`. The corner keeps its outer radius (`roundness` times half the shorter side); the inner radius is that less `thick`, never below 0, so the stroke is `thick` wide on every side whatever the radius. The core never hands a fill and an outline the same edge: a fill under an opaque border stops at the border's centre line |
 | `draw_circle` | Optional native circle fill; `NULL` falls back through rounded-rect drawing |
-| `draw_ring` | Optional native ring draw; `NULL` falls back through rounded-outline drawing |
-| `draw_line` | Draw a line segment |
+| `draw_ring` | Optional native ring draw, for the outline of a circle; `NULL` falls back through rounded-outline drawing. `inner_r` is never negative; `0` is a full disc |
+| `draw_line` | Draw a line segment, `thick` wide with half on each side; `thick` is at least 1 |
 | `draw_text` | Render a byte span `(text, len)` with its top-left corner at `(x, y)` in the given style; read exactly `len` bytes. `x` and `y` may fall between device pixels: a backend whose text has to start on a whole one floors them itself, and leaves a position that is on one already where it is, though its product with the scale can come back just under the pixel. Spacing behavior follows the support matrix above |
 | `measure_text` | Measure a byte span `(text, len)`: write its width and line height to `out_w` and `out_h`, which are never `NULL`. Spacing behavior follows the support matrix above |
 | `draw_texture` | Draw a texture from `src` rect to `dst` rect with a tint |
@@ -3720,7 +3720,7 @@ is wider than tall, and a vertical line when it is taller than wide.
 | *placement* | | | See [Shared Option Field Macros](#shared-option-field-macros) |
 | *sizing* | | | See [Shared Option Field Macros](#shared-option-field-macros) |
 | `back_color` | `WLX_Color` | `{0}` | Divider color. `{0}` = theme `border` |
-| `thickness` | `float` | `1.0` | Divider thickness in units |
+| `thickness` | `float` | `1.0` | Divider thickness in units. Below 1 it is drawn 1 unit thick and fainter to match |
 | `id` | `const char *` | `NULL` | Explicit widget ID. `NULL` = auto from call-site |
 
 ---

@@ -173,6 +173,86 @@ TEST(sdl3_diagonal_line_honours_thickness) {
     sa_close(win);
 }
 
+// What one white stroke leaves in a 160 px square of the render target: the
+// pixels it lit, the brightest, those outside its 40-unit box at 12,12, and the
+// value at the box's centre.
+typedef struct { int lit, top, outside, centre; } SA_Mark;
+typedef enum { SA_SQUARE, SA_ROUNDED, SA_CIRCLE, SA_LINE } SA_Shape;
+
+static SA_Mark sa_mark(SDL_Window *win, WLX_Context *ctx, SA_Shape shape, float thick, float scale) {
+    enum { N = 160 };
+    static Uint8 px[N * N * 4];
+    WLX_Rect box = { 12, 12, 40, 40 };
+    WLX_Color white = { 255, 255, 255, 255 };
+    SA_Mark m = { 0, 0, 0, 0 };
+    sa_scale = scale;
+    sa_clear(win);
+    wlx_begin(ctx, wlx_sdl3_root_rect(), sa_input);
+    if (shape == SA_SQUARE)  wlx_draw_rect_lines(ctx, box, thick, white);
+    if (shape == SA_ROUNDED) wlx_draw_rect_rounded_lines(ctx, box, 0.5f, 32, thick, white);
+    if (shape == SA_CIRCLE)  wlx_draw_rect_rounded_lines(ctx, box, 1.0f, 32, thick, white);
+    if (shape == SA_LINE)    wlx_draw_line(ctx, 12, 32, 52, 32, thick, white);
+    wlx_end(ctx);
+    sa_scale = 0.0f;
+    if (!sa_read(win, (SDL_Rect){ 0, 0, N, N }, px)) return (SA_Mark){ -1, -1, -1, -1 };
+    float lo = box.x * scale, hi = (box.x + box.w) * scale;
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        int v = px[(y * N + x) * 4];
+        if (v == 0) continue;
+        m.lit++;
+        if (v > m.top) m.top = v;
+        if ((float)x < lo || (float)x >= hi || (float)y < lo || (float)y >= hi) m.outside++;
+    }
+    int c = (int)(32.0f * scale);
+    m.centre = px[(c * N + c) * 4];
+    return m;
+}
+
+// An outline of any thickness on the device: nothing at 0, 1 px and half as
+// bright at 0.5, and at half its box or more the box filled to the edge and no
+// further. In between a rounded one is as thick as asked, thicker than its
+// corner's radius (10 units here) included.
+TEST(sdl3_outline_of_any_thickness) {
+    SDL_Window *win = sa_open(200, 200);
+    ASSERT_TRUE(win != NULL);
+    WLX_Context *ctx = calloc(1, sizeof *ctx);
+    wlx_context_init_sdl3(ctx, win, SDL_GetRenderer(win));
+    const float pi = 3.14159265f;
+    for (int s = 1; s <= 2; s++) {
+        float scale = (float)s, area = scale * scale;
+        for (SA_Shape shape = SA_SQUARE; shape <= SA_CIRCLE; shape++) {
+            float r = shape == SA_SQUARE ? 0.0f : shape == SA_ROUNDED ? 10.0f : 20.0f;
+            float whole = 1600.0f - (4.0f - pi) * r * r;
+            static const float thick[] = { 2.0f, 8.0f, 12.0f, 15.0f, 18.0f, 20.0f, 30.0f, 50.0f };
+            for (int i = 0; i < 8; i++) {
+                float t = thick[i], in = t < 20.0f ? 40.0f - 2.0f * t : 0.0f, ri = r > t ? r - t : 0.0f;
+                float hole = in * in - (4.0f - pi) * ri * ri;
+                SA_Mark m = sa_mark(win, ctx, shape, t, scale);
+                float off = fabsf((float)m.lit / area - (whole - hole)) / whole;
+                if (off > 0.03f) printf("    shape %d, %g thick, scale %d: %d px\n", shape, (double)t, s, m.lit);
+                ASSERT_TRUE(off <= 0.03f);
+                ASSERT_EQ_INT(0, m.outside);
+                ASSERT_EQ_INT(255, m.top);
+                ASSERT_EQ_INT(t >= 20.0f ? 255 : 0, m.centre);
+            }
+            SA_Mark one = sa_mark(win, ctx, shape, 1.0f, scale), half = sa_mark(win, ctx, shape, 0.5f, scale);
+            ASSERT_EQ_INT(one.lit, half.lit);
+            ASSERT_EQ_INT(255, one.top);
+            ASSERT_TRUE(half.top >= 126 && half.top <= 130);
+            ASSERT_EQ_INT(0, sa_mark(win, ctx, shape, 0.0f, scale).lit);
+            ASSERT_EQ_INT(0, sa_mark(win, ctx, shape, -3.0f, scale).lit);
+        }
+        SA_Mark one = sa_mark(win, ctx, SA_LINE, 1.0f, scale), half = sa_mark(win, ctx, SA_LINE, 0.5f, scale);
+        ASSERT_TRUE(one.lit > 0);
+        ASSERT_EQ_INT(one.lit, half.lit);
+        ASSERT_TRUE(half.top >= 126 && half.top <= 130);
+        ASSERT_EQ_INT(0, sa_mark(win, ctx, SA_LINE, 0.0f, scale).lit);
+    }
+    wlx_context_destroy(ctx);
+    free(ctx);
+    sa_close(win);
+}
+
 // A span cut out of a longer string measures and draws exactly as the
 // whole short string does: the adapter reads len bytes, never past them.
 // (No SDL_ttf here: the debug-font path.)
@@ -1671,6 +1751,7 @@ TEST(sdl3_presses_inside_one_frame_keep_their_order) {
 SUITE(adapter_sdl3) {
     RUN_TEST(sdl3_outline_honours_thickness);
     RUN_TEST(sdl3_diagonal_line_honours_thickness);
+    RUN_TEST(sdl3_outline_of_any_thickness);
     RUN_TEST(sdl3_text_span_matches_the_whole_string);
     RUN_TEST(sdl3_rebound_context_restarts_text_input);
     RUN_TEST(sdl3_event_watch_survives_sdl_reinit);

@@ -367,7 +367,8 @@ static inline void wlx_sdl3_emit_perimeter_verts(SDL_Vertex *verts, int *vi,
 }
 
 static inline void wlx_sdl3_emit_dual_perimeter_verts(SDL_Vertex *verts, int *vi,
-    const WLX_SDL3_Corner corners[4], int segments, float r_outer, float r_inner, SDL_FColor fc)
+    const WLX_SDL3_Corner corners[4], float r_outer, const WLX_SDL3_Corner inner[4], float r_inner,
+    int segments, SDL_FColor fc)
 {
     for (int c = 0; c < 4; c++) {
         for (int i = 0; i <= segments; i++) {
@@ -378,7 +379,7 @@ static inline void wlx_sdl3_emit_dual_perimeter_verts(SDL_Vertex *verts, int *vi
                 {corners[c].cx + cs * r_outer, corners[c].cy + sn * r_outer}, fc, {0, 0}
             };
             verts[(*vi)++] = (SDL_Vertex){
-                {corners[c].cx + cs * r_inner, corners[c].cy + sn * r_inner}, fc, {0, 0}
+                {inner[c].cx + cs * r_inner, inner[c].cy + sn * r_inner}, fc, {0, 0}
             };
         }
     }
@@ -528,7 +529,10 @@ static inline void wlx_sdl3_draw_rect_rounded(
 static inline void wlx_sdl3_draw_rect_rounded_lines(
     WLX_Rect rect, float roundness, int segments, float thick, WLX_Color color, void *user)
 {
-    WLX_UNUSED(user);
+    if (rect.w <= 2.0f * thick || rect.h <= 2.0f * thick) {   // too thick for its rect: fills it
+        wlx_sdl3_draw_rect_rounded(rect, roundness, segments, color, user);
+        return;
+    }
     rect = wlx_sdl3_px_rect(rect);
     thick = WLX_SDL3_PX(thick);
     assert(g_wlx_sdl3.renderer != NULL && "SDL3 renderer is not set");
@@ -546,17 +550,19 @@ static inline void wlx_sdl3_draw_rect_rounded_lines(
     segments = wlx_sdl3_clamp_segments(segments);
     SDL_FColor fc = wlx_sdl3_setup_blend_color(color);
 
-    float r_inner = r - thick;
-    if (r_inner < 0.0f) r_inner = 0.0f;
-
-    WLX_SDL3_Corner corners[4];
+    // The inner edge lies `thick` inside the rect on every side. Its corners
+    // share the outer ones' centres while they have a radius left; under a
+    // stroke thicker than that radius they are sharp.
+    float r_inner = r > thick ? r - thick : 0.0f;
+    WLX_SDL3_Corner corners[4], inner[4];
     wlx_sdl3_build_rect_corners(rect, r, corners);
+    wlx_sdl3_build_rect_corners(rect, r > thick ? r : thick, inner);
 
     int perimeter_count = 4 * (segments + 1);
     int nv = perimeter_count * 2;
     SDL_Vertex verts[2 * 4 * (WLX_SDL3_MAX_CORNER_SEGMENTS + 1)];
     int vi = 0;
-    wlx_sdl3_emit_dual_perimeter_verts(verts, &vi, corners, segments, r, r_inner, fc);
+    wlx_sdl3_emit_dual_perimeter_verts(verts, &vi, corners, r, inner, r_inner, segments, fc);
 
     int indices[4 * (WLX_SDL3_MAX_CORNER_SEGMENTS + 1) * 6];
     wlx_sdl3_emit_strip_indices(indices, perimeter_count);

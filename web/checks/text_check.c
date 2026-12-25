@@ -43,6 +43,8 @@
 //                   Tab and asks which row holds the focus; it turns the wheel
 //                   over the panel and asks for the panel's offset, and it
 //                   binds the context again to see the host's claims reset.
+//   CHECK_SHAPES    Outlines and lines of every thickness, white on black, one in
+//                   each cell of a grid; the driver reads the canvas back.
 //
 // Faces: 0 is the default face; 1 is JetBrains Mono, loaded in init in
 // every scenario; 2 is JetBrains Mono Bold and 3 a missing file, both only
@@ -71,6 +73,7 @@
 #define CHECK_SHORTCUTS      6u
 #define CHECK_CLIPBOARD      7u
 #define CHECK_SHARED         8u
+#define CHECK_SHAPES         9u
 #define CHECK_IS_FONTS(s) ((s) >= CHECK_FONTS && (s) <= CHECK_FONTS_COPY)
 
 #define CHECK_LATE_FRAME 10u     // CHECK_FONTS loads face 2 on this frame
@@ -572,6 +575,28 @@ static void shared_frame(void) {
     wlx_layout_end(&g_ctx);
 }
 
+// ---- CHECK_SHAPES -----------------------------------------------------------
+
+// The grid: a shape's row and a thickness's column. Each shape has a 40 px box
+// 12 px inside its 64 px cell. tools/web_check.py (SHAPE_ROWS, SHAPE_THICK) has
+// the same lists and reads the cells.
+#define SHAPE_CELL 64.0f
+static const float SHAPE_THICK[] = { 2.0f, 1.0f, 0.5f, 0.0f, -1.0f, 15.0f, 30.0f, 50.0f };
+
+static void shapes_frame(float width, float height) {
+    WLX_Color white = { 255, 255, 255, 255 };
+    wlx_draw_rect(&g_ctx, (WLX_Rect){ 0, 0, width, height }, (WLX_Color){ 0, 0, 0, 255 });
+    for (uint32_t i = 0; i < CHECK_COUNT(SHAPE_THICK); i++) {
+        float t = SHAPE_THICK[i], x = (float)i * SHAPE_CELL + 12.0f;
+        wlx_draw_rect_lines(&g_ctx, (WLX_Rect){ x, 12, 40, 40 }, t, white);
+        wlx_draw_rect_rounded_lines(&g_ctx, (WLX_Rect){ x, 76, 40, 40 }, 0.5f, 16, t, white);
+        wlx_draw_rect_rounded_lines(&g_ctx, (WLX_Rect){ x, 140, 40, 40 }, 1.0f, 16, t, white);
+        // A line lies on both sides of its y: on whole rows at 1 px and at 2.
+        float y = t > 1.0f ? 224.0f : 224.5f;
+        if (t <= 2.0f) wlx_draw_line(&g_ctx, x, y, x + 40, y, t, white);
+    }
+}
+
 __attribute__((export_name("wlx_wasm_frame")))
 void wlx_wasm_frame(float width, float height) {
     WLX_Rect root = { 0, 0, width, height };
@@ -599,6 +624,8 @@ void wlx_wasm_frame(float width, float height) {
         clipboard_frame();
     } else if (g_scenario == CHECK_SHARED) {
         shared_frame();
+    } else if (g_scenario == CHECK_SHAPES) {
+        shapes_frame(width, height);
     }
 
     wlx_end(&g_ctx);

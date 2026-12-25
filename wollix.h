@@ -709,7 +709,9 @@ typedef struct {
     // edge is the rect's edge. A rounded stroke keeps the corner's outer
     // radius (roundness * the shorter side / 2), its inner radius that less
     // thick, never below 0. A stroke too thick for its rect (rect.w or
-    // rect.h at most 2 * thick) fills the rect. The core draws a fill under
+    // rect.h at most 2 * thick) fills the rect. thick is at least 1, here
+    // and in draw_line: the core draws a thinner stroke 1 unit thick and
+    // fainter, and none at 0. The core draws a fill under
     // an opaque border only to the border's centre line, so a fill and its
     // outline never share an edge.
     void (*draw_rect_lines)(WLX_Rect rect, float thick, WLX_Color color, void *user);
@@ -750,7 +752,7 @@ typedef struct {
     // ---- Optional: NULL takes the fallback each comment names.
 
     void (*draw_circle)(float cx, float cy, float radius, int segments, WLX_Color color, void *user); /* optional: NULL falls back to draw_rect_rounded */
-    void (*draw_ring)(float cx, float cy, float inner_r, float outer_r, int segments, WLX_Color color, void *user); /* optional: NULL falls back to draw_rect_rounded_lines */
+    void (*draw_ring)(float cx, float cy, float inner_r, float outer_r, int segments, WLX_Color color, void *user); /* optional: NULL falls back to draw_rect_rounded_lines; inner_r is never negative, and 0 is a full disc */
     // Optional batched advance measurement: fill out_advances[i] with the
     // cumulative advance width in units of the prefix [0, unit_ends[i]) of
     // one text run, for every i < unit_count, and return the number of
@@ -6393,17 +6395,21 @@ static inline void wlx_draw_rect(WLX_Context *ctx, WLX_Rect rect, WLX_Color colo
     wlx_cmd_record_rect(ctx, rect, color);
 }
 
-// Sub-pixel outline rule: backends get a 1 px line with the alpha scaled
-// by the requested thickness, so a faint outline looks the same everywhere.
-static inline void wlx_outline_subpixel(float *thick, WLX_Color *color) {
+// The rule for thin strokes, outlines and lines alike: below 1 px the backend
+// gets a 1 px stroke with the alpha scaled by the requested thickness, so a
+// faint one looks the same everywhere. False at 0 or less, and for a NaN:
+// nothing shows, and the caller draws nothing.
+static inline bool wlx_outline_subpixel(float *thick, WLX_Color *color) {
+    if (!(*thick > 0.0f)) return false;
     if (*thick < 1.0f) {
         *color = wlx_color_apply_opacity(*color, *thick);
         *thick = 1.0f;
     }
+    return true;
 }
 
 static inline void wlx_draw_rect_lines(WLX_Context *ctx, WLX_Rect rect, float thick, WLX_Color color) {
-    wlx_outline_subpixel(&thick, &color);
+    if (!wlx_outline_subpixel(&thick, &color)) return;
     wlx_cmd_record_rect_lines(ctx, rect, thick, color);
 }
 
@@ -6418,18 +6424,20 @@ static inline void wlx_draw_rect_rounded(WLX_Context *ctx, WLX_Rect rect, float 
 }
 
 static inline void wlx_draw_rect_rounded_lines(WLX_Context *ctx, WLX_Rect rect, float roundness, int segments, float thick, WLX_Color color) {
+    if (!wlx_outline_subpixel(&thick, &color)) return;
     if (roundness >= 1.0f && fabsf(rect.w - rect.h) < 0.5f
             && ctx->backend.draw_ring) {
         float r = rect.w * 0.5f;
+        if (thick > r) thick = r;   // too thick for its box: a full disc
         wlx_cmd_record_ring(ctx, rect.x + r, rect.y + r, r - thick, r,
                             segments, color);
         return;
     }
-    wlx_outline_subpixel(&thick, &color);
     wlx_cmd_record_rect_rounded_lines(ctx, rect, roundness, segments, thick, color);
 }
 
 static inline void wlx_draw_line(WLX_Context *ctx, float x1, float y1, float x2, float y2, float thick, WLX_Color color) {
+    if (!wlx_outline_subpixel(&thick, &color)) return;
     wlx_cmd_record_line(ctx, x1, y1, x2, y2, thick, color);
 }
 
@@ -10902,7 +10910,7 @@ static void wlx_focus_ring_draw(WLX_Context *ctx) {
     }
     const WLX_Theme *theme = ctx->theme ? ctx->theme : &wlx_theme_dark;
     WLX_Color color = theme->accent;
-    wlx_outline_subpixel(&thick, &color);
+    if (!wlx_outline_subpixel(&thick, &color)) return;
     // The ring is the one draw call that does not pass through the replay,
     // so it joins the frame digest here: a ring that moves is a change.
     uint64_t h = wlx_digest_u64(WLX_FRAME_DIGEST_SEED, (uint64_t)WLX_CMD_TYPE_COUNT);
