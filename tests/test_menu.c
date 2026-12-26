@@ -689,6 +689,594 @@ TEST(menu_stack_allocated_once_and_freed) {
     ASSERT_TRUE(ctx.menu_stack == NULL);
 }
 
+// ============================================================================
+// By keyboard: the ring in the menu, in its submenus, and back
+// ============================================================================
+
+// Page buttons 0 and 2 and the opener 1 in an .arrow_nav column, and a menu of
+// up to three levels. Level L has items L * 10 + 0 .. 3: 0 is plain, 1 opens
+// level L + 1 (in the third it is plain too), 2 is .keep_open, and 3 closes
+// its own level from the application's code.
+static struct {
+    bool open[3];
+    int  form;       // the first level: 0 wlx_menu_begin (1 is a button), 1 wlx_menu_button_begin
+    int  nest;       // the others: 0 wlx_submenu_begin, 1 wlx_menu_begin, 2 wlx_menu_button_begin
+    bool early;      // the menu is drawn before the page (form 0)
+    bool guarded;    // begin is called only while the menu is open (form 0)
+    bool own;        // item 0 is a button of the application's, which closes everything itself
+    bool shut;       // the application closes the menu before the call, for one frame
+    bool title;      // every level starts with a widget that is only hovered
+    bool extra;      // a context menu of the first level's, right after its submenu
+} _mk;
+
+static void _mk_level(FS *t, int L);
+
+static bool _mk_item(FS *t, int n, bool keep_open) {
+    bool has = false, hit;
+    wlx_push_id(&t->ctx, (size_t)(n + 1));
+    if (_mk.own && n % 10 == 0) {
+        hit = wlx_button(&t->ctx, "own", .height = 20, .out_focused = &has, .take_focus = t->ask == n,
+                         .disabled = t->off == n);
+        if (hit) memset(_mk.open, 0, sizeof _mk.open);
+    } else {
+        hit = wlx_menu_item(&t->ctx, "i", .keep_open = keep_open, .out_focused = &has,
+                            .take_focus = t->ask == n, .disabled = t->off == n);
+    }
+    wlx_pop_id(&t->ctx);
+    fs_say(t, n, has);
+    if (hit) { t->clicked = n; t->clicks++; }
+    return hit;
+}
+
+// The widget that opens level L, and that level when it is a menu button.
+static void _mk_button_and_level(FS *t, int n, int L) {
+    bool has = false;
+    bool shown = wlx_menu_button_begin(&t->ctx, "m", &_mk.open[L - 1], .height = L == 1 ? 30 : 20, .row_height = 20,
+        .list_width = 100, .out_focused = &has, .take_focus = t->ask == n, .disabled = t->off == n);
+    fs_say(t, n, has);
+    if (shown) { _mk_level(t, L); wlx_menu_end(&t->ctx); }
+}
+
+static void _mk_level(FS *t, int L) {
+    WLX_Context *ctx = &t->ctx;
+    if (_mk.title) {
+        WLX_Rect r = wlx_rect(0, 0, 10, 10);
+        wlx_get_interaction(ctx, r, WLX_INTERACT_HOVER);
+    }
+    _mk_item(t, L * 10, false);
+    if (L == 3) {
+        _mk_item(t, 31, false);
+    } else {
+        bool *open = &_mk.open[L];
+        wlx_push_id(ctx, (size_t)(100 + L));
+        if (_mk.nest == 2) {
+            _mk_button_and_level(t, L * 10 + 1, L + 1);
+        } else {
+            if (_mk_item(t, L * 10 + 1, true)) *open = !*open;
+            if (_mk.nest == 0 ? wlx_submenu_begin(ctx, open)
+                              : wlx_menu_begin(ctx, open, 220 + 110 * (float)L, 120, .width = 100, .row_height = 20)) {
+                _mk_level(t, L + 1);
+                wlx_menu_end(ctx);
+            }
+            if (_mk.extra && L == 1 && wlx_menu_begin(ctx, &t->on, 400, 300, .width = 100, .row_height = 20)) {
+                _mk_item(t, 40, false);
+                wlx_menu_end(ctx);
+            }
+        }
+        wlx_pop_id(ctx);
+    }
+    _mk_item(t, L * 10 + 2, true);
+    if (_mk_item(t, L * 10 + 3, true)) _mk.open[L - 1] = false;
+}
+
+static void _mk_menu(FS *t) {
+    if (_mk.guarded && !_mk.open[0]) return;
+    if (wlx_menu_begin(&t->ctx, &_mk.open[0], 220, 100, .width = 100, .row_height = 20)) {
+        _mk_level(t, 1);
+        wlx_menu_end(&t->ctx);
+    }
+}
+
+static void _mk_body(FS *t) {
+    WLX_Context *ctx = &t->ctx;
+    if (_mk.shut) _mk.open[0] = false;
+    _mk.shut = false;
+    if (_mk.form == 0 && _mk.early) _mk_menu(t);
+    wlx_layout_begin_auto(ctx, WLX_VERT, 30, .arrow_nav = true);
+    fs_button(t, 0, 30);
+    if (_mk.form == 0) {
+        if (fs_button(t, 1, 30)) _mk.open[0] = !_mk.open[0];
+    } else {
+        _mk_button_and_level(t, 1, 1);
+    }
+    fs_button(t, 2, 30);
+    wlx_layout_end(ctx);
+    if (_mk.form == 0 && !_mk.early) _mk_menu(t);
+}
+
+// form also counts the ways to draw wlx_menu_begin: 2 before the page, 3 only
+// while it is open.
+enum { MK_FORMS = 4 };
+static void _mk_init(FS *t, int form, int nest) {
+    memset(&_mk, 0, sizeof _mk);
+    _mk.form = form == 1;
+    _mk.early = form == 2;
+    _mk.guarded = form == 3;
+    _mk.nest = nest;
+    fs_init(t, _mk_body, 700, 400);
+}
+static int _mk_depth(void) { return !_mk.open[0] ? 0 : !_mk.open[1] ? 1 : !_mk.open[2] ? 2 : 3; }
+
+static void _mk_settle(FS *t) { fs_frame(t); fs_frame(t); }
+static void _mk_ring_at(FS *t, int n) { t->ask = n; _mk_settle(t); }
+static int _mk_press(FS *t, WLX_Key_Code key) { fs_key(t, key); _mk_settle(t); return t->ring; }
+
+// A click on item i of the first level, or on the opener (-1).
+static void _mk_click_at(FS *t, int i) {
+    int x = 50, y = 45;
+    if (i >= 0) { x = _mk.form ? 50 : 270; y = (_mk.form ? 60 : 100) + 20 * i + 10; }
+    fs_click(t, x, y);
+}
+
+TEST(menu_opened_by_key_takes_the_ring_and_gives_it_back) {
+    static const WLX_Key_Code keys[] = { WLX_KEY_ENTER, WLX_KEY_SPACE };
+    for (int form = 0; form < MK_FORMS; form++) {
+        for (int k = 0; k < 2; k++) {
+            FS t;
+            _mk_init(&t, form, 0);
+            _mk_ring_at(&t, 1);
+            for (int round = 0; round < 3; round++) {
+                t.off = round == 1 ? 10 : -1;                       // the first item disabled
+                _mk.own = round == 2;                               // or the application's own
+                int first = round == 1 ? 11 : 10;
+                ASSERT_EQ_INT(1, fs_key(&t, keys[k]));
+                fs_frame(&t);
+                if (form == 2) fs_frame(&t);                        // drawn before its button: a frame later
+                ASSERT_EQ_INT(first, t.ring);
+                ASSERT_EQ_INT(1, _mk_depth());
+                ASSERT_EQ_INT(first + 1, fs_key(&t, WLX_KEY_DOWN));
+                ASSERT_FALSE(t.left_over);
+                ASSERT_EQ_INT(first, fs_key(&t, WLX_KEY_UP));
+                ASSERT_EQ_INT(13, fs_key(&t, WLX_KEY_UP));          // around, inside the menu
+                ASSERT_FALSE(t.left_over);
+                ASSERT_EQ_INT(12, fs_repeat(&t, WLX_KEY_UP));
+                fs_key(&t, WLX_KEY_ENTER);                          // .keep_open
+                _mk_settle(&t);
+                ASSERT_EQ_INT(12, t.clicked);
+                ASSERT_EQ_INT(12, t.ring);
+                ASSERT_EQ_INT(1, _mk_depth());
+                // Closed by an item, by Escape, by the item's code, and by the
+                // application before the call.
+                for (int way = 0; way < 4; way++) {
+                    if (way > 0) ASSERT_EQ_INT(first, _mk_press(&t, keys[k]));
+                    if (way == 0 && first == 11) { fs_key(&t, WLX_KEY_ESCAPE); fs_frame(&t); ASSERT_EQ_INT(1, t.ring); continue; }
+                    if (way == 0) { t.in.keys_pressed[WLX_KEY_DOWN] = true; fs_frame(&t); fs_key(&t, WLX_KEY_DOWN); ASSERT_EQ_INT(10, t.ring); fs_key(&t, WLX_KEY_ENTER); ASSERT_EQ_INT(10, t.clicked); }
+                    if (way == 1) fs_key(&t, WLX_KEY_ESCAPE);
+                    if (way == 2) { fs_key(&t, WLX_KEY_UP); ASSERT_EQ_INT(13, t.ring); fs_key(&t, WLX_KEY_ENTER); }
+                    if (way == 3) { _mk.shut = true; fs_frame(&t); }
+                    ASSERT_EQ_INT(0, _mk_depth());
+                    fs_frame(&t);
+                    if (form == 3 && way == 3) {
+                        // Its begin was not called again: nobody could give it back.
+                        ASSERT_EQ_INT(-1, t.ring);
+                        _mk_ring_at(&t, 1);
+                    }
+                    ASSERT_EQ_INT(1, t.ring);
+                    fs_frame(&t);
+                    ASSERT_EQ_INT(1, t.ring);
+                }
+            }
+            fs_done(&t);
+        }
+    }
+}
+
+TEST(menu_opened_by_mouse_shows_the_ring_with_the_first_arrow) {
+    for (int form = 0; form < MK_FORMS; form++) {
+        for (int c = 0; c < 3; c++) {
+            FS t;
+            _mk_init(&t, form, 0);
+            if (c == 1) t.off = 10;
+            _mk_click_at(&t, -1);
+            ASSERT_EQ_INT(1, _mk_depth());
+            _mk_settle(&t);
+            ASSERT_EQ_INT(-1, t.ring);
+            if (c == 2) { t.in.mouse_x = _mk.form ? 50 : 270; t.in.mouse_y = (_mk.form ? 60 : 100) + 50; }
+            fs_frame(&t);
+            ASSERT_EQ_INT(10 + c, fs_key(&t, WLX_KEY_DOWN));
+            ASSERT_FALSE(t.left_over);
+            ASSERT_EQ_INT(11 + c, fs_key(&t, WLX_KEY_DOWN));
+            fs_done(&t);
+        }
+        // A choice with the mouse, a press beside the menu, and one on its
+        // button: the press took the ring, so nothing goes back.
+        for (int c = 0; c < 3; c++) {
+            FS t;
+            _mk_init(&t, form, 0);
+            _mk_ring_at(&t, 1);
+            ASSERT_EQ_INT(10, _mk_press(&t, WLX_KEY_ENTER));
+            if (c == 0) _mk_click_at(&t, 0);
+            if (c == 1) fs_click(&t, 600, 300);
+            if (c == 2) { if (form != 1) { fs_done(&t); continue; } _mk_click_at(&t, -1); }
+            _mk_settle(&t);
+            ASSERT_EQ_INT(0, _mk_depth());
+            ASSERT_EQ_INT(-1, t.ring);
+            fs_done(&t);
+        }
+        // Escape gives the ring to the menu's button also after the mouse. A
+        // menu without one gives back only what it found.
+        FS t;
+        _mk_init(&t, form, 0);
+        _mk_click_at(&t, -1);
+        ASSERT_EQ_INT(form == 1 ? 1 : -1, _mk_press(&t, WLX_KEY_ESCAPE));
+        ASSERT_EQ_INT(0, _mk_depth());
+        // Enter on the button under the pointer opens it as Enter does.
+        t.in.mouse_x = 50; t.in.mouse_y = 45;
+        t.ctx.interaction.focus_id = 0;
+        fs_frame(&t);
+        ASSERT_EQ_INT(form == 2 ? -1 : 10, _mk_press(&t, WLX_KEY_ENTER));
+        ASSERT_EQ_INT(1, _mk_depth());
+        ASSERT_EQ_INT(form == 1 ? 1 : -1, _mk_press(&t, WLX_KEY_ESCAPE));
+        fs_done(&t);
+    }
+}
+
+TEST(menu_gives_way_to_a_request_of_the_application) {
+    for (int form = 0; form < MK_FORMS; form++) {
+        for (int to = 0; to < 3; to += 2) {
+            for (int when = 0; when < 4; when++) {
+                FS t;
+                _mk_init(&t, form, 0);
+                _mk_ring_at(&t, 1);
+                if (when == 0) {
+                    t.ask = to;
+                    fs_key(&t, WLX_KEY_ENTER);
+                } else {
+                    ASSERT_EQ_INT(10, _mk_press(&t, WLX_KEY_ENTER));
+                    t.ask = to;
+                    if (when == 1) fs_key(&t, WLX_KEY_ENTER);
+                    if (when == 2) fs_key(&t, WLX_KEY_ESCAPE);
+                    if (when == 3) { _mk.shut = true; fs_frame(&t); }
+                    ASSERT_EQ_INT(0, _mk_depth());
+                }
+                fs_frame(&t);
+                // Drawn before its button, the menu opens a frame after the
+                // key: the application asked first, and the menu was opened
+                // with the ring showing.
+                ASSERT_EQ_INT(to, t.ring);
+                if (!(form == 2 && when == 0)) {
+                    _mk_settle(&t);
+                    ASSERT_EQ_INT(to, t.ring);
+                }
+                fs_done(&t);
+            }
+            // Asked for on an item as the menu opens: that one.
+            FS t;
+            _mk_init(&t, form, 0);
+            _mk_ring_at(&t, 1);
+            if (form == 2) fs_key(&t, WLX_KEY_ENTER);
+            t.ask = 12;
+            if (form == 2) fs_frame(&t); else fs_key(&t, WLX_KEY_ENTER);
+            fs_frame(&t);
+            ASSERT_EQ_INT(12, t.ring);
+            fs_done(&t);
+        }
+    }
+}
+
+// Two keys in frames next to each other: the menu closes and opens again.
+TEST(menu_closed_and_opened_at_once_takes_the_ring_again) {
+    for (int form = 0; form < MK_FORMS; form++) {
+        FS t;
+        _mk_init(&t, form, 0);
+        _mk_ring_at(&t, 1);
+        ASSERT_EQ_INT(10, _mk_press(&t, WLX_KEY_ENTER));
+        fs_key(&t, WLX_KEY_ENTER);
+        ASSERT_EQ_INT(0, _mk_depth());
+        ASSERT_EQ_INT(1, fs_key(&t, WLX_KEY_ENTER));
+        _mk_settle(&t);
+        ASSERT_EQ_INT(1, _mk_depth());
+        ASSERT_EQ_INT(10, t.ring);
+        fs_done(&t);
+    }
+}
+
+// The ring is on the page although the menu is open, for a while (late 0) or
+// since this very frame (late 1): when the application closes the menu, it
+// stays there.
+TEST(menu_closing_leaves_a_ring_on_the_page_alone) {
+    for (int form = 0; form < MK_FORMS; form++) {
+        for (int to = 0; to < 3; to += 2) {
+            for (int late = 0; late < 2; late++) {
+                FS t;
+                _mk_init(&t, form, 0);
+                _mk_ring_at(&t, 1);
+                ASSERT_EQ_INT(10, _mk_press(&t, WLX_KEY_ENTER));
+                t.ask = to;
+                fs_frame(&t);
+                if (!late) _mk_settle(&t);
+                ASSERT_EQ_INT(1, _mk_depth());
+                _mk.shut = true;
+                fs_frame(&t);
+                ASSERT_EQ_INT(to, t.ring);
+                _mk_settle(&t);
+                ASSERT_EQ_INT(to, t.ring);
+                fs_done(&t);
+            }
+        }
+    }
+}
+
+// The first item is the first that can have the ring, not one that is only
+// hovered.
+TEST(menu_ring_starts_on_an_item_that_can_have_it) {
+    for (int form = 0; form < MK_FORMS; form++) {
+        FS t;
+        _mk_init(&t, form, 0);
+        _mk.title = true;
+        _mk_ring_at(&t, 1);
+        ASSERT_EQ_INT(10, _mk_press(&t, WLX_KEY_ENTER));
+        fs_key(&t, WLX_KEY_DOWN);
+        ASSERT_EQ_INT(20, _mk_press(&t, WLX_KEY_RIGHT));
+        fs_done(&t);
+    }
+}
+
+// Every key against a model of what it should do: which level is open, where
+// the ring is, and whether the application still sees the arrow.
+TEST(menu_every_key_against_a_model) {
+    static const WLX_Key_Code keys[] = { WLX_KEY_UP, WLX_KEY_DOWN, WLX_KEY_LEFT, WLX_KEY_RIGHT, WLX_KEY_ENTER, WLX_KEY_TAB,
+                                         WLX_KEY_RIGHT, WLX_KEY_DOWN, WLX_KEY_ENTER, WLX_KEY_ESCAPE };
+    unsigned seed = 7;
+    int deepest = 0;
+    for (int form = 0; form < MK_FORMS; form++) {
+        for (int nest = 0; nest < 3; nest++) {
+            for (int variant = 0; variant < 4; variant++) {
+                FS t;
+                _mk_init(&t, form, nest);
+                _mk.own = variant == 1;
+                t.off = variant == 2 ? 11 : variant == 3 ? 20 : -1;
+                _mk_ring_at(&t, 1);
+                int depth = 0, at = 1;
+                for (int step = 0; step < 250; step++) {
+                    seed = seed * 1103515245u + 12345u;
+                    WLX_Key_Code key = keys[(seed >> 16) % 10];
+                    if (depth == 0 && key == WLX_KEY_ESCAPE) continue;      // drops the ring, as anywhere
+                    int L = depth, i = at % 10, n = depth ? 4 : 3;
+                    int was = at, was_depth = depth;
+                    int dir = key == WLX_KEY_UP ? -1 : key == WLX_KEY_DOWN || key == WLX_KEY_TAB ? 1 : 0;
+                    bool opens = depth == 0 ? at == 1 : i == 1 && L < 3;
+                    if (dir != 0) {
+                        do { i = (i + dir + n) % n; } while (L * 10 + i == t.off);
+                        at = L * 10 + i;
+                    } else if (opens && (key == WLX_KEY_ENTER || (key == WLX_KEY_RIGHT && depth > 0))) {
+                        depth++;
+                        at = depth * 10 == t.off ? depth * 10 + 1 : depth * 10;
+                    } else if ((key == WLX_KEY_LEFT && depth > 1) || (key == WLX_KEY_ENTER && depth > 0 && i == 3)) {
+                        depth--;
+                        at = depth ? depth * 10 + 1 : 1;
+                    } else if (key == WLX_KEY_ESCAPE || (key == WLX_KEY_ENTER && depth > 0 && i != 2)) {
+                        depth = 0;
+                        at = 1;
+                    }
+                    fs_key(&t, key);
+                    bool arrow = key == WLX_KEY_UP || key == WLX_KEY_DOWN || key == WLX_KEY_LEFT || key == WLX_KEY_RIGHT;
+                    bool left = t.left_over;
+                    int first = t.ring;
+                    _mk_settle(&t);
+                    if (t.ring != at || _mk_depth() != depth || (arrow && left != (at == was && depth == was_depth))) {
+                        fprintf(stderr, "form %d nest %d variant %d step %d key %d from %d: ring %d want %d, depth %d want %d, left over %d (ring in the key's frame %d)\n",
+                            form, nest, variant, step, (int)key, was, t.ring, at, _mk_depth(), depth, left, first);
+                    }
+                    ASSERT_EQ_INT(at, t.ring);
+                    ASSERT_EQ_INT(depth, _mk_depth());
+                    if (arrow) ASSERT_EQ_INT(at == was && depth == was_depth, left);
+                    if (depth > deepest) deepest = depth;
+                }
+                fs_done(&t);
+            }
+        }
+    }
+    ASSERT_EQ_INT(3, deepest);
+}
+
+// The key that opens or closes a submenu does it in its own frame, and the
+// ring follows a frame later. Held, Left closes one level per repeat.
+TEST(submenu_right_and_left) {
+    for (int nest = 0; nest < 3; nest++) {
+        FS t;
+        _mk_init(&t, 1, nest);
+        _mk_ring_at(&t, 1);
+        _mk_press(&t, WLX_KEY_ENTER);
+        ASSERT_EQ_INT(11, fs_key(&t, WLX_KEY_DOWN));
+        fs_mod_key(&t, WLX_KEY_RIGHT, WLX_MOD_CTRL);
+        ASSERT_EQ_INT(1, _mk_depth());                          // the application's
+        ASSERT_TRUE(t.left_over);
+        ASSERT_EQ_INT(11, fs_key(&t, WLX_KEY_RIGHT));
+        ASSERT_EQ_INT(2, _mk_depth());
+        fs_frame(&t);
+        ASSERT_EQ_INT(20, t.ring);
+        fs_key(&t, WLX_KEY_DOWN);
+        _mk_press(&t, WLX_KEY_RIGHT);
+        ASSERT_EQ_INT(30, t.ring);
+        fs_repeat(&t, WLX_KEY_LEFT);
+        ASSERT_EQ_INT(2, _mk_depth());
+        fs_frame(&t);
+        ASSERT_EQ_INT(21, t.ring);
+        fs_repeat(&t, WLX_KEY_LEFT);
+        fs_frame(&t);
+        ASSERT_EQ_INT(1, _mk_depth());
+        ASSERT_EQ_INT(11, t.ring);
+        fs_repeat(&t, WLX_KEY_LEFT);
+        fs_frame(&t);
+        ASSERT_EQ_INT(1, _mk_depth());                          // Left never closes the first
+        ASSERT_EQ_INT(11, t.ring);
+        // An application that closes a level elsewhere, before its call.
+        _mk_press(&t, WLX_KEY_RIGHT);
+        ASSERT_EQ_INT(20, t.ring);
+        _mk.open[1] = false;
+        fs_frame(&t);
+        fs_frame(&t);
+        ASSERT_EQ_INT(11, t.ring);
+        // Opened with the mouse: no ring, then the first arrow, then Left.
+        if (nest != 2) {
+            _mk_click_at(&t, 1);
+            ASSERT_EQ_INT(2, _mk_depth());
+            ASSERT_EQ_INT(-1, t.ring);
+            ASSERT_EQ_INT(20, fs_key(&t, WLX_KEY_DOWN));
+            ASSERT_EQ_INT(11, _mk_press(&t, WLX_KEY_LEFT));
+        }
+        fs_done(&t);
+    }
+}
+
+// A second menu right after a submenu, with no item of its own before it: a
+// context menu. Right opens the submenu alone, and nothing in that submenu
+// opens the other one. It gives the ring back to the item that had it.
+TEST(submenu_an_item_opens_one_menu) {
+    for (int nest = 0; nest < 2; nest++) {
+        FS t;
+        _mk_init(&t, 1, nest);
+        _mk.extra = true;
+        _mk_ring_at(&t, 1);
+        _mk_press(&t, WLX_KEY_ENTER);
+        fs_key(&t, WLX_KEY_DOWN);
+        ASSERT_EQ_INT(20, _mk_press(&t, WLX_KEY_RIGHT));
+        ASSERT_FALSE(t.on);
+        ASSERT_EQ_INT(23, fs_key(&t, WLX_KEY_UP));              // drawn right before the other menu
+        fs_key(&t, WLX_KEY_RIGHT);
+        ASSERT_TRUE(t.left_over);
+        ASSERT_FALSE(t.on);
+        ASSERT_EQ_INT(11, _mk_press(&t, WLX_KEY_LEFT));
+        ASSERT_EQ_INT(12, fs_key(&t, WLX_KEY_DOWN));
+        t.on = true;
+        _mk_settle(&t);
+        ASSERT_EQ_INT(40, t.ring);
+        ASSERT_EQ_INT(12, _mk_press(&t, WLX_KEY_LEFT));
+        ASSERT_FALSE(t.on);
+        ASSERT_EQ_INT(1, _mk_depth());
+        fs_done(&t);
+    }
+}
+
+// An item that opens a dialog, in the same frame or in the next, before or
+// after the menu's call: the dialog's button has the ring in the end.
+static void _mk_dialog(FS *t) {
+    WLX_Rect r = { 300, 200, 200, 40 };
+    wlx_overlay_begin(&t->ctx, 1, r);
+    t->ask = t->on2 ? -1 : 50;
+    t->on2 = true;
+    fs_button(t, 50, 40);
+    wlx_overlay_end(&t->ctx);
+}
+static void _mk_dialog_body(FS *t) {
+    bool ask = t->on;
+    if (ask && t->a) _mk_dialog(t);
+    _mk_body(t);
+    if (t->clicked == 10) t->on = true;
+    if (t->on && !t->a) _mk_dialog(t);
+}
+
+TEST(menu_item_opens_a_dialog_that_asks_for_the_focus) {
+    for (int form = 0; form < MK_FORMS; form++) {
+        for (int before = 0; before < 2; before++) {
+            FS t;
+            _mk_init(&t, form, 0);
+            t.body = _mk_dialog_body;
+            t.a = before;
+            _mk_ring_at(&t, 1);
+            ASSERT_EQ_INT(10, _mk_press(&t, WLX_KEY_ENTER));
+            fs_key(&t, WLX_KEY_ENTER);
+            fs_frame(&t);
+            if (before) fs_frame(&t);
+            ASSERT_EQ_INT(50, t.ring);
+            _mk_settle(&t);
+            ASSERT_EQ_INT(50, t.ring);
+            fs_done(&t);
+        }
+    }
+}
+
+// A list of completions under a field: it opens while someone types, and the
+// typing goes on. Left and Right are the field's, Down goes into the list.
+static char _mk_text[32];
+static bool _mk_typing;
+static void _mk_complete_body(FS *t) {
+    WLX_Context *ctx = &t->ctx;
+    wlx_layout_begin_auto(ctx, WLX_VERT, 30, .arrow_nav = true);
+    fs_button(t, 0, 30);
+    if (t->a) wlx_textarea(ctx, "", _mk_text, sizeof _mk_text, .height = 30, .out_focused = &_mk_typing, .take_focus = t->ask == 1);
+    else wlx_inputbox(ctx, "", _mk_text, sizeof _mk_text, .height = 30, .out_focused = &_mk_typing, .take_focus = t->ask == 1);
+    wlx_layout_end(ctx);
+    _mk.open[0] = _mk_text[0] != '\0' && _mk.open[1];
+    if (wlx_menu_begin(ctx, &_mk.open[0], 0, 60, .width = 100, .row_height = 20)) {
+        for (int i = 0; i < 3; i++) _mk_item(t, 10 + i, false);
+        wlx_menu_end(ctx);
+    }
+}
+
+TEST(menu_opened_while_typing_leaves_the_field_alone) {
+    for (int area = 0; area < 2; area++) {
+        for (int tab = 0; tab < 2; tab++) {
+            FS t;
+            memset(&_mk, 0, sizeof _mk);
+            memset(_mk_text, 0, sizeof _mk_text);
+            _mk.open[1] = true;
+            fs_init(&t, _mk_complete_body, 400, 300);
+            t.a = area;
+            fs_frame(&t);
+            if (tab) { fs_key(&t, WLX_KEY_TAB); fs_key(&t, WLX_KEY_TAB); }     // with the ring
+            else fs_click(&t, 50, 45);
+            ASSERT_TRUE(_mk_typing);
+            for (int i = 0; i < 3; i++) {
+                snprintf(t.in.text_input, sizeof t.in.text_input, "%c", 'a' + i);
+                fs_frame(&t);
+                t.in.text_input[0] = '\0';
+                fs_frame(&t);
+                ASSERT_TRUE(_mk_typing);
+                ASSERT_TRUE(_mk.open[0]);
+                ASSERT_EQ_INT(-1, t.ring);
+            }
+            ASSERT_EQ_STR("abc", _mk_text);
+            fs_key(&t, WLX_KEY_LEFT);
+            snprintf(t.in.text_input, sizeof t.in.text_input, "-");
+            fs_frame(&t);
+            t.in.text_input[0] = '\0';
+            ASSERT_EQ_STR("ab-c", _mk_text);
+            ASSERT_TRUE(_mk_typing);
+            // A field of one line has no use for Down: it goes into the list.
+            fs_key(&t, WLX_KEY_DOWN);
+            ASSERT_EQ_INT(area ? -1 : 10, t.ring);
+            ASSERT_EQ_INT(area, _mk_typing);
+            fs_done(&t);
+        }
+    }
+}
+
+// In a loop that rests, a key brings exactly the frames in which the ring
+// moves, and then the loop rests again.
+TEST(menu_ring_moves_in_a_loop_that_rests) {
+    static const struct { WLX_Key_Code key; int at; } steps[] = {
+        { WLX_KEY_ENTER, 10 }, { WLX_KEY_DOWN, 11 }, { WLX_KEY_RIGHT, 20 }, { WLX_KEY_LEFT, 11 }, { WLX_KEY_RIGHT, 20 },
+        { WLX_KEY_ESCAPE, 1 }, { WLX_KEY_ENTER, 10 }, { WLX_KEY_ENTER, 1 },
+    };
+    for (int form = 0; form < MK_FORMS; form++) {
+        FS t;
+        _mk_init(&t, form, 0);
+        _mk_ring_at(&t, 1);
+        for (int i = 0; i < 4; i++) fs_frame(&t);
+        ASSERT_TRUE(wlx_frame_delay(&t.ctx) < 0.0f);
+        for (int s = 0; s < 8; s++) {
+            fs_key(&t, steps[s].key);
+            int frames = 0;
+            while (wlx_frame_delay(&t.ctx) == 0.0f && frames < 20) { fs_frame(&t); frames++; }
+            ASSERT_TRUE(frames < 20);
+            ASSERT_EQ_INT(steps[s].at, t.ring);
+        }
+        fs_done(&t);
+    }
+}
+
 SUITE(menu) {
     RUN_TEST(menu_item_fires_and_closes);
     RUN_TEST(menu_outside_press_closes);
@@ -711,4 +1299,16 @@ SUITE(menu) {
     RUN_TEST(menu_button_face_draws_like_a_button_in_a_short_slot);
     RUN_TEST(menu_button_face_height_in_content_slot);
     RUN_TEST(menu_stack_allocated_once_and_freed);
+    RUN_TEST(menu_opened_by_key_takes_the_ring_and_gives_it_back);
+    RUN_TEST(menu_opened_by_mouse_shows_the_ring_with_the_first_arrow);
+    RUN_TEST(menu_gives_way_to_a_request_of_the_application);
+    RUN_TEST(menu_closed_and_opened_at_once_takes_the_ring_again);
+    RUN_TEST(menu_closing_leaves_a_ring_on_the_page_alone);
+    RUN_TEST(menu_ring_starts_on_an_item_that_can_have_it);
+    RUN_TEST(menu_every_key_against_a_model);
+    RUN_TEST(submenu_right_and_left);
+    RUN_TEST(submenu_an_item_opens_one_menu);
+    RUN_TEST(menu_item_opens_a_dialog_that_asks_for_the_focus);
+    RUN_TEST(menu_opened_while_typing_leaves_the_field_alone);
+    RUN_TEST(menu_ring_moves_in_a_loop_that_rests);
 }

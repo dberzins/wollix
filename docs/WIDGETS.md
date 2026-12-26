@@ -447,7 +447,8 @@ editor are Tab stops; separators, labels, progress bars, scrollbars,
 disabled widgets, and widgets a `.clip` layout crops away entirely are skipped.
 When a popup (menu, dropdown list)
 is open, Tab cycles only inside it; Escape closes it. The arrow keys work in a
-dropdown's open list without any option (see [`wlx_dropdown`](#wlx_dropdown)). While a widget holds the ring, an accent
+dropdown's open list and in an open menu without any option (see [`wlx_dropdown`](#wlx_dropdown)
+and [By keyboard](#by-keyboard) under menus). While a widget holds the ring, an accent
 outline is drawn around its visible part, kept inside the viewport or `.clip`
 layout that crops it (`theme->accent`; thickness and gap are
 `WLX_FOCUS_RING_THICKNESS` / `WLX_FOCUS_RING_GAP`, overridable before
@@ -562,8 +563,8 @@ int start_menu(WLX_Context *ctx, Start_Menu *m) {
   value: a menu item that had the focus when its menu closed still reads `true`.
   Set the variable to `false` before the call, or where you do not draw the
   widget.
-- A dropdown reports for its face. While its open list has the focus, the face
-  reports false. The same holds for a menu button once Tab has moved on into its menu.
+- A dropdown or a menu button reports for its face. While its open list or menu has
+  the focus, the face reports false.
 - A disabled widget reports false.
 - **The colour follows one frame later** than the outline, since you choose it
   before the call. The library asks for that frame, also in an application that
@@ -626,7 +627,8 @@ void viewer(WLX_Context *ctx, Viewer *v) {
 - **The user comes first.** A click in the frame where the focus would move wins,
   and a drag or a text selection finishes before it.
 - **The last one to ask gets it.** A disabled widget does not ask. Any request comes
-  before a dropdown that takes the ring back as its list closes.
+  before a dropdown or a menu that takes the ring in as it opens or gives it back as
+  it closes.
 - **A field gets its caret, not the outline,** as with a click, unless the outline
   is already showing. A button, checkbox or slider shows the outline, since it
   has no other focus.
@@ -698,7 +700,9 @@ inside has the option too, the outermost one counts.
   it at the other end. In a clipped list, going around lands on the last row that is
   built, not on the last of the list.
 - **An overlay is a group of its own.** While a dialog with buttons is open, the
-  widgets below it get no arrows. Give the dialog the option too.
+  widgets below it get no arrows. Give the dialog the option too. An open dropdown
+  or menu needs none. A text field that is being typed in below keeps the arrows it
+  uses.
 
 ## Disabled state
 
@@ -3196,6 +3200,35 @@ Uses persistent state internally (`WLX_Menu_State`); the panel chrome
 takes its height from the previous frame's item count, so it adapts one
 frame after the item list changes.
 
+### By keyboard
+
+This holds for all three kinds of menu, and no option is needed.
+
+- **The ring moves into the menu** when a key opens it, or when the ring is showing as
+  it opens: to the first item that is not disabled. Opened with the mouse, the menu
+  shows no ring until the first arrow.
+- **Up and Down move it, Enter chooses.** Right on an item with a submenu opens that,
+  with the ring on its first item. Left closes one submenu and goes back to its item.
+  Escape closes the whole menu.
+- **When the menu closes, the ring goes back** if it was in the menu, and always after
+  Escape: to the menu button, or for `wlx_menu_begin` to the widget that had the ring
+  when it opened. After a choice with the mouse there is no ring to give back.
+- **A Left or Right that opened or closed a submenu is used up.** Any other is still
+  your application's, for a menu bar say.
+- **Your own `.take_focus` in the same frame comes first,** so an item can open a
+  dialog that takes the focus.
+- **A text field that is being typed in keeps the focus** when you open a menu below
+  it, such as a list of completions. Left and Right stay with the field; Down goes
+  into the list, unless the field uses Down itself, as a textarea and the editor do.
+
+When your own code closes a menu from outside, set `open` to false and still call its
+begin in that frame, as the examples do: that call gives the ring back. If it is not
+made, or the page with the menu is gone, the ring goes nowhere.
+
+Items you draw yourself, a `wlx_button` in the menu's body for example, count like
+`wlx_menu_item`. The item that opens a submenu is the widget right before the
+submenu's begin.
+
 ### Signature
 
 ```c
@@ -3264,7 +3297,8 @@ dropdown face. The face belongs to the menu's press scope, so its press
 never counts as an outside press. Items, submenus, and closing behavior
 are the shared menu machinery: use `wlx_menu_item` / `wlx_menu_end` (and
 `wlx_submenu_begin` for a submenu) with the same contract — body and
-`wlx_menu_end` **only** when it returned true.
+`wlx_menu_end` **only** when it returned true. For the keyboard, see
+[By keyboard](#by-keyboard) above.
 
 ### Signature
 

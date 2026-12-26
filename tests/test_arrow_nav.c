@@ -573,6 +573,41 @@ TEST(arrow_nav_an_overlay_is_a_group_of_its_own) {
     fs_done(&t);
 }
 
+// A slider keeps Left and Right, but not from a group that opened above it.
+static void an_below(FS *t) {
+    WLX_Context *ctx = &t->ctx;
+    bool has = false;
+    wlx_layout_begin_auto(ctx, WLX_VERT, 30, .arrow_nav = true);
+    wlx_slider(ctx, "s", &t->value, .height = 30, .out_focused = &has, .take_focus = t->ask == 0);
+    fs_say(t, 0, has);
+    wlx_layout_end(ctx);
+    if (!t->a) return;
+    WLX_Rect r = { 20, 60, 100, 60 };
+    wlx_overlay_begin(ctx, 1, r, .arrow_nav = true);
+    fs_rows(t, 10, 2);
+    wlx_overlay_end(ctx);
+}
+
+TEST(arrow_nav_an_overlay_above_a_slider_gets_every_arrow) {
+    static const WLX_Key_Code keys[] = { AN_LEFT, AN_RIGHT, AN_UP, AN_DOWN };
+    for (int k = 0; k < 4; k++) {
+        FS t;
+        fs_init(&t, an_below, 200, 200);
+        t.value = 0.5f;
+        t.ask = 0;
+        fs_frame(&t);
+        fs_frame(&t);
+        ASSERT_EQ_INT(0, t.ring);
+        t.a = 1;
+        fs_frame(&t);
+        fs_frame(&t);
+        ASSERT_EQ_INT(0, t.ring);
+        AN_MOVES(&t, keys[k], 10);
+        ASSERT_TRUE(t.value == 0.5f);
+        fs_done(&t);
+    }
+}
+
 // ============================================================================
 // Scroll panels in a group
 // ============================================================================
@@ -1016,6 +1051,7 @@ SUITE(arrow_nav) {
     RUN_TEST(arrow_nav_leaves_the_arrows_after_a_click_outside_a_group);
     RUN_TEST(arrow_nav_goes_on_from_where_a_request_lands);
     RUN_TEST(arrow_nav_an_overlay_is_a_group_of_its_own);
+    RUN_TEST(arrow_nav_an_overlay_above_a_slider_gets_every_arrow);
     RUN_TEST(arrow_nav_enters_a_panel_at_the_end_it_comes_from);
     RUN_TEST(arrow_nav_enters_a_panel_that_shows_no_widget);
     RUN_TEST(arrow_nav_goes_through_panels_in_panels);

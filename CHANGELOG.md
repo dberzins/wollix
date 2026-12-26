@@ -190,14 +190,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     that code. Tab past a long list now takes as many steps as it has rows, where it
     took as many as were in view.
   - A click scrolls nothing. What a `.clip` layout crops away is still skipped.
-- **A dropdown works with the keyboard alone.** Enter or Space opened the list and
-  left the ring on the face, and only Tab went through the options. Now the ring goes
-  to the selected option, Up and Down move it, and when the list closes the ring is
-  back on the face. It needs no option.
-  - The face's `.out_focused` therefore turns false as the list opens with a key,
-    where it stayed true until the first Tab.
-  - Your own `.take_focus` in the frame in which the list opens or closes comes
-    first.
+- **Dropdowns and menus work with the keyboard alone.** Enter or Space opened them and
+  left the ring on the button, and only Tab went through the rows. Now the ring goes
+  to the selected option or to the first item, Up and Down move it, and when the
+  popup closes the ring is back where it was opened. It needs no option.
+  - Right opens a submenu and Left closes it. A Left or Right that did so is not
+    reported by `wlx_is_key_pressed` in that frame.
+  - The button's `.out_focused` therefore turns false as a key opens the popup, where
+    it stayed true until the first Tab.
+  - Your own `.take_focus` in the frame in which it opens or closes comes first.
+  - A menu that opens while someone types in a text field leaves the typing there.
 - **Enter and Space with Ctrl, Alt or Super held are the application's.** Alt+Enter
   for fullscreen also pressed the focused button, or the one under the pointer,
   took the focus from a single-line field, and added a line to a textarea or an

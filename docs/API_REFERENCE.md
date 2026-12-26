@@ -4322,7 +4322,10 @@ Escape, or an outside press clears `*open`; a click on a nested
 nested `wlx_menu_begin` for manual placement)
 opens a submenu on the next layer. Nesting is capped at
 `WLX_MENU_STACK_MAX` (4, overridable); a menu past the cap is reported
-(`WLX_ERR_LIMIT`) and stays closed. An item or submenu outside a menu
+(`WLX_ERR_LIMIT`) and stays closed. Up and Down move the focus ring among the
+items, Right opens a submenu, Left closes it; the ring comes in as a key opens
+the menu and goes back as it closes (see
+[By keyboard](WIDGETS.md#by-keyboard)). An item or submenu outside a menu
 body, and a `wlx_menu_end` with no menu open, are reported and do
 nothing. Persistent state: `WLX_Menu_State`
 (previous frame's item count sizes the chrome; one-frame adaptation).
@@ -5699,7 +5702,7 @@ In a shared page:
   says which Tab it would use through `set_input_claims`.
 - **Two things keep Tab, each with the standard way out.** A focused editor
   inserts Tab: press Escape, then Tab. An open popup (a menu, a dropdown
-  list) keeps its own ring: Escape closes it.
+  list) keeps its own ring: Up and Down move it, Escape closes the popup.
 - **The wheel scrolls the application only where something would move.**
   Over a list or an editor short of its end in the wheel's direction, the
   application scrolls; at its end, over the rest of the canvas, and with

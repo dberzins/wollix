@@ -366,8 +366,9 @@ requirement should not rely on Wollix to meet it today. Keyboard operation is
 what exists: Tab and Shift-Tab move a visible focus ring through buttons,
 checkboxes, toggles, radios, dropdowns, menu buttons, sliders, text fields
 and the editor, Enter and Space activate, the arrow keys move a focused
-slider and, where you switch it on, the ring itself, and text editing is fully keyboard-driven. [Keyboard operation](docs/WIDGETS.md#keyboard-operation)
-has the details, and accessibility needs are tracked as
+slider, the choice in an open dropdown or menu and, where you switch it on, the
+ring itself, and text editing is fully keyboard-driven.
+[Keyboard operation](docs/WIDGETS.md#keyboard-operation) has the details, and accessibility needs are tracked as
 [GitHub issues](https://github.com/dberzins/wollix/issues).
 
 ## Secondary demo: widget gallery

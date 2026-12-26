@@ -1123,9 +1123,9 @@ TEST(out_focused_of_a_field_ends_with_its_typing) {
     }
 }
 
-// The face of a dropdown reports until its list takes the ring, the frame after
-// the key that opened it, and the face of a menu button until Tab moves on into
-// the menu. A menu's item reports for itself.
+// The face of a dropdown or a menu button reports until its list takes the
+// ring, the frame after the key that opened it. A menu's item reports for
+// itself.
 TEST(out_focused_in_an_open_list_and_menu) {
     static const char *rows[] = { "x", "y" };
     for (int menu = 0; menu < 2; menu++) {
@@ -1135,7 +1135,7 @@ TEST(out_focused_in_an_open_list_and_menu) {
         int sel = 0;
         for (int f = 0; f < 8; f++) {
             bool keys[WLX_KEY_COUNT] = {0};
-            if (f == 1 || f == 5 || f == 6) keys[WLX_KEY_TAB] = true;
+            if (f == 1 || f == 5) keys[WLX_KEY_TAB] = true;
             if (f == 3) keys[WLX_KEY_ENTER] = true;
             test_frame_begin_ex(&ctx, -50, -50, false, false, 0.0f, NULL, keys, NULL);
             wlx_layout_begin(&ctx, 1, WLX_VERT, .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(30) });
@@ -1148,8 +1148,8 @@ TEST(out_focused_in_an_open_list_and_menu) {
             }
             wlx_layout_end(&ctx);
             test_frame_end(&ctx);
-            ASSERT_EQ_INT(f >= 1 && f < (menu ? 5 : 4), face);
-            ASSERT_EQ_INT(menu && f >= 6, item);
+            ASSERT_EQ_INT(f >= 1 && f < 4, face);
+            ASSERT_EQ_INT(menu && f >= 5, item);
             if (f >= 1) ASSERT_TRUE(wlx_focused_id(&ctx) != 0);
         }
         wlx_context_destroy(&ctx);

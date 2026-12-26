@@ -1338,9 +1338,9 @@ Tab skips those; here the application chose the widget, and showing it is its pa
 If the widget is missing or disabled in the very frame where the focus moves,
 nobody has the focus afterwards.
 
-A dropdown moves the ring in the same way: into its list as a key opens it, and back
-to its face as it closes. Such a move gives way to any widget that asks for the focus
-in the same frame, before or after the dropdown's call.
+A dropdown and a menu move the ring in the same way: in as a key opens them, and back
+to what opened them as they close. Such a move gives way to any widget that asks for
+the focus in the same frame, before or after the popup's call.
 
 ### The focus ring
 
