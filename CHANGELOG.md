@@ -190,6 +190,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     that code. Tab past a long list now takes as many steps as it has rows, where it
     took as many as were in view.
   - A click scrolls nothing. What a `.clip` layout crops away is still skipped.
+- **A dropdown works with the keyboard alone.** Enter or Space opened the list and
+  left the ring on the face, and only Tab went through the options. Now the ring goes
+  to the selected option, Up and Down move it, and when the list closes the ring is
+  back on the face. It needs no option.
+  - The face's `.out_focused` therefore turns false as the list opens with a key,
+    where it stayed true until the first Tab.
+  - Your own `.take_focus` in the frame in which the list opens or closes comes
+    first.
 - **Enter and Space with Ctrl, Alt or Super held are the application's.** Alt+Enter
   for fullscreen also pressed the focused button, or the one under the pointer,
   took the focus from a single-line field, and added a line to a textarea or an

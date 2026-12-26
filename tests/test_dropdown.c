@@ -351,6 +351,259 @@ TEST(dropdown_face_draws_like_a_button) {
     wlx_context_destroy(&b);
 }
 
+// ============================================================================
+// By keyboard: the ring in the list, and back on the face
+// ============================================================================
+
+// Button 0, a dropdown of 20 options (its face is widget 1, its rows are
+// 100 ...), button 2, all in an .arrow_nav column. a: how many options fewer.
+static const char *_ddk_options[20] = { "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+    "10", "11", "12", "13", "14", "15", "16", "17", "18", "19" };
+
+static void _ddk_body(FS *t) {
+    WLX_Context *ctx = &t->ctx;
+    bool has = false;
+    wlx_layout_begin_auto(ctx, WLX_VERT, 30, .arrow_nav = true);
+    fs_button(t, 0, 30);
+    if (wlx_dropdown(ctx, "d", &t->sel, _ddk_options, (size_t)(20 - t->a), .height = 30, .row_height = 20,
+            .out_focused = &has, .take_focus = t->ask == 1)) t->clicks++;
+    fs_say(t, 1, has);
+    fs_button(t, 2, 30);
+    wlx_layout_end(ctx);
+    // A row with the ring, told by its place in the list.
+    const WLX_Interaction_Candidate *c = fs_holder(t);
+    if (c != NULL && c->layer > 0) {
+        const WLX_Scroll_Panel_State *p = wlx_scroll_panel_by_id(ctx, c->panel);
+        fs_say(t, 100 + (int)((c->full.y + p->drawn_offset - p->panel_rect.y) / 20.0f + 0.5f), true);
+    }
+}
+
+static bool _ddk_open(FS *t) {
+    const WLX_Candidate_List *l = &t->ctx.cands[t->ctx.cand_frame & 1];
+    for (size_t i = 0; i < l->count; i++) if (l->items[i].layer > 0) return true;
+    return false;
+}
+
+static void _ddk_init(FS *t, int selected) {
+    fs_init(t, _ddk_body, 200, 400);
+    t->sel = selected;
+    fs_frame(t);
+}
+
+TEST(dropdown_opened_by_key_takes_the_ring) {
+    static const struct { int selected, row; } starts[] = { { -1, 0 }, { 0, 0 }, { 12, 12 }, { 19, 19 }, { 40, 0 } };
+    static const WLX_Key_Code keys[] = { WLX_KEY_ENTER, WLX_KEY_SPACE };
+    for (int k = 0; k < 2; k++) {
+        for (int s = 0; s < 5; s++) {
+            FS t;
+            _ddk_init(&t, starts[s].selected);
+            t.ask = 1;
+            fs_frame(&t);
+            fs_frame(&t);
+            ASSERT_EQ_INT(1, t.ring);
+            ASSERT_EQ_INT(1, fs_key(&t, keys[k]));      // still on the face in the frame of the key
+            fs_frame(&t);
+            ASSERT_EQ_INT(100 + starts[s].row, t.ring);
+            ASSERT_TRUE(fs_whole(&t));
+            // The arrows walk the list, around its ends too, and the page gets none.
+            ASSERT_EQ_INT(100 + (starts[s].row + 1) % 20, fs_key(&t, WLX_KEY_DOWN));
+            ASSERT_FALSE(t.left_over);
+            ASSERT_TRUE(fs_whole(&t));
+            ASSERT_EQ_INT(100 + starts[s].row, fs_key(&t, WLX_KEY_UP));
+            ASSERT_EQ_INT(100 + (starts[s].row + 19) % 20, fs_key(&t, WLX_KEY_UP));
+            ASSERT_TRUE(fs_whole(&t));
+            // Enter takes the row, and the ring is back on the face.
+            fs_key(&t, WLX_KEY_ENTER);
+            ASSERT_EQ_INT((starts[s].row + 19) % 20, t.sel);
+            ASSERT_EQ_INT(1, t.clicks);
+            fs_frame(&t);
+            ASSERT_EQ_INT(1, t.ring);
+            ASSERT_FALSE(_ddk_open(&t));
+            ASSERT_EQ_INT(2, fs_key(&t, WLX_KEY_DOWN));
+            fs_done(&t);
+        }
+    }
+}
+
+TEST(dropdown_opened_by_mouse_shows_the_ring_with_the_first_arrow) {
+    static const struct { int selected, mouse_y, ring; } cases[] = {
+        { -1, -50, 100 }, { 5, -50, 105 }, { 12, -50, 112 },    // where a key would have put it
+        { 5, 60 + 30, 101 },                                    // under the pointer: the second row
+    };
+    for (int i = 0; i < 4; i++) {
+        FS t;
+        _ddk_init(&t, cases[i].selected);
+        fs_click(&t, 50, 45);
+        ASSERT_TRUE(_ddk_open(&t));
+        ASSERT_EQ_INT(-1, t.ring);
+        fs_frame(&t);
+        ASSERT_EQ_INT(-1, t.ring);
+        if (cases[i].mouse_y > 0) { t.in.mouse_x = 50; t.in.mouse_y = cases[i].mouse_y; }
+        fs_frame(&t);
+        ASSERT_EQ_INT(cases[i].ring, fs_key(&t, WLX_KEY_DOWN));
+        ASSERT_FALSE(t.left_over);
+        ASSERT_TRUE(fs_whole(&t));
+        ASSERT_EQ_INT(cases[i].ring + 1, fs_key(&t, WLX_KEY_DOWN));
+        fs_done(&t);
+    }
+}
+
+TEST(dropdown_gives_the_ring_back_when_it_closes) {
+    FS t;
+    // Escape: always, whether it was opened by key or by mouse.
+    for (int mouse = 0; mouse < 2; mouse++) {
+        _ddk_init(&t, 3);
+        if (mouse) {
+            fs_click(&t, 50, 45);
+        } else {
+            t.ask = 1;
+            fs_frame(&t);
+            fs_frame(&t);
+            fs_key(&t, WLX_KEY_ENTER);
+            fs_frame(&t);
+            ASSERT_EQ_INT(103, t.ring);
+        }
+        ASSERT_TRUE(_ddk_open(&t));
+        fs_key(&t, WLX_KEY_ESCAPE);
+        fs_frame(&t);
+        ASSERT_FALSE(_ddk_open(&t));
+        ASSERT_EQ_INT(1, t.ring);
+        ASSERT_EQ_INT(3, t.sel);
+        // Closed, Escape drops the ring as anywhere else, for good.
+        fs_key(&t, WLX_KEY_ESCAPE);
+        fs_frame(&t);
+        fs_frame(&t);
+        ASSERT_EQ_INT(-1, t.ring);
+        fs_done(&t);
+    }
+    // The mouse: a press removes the ring, and nothing goes back. On a row, on
+    // the face, and beside everything.
+    static const int press_y[] = { 60 + 10, 45, 350 };
+    for (int i = 0; i < 3; i++) {
+        _ddk_init(&t, 3);
+        t.ask = 1;
+        fs_frame(&t);
+        fs_frame(&t);
+        fs_key(&t, WLX_KEY_ENTER);
+        fs_frame(&t);
+        ASSERT_EQ_INT(103, t.ring);
+        fs_click(&t, 50, press_y[i]);
+        fs_frame(&t);
+        ASSERT_FALSE(_ddk_open(&t));
+        ASSERT_EQ_INT(-1, t.ring);
+        ASSERT_EQ_INT(i == 0 ? 0 : 3, t.sel);
+        fs_done(&t);
+    }
+    // The application takes the options away.
+    _ddk_init(&t, 3);
+    t.ask = 1;
+    fs_frame(&t);
+    fs_frame(&t);
+    fs_key(&t, WLX_KEY_ENTER);
+    fs_frame(&t);
+    ASSERT_EQ_INT(103, t.ring);
+    t.a = 20;
+    fs_frame(&t);
+    fs_frame(&t);
+    ASSERT_FALSE(_ddk_open(&t));
+    ASSERT_EQ_INT(1, t.ring);
+    fs_done(&t);
+    // The same with the ring on another widget by then, for a while (late 0)
+    // or since this very frame (late 1): it stays there.
+    for (int to = 0; to < 3; to += 2) {
+        for (int late = 0; late < 2; late++) {
+            _ddk_init(&t, 3);
+            t.ask = 1;
+            fs_frame(&t);
+            fs_frame(&t);
+            fs_key(&t, WLX_KEY_ENTER);
+            fs_frame(&t);
+            ASSERT_EQ_INT(103, t.ring);
+            t.ask = to;
+            fs_frame(&t);
+            if (!late) {
+                fs_frame(&t);
+                ASSERT_EQ_INT(to, t.ring);
+                ASSERT_TRUE(_ddk_open(&t));
+            }
+            t.a = 20;
+            fs_frame(&t);
+            ASSERT_EQ_INT(to, t.ring);
+            fs_frame(&t);
+            ASSERT_EQ_INT(to, t.ring);
+            ASSERT_FALSE(_ddk_open(&t));
+            fs_done(&t);
+        }
+    }
+}
+
+// The application's .take_focus in the same frame comes first, whether its
+// widget is drawn before the dropdown (0) or after it (2): as the list opens,
+// as a row is taken, and at Escape.
+TEST(dropdown_gives_way_to_a_request_of_the_application) {
+    for (int to = 0; to < 3; to += 2) {
+        for (int when = 0; when < 3; when++) {
+            FS t;
+            _ddk_init(&t, 3);
+            t.ask = 1;
+            fs_frame(&t);
+            fs_frame(&t);
+            if (when == 0) t.ask = to;
+            fs_key(&t, WLX_KEY_ENTER);
+            fs_frame(&t);
+            if (when > 0) {
+                ASSERT_EQ_INT(103, t.ring);
+                t.ask = to;
+                fs_key(&t, when == 1 ? WLX_KEY_ENTER : WLX_KEY_ESCAPE);
+                fs_frame(&t);
+                ASSERT_FALSE(_ddk_open(&t));
+            }
+            ASSERT_EQ_INT(to, t.ring);
+            fs_frame(&t);
+            ASSERT_EQ_INT(to, t.ring);
+            fs_done(&t);
+        }
+    }
+}
+
+// A click on a row under the pointer with Enter, no ring on the screen: there
+// was none in the list, so none comes back.
+TEST(dropdown_enter_on_the_hovered_row_brings_no_ring) {
+    FS t;
+    _ddk_init(&t, -1);
+    fs_click(&t, 50, 45);
+    t.in.mouse_x = 50; t.in.mouse_y = 60 + 50;
+    fs_frame(&t);
+    fs_key(&t, WLX_KEY_ENTER);
+    ASSERT_EQ_INT(2, t.sel);
+    fs_frame(&t);
+    fs_frame(&t);
+    ASSERT_FALSE(_ddk_open(&t));
+    ASSERT_EQ_INT(-1, t.ring);
+    fs_done(&t);
+}
+
+// It asks for the frames in which the ring moves, in a loop that rests, and
+// for none after them.
+TEST(dropdown_ring_moves_in_a_loop_that_rests) {
+    FS t;
+    _ddk_init(&t, 3);
+    t.ask = 1;
+    fs_frame(&t);
+    for (int i = 0; i < 4; i++) fs_frame(&t);
+    ASSERT_TRUE(wlx_frame_delay(&t.ctx) < 0.0f);
+    static const WLX_Key_Code keys[] = { WLX_KEY_ENTER, WLX_KEY_ENTER, WLX_KEY_ENTER, WLX_KEY_ESCAPE };
+    static const int at[] = { 103, 1, 103, 1 };
+    for (int i = 0; i < 4; i++) {
+        fs_key(&t, keys[i]);
+        int frames = 0;
+        while (wlx_frame_delay(&t.ctx) == 0.0f && frames < 20) { fs_frame(&t); frames++; }
+        ASSERT_TRUE(frames < 20);
+        ASSERT_EQ_INT(at[i], t.ring);
+    }
+    fs_done(&t);
+}
+
 SUITE(dropdown) {
     RUN_TEST(dropdown_open_choose_changes_and_closes);
     RUN_TEST(dropdown_empty_closes);
@@ -362,4 +615,10 @@ SUITE(dropdown) {
     RUN_TEST(dropdown_inside_scroll_panel_rows_below_viewport_select);
     RUN_TEST(dropdown_inside_scroll_panel_inner_scissor_is_the_list_rect);
     RUN_TEST(dropdown_face_draws_like_a_button);
+    RUN_TEST(dropdown_opened_by_key_takes_the_ring);
+    RUN_TEST(dropdown_opened_by_mouse_shows_the_ring_with_the_first_arrow);
+    RUN_TEST(dropdown_gives_the_ring_back_when_it_closes);
+    RUN_TEST(dropdown_gives_way_to_a_request_of_the_application);
+    RUN_TEST(dropdown_enter_on_the_hovered_row_brings_no_ring);
+    RUN_TEST(dropdown_ring_moves_in_a_loop_that_rests);
 }

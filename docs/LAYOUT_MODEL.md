@@ -1338,6 +1338,10 @@ Tab skips those; here the application chose the widget, and showing it is its pa
 If the widget is missing or disabled in the very frame where the focus moves,
 nobody has the focus afterwards.
 
+A dropdown moves the ring in the same way: into its list as a key opens it, and back
+to its face as it closes. Such a move gives way to any widget that asks for the focus
+in the same frame, before or after the dropdown's call.
+
 ### The focus ring
 
 At `wlx_end`, while `focus_id` is non-zero, the core draws one accent

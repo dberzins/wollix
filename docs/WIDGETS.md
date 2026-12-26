@@ -446,7 +446,8 @@ radios, dropdowns, menu buttons, sliders, inputboxes, textareas, and the
 editor are Tab stops; separators, labels, progress bars, scrollbars,
 disabled widgets, and widgets a `.clip` layout crops away entirely are skipped.
 When a popup (menu, dropdown list)
-is open, Tab cycles only inside it; Escape closes it. While a widget holds the ring, an accent
+is open, Tab cycles only inside it; Escape closes it. The arrow keys work in a
+dropdown's open list without any option (see [`wlx_dropdown`](#wlx_dropdown)). While a widget holds the ring, an accent
 outline is drawn around its visible part, kept inside the viewport or `.clip`
 layout that crops it (`theme->accent`; thickness and gap are
 `WLX_FOCUS_RING_THICKNESS` / `WLX_FOCUS_RING_GAP`, overridable before
@@ -561,8 +562,8 @@ int start_menu(WLX_Context *ctx, Start_Menu *m) {
   value: a menu item that had the focus when its menu closed still reads `true`.
   Set the variable to `false` before the call, or where you do not draw the
   widget.
-- A dropdown or a menu button reports for its face. Once Tab has moved on into the
-  open list, the face reports false.
+- A dropdown reports for its face. While its open list has the focus, the face
+  reports false. The same holds for a menu button once Tab has moved on into its menu.
 - A disabled widget reports false.
 - **The colour follows one frame later** than the outline, since you choose it
   before the call. The library asks for that frame, also in an application that
@@ -624,7 +625,8 @@ void viewer(WLX_Context *ctx, Viewer *v) {
   wherever the user is by then. Turn the option off once the row has the focus.
 - **The user comes first.** A click in the frame where the focus would move wins,
   and a drag or a text selection finishes before it.
-- **The last one to ask gets it.** A disabled widget does not ask.
+- **The last one to ask gets it.** A disabled widget does not ask. Any request comes
+  before a dropdown that takes the ring back as its list closes.
 - **A field gets its caret, not the outline,** as with a click, unless the outline
   is already showing. A button, checkbox or slider shows the outline, since it
   has no other focus.
@@ -3064,6 +3066,17 @@ list closes on Escape or on a press whose owner lies outside the dropdown
 `max_list_height` scroll. A dropdown with no options (`count == 0`) never
 opens: a face click shows nothing, and the list stays closed when options
 arrive later.
+
+**By keyboard.** Enter or Space on the face opens the list and moves the focus ring to
+the selected option, or to the first. Up and Down move it, the list scrolls along,
+Enter takes the option, and Escape leaves everything as it was. Opened with the
+mouse, the list shows no ring until the first arrow. The arrows need no `.arrow_nav`
+here, and the rest of the page gets none while the list is open.
+
+When the list closes, the ring goes back to the face: if it was in the list, and
+always after Escape. After a choice with the mouse there is no ring to give back. If
+your code asks for the focus with `.take_focus` in the frame in which the list
+closes, the ring goes there instead.
 
 Uses persistent state internally (`WLX_Dropdown_State`) for the open flag.
 In a `CONTENT`-sized column the face width follows the widest option, so

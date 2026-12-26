@@ -1123,8 +1123,9 @@ TEST(out_focused_of_a_field_ends_with_its_typing) {
     }
 }
 
-// The face of a dropdown or a menu button reports until Tab moves on into its
-// open list. A menu's item reports for itself.
+// The face of a dropdown reports until its list takes the ring, the frame after
+// the key that opened it, and the face of a menu button until Tab moves on into
+// the menu. A menu's item reports for itself.
 TEST(out_focused_in_an_open_list_and_menu) {
     static const char *rows[] = { "x", "y" };
     for (int menu = 0; menu < 2; menu++) {
@@ -1147,7 +1148,7 @@ TEST(out_focused_in_an_open_list_and_menu) {
             }
             wlx_layout_end(&ctx);
             test_frame_end(&ctx);
-            ASSERT_EQ_INT(f >= 1 && f < 5, face);       // from the Tab to the one into the list
+            ASSERT_EQ_INT(f >= 1 && f < (menu ? 5 : 4), face);
             ASSERT_EQ_INT(menu && f >= 6, item);
             if (f >= 1) ASSERT_TRUE(wlx_focused_id(&ctx) != 0);
         }
