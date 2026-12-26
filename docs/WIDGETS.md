@@ -3498,6 +3498,12 @@ texture as it is stored. On a label and a button the option is `.texture_flip_y`
   the layout receive the correct slots.
 - **Full texture by default**: `src.w <= 0` (including a zero-initialized `src`)
   means "use the entire texture". Set `src` only when you need a sub-region.
+- **Scaling on Raylib**: how a texture is scaled is a setting of the texture. Raylib's
+  default takes the nearest pixel and repeats the picture past its edges. At some sizes
+  an edge inside the picture then comes out dashed, or one side shows a line of the
+  opposite one. For a picture shown at any size, call
+  `SetTextureFilter(tex, TEXTURE_FILTER_BILINEAR)` and
+  `SetTextureWrap(tex, TEXTURE_WRAP_CLAMP)` once after loading it.
 - **Spritesheet pattern**: combine `scale = WLX_IMAGE_SCALE_NONE` with a `src`
   cell rect to stamp a fixed-size sprite at its natural pixel size, aligned
   within the slot.

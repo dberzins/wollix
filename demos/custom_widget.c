@@ -81,6 +81,10 @@ int main(void) {
     wlx_context_init_raylib(ctx);
 
     RenderTexture2D scene = LoadRenderTexture(320, 240);
+    // For a picture at any size: smooth, or a row that falls between two of the
+    // picture's comes out dashed, and clamped, or one edge shows at the other.
+    SetTextureFilter(scene.texture, TEXTURE_FILTER_BILINEAR);
+    SetTextureWrap(scene.texture, TEXTURE_WRAP_CLAMP);
     BeginTextureMode(scene);
     ClearBackground(SKYBLUE);
     DrawCircle(250, 60, 28, GOLD);
