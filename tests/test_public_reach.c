@@ -61,7 +61,7 @@ TEST(public_reach_shapes_and_textures_from_a_second_tu) {
 
     size_t first = ctx.arena.commands.count;
     second_tu_draw(&ctx, texture, r);
-    ASSERT_EQ_INT(6, (long)(ctx.arena.commands.count - first));
+    ASSERT_EQ_INT(7, (long)(ctx.arena.commands.count - first));
     const WLX_Cmd *c = &wlx_pool_commands(&ctx)[first];
     ASSERT_EQ_INT(WLX_CMD_RECT, c[0].type);
     ASSERT_EQ_F(100.0f, c[0].data.rect.rect.w, 0.0f);
@@ -80,6 +80,8 @@ TEST(public_reach_shapes_and_textures_from_a_second_tu) {
     ASSERT_EQ_INT(WLX_CMD_TEXTURE, c[5].type);
     ASSERT_EQ_F(64.0f, c[5].data.texture.src.w, 0.0f);
     ASSERT_EQ_F(50.0f, c[5].data.texture.dst.h, 0.0f);
+    ASSERT_EQ_INT(WLX_CMD_TEXT, c[6].type);
+    ASSERT_EQ_F(10.0f, c[6].data.text.x, 0.0f);
 
     test_frame_end(&ctx);
     wlx_context_destroy(&ctx);

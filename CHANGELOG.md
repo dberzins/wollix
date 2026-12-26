@@ -119,6 +119,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     (`wlx_opacity`) are the caller's.
   - A box with a side below 0, an outline of 0 and a texture that is not loaded
     draw nothing.
+- **Text that does not fit can end in an ellipsis.** `.text_overflow =
+  WLX_TEXT_OVERFLOW_ELLIPSIS` on a label, button, checkbox, toggle, radio, dropdown,
+  menu and menu button makes the text one line and ends it with `...` where it is
+  cut. A dropdown and a menu pass it to their rows, and a submenu takes its
+  parent's. Without the option a text is cut as before.
+  - `wlx_draw_text_in` does the same for a custom widget: one line of text in a
+    box, aligned as a label's, with the mark or without.
+  - The mark is `WLX_TEXT_ELLIPSIS`, which an application can define as `…` for
+    fonts that have it.
 - **An image can be shown upside down.** OpenGL, and so Raylib, stores a render
   texture's rows bottom up, and an application had to draw one into a second
   texture before `wlx_image` showed it the right way. `.flip_y` on `wlx_image`

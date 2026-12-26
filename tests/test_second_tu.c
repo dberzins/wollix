@@ -38,6 +38,8 @@ void second_tu_draw(WLX_Context *ctx, WLX_Texture texture, WLX_Rect r) {
     wlx_draw_line(ctx, r.x, r.y, r.x + r.w, r.y + r.h, 4.0f, c);
     WLX_Rect src = { 0, 0, (float)texture.width, (float)texture.height };
     wlx_draw_texture(ctx, texture, src, r, WLX_WHITE);
+    WLX_Text_Style style = { .font_size = 10, .color = c };
+    wlx_draw_text_in(ctx, r, "in", style, WLX_LEFT, WLX_TEXT_OVERFLOW_ELLIPSIS);
 }
 
 float second_tu_frame_time(const WLX_Context *ctx) {

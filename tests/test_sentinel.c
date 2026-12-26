@@ -892,6 +892,7 @@ static void sgd_fail(const char *name, const char *group) {
 // The wrap default is per widget by design (on for the inputbox, the
 // editor and the button family, off elsewhere), so the group has no check.
 #define SGD_CHECK_TEXT_WRAP(d, n) ((void)(d), (void)(n))
+#define SGD_CHECK_TEXT_OVERFLOW(d, n) SGD_EXPECT((d).text_overflow == WLX_TEXT_OVERFLOW_CUT, n, "TEXT_OVERFLOW")
 #define SGD_CHECK_TEXT_COLOR(d, n) SGD_EXPECT(SGD_ZERO((d).front_color) \
     && SGD_ZERO((d).back_color), n, "TEXT_COLOR")
 #define SGD_EFFECTS_UNSET(d) (SGD_ZERO((d).shadow_color) && (d).shadow_offset_x == 0 \

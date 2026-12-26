@@ -154,6 +154,11 @@
  *     Stack buffer for temporary NUL-terminated span copies on fallback
  *     paths; longer spans are heap-allocated.
  *
+ * WLX_TEXT_ELLIPSIS  (default "...")
+ *     The mark that ends a text cut under WLX_TEXT_OVERFLOW_ELLIPSIS. Three
+ *     full stops, because a font loaded with Raylib's usual characters has no
+ *     U+2026 and would show "?". With fonts that have it, "\xE2\x80\xA6".
+ *
  * WLX_TEXT_RUN_MAX_UNITS  (default 512)
  *     Maximum text units (grapheme clusters; a malformed byte is its own
  *     unit) processed in a single text-layout run.
@@ -1713,6 +1718,23 @@ WLXDEF void wlx_measure_text(WLX_Context *ctx, const char *text, WLX_Text_Style 
 WLXDEF void wlx_draw_text(WLX_Context *ctx, const char *text, float x, float y,
     WLX_Text_Style style);
 
+// Where a text does not fit its box.
+typedef enum {
+    WLX_TEXT_OVERFLOW_CUT = 0,   // stop after the last character that fits
+    WLX_TEXT_OVERFLOW_ELLIPSIS,  // one line, and WLX_TEXT_ELLIPSIS where it is cut
+} WLX_Text_Overflow;
+
+#ifndef WLX_TEXT_ELLIPSIS
+#define WLX_TEXT_ELLIPSIS "..."
+#endif
+
+// One line of text in rect, as a label draws it: aligned by `align`, and cut or
+// marked where it does not fit. A line break ends it; with the ellipsis the mark
+// shows that more follows. The text and the mark are aligned as one, and where
+// the mark itself does not fit, the text is cut.
+WLXDEF void wlx_draw_text_in(WLX_Context *ctx, WLX_Rect rect, const char *text,
+    WLX_Text_Style style, WLX_Align align, WLX_Text_Overflow overflow);
+
 // Effect recorders for custom widgets: a soft drop shadow, an outer glow
 // and a vertical two-stop gradient fill. Each replays at wlx_end through
 // the backend's optional callback, or a software fallback without one.
@@ -2024,6 +2046,16 @@ typedef enum {
 #define WLX_TEXT_TYPOGRAPHY_COPY(src) \
     .font = (src).font, .font_size = (src).font_size, \
     .content_align = (src).content_align, .spacing = (src).spacing
+
+// What a widget does with a label that does not fit. The ellipsis means one
+// line, whatever `.wrap` says. (`.overflow`, in the sizing fields, is about the
+// widget's box in its slot.)
+#define WLX_TEXT_OVERFLOW_FIELDS \
+    WLX_Text_Overflow text_overflow /* [literal] */
+#define WLX_TEXT_OVERFLOW_DEFAULTS \
+    .text_overflow = WLX_TEXT_OVERFLOW_CUT
+#define WLX_TEXT_OVERFLOW_COPY(src) \
+    .text_overflow = (src).text_overflow
 
 // Paragraph-wrap toggle: separated from WLX_TEXT_TYPOGRAPHY_FIELDS so widgets
 // can opt in independently. Embed alongside the typography macro when the
@@ -2421,6 +2453,7 @@ typedef struct {
 
     // Typography
     WLX_TEXT_TYPOGRAPHY_FIELDS;
+    WLX_TEXT_OVERFLOW_FIELDS;
     WLX_TEXT_WRAP_FIELDS;
 
     // Optional aggregate text style. When .style.font_size > 0 it overrides
@@ -2469,6 +2502,7 @@ typedef struct {
         WLX_WIDGET_SIZING_DEFAULTS, \
         /* Typography */ \
         WLX_TEXT_TYPOGRAPHY_DEFAULTS, \
+        WLX_TEXT_OVERFLOW_DEFAULTS, \
         .wrap = true, \
         .style = WLX_TEXT_STYLE_DEFAULT, \
         .vertical_metric = WLX_VMETRIC_LINE_HEIGHT, \
@@ -2506,6 +2540,7 @@ typedef struct {
 
     // Typography
     WLX_TEXT_TYPOGRAPHY_FIELDS;
+    WLX_TEXT_OVERFLOW_FIELDS;
     WLX_TEXT_WRAP_FIELDS;
 
     // Styles
@@ -2554,6 +2589,7 @@ typedef struct {
         WLX_WIDGET_STATE_DEFAULTS, \
         /* Typography */ \
         WLX_TEXT_TYPOGRAPHY_DEFAULTS, \
+        WLX_TEXT_OVERFLOW_DEFAULTS, \
         .wrap = true, \
         /* Styles */ \
         WLX_TEXT_COLOR_DEFAULTS, \
@@ -2591,6 +2627,7 @@ typedef struct {
 
     // Typography
     WLX_TEXT_TYPOGRAPHY_FIELDS;
+    WLX_TEXT_OVERFLOW_FIELDS;
     WLX_TEXT_WRAP_FIELDS;
 
     // Styles
@@ -2634,6 +2671,7 @@ typedef struct {
         WLX_WIDGET_STATE_DEFAULTS, \
         /* Typography */ \
         WLX_TEXT_TYPOGRAPHY_DEFAULTS, \
+        WLX_TEXT_OVERFLOW_DEFAULTS, \
         WLX_TEXT_WRAP_DEFAULTS, \
         /* Styles */ \
         WLX_TEXT_COLOR_DEFAULTS, \
@@ -2658,6 +2696,7 @@ typedef struct {
     WLX_WIDGET_SIZING_FIELDS;
     WLX_WIDGET_STATE_FIELDS;
     WLX_TEXT_TYPOGRAPHY_FIELDS;
+    WLX_TEXT_OVERFLOW_FIELDS;
     WLX_TEXT_WRAP_FIELDS;
     WLX_Color front_color;   // [Z] the label; {0} -> theme foreground
 
@@ -2685,6 +2724,7 @@ typedef struct {
         WLX_WIDGET_SIZING_DEFAULTS, \
         WLX_WIDGET_STATE_DEFAULTS, \
         WLX_TEXT_TYPOGRAPHY_DEFAULTS, \
+        WLX_TEXT_OVERFLOW_DEFAULTS, \
         WLX_TEXT_WRAP_DEFAULTS, \
         .front_color = {0}, \
         .track_color = {0}, \
@@ -2705,6 +2745,7 @@ typedef struct {
     WLX_WIDGET_SIZING_FIELDS;
     WLX_WIDGET_STATE_FIELDS;
     WLX_TEXT_TYPOGRAPHY_FIELDS;
+    WLX_TEXT_OVERFLOW_FIELDS;
     WLX_TEXT_WRAP_FIELDS;
     WLX_Color front_color;   // [Z] the label; {0} -> the theme's radio label colour
 
@@ -2729,6 +2770,7 @@ typedef struct {
         WLX_WIDGET_SIZING_DEFAULTS, \
         WLX_WIDGET_STATE_DEFAULTS, \
         WLX_TEXT_TYPOGRAPHY_DEFAULTS, \
+        WLX_TEXT_OVERFLOW_DEFAULTS, \
         WLX_TEXT_WRAP_DEFAULTS, \
         .front_color = {0}, \
         .ring_color = {0}, \
@@ -3115,6 +3157,7 @@ typedef struct {
 
     // Typography (face and rows; rows never wrap)
     WLX_TEXT_TYPOGRAPHY_FIELDS;
+    WLX_TEXT_OVERFLOW_FIELDS;
 
     // Styles
     WLX_TEXT_COLOR_FIELDS;
@@ -3151,6 +3194,7 @@ typedef struct {
         WLX_WIDGET_STATE_DEFAULTS, \
         /* Typography */ \
         WLX_TEXT_TYPOGRAPHY_DEFAULTS, \
+        WLX_TEXT_OVERFLOW_DEFAULTS, \
         /* Styles */ \
         WLX_TEXT_COLOR_DEFAULTS, \
         /* Border */ \
@@ -3248,6 +3292,7 @@ typedef struct {
 
     // Typography (rows never wrap)
     WLX_TEXT_TYPOGRAPHY_FIELDS;
+    WLX_TEXT_OVERFLOW_FIELDS;
 
     // Styles
     WLX_Color front_color;   // [Z] {0} -> theme foreground
@@ -3272,6 +3317,7 @@ typedef struct {
         .row_height = 0, \
         .item_padding = WLX_UNSET, \
         WLX_TEXT_TYPOGRAPHY_DEFAULTS, \
+        WLX_TEXT_OVERFLOW_DEFAULTS, \
         .front_color = {0}, \
         .back_color = {0}, \
         .border_color = {0}, \
@@ -3347,6 +3393,7 @@ typedef struct {
 
     // Typography (face and items; items never wrap)
     WLX_TEXT_TYPOGRAPHY_FIELDS;
+    WLX_TEXT_OVERFLOW_FIELDS;
 
     // Styles
     WLX_TEXT_COLOR_FIELDS;
@@ -3384,6 +3431,7 @@ typedef struct {
         WLX_WIDGET_STATE_DEFAULTS, \
         /* Typography */ \
         WLX_TEXT_TYPOGRAPHY_DEFAULTS, \
+        WLX_TEXT_OVERFLOW_DEFAULTS, \
         /* Styles */ \
         WLX_TEXT_COLOR_DEFAULTS, \
         /* Border */ \
@@ -10318,27 +10366,6 @@ static inline float wlx_intrinsic_pad_lr(const WLX_Context *ctx,
     return rp.left + rp.right;
 }
 
-// Single-line (unwrapped) measured width of a widget's text span. Routes
-// through wlx_measure_text_slice so intrinsic traffic hits the perf hook the
-// draw path uses; callers gate on wlx_parent_wants_intrinsic_width and pass
-// the length they already computed (one strlen per widget).
-static inline float wlx_intrinsic_text_width_slice(WLX_Context *ctx,
-    const char *text, size_t len, WLX_Text_Style ts)
-{
-    if (text == NULL || len == 0 || ts.font_size <= 0) return 0.0f;
-    float w = 0.0f, h = 0.0f;
-    wlx_measure_text_slice(ctx, text, len, ts, &w, &h);
-    return w;
-}
-
-// C-string shim: one strlen, then the slice measure. For callers that do not
-// already hold the length (a dropdown's per-option measures, the tooltip).
-static inline float wlx_intrinsic_text_width(WLX_Context *ctx, const char *text,
-    WLX_Text_Style ts)
-{
-    return text != NULL ? wlx_intrinsic_text_width_slice(ctx, text, strlen(text), ts) : 0.0f;
-}
-
 // Reference line height for a text style: the backend's height for a
 // space, falling back to the font size when the backend reports none.
 // out_space_w (optional) receives the space advance (tab stops).
@@ -14936,6 +14963,7 @@ static WLX_Text_Line_Record *wlx_text_line_scratch(WLX_Context *ctx, size_t min_
 typedef struct WLX_Text_Prepare_Opt {
     WLX_Align align;
     bool wrap;
+    WLX_Text_Overflow overflow;   // the ellipsis makes one line, whatever wrap says
     bool wrap_strict_ws;    // wrap only: overflowing whitespace cuts or
                             // opens the next row instead of hanging
                             // (editable text; see WLX_Text_Build_Inputs)
@@ -15041,10 +15069,112 @@ static bool wlx_draw_text_lines_fitted(WLX_Context *ctx, WLX_Rect rect, const ch
     return wlx_text_emit_lines(ctx, rect, text, length, style, lines, line_count);
 }
 
+// Room for the rounding in a box sized to its text: the box comes out of a sum
+// and a difference, which may lose the width's last bit.
+static const float WLX_TEXT_ONE_LINE_SLACK = 1.0f / 64.0f;
+
+// The width of the mark, and of the gap before it: what the backend leaves between
+// two characters (Raylib's own font, `.spacing`), which no measured width has at its
+// end. The mark measured twice in a row has one gap more than two marks.
+static float wlx_measure_text_mark(WLX_Context *ctx, WLX_Text_Style style, float *out_gap) {
+    float one = 0.0f, two = 0.0f;
+    wlx_measure_text(ctx, WLX_TEXT_ELLIPSIS, style, &one, NULL);
+    wlx_measure_text(ctx, WLX_TEXT_ELLIPSIS WLX_TEXT_ELLIPSIS, style, &two, NULL);
+    *out_gap = two > 2.0f * one ? two - 2.0f * one : 0.0f;
+    return one;
+}
+
+// One line of text in rect, cut or ended by the mark where it does not fit. The
+// builder is asked for one record, so it stops at the first line break or where
+// the text is cut, and a long text costs no more than a short one.
+static bool wlx_draw_text_one_line(WLX_Context *ctx, WLX_Rect rect, const char *text, size_t length,
+    WLX_Text_Style style, WLX_Text_Prepare_Opt opt) {
+
+    WLX_Text_Line_Record line;
+    WLX_Text_Line_Array_Result result;
+    WLX_Rect fit = rect;
+    fit.w += WLX_TEXT_ONE_LINE_SLACK;
+    opt.wrap = false;
+    if (!wlx_text_prepare_lines_slice(ctx, fit, text, length, style, opt, &line, 1, &result)) return false;
+    if (result.line_count == 0) return true;
+
+    bool more = line.source_end < length || line.advance_w > fit.w;
+    float mark_w = 0.0f, gap = 0.0f;
+    if (more && opt.overflow == WLX_TEXT_OVERFLOW_ELLIPSIS)
+        mark_w = wlx_measure_text_mark(ctx, style, &gap);
+    bool mark = mark_w > 0.0f && mark_w <= fit.w;
+    if (mark) {
+        // The text again, in the room beside the mark. Its first character is a
+        // record's even where it does not fit; then the mark stands alone.
+        fit.w -= gap + mark_w;
+        if (fit.w < 0.0f) fit.w = 0.0f;
+        if (!wlx_text_prepare_lines_slice(ctx, fit, text, length, style, opt, &line, 1, &result)) return false;
+        if (line.advance_w > fit.w) {
+            line.visible_end = line.visible_start;
+            line.empty_visual = true;
+            line.advance_w = 0.0f;
+        }
+        if (line.visible_end == line.visible_start) gap = 0.0f;
+    }
+
+    // Aligned in the rect itself, without the slack, the text and the mark as one.
+    float text_w = line.advance_w;
+    line.advance_w += mark ? gap + mark_w : 0.0f;
+    wlx_text_align_lines(rect, opt.align, line.line_h, opt.vmetric, style.font_size, &line, 1);
+    line.advance_w = text_w;
+
+    // Only a first character wider than the rect sticks out, and is clipped.
+    if (!mark && line.advance_w > fit.w) return wlx_draw_text_lines_fitted(ctx, rect, text, length, style, &line, 1);
+    if (!wlx_text_emit_lines(ctx, rect, text, length, style, &line, 1)) return false;
+    if (mark && line.origin_y + line.line_h > rect.y && line.origin_y < rect.y + rect.h)
+        wlx_draw_text(ctx, WLX_TEXT_ELLIPSIS, line.origin_x + text_w + gap, line.origin_y, style);
+    return true;
+}
+
+WLXDEF void wlx_draw_text_in(WLX_Context *ctx, WLX_Rect rect, const char *text,
+    WLX_Text_Style style, WLX_Align align, WLX_Text_Overflow overflow) {
+    if (text == NULL || wlx_rect_empty(rect)) return;
+    (void)wlx_draw_text_one_line(ctx, rect, text, strlen(text), style,
+        (WLX_Text_Prepare_Opt){ .align = align, .overflow = overflow });
+}
+
+// The size of a text a widget makes room for. With the ellipsis on that is one
+// line: up to the first line break, and the mark's width where more follows it.
+static void wlx_measure_text_overflow(WLX_Context *ctx, const char *text, size_t length, WLX_Text_Style style,
+    WLX_Text_Overflow overflow, float *out_w, float *out_h) {
+
+    size_t end = length, next = length;
+    if (overflow == WLX_TEXT_OVERFLOW_ELLIPSIS && text != NULL) {
+        for (end = 0; end < length && !wlx_text_newline_at(text, length, end, &next); end++) {}
+    }
+    bool more = next < length;
+    if (more && end == 0) {
+        // An empty first line. A backend may call that 0 high, and the mark is not.
+        wlx_measure_text(ctx, WLX_TEXT_ELLIPSIS, style, out_w, out_h);
+        return;
+    }
+    wlx_measure_text_slice(ctx, text, end, style, out_w, out_h);
+    if (more) {
+        float gap = 0.0f, mark_w = wlx_measure_text_mark(ctx, style, &gap);
+        *out_w += gap + mark_w;
+    }
+}
+
+// The width a text asks of a CONTENT slot. NULL, empty or without a font size: 0.
+static float wlx_intrinsic_text_width(WLX_Context *ctx, const char *text, size_t length,
+    WLX_Text_Style style, WLX_Text_Overflow overflow) {
+    if (text == NULL || length == 0 || style.font_size <= 0) return 0.0f;
+    float w = 0.0f, h = 0.0f;
+    wlx_measure_text_overflow(ctx, text, length, style, overflow, &w, &h);
+    return w;
+}
+
 static bool wlx_draw_text_fitted_slice(WLX_Context *ctx, WLX_Rect rect, const char *text, size_t length, WLX_Text_Style style,
     WLX_Text_Prepare_Opt opt) {
 
     if (!text) { text = ""; length = 0; }
+    if (opt.overflow == WLX_TEXT_OVERFLOW_ELLIPSIS)
+        return wlx_draw_text_one_line(ctx, rect, text, length, style, opt);
     WLX_Text_Prepared p;
     if (!wlx_text_prepare(ctx, rect, text, length, style, opt, &p)) return false;
 
@@ -17043,6 +17173,7 @@ typedef struct {
                                     // ts.font_size when a style aggregate wins
     WLX_Align           align;
     bool                wrap;
+    WLX_Text_Overflow   text_overflow;
     WLX_Vertical_Metric vmetric;
 } WLX_Widget_Content;
 
@@ -17179,10 +17310,10 @@ static inline float wlx_widget_auto_image_size(
 // resolved padding.
 static inline float wlx_intrinsic_text_image_width(WLX_Context *ctx,
     const char *text, size_t len, WLX_Text_Style ts,
-    WLX_Texture texture, WLX_Rect texture_src, float image_size,
+    WLX_Text_Overflow overflow, WLX_Texture texture, WLX_Rect texture_src, float image_size,
     WLX_Image_Placement image_placement, float image_text_gap)
 {
-    float text_w = wlx_intrinsic_text_width_slice(ctx, text, len, ts);
+    float text_w = wlx_intrinsic_text_width(ctx, text, len, ts, overflow);
     float img_w = 0.0f;
     if (texture.width > 0) {
         // With text, the face reserves the auto band (image_size, else a
@@ -17326,7 +17457,7 @@ static void wlx_draw_widget_content(WLX_Context *ctx, WLX_Rect content_rect,
 
     if (has_image && has_text) {
         float text_w = 0.0f, text_h = 0.0f;
-        wlx_measure_text_slice(ctx, text, text_len, ts, &text_w, &text_h);
+        wlx_measure_text_overflow(ctx, text, text_len, ts, c.text_overflow, &text_w, &text_h);
 
         float image_size = wlx_widget_auto_image_size(c.image_size, c.image_placement,
             content_rect, (float)c.font_size, true);
@@ -17344,7 +17475,7 @@ static void wlx_draw_widget_content(WLX_Context *ctx, WLX_Rect content_rect,
         }
 
         wlx_draw_text_fitted_slice(ctx, text_rect, text, text_len, ts,
-            (WLX_Text_Prepare_Opt){ .align = c.align, .wrap = c.wrap, .vmetric = c.vmetric });
+            (WLX_Text_Prepare_Opt){ .align = c.align, .wrap = c.wrap, .overflow = c.text_overflow, .vmetric = c.vmetric });
     } else if (has_image) {
         // image-only sizes its target through wlx_align_rect, which already
         // clamps to content_rect, so the draw cannot overflow the widget and
@@ -17359,7 +17490,7 @@ static void wlx_draw_widget_content(WLX_Context *ctx, WLX_Rect content_rect,
         wlx_draw_texture(ctx, c.texture, tex_src, tex_dst, c.texture_tint);
     } else if (has_text) {
         wlx_draw_text_fitted_slice(ctx, content_rect, text, text_len, ts,
-            (WLX_Text_Prepare_Opt){ .align = c.align, .wrap = c.wrap, .vmetric = c.vmetric });
+            (WLX_Text_Prepare_Opt){ .align = c.align, .wrap = c.wrap, .overflow = c.text_overflow, .vmetric = c.vmetric });
     }
 }
 
@@ -17462,7 +17593,7 @@ WLXDEF void wlx_label_impl(WLX_Context *ctx, const char *text, WLX_Label_Opt opt
         WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
                                .spacing = opt.spacing };
         wly.intrinsic_w = wlx_intrinsic_text_image_width(ctx, text, text_len, mts,
-                opt.texture, opt.texture_src, opt.image_size,
+                opt.text_overflow, opt.texture, opt.texture_src, opt.image_size,
                 opt.image_placement, opt.image_text_gap)
             + WLX_INTRINSIC_PAD_LR(ctx, opt);
     }
@@ -17528,6 +17659,7 @@ WLXDEF void wlx_label_impl(WLX_Context *ctx, const char *text, WLX_Label_Opt opt
         .font_size       = opt.font_size,
         .align           = opt.content_align,
         .wrap            = opt.wrap,
+        .text_overflow   = opt.text_overflow,
         .vmetric         = opt.vertical_metric,
     });
 
@@ -17609,6 +17741,7 @@ static WLX_Interaction wlx_button_face(WLX_Context *ctx,
         .font_size       = opt->font_size,
         .align           = opt->content_align,
         .wrap            = opt->wrap,
+        .text_overflow   = opt->text_overflow,
         .vmetric         = WLX_VMETRIC_LINE_HEIGHT,
     });
 
@@ -17628,7 +17761,7 @@ WLXDEF bool wlx_button_impl(WLX_Context *ctx, const char *text, WLX_Button_Opt o
         WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
                                .spacing = opt.spacing };
         wly.intrinsic_w = wlx_intrinsic_text_image_width(ctx, text, text_len, mts,
-                opt.texture, opt.texture_src, opt.image_size,
+                opt.text_overflow, opt.texture, opt.texture_src, opt.image_size,
                 opt.image_placement, opt.image_text_gap)
             + WLX_INTRINSIC_PAD_LR(ctx, opt);
     }
@@ -17655,9 +17788,9 @@ static inline float wlx_glyph_row_block_w(float glyph_w, float label_w, float pa
 // Callers add resolved padding.
 static inline float wlx_intrinsic_glyph_row_width(WLX_Context *ctx,
     float glyph_w, const char *label, size_t label_len, WLX_Text_Style ts,
-    bool reserve_empty_label)
+    WLX_Text_Overflow overflow, bool reserve_empty_label)
 {
-    float label_w = wlx_intrinsic_text_width_slice(ctx, label, label_len, ts);
+    float label_w = wlx_intrinsic_text_width(ctx, label, label_len, ts, overflow);
     float padding = (float)ts.font_size * WLX_TEXT_GAP_EM;
     return wlx_glyph_row_block_w(glyph_w, label_w, padding, reserve_empty_label);
 }
@@ -17686,13 +17819,13 @@ typedef struct {
 //       when false the glyph keeps the block's top edge (checkbox).
 static WLX_Glyph_Row wlx_layout_glyph_row(WLX_Context *ctx, WLX_Rect content_rect,
     float glyph_w, float glyph_h, const char *label, size_t label_len,
-    WLX_Text_Style ts, WLX_Align align, bool reserve_empty_label, bool center_glyph)
+    WLX_Text_Style ts, WLX_Text_Overflow overflow, WLX_Align align, bool reserve_empty_label, bool center_glyph)
 {
     WLX_Glyph_Row row = {0};
     float padding = (float)ts.font_size * WLX_TEXT_GAP_EM;
 
     if (reserve_empty_label || (label != NULL && ts.font_size > 0)) {
-        wlx_measure_text_slice(ctx, label, label_len, ts, &row.label_w, &row.label_h);
+        wlx_measure_text_overflow(ctx, label, label_len, ts, overflow, &row.label_w, &row.label_h);
     }
 
     float block_w = wlx_glyph_row_block_w(glyph_w, row.label_w, padding, reserve_empty_label);
@@ -17726,6 +17859,7 @@ typedef struct {
     bool      disabled;
     bool      take_focus;
     bool     *out_focused;
+    WLX_Text_Overflow text_overflow;
     float     glyph_aspect;         // glyph width over its height: 1 for a box or a ring
     bool      reserve_empty_label;  // see wlx_layout_glyph_row
     bool      center_glyph;         // see wlx_layout_glyph_row
@@ -17738,7 +17872,7 @@ typedef struct {
     .font = (o).font, .font_size = (o).font_size, .spacing = (o).spacing, \
     .front_color = (o).front_color, .align = (o).content_align, \
     .wrap = (o).wrap, .disabled = (o).disabled, .take_focus = (o).take_focus, \
-    .out_focused = (o).out_focused
+    .out_focused = (o).out_focused, WLX_TEXT_OVERFLOW_COPY(o)
 
 // An open glyph widget, between wlx_glyph_widget_begin and _end. The widget
 // draws its glyph in row.glyph and acts on inter.
@@ -17751,6 +17885,7 @@ typedef struct {
     const char      *label;
     size_t           label_len;
     bool             wrap;
+    WLX_Text_Overflow text_overflow;
 } WLX_Glyph_Widget;
 
 // Opens a glyph widget: the frame, the content rect, the glyph clamped to
@@ -17771,7 +17906,7 @@ static WLX_Glyph_Widget wlx_glyph_widget_begin(WLX_Context *ctx, const char *id,
     gw.ts = (WLX_Text_Style){ .font = spec->font, .font_size = spec->font_size,
                               .color = spec->front_color, .spacing = spec->spacing };
     gw.row = wlx_layout_glyph_row(ctx, gw.content, glyph_h * spec->glyph_aspect, glyph_h,
-        label, label_len, gw.ts, spec->align, spec->reserve_empty_label, spec->center_glyph);
+        label, label_len, gw.ts, spec->text_overflow, spec->align, spec->reserve_empty_label, spec->center_glyph);
     gw.inter = wlx_get_interaction_for(ctx, spec->hit_block ? gw.row.block : wr,
         WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD
             | wlx_take_focus_flag(spec->take_focus),
@@ -17780,6 +17915,7 @@ static WLX_Glyph_Widget wlx_glyph_widget_begin(WLX_Context *ctx, const char *id,
     gw.label = label;
     gw.label_len = label_len;
     gw.wrap = spec->wrap;
+    gw.text_overflow = spec->text_overflow;
     return gw;
 }
 
@@ -17790,7 +17926,7 @@ static void wlx_glyph_widget_end(WLX_Context *ctx, const WLX_Glyph_Widget *gw) {
         WLX_Rect text_rect = gw->row.text;
         text_rect.h = gw->content.y + gw->content.h - gw->row.block.y;
         wlx_draw_text_fitted_slice(ctx, text_rect, gw->label, gw->label_len, gw->ts,
-            (WLX_Text_Prepare_Opt){ .align = WLX_ALIGN_NONE, .wrap = gw->wrap });
+            (WLX_Text_Prepare_Opt){ .align = WLX_ALIGN_NONE, .wrap = gw->wrap, .overflow = gw->text_overflow });
     }
     wlx_widget_close(ctx, gw->call);
 }
@@ -17842,7 +17978,7 @@ WLXDEF bool wlx_checkbox_impl(WLX_Context *ctx, const char *text, bool *checked,
         WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
                                .spacing = opt.spacing };
         wly.intrinsic_w = wlx_intrinsic_glyph_row_width(ctx,
-                (float)opt.font_size, text, text_len, mts, true)
+                (float)opt.font_size, text, text_len, mts, opt.text_overflow, true)
             + WLX_INTRINSIC_PAD_LR(ctx, opt);
     }
 
@@ -17943,7 +18079,7 @@ WLXDEF bool wlx_toggle_impl(WLX_Context *ctx, const char *label, bool *value, WL
         WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
                                .spacing = opt.spacing };
         wly.intrinsic_w = wlx_intrinsic_glyph_row_width(ctx,
-                (float)opt.font_size * thr_i, label, label_len, mts, false)
+                (float)opt.font_size * thr_i, label, label_len, mts, opt.text_overflow, false)
             + WLX_INTRINSIC_PAD_LR(ctx, opt);
     }
 
@@ -18043,7 +18179,7 @@ WLXDEF bool wlx_radio_impl(WLX_Context *ctx, const char *label, int *active, int
         WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
                                .spacing = opt.spacing };
         wly.intrinsic_w = wlx_intrinsic_glyph_row_width(ctx,
-                (float)opt.font_size, label, label_len, mts, false)
+                (float)opt.font_size, label, label_len, mts, opt.text_overflow, false)
             + WLX_INTRINSIC_PAD_LR(ctx, opt);
     }
 
@@ -20192,6 +20328,7 @@ static inline WLX_Overlay_Opt wlx_overlay_chrome_opt(WLX_Color back, WLX_Color b
     wlx_default_button_opt( \
         WLX_LAYOUT_SLOT_COPY(opt), WLX_WIDGET_SIZING_COPY(opt), \
         WLX_WIDGET_STATE_COPY(opt), WLX_TEXT_TYPOGRAPHY_COPY(opt), \
+        WLX_TEXT_OVERFLOW_COPY(opt), \
         WLX_TEXT_COLOR_COPY(opt), WLX_BORDER_COPY(opt), \
         WLX_CONTENT_PADDING_COPY(opt), \
         .hover_brightness = (opt).hover_brightness, \
@@ -20207,7 +20344,7 @@ static inline WLX_Overlay_Opt wlx_overlay_chrome_opt(WLX_Color back, WLX_Color b
     ((WLX_Menu_Opt){ \
         .width = (width_), .row_height = (opt).row_height, \
         .item_padding = (item_padding_), \
-        WLX_TEXT_TYPOGRAPHY_COPY(opt), \
+        WLX_TEXT_TYPOGRAPHY_COPY(opt), WLX_TEXT_OVERFLOW_COPY(opt), \
         .front_color = (row_front_), .back_color = (opt).list_back_color, \
         .border_color = (opt).list_border_color, .border_width = (opt).list_border_width, \
         .roundness = (opt).roundness, .rounded_segments = (opt).rounded_segments, \
@@ -20227,6 +20364,7 @@ static inline WLX_Button_Opt wlx_popup_row_opt(const WLX_Menu_Opt *style,
     return wlx_default_button_opt(
         .height           = style->row_height,
         WLX_TEXT_TYPOGRAPHY_COPY(*style),
+        WLX_TEXT_OVERFLOW_COPY(*style),
         .wrap             = false,
         .disabled         = disabled,
         .opacity          = opacity,
@@ -20295,10 +20433,11 @@ static float wlx_dropdown_intrinsic_w(WLX_Context *ctx, const WLX_Dropdown_Opt *
 {
     WLX_Text_Style mts = { .font = opt->font, .font_size = opt->font_size,
                            .spacing = opt->spacing };
-    float w = wlx_intrinsic_text_width(ctx, label, mts);
-    for (size_t i = 0; i < count; i++) {
-        float ow = wlx_intrinsic_text_width(ctx, options[i], mts);
-        if (ow > w) w = ow;
+    float w = 0.0f;
+    for (size_t i = 0; i <= count; i++) {
+        const char *text = i < count ? options[i] : label;
+        float text_w = wlx_intrinsic_text_width(ctx, text, text != NULL ? strlen(text) : 0, mts, opt->text_overflow);
+        if (text_w > w) w = text_w;
     }
     return w + WLX_INTRINSIC_PAD_LR(ctx, *opt);
 }
@@ -20677,7 +20816,7 @@ WLXDEF bool wlx_menu_button_begin_impl(WLX_Context *ctx, const char *label,
     if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
         WLX_Text_Style mts = { .font = opt.font, .font_size = opt.font_size,
                                .spacing = opt.spacing };
-        wly.intrinsic_w = wlx_intrinsic_text_width_slice(ctx, label, label_len, mts)
+        wly.intrinsic_w = wlx_intrinsic_text_width(ctx, label, label_len, mts, opt.text_overflow)
             + WLX_INTRINSIC_PAD_LR(ctx, opt);
     }
 
@@ -20723,6 +20862,7 @@ static void wlx_resolve_opt_submenu(const WLX_Menu_Call *parent, WLX_Menu_Opt *o
     if (opt->font_size <= 0)           opt->font_size = ps->font_size;
     if (opt->spacing == 0)             opt->spacing = ps->spacing;
     if (opt->content_align == WLX_LEFT) opt->content_align = ps->content_align;
+    if (opt->text_overflow == WLX_TEXT_OVERFLOW_CUT) opt->text_overflow = ps->text_overflow;
 
     if (wlx_color_is_zero(opt->front_color))  opt->front_color = ps->front_color;
     if (wlx_color_is_zero(opt->back_color))   opt->back_color = ps->back_color;

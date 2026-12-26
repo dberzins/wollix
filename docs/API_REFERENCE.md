@@ -341,6 +341,22 @@ whole visible line/run ranges. When a backend provides the optional slice
 callbacks, those ranges are passed as `(text, len)` byte spans; otherwise the
 core falls back to temporary null-terminated strings.
 
+### `WLX_Text_Overflow`
+
+```c
+typedef enum {
+    WLX_TEXT_OVERFLOW_CUT = 0,   // stop after the last character that fits
+    WLX_TEXT_OVERFLOW_ELLIPSIS,  // one line, and WLX_TEXT_ELLIPSIS where it is cut
+} WLX_Text_Overflow;
+```
+
+What becomes of a text that does not fit its box: the `overflow` argument of
+[`wlx_draw_text_in`](#wlx_draw_text_in) and the `.text_overflow` option of the widgets
+([Text that does not fit](WIDGETS.md#text-that-does-not-fit-wlx_text_overflow_fields)).
+
+`WLX_TEXT_ELLIPSIS` is the mark, `"..."` unless you define it before the implementation is
+included.
+
 ### `WLX_TEXT_STYLE_DEFAULT`
 
 ```c
@@ -2985,6 +3001,25 @@ Convenience shim for NUL-terminated C strings. `NULL` is normalized to `""`.
 The helper computes `strlen(text)` once and forwards to
 `wlx_draw_text_slice()`.
 
+### `wlx_draw_text_in`
+
+```c
+void wlx_draw_text_in(WLX_Context *ctx, WLX_Rect rect, const char *text,
+    WLX_Text_Style style, WLX_Align align, WLX_Text_Overflow overflow);
+```
+
+Draw one line of text inside `rect`, placed by `align` as a label's text is. A line break
+ends it. Where it does not fit, `overflow` says whether it is just cut or ends in
+[`WLX_TEXT_ELLIPSIS`](#wlx_text_overflow); the mark also stands where a line break hides
+more text. The text and the mark are aligned as one. Where the mark itself does not fit,
+the text is cut without it.
+
+The style is taken as it is, as by `wlx_draw_text`: the font size, the colour and the
+opacity are the caller's. An empty `rect` or text draws nothing. A cut text costs no more
+to measure when it is longer.
+
+[Text in a box of your own](WIDGETS.md#text-in-a-box-of-your-own) has an example.
+
 ---
 
 ## Drawing Functions
@@ -4324,8 +4359,9 @@ parameters: the list anchors flush to the parent panel's right edge at the
 last emitted item's row (the trigger — make it a `.keep_open` item that
 toggles `*open`). Options are `WLX_Menu_Opt`; every unset field inherits
 the parent menu's resolved value, so a bare `wlx_submenu_begin(ctx, &open)`
-matches its parent's styling (`content_align` / `spacing` inherit whenever left at
-`WLX_LEFT` / `0` - those are their defaults and have no unset sentinel). Shares the parent's press scope (a press on
+matches its parent's styling (`content_align` / `spacing` / `text_overflow` inherit
+whenever left at `WLX_LEFT` / `0` / `WLX_TEXT_OVERFLOW_CUT` - those are their defaults
+and have no unset sentinel). Shares the parent's press scope (a press on
 the trigger is an inside press, so it toggles cleanly) and all close
 paths — a leaf click dismisses the submenu and every ancestor menu; body
 and `wlx_menu_end` only when it returned true.
@@ -4353,6 +4389,10 @@ Injected fields: `overflow`, `slot_align`, `width`,
 Injected fields: `font`, `font_size`, `content_align`, `wrap`, `spacing`.
 
 `spacing` defaults to `0`, which means natural backend spacing.
+
+### `WLX_TEXT_OVERFLOW_FIELDS` / `WLX_TEXT_OVERFLOW_DEFAULTS`
+
+Injected field: `text_overflow`, `WLX_TEXT_OVERFLOW_CUT` by default.
 
 ### `WLX_TEXT_COLOR_FIELDS` / `WLX_TEXT_COLOR_DEFAULTS`
 

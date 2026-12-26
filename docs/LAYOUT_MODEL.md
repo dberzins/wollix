@@ -858,6 +858,10 @@ separate opt-in field):
 | `spacing` | `0` | Extra character spacing (`0` = backend default) |
 | `wrap` | varies | Word-wrap long text on widgets that embed `WLX_TEXT_WRAP_FIELDS`; slider omits it |
 
+`.text_overflow = WLX_TEXT_OVERFLOW_ELLIPSIS` ends a text that is cut with `...`, on
+every widget with a label except the text fields and the slider
+([Text that does not fit](WIDGETS.md#text-that-does-not-fit-wlx_text_overflow_fields)).
+
 **Colors** (from `WLX_TEXT_COLOR_FIELDS`):
 
 | Field | Default | Description |

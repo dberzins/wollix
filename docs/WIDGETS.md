@@ -96,6 +96,33 @@ For backend authors, the text pair `draw_text` and `measure_text` takes
 byte spans `(text, len)`: widgets measure and draw through spans, and a
 span is not NUL-terminated at `len`.
 
+### Text that does not fit (`WLX_TEXT_OVERFLOW_FIELDS`)
+
+Used by `label`, `button`, `checkbox`, `toggle`, `radio`, `dropdown`, `menu` and
+`menu button`.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `text_overflow` | `WLX_Text_Overflow` | `WLX_TEXT_OVERFLOW_CUT` | `WLX_TEXT_OVERFLOW_CUT` stops after the last character that fits. `WLX_TEXT_OVERFLOW_ELLIPSIS` ends a text that is cut with `...`, so the reader sees that there is more |
+
+```c
+wlx_button(ctx, file_name, .text_overflow = WLX_TEXT_OVERFLOW_ELLIPSIS);
+```
+
+With the ellipsis the text is one line, whatever `.wrap` says. A line break ends it, and
+the mark shows that more follows. `content_align` places the text and the mark as one. A
+text that fits gets no mark, and neither does one in a box too narrow for the mark itself.
+
+A dropdown and a menu button use the option for the face and for the rows of the list, a
+menu for its items. A submenu left at the default takes its parent's.
+
+The mark is `WLX_TEXT_ELLIPSIS`. It is three full stops because a font that Raylib loads
+with its usual characters has no `…`. If yours has it, define `WLX_TEXT_ELLIPSIS` as
+`"\xE2\x80\xA6"` before you include the implementation.
+
+`.overflow`, among the sizing fields, is another matter: it lets the widget's own box
+leave its slot.
+
 ### Color fields (`WLX_TEXT_COLOR_FIELDS`)
 
 Used by `label`, `button`, `checkbox`, `inputbox`, `toggle`, and `radio`.
@@ -3185,7 +3212,8 @@ styling (width, row height, item padding, typography, colors, border), so
 a submenu matches its parent by default. `content_align` and `spacing` have no
 "unset" sentinel (`WLX_LEFT` and `0` are real values), so they inherit
 whenever left at those defaults - a submenu under a centered or tracked
-parent cannot ask for left-aligned, untracked rows explicitly. It shares the parent's press
+parent cannot ask for left-aligned, untracked rows explicitly. `text_overflow`
+works the same way. It shares the parent's press
 scope: pressing anything in the parent (the trigger included) counts as
 inside, so the trigger toggles the submenu cleanly. Items and closing use
 the shared machinery — a leaf click dismisses the whole chain, submenu
@@ -3314,6 +3342,30 @@ end.
 An outline lies inside its box. One thinner than 1 is drawn 1 unit thick and fainter,
 one of 0 not at all, and one too thick for its box fills it. All six are in
 [Drawing Functions](API_REFERENCE.md#drawing-functions).
+
+### Text in a box of your own
+
+`wlx_draw_text` starts at a point and runs as far as the text does. `wlx_draw_text_in`
+keeps one line inside a box, aligned as a label aligns it, and with the ellipsis if you
+ask for it:
+
+```c
+// A row of a file list: the size at the right end, the name in the room it leaves.
+void file_row(WLX_Context *ctx, const char *name, const char *size) {
+    WLX_Rect r = wlx_slot_rect(ctx, .height = 24);
+    WLX_Text_Style style = { .font_size = 16, .color = ctx->theme->foreground };
+    style.color.a = (uint8_t)(style.color.a * wlx_opacity(ctx));
+
+    float size_w;
+    wlx_measure_text(ctx, size, style, &size_w, NULL);
+    WLX_Rect name_box = { r.x, r.y, r.w - size_w - 12, r.h };
+    wlx_draw_text_in(ctx, name_box, name, style, WLX_LEFT, WLX_TEXT_OVERFLOW_ELLIPSIS);
+    wlx_draw_text_in(ctx, r, size, style, WLX_RIGHT, WLX_TEXT_OVERFLOW_CUT);
+}
+```
+
+In a narrow window the name ends in `...` and the size stays whole. The colour, the font
+and the opacity are yours to fill in, as above.
 
 ---
 

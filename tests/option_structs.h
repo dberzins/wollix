@@ -16,20 +16,20 @@
     X(layout,       WLX_Layout_Opt,       G(LAYOUT_SLOT) G(CONTAINER_DECOR) G(SLOT_DECOR)) \
     X(overlay,      WLX_Overlay_Opt,      G(CONTENT_PADDING)) \
     X(widget,       WLX_Widget_Opt,       G(LAYOUT_SLOT) G(WIDGET_SIZING) G(BORDER)) \
-    X(label,        WLX_Label_Opt,        G(LAYOUT_SLOT) G(WIDGET_SIZING) G(TEXT_TYPOGRAPHY) \
+    X(label,        WLX_Label_Opt,        G(LAYOUT_SLOT) G(WIDGET_SIZING) G(TEXT_TYPOGRAPHY) G(TEXT_OVERFLOW) \
                                           G(TEXT_WRAP) G(TEXT_COLOR) G(BORDER) G(CONTENT_PADDING)) \
     X(button,       WLX_Button_Opt,       G(LAYOUT_SLOT) G(WIDGET_SIZING) G(WIDGET_STATE) \
-                                          G(TEXT_TYPOGRAPHY) G(TEXT_WRAP) G(TEXT_COLOR) G(BORDER) \
+                                          G(TEXT_TYPOGRAPHY) G(TEXT_OVERFLOW) G(TEXT_WRAP) G(TEXT_COLOR) G(BORDER) \
                                           G(CONTENT_PADDING)) \
     X(dropdown,     WLX_Dropdown_Opt,     G(LAYOUT_SLOT) G(WIDGET_SIZING) G(WIDGET_STATE) \
-                                          G(TEXT_TYPOGRAPHY) G(TEXT_COLOR) G(BORDER) G(CONTENT_PADDING)) \
+                                          G(TEXT_TYPOGRAPHY) G(TEXT_OVERFLOW) G(TEXT_COLOR) G(BORDER) G(CONTENT_PADDING)) \
     X(tooltip,      WLX_Tooltip_Opt,      G(CONTENT_PADDING)) \
-    X(menu,         WLX_Menu_Opt,         G(TEXT_TYPOGRAPHY)) \
+    X(menu,         WLX_Menu_Opt,         G(TEXT_TYPOGRAPHY) G(TEXT_OVERFLOW)) \
     X(menu_item,    WLX_Menu_Item_Opt,    G(WIDGET_STATE)) \
     X(menu_button,  WLX_Menu_Button_Opt,  G(LAYOUT_SLOT) G(WIDGET_SIZING) G(WIDGET_STATE) \
-                                          G(TEXT_TYPOGRAPHY) G(TEXT_COLOR) G(BORDER) G(CONTENT_PADDING)) \
+                                          G(TEXT_TYPOGRAPHY) G(TEXT_OVERFLOW) G(TEXT_COLOR) G(BORDER) G(CONTENT_PADDING)) \
     X(checkbox,     WLX_Checkbox_Opt,     G(LAYOUT_SLOT) G(WIDGET_SIZING) G(WIDGET_STATE) \
-                                          G(TEXT_TYPOGRAPHY) G(TEXT_WRAP) G(TEXT_COLOR) G(BORDER) \
+                                          G(TEXT_TYPOGRAPHY) G(TEXT_OVERFLOW) G(TEXT_WRAP) G(TEXT_COLOR) G(BORDER) \
                                           G(CONTENT_PADDING)) \
     X(inputbox,     WLX_Inputbox_Opt,     G(LAYOUT_SLOT) G(WIDGET_SIZING) G(CONTENT_PADDING) \
                                           G(WIDGET_STATE) G(TEXT_TYPOGRAPHY) G(TEXT_WRAP) G(TEXT_COLOR) \
@@ -40,10 +40,10 @@
     X(progress,     WLX_Progress_Opt,     G(LAYOUT_SLOT) G(WIDGET_SIZING) G(BORDER) G(CONTENT_PADDING)) \
     X(image,        WLX_Image_Opt,        G(LAYOUT_SLOT) G(WIDGET_SIZING)) \
     X(toggle,       WLX_Toggle_Opt,       G(LAYOUT_SLOT) G(WIDGET_SIZING) G(WIDGET_STATE) \
-                                          G(TEXT_TYPOGRAPHY) G(TEXT_WRAP) G(STROKE) \
+                                          G(TEXT_TYPOGRAPHY) G(TEXT_OVERFLOW) G(TEXT_WRAP) G(STROKE) \
                                           G(CONTENT_PADDING)) \
     X(radio,        WLX_Radio_Opt,        G(LAYOUT_SLOT) G(WIDGET_SIZING) G(WIDGET_STATE) \
-                                          G(TEXT_TYPOGRAPHY) G(TEXT_WRAP) G(CONTENT_PADDING)) \
+                                          G(TEXT_TYPOGRAPHY) G(TEXT_OVERFLOW) G(TEXT_WRAP) G(CONTENT_PADDING)) \
     X(scroll_panel, WLX_Scroll_Panel_Opt, G(LAYOUT_SLOT) G(WIDGET_SIZING) G(BORDER)) \
     X(list_clipper, WLX_List_Clipper_Opt, ) \
     X(split,        WLX_Split_Opt,        G(CONTENT_PADDING)) \

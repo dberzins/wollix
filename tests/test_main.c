@@ -59,6 +59,7 @@ static void *test_realloc(void *ptr, size_t size) {
 #include "test_public_reach.c"
 // The drawing functions an application calls between its widgets.
 #include "test_app_drawing.c"
+#include "test_text_overflow.c"
 #include "test_frame_time.c"
 // Frame demand: wlx_frame_delay and the frame requests - when the next frame
 // is needed (input, a request, or a change in what was drawn).
@@ -404,6 +405,7 @@ int main(int argc, char **argv) {
     RUN_SUITE(text_gestures);
     RUN_SUITE(public_reach);
     RUN_SUITE(app_drawing);
+    RUN_SUITE(text_overflow);
     RUN_SUITE(auto_layout);
     RUN_SUITE(fuzz);
     RUN_SUITE(edge_cases);

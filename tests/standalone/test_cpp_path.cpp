@@ -172,6 +172,10 @@ static void check_drawing(void) {
     wlx_draw_line(&ctx, 10, 10, 110, 60, 2.0f, WLX_WHITE);
     wlx_draw_texture(&ctx, texture, src, r, WLX_WHITE);
     CHECK(ctx.arena.commands.count - first == 6);
+    // Too long for its box: the text and the mark.
+    WLX_Text_Style style = { WLX_FONT_DEFAULT, 10, WLX_WHITE, 0 };
+    wlx_draw_text_in(&ctx, r, "longer than twenty bytes", style, WLX_LEFT, WLX_TEXT_OVERFLOW_ELLIPSIS);
+    CHECK(ctx.arena.commands.count - first == 8);
     test_frame_end(&ctx);
     wlx_context_destroy(&ctx);
 }

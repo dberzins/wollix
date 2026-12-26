@@ -148,6 +148,7 @@ TEST(option_copy_groups_copy_every_field) {
     OC_GROUP(WIDGET_STATE);
     OC_GROUP(TEXT_TYPOGRAPHY);
     OC_GROUP(TEXT_COLOR);
+    OC_GROUP(TEXT_OVERFLOW);
     OC_GROUP(BORDER);
     OC_GROUP(STROKE);
     ASSERT_EQ_INT(0, bad);
