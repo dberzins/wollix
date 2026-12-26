@@ -11,10 +11,10 @@
 #define OPTION_STRUCTS(X) \
     X(slot_style,   WLX_Slot_Style_Opt,   ) \
     X(slot_rect,    WLX_Slot_Rect_Opt,    G(LAYOUT_SLOT)) \
-    X(grid,         WLX_Grid_Opt,         G(LAYOUT_SLOT) G(CONTAINER_DECOR) G(SLOT_DECOR)) \
-    X(grid_auto,    WLX_Grid_Auto_Opt,    G(LAYOUT_SLOT) G(CONTAINER_DECOR) G(SLOT_DECOR)) \
-    X(layout,       WLX_Layout_Opt,       G(LAYOUT_SLOT) G(CONTAINER_DECOR) G(SLOT_DECOR)) \
-    X(overlay,      WLX_Overlay_Opt,      G(CONTENT_PADDING)) \
+    X(grid,         WLX_Grid_Opt,         G(LAYOUT_SLOT) G(CONTAINER_DECOR) G(SLOT_DECOR) G(ARROW_NAV)) \
+    X(grid_auto,    WLX_Grid_Auto_Opt,    G(LAYOUT_SLOT) G(CONTAINER_DECOR) G(SLOT_DECOR) G(ARROW_NAV)) \
+    X(layout,       WLX_Layout_Opt,       G(LAYOUT_SLOT) G(CONTAINER_DECOR) G(SLOT_DECOR) G(ARROW_NAV)) \
+    X(overlay,      WLX_Overlay_Opt,      G(CONTENT_PADDING) G(ARROW_NAV)) \
     X(widget,       WLX_Widget_Opt,       G(LAYOUT_SLOT) G(WIDGET_SIZING) G(BORDER)) \
     X(label,        WLX_Label_Opt,        G(LAYOUT_SLOT) G(WIDGET_SIZING) G(TEXT_TYPOGRAPHY) G(TEXT_OVERFLOW) \
                                           G(TEXT_WRAP) G(TEXT_COLOR) G(BORDER) G(CONTENT_PADDING)) \
@@ -44,11 +44,11 @@
                                           G(CONTENT_PADDING)) \
     X(radio,        WLX_Radio_Opt,        G(LAYOUT_SLOT) G(WIDGET_SIZING) G(WIDGET_STATE) \
                                           G(TEXT_TYPOGRAPHY) G(TEXT_OVERFLOW) G(TEXT_WRAP) G(CONTENT_PADDING)) \
-    X(scroll_panel, WLX_Scroll_Panel_Opt, G(LAYOUT_SLOT) G(WIDGET_SIZING) G(BORDER)) \
+    X(scroll_panel, WLX_Scroll_Panel_Opt, G(LAYOUT_SLOT) G(WIDGET_SIZING) G(BORDER) G(ARROW_NAV)) \
     X(list_clipper, WLX_List_Clipper_Opt, ) \
     X(split,        WLX_Split_Opt,        G(CONTENT_PADDING)) \
     X(split_next,   WLX_Split_Next_Opt,   ) \
-    X(panel,        WLX_Panel_Opt,        G(CONTAINER_DECOR) G(SLOT_DECOR) G(CONTENT_PADDING)) \
+    X(panel,        WLX_Panel_Opt,        G(CONTAINER_DECOR) G(SLOT_DECOR) G(ARROW_NAV) G(CONTENT_PADDING)) \
     X(editor,       WLX_Editor_Opt,       G(LAYOUT_SLOT) G(WIDGET_SIZING) G(CONTENT_PADDING) \
                                           G(WIDGET_STATE) G(TEXT_TYPOGRAPHY) G(TEXT_WRAP) G(TEXT_COLOR) \
                                           G(BORDER))

@@ -1077,6 +1077,7 @@ typedef enum {
     WLX_INTERACT_FOCUS_HOLD_TAB = 1 << 7,  // Modifies FOCUS: while focused, Tab stays with the widget (editor indent)
     WLX_INTERACT_TAB_SKIP = 1 << 8,  // Never a Tab stop (decoration widgets that query interaction)
     WLX_INTERACT_TAKE_FOCUS = 1 << 9,  // Ask for the keyboard focus, once each time the flag turns on
+    WLX_INTERACT_HOLD_LEFT_RIGHT = 1 << 10,  // Left and Right stay with the focused widget in an .arrow_nav container (slider, stepper)
 } WLX_Interact_Flags;
 ```
 
@@ -1103,6 +1104,12 @@ click would. A query whose rect is scrolled out of view is a stop too if the
 scroll panels around it can bring it into view (`.follow_focus`), and they do when
 the focus arrives: a custom widget in a panel needs nothing for it. One that a
 `.clip` layout crops away is none.
+
+**Arrow keys.** In a container with `.arrow_nav` the arrows move the focus from one
+Tab stop to another, a custom widget's included. A widget that uses Left and Right
+itself, as a slider does, adds `HOLD_LEFT_RIGHT`: they then stay with it while it has
+the ring, and it reads them with `wlx_is_key_actuated`. A `FOCUS` widget keeps them
+without the flag while it takes typing, and with `FOCUS_HOLD_ENTER` all four.
 
 **Taking the focus from code.** `TAKE_FOCUS` asks for the keyboard focus. It
 moves to the widget at the start of the next frame, and the request asks for
@@ -1577,6 +1584,8 @@ typedef struct {
         bool   active_consumes_tab;// ... and holds Tab for itself (editor): Tab inserts, no traversal
         WLX_Id focus_released_id;  // typing focus released at frame begin; it still reports just_unfocused
         WLX_Id focus_gained_id;    // one-shot: Tab traversal or a request landed here; the widget acquires typing focus on its query
+        WLX_Id focus_last_id;      // the widget the ring was on last, or that was clicked last (the first arrow in an .arrow_nav container)
+        WLX_Id focus_look_id;      // the focus moved here this frame: its scroll panels look once more in the next
         WLX_Id focus_request_id;   // the widget that asked for the focus and has not got it yet (WLX_INTERACT_TAKE_FOCUS)
         bool   tab_consumed;       // one-shot: traversal, a press or a request used this frame's Tab; text edit must not insert it
         WLX_Rect focus_rect;       // clipped rect of the focus_id holder (focus ring geometry)
@@ -2012,6 +2021,7 @@ parent layout.
 | `slot_back_color` | `WLX_Color` | `{0}` | Background fill drawn behind every slot |
 | `slot_border_color` | `WLX_Color` | `{0}` | Border color drawn around every slot |
 | `slot_border_width` | `float` | `0` | Border thickness in units (`0` = no border) |
+| `arrow_nav` | `bool` | `false` | The arrow keys move the focus among the widgets inside. See [Moving with the arrow keys](WIDGETS.md#moving-with-the-arrow-keys) |
 | `id` | `const char *` | `NULL` | Scope ID: scopes all descendant widget and state IDs for the full layout body. Also keys any container-owned state. `NULL` = no scoping |
 | `clip` | `bool` | `false` | Clip children to this layout's post-padding content rect (see [Layout clipping](#layout-clipping)) |
 | `interact` | `uint32_t` | `0` | `WLX_Interact_Flags` opt-in (`HOVER`/`CLICK`/`KEYBOARD`). `0` = non-interactive (no query, no overhead). See [Interactive containers](#interactive-containers) |
@@ -2266,6 +2276,7 @@ Push a fixed-size grid layout.
 | `slot_back_color` | `WLX_Color` | `{0}` | Background fill drawn behind every cell |
 | `slot_border_color` | `WLX_Color` | `{0}` | Border color drawn around every cell |
 | `slot_border_width` | `float` | `0` | Border thickness in units (`0` = no border) |
+| `arrow_nav` | `bool` | `false` | The arrow keys move the focus among the widgets inside. See [Moving with the arrow keys](WIDGETS.md#moving-with-the-arrow-keys) |
 | `id` | `const char *` | `NULL` | Scope ID: scopes all descendant widget and state IDs for the full grid body. `NULL` = no scoping |
 
 Use `border_*` to decorate the outer grid rect and `slot_border_*` to decorate each cell independently.
@@ -2303,6 +2314,7 @@ Push a dynamic grid whose row count grows as children are added.
 | `slot_back_color` | `WLX_Color` | `{0}` | Background fill drawn behind every cell |
 | `slot_border_color` | `WLX_Color` | `{0}` | Border color drawn around every cell |
 | `slot_border_width` | `float` | `0` | Border thickness in units (`0` = no border) |
+| `arrow_nav` | `bool` | `false` | The arrow keys move the focus among the widgets inside. See [Moving with the arrow keys](WIDGETS.md#moving-with-the-arrow-keys) |
 | `id` | `const char *` | `NULL` | Scope ID: scopes all descendant widget and state IDs for the full grid body. `NULL` = no scoping |
 
 Use `border_*` to decorate the outer grid rect and `slot_border_*` to decorate each cell independently.
@@ -2702,7 +2714,9 @@ Returns `true` if the key is currently held down.
 bool wlx_is_key_pressed(WLX_Context *ctx, WLX_Key_Code key);
 ```
 
-Returns `true` for one frame when the key is first pressed.
+Returns `true` for one frame when the key is first pressed. An arrow that moved the
+keyboard focus in a container with `.arrow_nav` is used up and not reported, here and
+by `wlx_is_key_actuated`; `wlx_is_key_down` still reports it.
 
 ### `wlx_is_key_actuated`
 
@@ -4013,6 +4027,7 @@ unrelated layout.
 | `wheel_scroll_speed` | `float` | `20.0` | Pixels per wheel tick (`0` reads as 20) |
 | `show_scrollbar` | `bool` | `true` | Draw the scrollbar |
 | `follow_focus` | `bool` | `true` | Widgets scrolled out of view are Tab stops, and the panel scrolls to the widget the keyboard focus moves to. `false` = the panel stays, and Tab skips what is out of view |
+| `arrow_nav` | `bool` | `false` | The arrow keys move the focus among the widgets inside. See [Moving with the arrow keys](WIDGETS.md#moving-with-the-arrow-keys) |
 | `id` | `const char *` | `NULL` | Combined State + Scope ID. Keys the panel's own scroll state and scopes all descendant widget and state IDs for the full panel body. `NULL` = auto from call-site (no descendant scoping) |
 
 ---
@@ -4168,6 +4183,7 @@ impact. Adding or removing child widgets requires no slot-count updates.
 | `gap` | `float` | `0` | Inter-slot spacing in the panel body; a negative value reads as `0` |
 | *shadow / glow / gradient* | | off | Full container decor: `shadow_*`, `glow_*`, `gradient_top` / `gradient_bottom` fields, forwarded to the body layout. See [Shared Option Field Macros](#shared-option-field-macros) |
 | `slot_back_color` / `slot_border_color` / `slot_border_width` | | `{0}` / `0` | Per-slot decor applied to every body slot |
+| `arrow_nav` | `bool` | `false` | The arrow keys move the focus among the widgets inside. See [Moving with the arrow keys](WIDGETS.md#moving-with-the-arrow-keys) |
 | `clip` | `bool` | `false` | Clip panel content to the post-padding inner rect. Use when children might overflow the panel bounds |
 | `content_padding` | `float` | `WLX_UNSET` (2) | Uniform inner inset for the panel layout. See `WLX_CONTENT_PADDING_FIELDS`. |
 | `content_padding_top` | `float` | `WLX_UNSET` | Top padding override. Negative = inherit `content_padding` |
@@ -4224,6 +4240,7 @@ LAYOUT_MODEL.md section 9). Overlays nest one layer per level up to
 | `border_color` / `border_width` | | `{0}` / `0` | Panel border |
 | `roundness` / `rounded_segments` | | `0` / `0` | Corner rounding |
 | `content_padding` (+ per-side) | `float` | `WLX_UNSET` | Body inset |
+| `arrow_nav` | `bool` | `false` | The arrow keys move the focus among the widgets inside. See [Moving with the arrow keys](WIDGETS.md#moving-with-the-arrow-keys) |
 
 ---
 

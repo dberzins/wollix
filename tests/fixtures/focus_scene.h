@@ -13,6 +13,7 @@ typedef struct FS {
     int  ask;                     // the widget with .take_focus in the next frame, -1 none
     int  clicked, clicks;         // the widget clicked last, and how often any was
     int  off;                     // a disabled widget, -1 none
+    bool left_over;               // an arrow was still there for the application
     int  a, b;                    // the scene's own settings
     bool on, on2;
     float value;
@@ -46,6 +47,8 @@ static void fs_frame(FS *t) {
     t->ring = -1;
     test_frame_begin_input(&t->ctx, &t->in);
     t->body(t);
+    t->left_over = wlx_is_key_actuated(&t->ctx, WLX_KEY_UP) || wlx_is_key_actuated(&t->ctx, WLX_KEY_DOWN)
+        || wlx_is_key_actuated(&t->ctx, WLX_KEY_LEFT) || wlx_is_key_actuated(&t->ctx, WLX_KEY_RIGHT);
     test_frame_end(&t->ctx);
     t->ask = -1;
     memset(t->in.keys_pressed, 0, sizeof t->in.keys_pressed);
@@ -78,6 +81,11 @@ static int fs_mod_key(FS *t, WLX_Key_Code key, uint32_t mods) {
     int at = fs_key(t, key);
     t->in.modifiers = 0;
     return at;
+}
+static int fs_repeat(FS *t, WLX_Key_Code key) {
+    t->in.keys_repeated[key] = true;
+    fs_frame(t);
+    return t->ring;
 }
 static int fs_shift_tab(FS *t) { return fs_mod_key(t, WLX_KEY_TAB, WLX_MOD_SHIFT); }
 

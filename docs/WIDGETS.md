@@ -462,6 +462,10 @@ in a [clipped list](#wlx_list_clipper_begin--wlx_list_clipper_end), do not exist
 them all, but going around from the first row it lands on the last one that is
 built.
 
+**Arrow keys** move the ring too, inside a container with `.arrow_nav = true`. See
+[Moving with the arrow keys](#moving-with-the-arrow-keys). Without the option they do
+nothing outside sliders and text.
+
 **In a web page shared with other content** (an iframe, or HTML beside the
 canvas), the ring wraps no more: Tab past the last stop and Shift-Tab before
 the first leave the canvas for the page's next control, from a text field
@@ -485,7 +489,8 @@ Shift+Enter and Shift+Space work as the plain keys do.
 Home/End to `min_value`/`max_value`. A held key repeats, and a key that
 moves the value returns `true`, as a drag does. The keys act only while
 the slider holds the ring, never on hover; Enter and Space do nothing on
-a slider.
+a slider. In a container with `.arrow_nav`, Up and Down leave the value alone and
+move the ring.
 
 **Inputbox / textarea.** Tabbing onto a field focuses it for typing; Tab
 again moves on (the field never swallows Tab - a form should stay
@@ -513,8 +518,9 @@ press can finish.
 Custom widgets built on `wlx_get_interaction` join the ring automatically
 when they query `WLX_INTERACT_FOCUS` or `WLX_INTERACT_CLICK |
 WLX_INTERACT_KEYBOARD`; add `WLX_INTERACT_TAB_SKIP` to opt out,
-`WLX_INTERACT_FOCUS_HOLD_TAB` to keep Tab while focused, or
-`WLX_INTERACT_TAKE_FOCUS` to ask for the focus from code.
+`WLX_INTERACT_FOCUS_HOLD_TAB` to keep Tab while focused,
+`WLX_INTERACT_HOLD_LEFT_RIGHT` to keep Left and Right in a container with
+`.arrow_nav`, or `WLX_INTERACT_TAKE_FOCUS` to ask for the focus from code.
 
 ### Which widget has the focus
 
@@ -631,6 +637,66 @@ void viewer(WLX_Context *ctx, Viewer *v) {
 
 The exact rules are in
 [Layout model - Focus from code](LAYOUT_MODEL.md#focus-from-code).
+
+### Moving with the arrow keys
+
+Set `.arrow_nav = true` on the container around the widgets. Here is a game's menu
+that needs no mouse: Up and Down choose, Enter presses, and Left and Right change
+the volume:
+
+```c
+typedef struct {
+    bool  settings, fullscreen, playing;
+    float volume;
+} Game;
+
+void game_menu(WLX_Context *ctx, Game *g) {
+    wlx_layout_begin_auto(ctx, WLX_VERT, 40, .gap = 6, .arrow_nav = true);
+        if (!g->settings) {
+            if (wlx_button(ctx, "Play", .take_focus = true)) g->playing = true;
+            if (wlx_button(ctx, "Settings")) g->settings = true;
+        } else {
+            wlx_slider(ctx, "Volume", &g->volume, .take_focus = true);
+            wlx_toggle(ctx, "Full screen", &g->fullscreen);
+            if (wlx_button(ctx, "Back")) g->settings = false;
+        }
+    wlx_layout_end(ctx);
+}
+```
+
+The option is on layouts, grids, scroll panels, titled panels and overlays.
+Everything inside belongs to one group, however deep it is nested. If a container
+inside has the option too, the outermost one counts.
+
+- **Up and Down go to the next row,** and in it to the widget whose left edge is
+  nearest. At the ends they go around. **Left and Right stay in the row** and stop at
+  its ends. A held key repeats.
+- **Without an outline on the screen, the first arrow shows it and does not move
+  it:** where it was last, or on the widget clicked last; else on the one under the
+  pointer, else on the first. If the last one is in no group, such as a canvas clicked
+  beside the menu, the arrows stay with the application until the ring is back in
+  the group.
+- **A widget keeps the arrows it uses itself:**
+
+  | Widget | Keeps |
+  |---|---|
+  | text field, while it takes typing | Left, Right |
+  | textarea and editor, while they take typing | all four; Escape, then an arrow, leaves them |
+  | slider | Left, Right |
+  | custom widget with `WLX_INTERACT_HOLD_LEFT_RIGHT` | Left, Right |
+
+- **An arrow is used once.** One that moved or showed the ring is no longer reported
+  by `wlx_is_key_pressed` and `wlx_is_key_actuated` in that frame. One that did
+  nothing is, such as Left at the start of a row, so you can give it a meaning of your
+  own. `wlx_is_key_down` reports the key as held either way.
+- **With Shift, Ctrl, Alt or Super held** the arrows are the application's. While a
+  mouse button is held on a widget they do nothing.
+- **A scroll panel stands among the rows as one block.** Up and Down enter it at the
+  end they come from, go through all of its content while it scrolls along, and leave
+  it at the other end. In a clipped list, going around lands on the last row that is
+  built, not on the last of the list.
+- **An overlay is a group of its own.** While a dialog with buttons is open, the
+  widgets below it get no arrows. Give the dialog the option too.
 
 ## Disabled state
 
@@ -2590,6 +2656,7 @@ In `WLX_Scroll_Panel_Opt`:
 | `wheel_scroll_speed` | `float` | `20.0` | Pixels scrolled per mouse wheel tick. `0` reads as 20 |
 | `show_scrollbar` | `bool` | `true` | Whether to draw the scrollbar |
 | `follow_focus` | `bool` | `true` | Widgets scrolled out of view are Tab stops, and the panel scrolls to the widget the keyboard focus moves to. `false` = the panel stays, and Tab skips what is out of view. See [Keyboard operation](#keyboard-operation) |
+| `arrow_nav` | `bool` | `false` | The arrow keys move the focus among the widgets inside. See [Moving with the arrow keys](#moving-with-the-arrow-keys) |
 | `border_color` | `WLX_Color` | `{0}` | Panel border color. `{0}` = theme `border` |
 | `border_width` | `float` | `WLX_UNSET` | Panel border width. unset = theme `border_width` |
 | `roundness` | `float` | `WLX_UNSET` | Corner rounding of the panel's fill and border. Unset = `0`, square (not the theme's roundness). The scissor stays rectangular, so scrolled content can draw past a rounded corner; `corner_radius` behaves the same |
@@ -2866,6 +2933,7 @@ wlx_panel_end(ctx);
 | `rounded_segments` | `int` | `WLX_UNSET` | Corner tessellation. unset or `0` = theme `rounded_segments` |
 | `corner_radius` | `float` | `0` | Absolute corner radius in **units**. `> 0` overrides `roundness`; `0` = unset. See [Absolute corner radius](#absolute-corner-radius-corner_radius) |
 | `clip` | `bool` | `false` | Clip body content to panel bounds |
+| `arrow_nav` | `bool` | `false` | The arrow keys move the focus among the widgets inside. See [Moving with the arrow keys](#moving-with-the-arrow-keys) |
 | `content_padding` | `float` | `WLX_UNSET` (2) | Uniform inner inset. See [Content padding](#content-padding-wlx_content_padding_fields). |
 | `content_padding_top` | `float` | `WLX_UNSET` | Top-side override. `< 0` falls back to `content_padding`. |
 | `content_padding_right` | `float` | `WLX_UNSET` | Right-side override. `< 0` falls back to `content_padding`. |
@@ -2983,6 +3051,7 @@ In `WLX_Overlay_Opt`:
 | `border_color` / `border_width` | | `{0}` / `0` | Panel border |
 | `roundness` / `rounded_segments` | | `0` / `0` | Corner rounding |
 | `content_padding` (+ per-side) | `float` | `WLX_UNSET` | Body inset |
+| `arrow_nav` | `bool` | `false` | The arrow keys move the focus among the widgets inside. See [Moving with the arrow keys](#moving-with-the-arrow-keys) |
 
 ## `wlx_dropdown`
 

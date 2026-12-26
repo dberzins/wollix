@@ -931,6 +931,7 @@ static void sgd_fail(const char *name, const char *group) {
     n, "CONTAINER_DECOR")
 #define SGD_CHECK_SLOT_DECOR(d, n) SGD_EXPECT(SGD_ZERO((d).slot_back_color) \
     && SGD_ZERO((d).slot_border_color) && (d).slot_border_width == 0, n, "SLOT_DECOR")
+#define SGD_CHECK_ARROW_NAV(d, n) SGD_EXPECT(!(d).arrow_nav, n, "ARROW_NAV")
 
 TEST(sentinel_group_defaults) {
     sgd_failures = 0;

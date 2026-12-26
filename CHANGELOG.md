@@ -163,6 +163,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   - It sits in padding: no other field moves, and the struct keeps its size.
     False, as zeroed input has it, means what it always did.
 
+- **Arrow keys: `.arrow_nav`.** With this option on a layout, a grid, a scroll panel,
+  a titled panel or an overlay, the arrow keys move the keyboard focus among
+  everything inside, so a game's menu works without a mouse. Up and Down go from row
+  to row and around at the ends, Left and Right stay in the row, and a scroll panel
+  is gone through row by row. Off by default.
+  - The first arrow shows the outline without moving it: where it was last, or on
+    the widget clicked last.
+  - Text fields and sliders keep the arrows they use. In such a container a slider
+    leaves Up and Down to the focus. A custom widget keeps Left and Right with the
+    new flag `WLX_INTERACT_HOLD_LEFT_RIGHT`.
+  - An arrow that moved the focus is not reported by `wlx_is_key_pressed` in that
+    frame. One that did nothing still is.
+
 ### Changed
 
 - **Scroll panels follow the keyboard focus.** Tab went only through the rows in

@@ -1394,6 +1394,7 @@ typedef enum {
     WLX_INTERACT_FOCUS_HOLD_TAB = 1 << 7,  // Modifies FOCUS: while focused, Tab stays with the widget (editor indent) instead of traversing
     WLX_INTERACT_TAB_SKIP = 1 << 8,  // Never a Tab stop (decoration widgets that query interaction but are not operable)
     WLX_INTERACT_TAKE_FOCUS = 1 << 9,  // Ask for the keyboard focus, once each time the flag turns on; it moves here at the start of the next frame
+    WLX_INTERACT_HOLD_LEFT_RIGHT = 1 << 10,  // Left and Right stay with the widget while it has the focus ring in an .arrow_nav container (a slider, a stepper); inert elsewhere
 } WLX_Interact_Flags;
 
 typedef struct {
@@ -1951,6 +1952,19 @@ typedef enum {
     .slot_back_color = (src).slot_back_color, .slot_border_color = (src).slot_border_color, \
     .slot_border_width = (src).slot_border_width
 
+// Arrow keys: true lets them move the keyboard focus among everything inside
+// the container, as Tab does. Of nested containers the outermost one counts;
+// an overlay starts anew. Embedded by every container that can hold several
+// widgets of the application: layouts, grids, scroll panels, overlays, panels.
+#define WLX_ARROW_NAV_FIELDS \
+    bool arrow_nav /* [literal] */
+
+#define WLX_ARROW_NAV_DEFAULTS \
+    .arrow_nav = false
+
+#define WLX_ARROW_NAV_COPY(src) \
+    .arrow_nav = (src).arrow_nav
+
 // Content padding: inset applied around a widget's content (text + image)
 // while the chrome (background, border) and hit rect remain at the full
 // widget rect. Field names are `content_padding*` so widgets that also
@@ -2155,6 +2169,7 @@ typedef struct {
     const WLX_Slot_Size *sizes;  // [Z]
     WLX_CONTAINER_DECOR_FIELDS;
     WLX_SLOT_DECOR_FIELDS;
+    WLX_ARROW_NAV_FIELDS;
     // Scope ID: when non-NULL, scopes all descendants for the layout body.
     const char *id;  // [Z]
     // Clip: when true, children draw clipped to this layout's content rect.
@@ -2187,6 +2202,7 @@ typedef struct {
     const WLX_Slot_Size *col_sizes;  // [Z]
     WLX_CONTAINER_DECOR_FIELDS;
     WLX_SLOT_DECOR_FIELDS;
+    WLX_ARROW_NAV_FIELDS;
     // Scope ID: when non-NULL, scopes all descendants for the grid body.
     const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
@@ -2198,6 +2214,7 @@ typedef struct {
         .row_sizes = NULL, .col_sizes = NULL, \
         WLX_CONTAINER_DECOR_DEFAULTS, \
         WLX_SLOT_DECOR_DEFAULTS, \
+        WLX_ARROW_NAV_DEFAULTS, \
         __VA_ARGS__ \
     }
 
@@ -2206,6 +2223,7 @@ typedef struct {
     const WLX_Slot_Size *col_sizes;  // [Z]
     WLX_CONTAINER_DECOR_FIELDS;
     WLX_SLOT_DECOR_FIELDS;
+    WLX_ARROW_NAV_FIELDS;
     // Scope ID: when non-NULL, scopes all descendants for the grid body.
     const char *id;  // [Z]
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
@@ -2216,6 +2234,7 @@ typedef struct {
         WLX_LAYOUT_SLOT_DEFAULTS, .col_sizes = NULL, \
         WLX_CONTAINER_DECOR_DEFAULTS, \
         WLX_SLOT_DECOR_DEFAULTS, \
+        WLX_ARROW_NAV_DEFAULTS, \
         __VA_ARGS__ \
     }
 
@@ -2225,6 +2244,7 @@ typedef struct {
         .sizes = NULL, \
         WLX_CONTAINER_DECOR_DEFAULTS, \
         WLX_SLOT_DECOR_DEFAULTS, \
+        WLX_ARROW_NAV_DEFAULTS, \
         .clip = false, \
         __VA_ARGS__ \
     }
@@ -2248,6 +2268,7 @@ typedef struct {
     float roundness;  // [literal]
     int rounded_segments;  // [0 unset]
     WLX_CONTENT_PADDING_FIELDS;  // body inset
+    WLX_ARROW_NAV_FIELDS;
     bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
 } WLX_Overlay_Opt;
 
@@ -2256,6 +2277,7 @@ typedef struct {
         .orient = WLX_VERT, \
         .clip = true, \
         WLX_CONTENT_PADDING_DEFAULTS, \
+        WLX_ARROW_NAV_DEFAULTS, \
         __VA_ARGS__ \
     }
 
@@ -3105,6 +3127,7 @@ typedef struct {
     // Widgets scrolled out of view are Tab stops, and the panel scrolls to
     // the widget the keyboard focus moves to. Default true.
     bool follow_focus;  // [literal]
+    WLX_ARROW_NAV_FIELDS;
 
     // Border
     WLX_BORDER_FIELDS;
@@ -3134,6 +3157,7 @@ typedef struct {
         .wheel_scroll_speed = WLX_WHEEL_SCROLL_SPEED, \
         .show_scrollbar = true, \
         .follow_focus = true, \
+        WLX_ARROW_NAV_DEFAULTS, \
         /* Border */ \
         WLX_BORDER_DEFAULTS, \
         __VA_ARGS__ \
@@ -3627,6 +3651,7 @@ typedef struct {
     // with a non-zero border width.
     WLX_CONTAINER_DECOR_FIELDS;
     WLX_SLOT_DECOR_FIELDS;
+    WLX_ARROW_NAV_FIELDS;
     bool clip;                       // [literal] clip body content and pointer hit zones to panel bounds. false = no clip
 
     // Layout options
@@ -3647,6 +3672,7 @@ typedef struct {
         .title_back_color = {0}, \
         WLX_CONTAINER_DECOR_DEFAULTS_CHROME(WLX_UNSET, WLX_UNSET, WLX_UNSET), \
         WLX_SLOT_DECOR_DEFAULTS, \
+        WLX_ARROW_NAV_DEFAULTS, \
         .clip             = false, \
         WLX_CONTENT_PADDING_DEFAULTS, \
         .capacity         = 0, \
@@ -4008,6 +4034,7 @@ typedef struct WLX_Layout {
     bool clip_active;
     uint8_t owner;         // WLX_Layout_Owner: the end that closes this record; an overlay root
                            // contributes nothing to parent content tracking
+    int arrow_group;       // the .arrow_nav group what is inside belongs to, 0 = none
     WLX_Rect clip_rect;    // rect this layout clips to while clip_active
     WLX_Clip_Base overlay_saved_base;  // overlay root only: enclosing clip context, saved at begin / restored at end
 
@@ -4393,6 +4420,8 @@ typedef struct {
     WLX_Rect rect;
     WLX_Rect full;
     WLX_Id   panel;     // the innermost scroll panel around it, 0 = none
+    int      arrow_group; // WLX_Layout.arrow_group around it, 0 = none
+    uint8_t  arrow_holds; // the arrows it keeps while it has the ring: WLX_Arrow_Holds
     int      layer;
     uint8_t  cursor;    // WLX_Cursor_Shape the widget wants while it owns the pointer
     bool     focusable; // a Tab stop: FOCUS-class, CLICK+KEYBOARD or DRAG+KEYBOARD, not TAB_SKIP, and in view or where a panel can scroll it into view
@@ -4493,6 +4522,8 @@ typedef struct WLX_Context {
         WLX_Id   focus_request_id;    // the widget that asked for the focus last and has not got it yet; 0 = none
         bool     focus_request_field; // that widget is FOCUS-class
         bool     focus_request_ring;  // the ring was showing when it asked
+        WLX_Id   focus_last_id;       // the widget the ring was on last, or that was clicked last: the first arrow shows the ring there
+        int      arrow_groups;        // .arrow_nav groups numbered so far this frame
         WLX_Id   focus_look_id;       // the focus moved here this frame: its panels look once more in the next, over this frame's rects; 0 = none
         bool     focus_id_seen;       // focus_id holder was queried this frame (GC mirror of active_id_seen)
         bool     active_consumes_tab; // active_id holder was queried with FOCUS_HOLD_TAB (editor): Tab inserts, no traversal
@@ -8010,6 +8041,13 @@ WLXDEF bool wlx_is_key_actuated(WLX_Context *ctx, WLX_Key_Code key) {
            (ctx->input.keys_pressed[key] || ctx->input.keys_repeated[key]);
 }
 
+// A key press the core has acted on: the application and the widgets of this
+// frame no longer see it.
+static inline void wlx_key_use_up(WLX_Context *ctx, WLX_Key_Code key) {
+    ctx->input.keys_pressed[key] = false;
+    ctx->input.keys_repeated[key] = false;
+}
+
 // Enter and Space pressed with Ctrl, Alt or Super belong to the application
 // (Alt+Enter for fullscreen, Ctrl+Enter to send): no widget reacts to them.
 // Shift does not count. Every reader of the two keys goes by this.
@@ -8180,6 +8218,36 @@ static inline void wlx_backend_bound(WLX_Context *ctx) {
 // keyboard handling for one rect.
 // ============================================================================
 
+// The arrows a widget keeps for itself in an .arrow_nav container while it has
+// the focus: a text field while it is typed in, a widget by its flag.
+typedef enum {
+    WLX_ARROW_HOLDS_UP_DOWN    = 1 << 0,
+    WLX_ARROW_HOLDS_LEFT_RIGHT = 1 << 1,
+} WLX_Arrow_Holds;
+
+static inline uint8_t wlx_arrow_holds(uint32_t flags) {
+    if ((flags & WLX_INTERACT_FOCUS) && (flags & WLX_INTERACT_FOCUS_HOLD_ENTER)) {
+        return WLX_ARROW_HOLDS_UP_DOWN | WLX_ARROW_HOLDS_LEFT_RIGHT;
+    }
+    return (flags & (WLX_INTERACT_FOCUS | WLX_INTERACT_HOLD_LEFT_RIGHT)) ? WLX_ARROW_HOLDS_LEFT_RIGHT : 0;
+}
+
+// The arrow group of the innermost open container, 0 = none.
+static inline int wlx_arrow_group(const WLX_Context *ctx) {
+    size_t n = ctx->arena.layouts.count;
+    return n > 0 ? wlx_pool_layouts(ctx)[n - 1].arrow_group : 0;
+}
+
+// The layer the keyboard works on: the highest one with a widget that can hold
+// the focus, -1 with none. An open popup thus has Tab and the arrows to itself.
+static int wlx_focus_top_layer(const WLX_Candidate_List *prev) {
+    int top = -1;
+    for (size_t i = 0; i < prev->count; i++) {
+        if (prev->items[i].focusable && prev->items[i].layer > top) top = prev->items[i].layer;
+    }
+    return top;
+}
+
 // The Tab ring's next stop. Focusable candidates on the highest layer that
 // has any form the ring, in declaration (array) order; start_id is the
 // current keyboard focus (or the mouse-focused field), 0 for none. Forward
@@ -8197,10 +8265,7 @@ static inline void wlx_backend_bound(WLX_Context *ctx) {
 static WLX_Id wlx_focus_walk(const WLX_Candidate_List *prev, WLX_Id start_id,
                              bool backward, bool *leaves, int *layer)
 {
-    int top = -1;
-    for (size_t i = 0; i < prev->count; i++) {
-        if (prev->items[i].focusable && prev->items[i].layer > top) top = prev->items[i].layer;
-    }
+    int top = wlx_focus_top_layer(prev);
     *layer = top;
     *leaves = true;
     if (top < 0) return 0;
@@ -8299,6 +8364,7 @@ static void wlx_focus_scroll_to(WLX_Context *ctx, const WLX_Candidate_List *prev
 // a key press, a focus that moved and a changed picture anyway. A wheel in
 // this frame has the last word.
 static void wlx_focus_arrived(WLX_Context *ctx, const WLX_Candidate_List *prev, WLX_Id id) {
+    ctx->interaction.focus_last_id = id;
     wlx_focus_scroll_to(ctx, prev, id);
     ctx->interaction.focus_look_id = ctx->input.wheel_delta == 0.0f ? id : 0;
 }
@@ -8414,6 +8480,187 @@ static bool wlx_input_claims_tab(const WLX_Context *ctx, const WLX_Candidate_Lis
     return !leaves;
 }
 
+// ---- Arrow keys (.arrow_nav) ----
+
+// Whether two widgets stand in the same row: more than half of the lower
+// one's height is beside the other.
+static bool wlx_arrow_same_row(WLX_Rect a, WLX_Rect b) {
+    float bottom = a.y + a.h < b.y + b.h ? a.y + a.h : b.y + b.h;
+    float top    = a.y > b.y ? a.y : b.y;
+    float least  = a.h < b.h ? a.h : b.h;
+    return bottom - top > 0.5f * least;
+}
+
+// Whether b lies in a row below a (sign 1) or above it (-1).
+static bool wlx_arrow_beyond(WLX_Rect a, WLX_Rect b, int sign) {
+    return !wlx_arrow_same_row(a, b)
+        && (b.y + b.h * 0.5f - a.y - a.h * 0.5f) * (float)sign > 0.0f;
+}
+
+// The panel directly inside panel `level` (NULL = the page) that a widget is
+// in; NULL when it is in `level` itself, or not in it at all (*in false).
+static const WLX_Scroll_Panel_State *wlx_arrow_block(WLX_Context *ctx,
+    const WLX_Interaction_Candidate *c, const WLX_Scroll_Panel_State *level, bool *in)
+{
+    const WLX_Scroll_Panel_State *block = NULL;
+    const WLX_Scroll_Panel_State *p = wlx_scroll_panel_by_id(ctx, c->panel);
+    while (p != NULL && p != level) {
+        block = p;
+        p = wlx_scroll_panel_outer(ctx, p);
+    }
+    *in = p == level;
+    return block;
+}
+
+// The widget one row below (sign 1) or above (-1) `from`, seen from inside
+// panel `level` (NULL = the page): the nearest row that way, and in it the widget
+// whose left edge is nearest. A panel in it stands there as one block, entered
+// at the end one comes from, wherever it is scrolled. end: the last row that
+// way instead, whatever `from` is.
+static const WLX_Interaction_Candidate *wlx_arrow_row(WLX_Context *ctx,
+    const WLX_Candidate_List *prev, const WLX_Interaction_Candidate *start,
+    const WLX_Scroll_Panel_State *level, WLX_Rect from, int sign, bool end)
+{
+    const WLX_Interaction_Candidate *found = NULL;
+    const WLX_Scroll_Panel_State *into = NULL;
+    WLX_Rect row = {0};
+    float best = 0.0f;
+    // First the row: the one whose near edge comes first. Then the widget.
+    for (int pass = 0; pass < 2; pass++) {
+        const WLX_Interaction_Candidate *in_row = NULL;
+        for (size_t i = 0; i < prev->count; i++) {
+            const WLX_Interaction_Candidate *c = &prev->items[i];
+            if (!c->focusable || c->arrow_group != start->arrow_group) continue;
+            bool in;
+            const WLX_Scroll_Panel_State *block = wlx_arrow_block(ctx, c, level, &in);
+            if (!in) continue;
+            WLX_Rect r = c->full;
+            if (!end && !wlx_arrow_beyond(from, block != NULL ? block->view : r, sign)) continue;
+            if (block != NULL) {
+                // At the edge of the block that is entered.
+                if (r.h > block->view.h) r.h = block->view.h;
+                r.y = sign > 0 ? block->view.y : block->view.y + block->view.h - r.h;
+            }
+            float d;
+            if (pass == 0) {
+                d = sign > 0 ? r.y : -(r.y + r.h);
+            } else {
+                if (!wlx_arrow_same_row(row, r)) continue;
+                d = r.x > from.x ? r.x - from.x : from.x - r.x;
+            }
+            if (in_row != NULL && !(d < best)) continue;
+            in_row = c;
+            into = block;
+            best = d;
+            if (pass == 0) row = r;
+        }
+        if (in_row == NULL) return NULL;
+        found = in_row;
+    }
+    if (into == NULL) return found;
+    return wlx_arrow_row(ctx, prev, start, into, from, sign, true);
+}
+
+// Up and Down: through the rows of the panel the widget is in, then of what
+// is around it, and at the end of the group around to its other end. Seen from
+// around it, one comes out of the panel as a whole.
+static const WLX_Interaction_Candidate *wlx_arrow_up_down(WLX_Context *ctx,
+    const WLX_Candidate_List *prev, const WLX_Interaction_Candidate *start, int sign)
+{
+    WLX_Rect from = start->full;
+    const WLX_Scroll_Panel_State *level = wlx_scroll_panel_by_id(ctx, start->panel);
+    for (;;) {
+        const WLX_Interaction_Candidate *to = wlx_arrow_row(ctx, prev, start, level, from, sign, false);
+        if (to != NULL) return to;
+        if (level == NULL) return wlx_arrow_row(ctx, prev, start, NULL, from, sign, true);
+        from.y = level->view.y;
+        from.h = level->view.h;
+        level = wlx_scroll_panel_outer(ctx, level);
+    }
+}
+
+// Left and Right: the next widget in the same row, none past its end. Of
+// another panel only what shows of both counts, since the two scroll apart.
+static const WLX_Interaction_Candidate *wlx_arrow_left_right(const WLX_Candidate_List *prev,
+    const WLX_Interaction_Candidate *start, int sign)
+{
+    const WLX_Interaction_Candidate *found = NULL;
+    float best = 0.0f;
+    for (size_t i = 0; i < prev->count; i++) {
+        const WLX_Interaction_Candidate *c = &prev->items[i];
+        if (!c->focusable || c->arrow_group != start->arrow_group) continue;
+        if (!wlx_arrow_same_row(start->full, c->full)) continue;
+        if (c->panel != start->panel && (c->rect.h <= 0.0f || start->rect.h <= 0.0f)) continue;
+        float d = (c->full.x + c->full.w * 0.5f - start->full.x - start->full.w * 0.5f) * (float)sign;
+        if (d <= 0.0f || (found != NULL && d >= best)) continue;
+        found = c;
+        best = d;
+    }
+    return found;
+}
+
+// Where the first arrow shows the ring: where it was last, or on the widget
+// clicked last; else on the one under the pointer, else on the first. NULL
+// when the last one is there and in no group: its arrows are the
+// application's.
+static const WLX_Interaction_Candidate *wlx_arrow_first(const WLX_Context *ctx,
+    const WLX_Candidate_List *prev, int layer)
+{
+    const WLX_Interaction_Candidate *c = wlx_candidate_find(prev, ctx->interaction.focus_last_id);
+    if (c != NULL && c->focusable && c->layer == layer) return c->arrow_group != 0 ? c : NULL;
+    c = wlx_candidate_find(prev, ctx->interaction.pointer_owner);
+    if (c != NULL && c->focusable && c->layer == layer && c->arrow_group != 0) return c;
+    for (size_t i = 0; i < prev->count; i++) {
+        c = &prev->items[i];
+        if (c->focusable && c->layer == layer && c->arrow_group != 0) return c;
+    }
+    return NULL;
+}
+
+// One arrow, pressed or repeated, moves the ring within the group it is in,
+// or shows it when it is not showing. An arrow that did either is used up; one
+// that did nothing is still the application's.
+static void wlx_arrow_keys(WLX_Context *ctx, const WLX_Candidate_List *prev, bool press_held) {
+    static const WLX_Key_Code keys[4] = { WLX_KEY_UP, WLX_KEY_DOWN, WLX_KEY_LEFT, WLX_KEY_RIGHT };
+    int k = 0;
+    while (k < 4 && !wlx_is_key_pressed(ctx, keys[k])) k++;
+    if (k == 4) for (k = 0; k < 4 && !wlx_is_key_actuated(ctx, keys[k]);) k++;
+    if (k == 4) return;
+    // A modifier makes it the application's, or a text field's. A click
+    // decides the focus by itself, a press held on a widget finishes first,
+    // and a composition has the keys to itself.
+    if (!ctx->interaction.arbitrate || wlx_chord_held(ctx) || wlx_mod_down(ctx, WLX_MOD_SHIFT)) return;
+    if (ctx->input.mouse_clicked || wlx_focus_request_waits(ctx, press_held)) return;
+    if (ctx->text_entry.composing_prev_id != 0) return;
+
+    int layer = wlx_focus_top_layer(prev);
+    // A field being typed in may show no ring.
+    WLX_Id id = ctx->interaction.focus_id != 0 ? ctx->interaction.focus_id
+        : ctx->interaction.active_id != 0 ? ctx->interaction.active_id
+        : ctx->interaction.focus_gained_id;
+    const WLX_Interaction_Candidate *at = wlx_candidate_find(prev, id);
+    const WLX_Interaction_Candidate *to;
+    if (at != NULL && at->layer == layer) {
+        if (at->arrow_group == 0) return;
+        // A field that Enter or Escape has left keeps nothing.
+        bool holds = !at->field || ctx->interaction.active_id == id || ctx->interaction.focus_gained_id == id;
+        if (holds && (at->arrow_holds & (k < 2 ? WLX_ARROW_HOLDS_UP_DOWN : WLX_ARROW_HOLDS_LEFT_RIGHT))) return;
+        int sign = (k & 1) ? 1 : -1;
+        to = k < 2 ? wlx_arrow_up_down(ctx, prev, at, sign) : wlx_arrow_left_right(prev, at, sign);
+    } else {
+        to = wlx_arrow_first(ctx, prev, layer);
+    }
+    if (to == NULL || to == at) return;
+
+    if (ctx->interaction.active_id != 0 && ctx->interaction.active_id != to->id) {
+        wlx_interaction_release_focus_holder(ctx);
+    }
+    ctx->interaction.focus_id = to->id;
+    ctx->interaction.focus_gained_id = to->id;
+    wlx_key_use_up(ctx, keys[k]);
+    wlx_focus_arrived(ctx, prev, to->id);
+}
+
 static bool wlx_input_claims_equal(const WLX_Input_Claims *a, const WLX_Input_Claims *b) {
     return a->tab == b->tab && a->shift_tab == b->shift_tab
         && a->wheel_up == b->wheel_up && a->wheel_down == b->wheel_down
@@ -8478,8 +8725,11 @@ static void wlx_arbitrate_focus_ring(WLX_Context *ctx, const WLX_Candidate_List 
         if (wlx_is_key_actuated(ctx, WLX_KEY_TAB)) {
             ctx->interaction.tab_consumed = true;
         }
+        // An arrow pressed meanwhile goes on from the new holder.
+        wlx_arrow_keys(ctx, prev, press_held);
         return;
     }
+    wlx_arrow_keys(ctx, prev, press_held);
     bool tab_walks = ctx->interaction.arbitrate
             && wlx_is_key_actuated(ctx, WLX_KEY_TAB)
             && !(ctx->interaction.active_id != 0 && ctx->interaction.active_consumes_tab);
@@ -8593,6 +8843,8 @@ static void wlx_frame_arbitrate(WLX_Context *ctx)
     bool press_held = ctx->interaction.press_owner != 0;
     if (ctx->input.mouse_clicked) {
         ctx->interaction.press_owner = owner;
+        const WLX_Interaction_Candidate *pressed = wlx_candidate_find(prev, owner);
+        if (pressed != NULL && pressed->focusable) ctx->interaction.focus_last_id = owner;
         // A fresh press owned by anyone but the focused widget releases
         // focus before any widget is queried, so the same press can
         // activate its real target regardless of declaration order.
@@ -8909,6 +9161,7 @@ static inline WLX_Interaction wlx_get_interaction_for(WLX_Context *ctx, WLX_Rect
             .id = id, .rect = crect, .full = rect,
             .panel = panel != NULL ? panel->self : 0,
             .layer = ctx->current_layer,
+            .arrow_group = wlx_arrow_group(ctx), .arrow_holds = wlx_arrow_holds(flags),
             .cursor = (uint8_t)((flags & WLX_INTERACT_TEXT_CURSOR) ? WLX_CURSOR_IBEAM : WLX_CURSOR_ARROW),
             .focusable = focusable, .asks_focus = asks_focus, .field = field });
         if (asks_focus) wlx_focus_request(ctx, id, field);
@@ -9263,6 +9516,7 @@ typedef struct {
     float padding_left;
     WLX_CONTAINER_DECOR_FIELDS;
     WLX_SLOT_DECOR_FIELDS;
+    WLX_ARROW_NAV_FIELDS;
     const char *id;
 } WLX_Layout_Common_Opt;
 
@@ -9274,6 +9528,7 @@ typedef struct {
         .padding_left = (opt).padding_left, \
         WLX_CONTAINER_DECOR_COPY(opt), \
         WLX_SLOT_DECOR_COPY(opt), \
+        WLX_ARROW_NAV_COPY(opt), \
         .id = (opt).id, \
     }
 
@@ -9387,11 +9642,19 @@ static inline WLX_Layout_Call wlx_layout_open(
     };
 }
 
-// Applies common layout fields (padding, slot decoration, gap, command-range
-// index) from co and the call to the already-created layout l.
+// The arrow group of a container that is about to be pushed: the one it is
+// in, else its own if it has .arrow_nav. Groups are numbered per frame.
+static inline int wlx_arrow_group_open(WLX_Context *ctx, bool arrow_nav) {
+    int around = wlx_arrow_group(ctx);
+    if (around != 0) return around;
+    return arrow_nav ? ++ctx->interaction.arrow_groups : 0;
+}
+
+// Applies common layout fields (padding, slot decoration, gap, arrow group,
+// command-range index) from co and the call to the already-created layout l.
 // Viewport assignment is left to each entry point since it depends on orient.
 static inline void wlx_layout_apply_common(
-    const WLX_Context *ctx, WLX_Layout *l, WLX_Layout_Common_Opt co, WLX_Layout_Call call)
+    WLX_Context *ctx, WLX_Layout *l, WLX_Layout_Common_Opt co, WLX_Layout_Call call)
 {
     l->padding_top       = call.padding.top;
     l->padding_bottom    = call.padding.bottom;
@@ -9399,6 +9662,7 @@ static inline void wlx_layout_apply_common(
     l->slot_back_color   = co.slot_back_color;
     l->slot_border_color = co.slot_border_color;
     l->slot_border_width = co.slot_border_width;
+    l->arrow_group       = wlx_arrow_group_open(ctx, co.arrow_nav);
     l->cmd_range_idx     = call.cmd_range_idx;
 }
 
@@ -9714,6 +9978,8 @@ WLXDEF void wlx_overlay_begin_impl(WLX_Context *ctx, size_t count, WLX_Rect rect
     l.cmd_range_idx   = range_idx;
     l.pushed_scope    = pushed;
     l.owner           = WLX_OWNER_OVERLAY;
+    // A group of its own: the arrows of what it lies over stop at it.
+    l.arrow_group     = opt.arrow_nav ? ++ctx->interaction.arrow_groups : 0;
     l.clip_active     = opt.clip;
     l.clip_rect       = rect;     // the full overlay rect, not the padded body
     l.viewport = (opt.orient == WLX_HORZ) ? body.w : body.h;
@@ -10758,6 +11024,7 @@ static void wlx_frame_sample_content_scale(WLX_Context *ctx) {
 static void wlx_frame_reset(WLX_Context *ctx, WLX_Rect r) {
     ctx->current_range_idx = -1;
     ctx->current_layer = 0;
+    ctx->interaction.arrow_groups = 0;
     ctx->scissor_stack_count = 0;
     ctx->clip_base = (WLX_Clip_Base){0};
     ctx->menu_stack_count = 0;
@@ -18527,10 +18794,13 @@ static bool wlx_slider_input(WLX_Context *ctx, const WLX_Slider_Opt *opt,
     if (!inter.disabled && ctx->interaction.focus_id == inter.id
             && (ctx->interaction.active_id == 0 || ctx->interaction.active_id == inter.id)) {
         int steps = 0;
+        // Up and Down move the focus in an .arrow_nav container, also when
+        // there is nowhere to go.
+        bool up_down = wlx_arrow_group(ctx) == 0;
         if (wlx_is_key_actuated(ctx, WLX_KEY_RIGHT))     steps += 1;
-        if (wlx_is_key_actuated(ctx, WLX_KEY_UP))        steps += 1;
+        if (up_down && wlx_is_key_actuated(ctx, WLX_KEY_UP))   steps += 1;
         if (wlx_is_key_actuated(ctx, WLX_KEY_LEFT))      steps -= 1;
-        if (wlx_is_key_actuated(ctx, WLX_KEY_DOWN))      steps -= 1;
+        if (up_down && wlx_is_key_actuated(ctx, WLX_KEY_DOWN)) steps -= 1;
         if (wlx_is_key_actuated(ctx, WLX_KEY_PAGE_UP))   steps += WLX_SLIDER_PAGE_STEPS;
         if (wlx_is_key_actuated(ctx, WLX_KEY_PAGE_DOWN)) steps -= WLX_SLIDER_PAGE_STEPS;
         float v = *value + (float)steps * opt->step;
@@ -18666,7 +18936,7 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
         ctx,
         hit_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_DRAG | WLX_INTERACT_KEYBOARD
-            | wlx_take_focus_flag(opt.take_focus),
+            | WLX_INTERACT_HOLD_LEFT_RIGHT | wlx_take_focus_flag(opt.take_focus),
         opt.disabled,
         file, line
     );
@@ -20271,6 +20541,7 @@ static inline void wlx_scroll_panel_begin_content_layout(
     l.file = file;
     l.line = line;
     l.owner = WLX_OWNER_SCROLL_PANEL;
+    l.arrow_group = wlx_arrow_group_open(ctx, opt->arrow_nav);
     wlx_pool_push(&ctx->arena.layouts, WLX_Layout, l);
     // layout_begin: scroll panel - vb_force=!auto_height (bounded when not auto-sizing)
     WLX_DBG(layout_begin, ctx, !state->auto_height, NULL, 0, 0, NULL, 0);
@@ -21432,7 +21703,8 @@ WLXDEF void wlx_panel_begin_impl(WLX_Context *ctx, WLX_Panel_Opt opt,
             .id = opt.id,
             .clip = opt.clip,
             WLX_CONTAINER_DECOR_COPY(opt),
-            WLX_SLOT_DECOR_COPY(opt)),
+            WLX_SLOT_DECOR_COPY(opt),
+            WLX_ARROW_NAV_COPY(opt)),
         file, line);
 
     // Emit heading label if title is provided

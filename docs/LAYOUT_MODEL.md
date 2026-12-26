@@ -1155,6 +1155,7 @@ FOCUS, or DRAG) optionally combined with HOVER and KEYBOARD:
 | `WLX_INTERACT_DRAG` | Slider-like: activate on mouse-down, stay active while held |
 | `WLX_INTERACT_KEYBOARD` | Space/Enter triggers `clicked` while the widget has the focus ring, or is hot and no ring shows; not with Ctrl, Alt or Super held |
 | `WLX_INTERACT_TAKE_FOCUS` | Ask for the keyboard focus. See [Focus from code](#focus-from-code) |
+| `WLX_INTERACT_HOLD_LEFT_RIGHT` | Keep Left and Right in a container with `.arrow_nav`. See [Arrow keys](#arrow-keys) |
 
 ### Result Fields
 
@@ -1279,6 +1280,22 @@ which a text widget held a composition: that Tab is the input method's.
 The ring is keyboard-modal: any pointer press drops it, so mouse-driven
 sessions do not see the focus ring, unless the application itself focuses a
 widget that shows its focus with the ring (next section).
+
+### Arrow keys
+
+A container with `.arrow_nav` (a layout, a grid, a scroll panel, a titled panel, an
+overlay) makes everything inside it one **group**, in which the arrows move the ring
+from Tab stop to Tab stop. [Moving with the arrow keys](WIDGETS.md#moving-with-the-arrow-keys)
+has the rules an application sees. In the model:
+
+- The step runs in `wlx_begin`, beside Tab's, over the same previous-frame
+  candidates. The scroll panels around the target scroll to it as they do for Tab.
+- A group belongs to one layer. The ring moves on the highest layer that has a Tab
+  stop, so an overlay with buttons keeps the arrows from what it covers.
+- Two widgets are in the same row if more than half of the lower one's height lies
+  beside the other. The nearest row is the one whose near edge comes first.
+- An arrow that moved or showed the ring is taken out of the frame's input before the
+  first widget is queried. The widget it lands on does not react to it.
 
 ### Focus from code
 

@@ -50,8 +50,8 @@ it above the suite's results.
   wrap) and `tue_` (index parity).
 - `fixtures/text.h`: grapheme clusters by byte length (`GR_*`) and the
   line-separator corpora.
-- `fixtures/example_take_focus.h`: an example of the documentation, word for
-  word, so that a test can run it; `make docs-check` compares the two.
+- `fixtures/example_*.h`: examples of the documentation, word for word, so that
+  a test can run them; `make docs-check` compares the two.
 - `fixtures/focus_scene.h`: pages of numbered widgets and one question, who has
   the focus ring and does it show whole (`fs_`), for tests that drive an
   interface by keyboard.

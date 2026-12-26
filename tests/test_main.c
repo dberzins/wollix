@@ -72,6 +72,8 @@ static void *test_realloc(void *ptr, size_t size) {
 #include "test_focus_request.c"
 // Scroll panels that follow the keyboard focus.
 #include "test_follow_focus.c"
+// The arrow keys in a marked container.
+#include "test_arrow_nav.c"
 #include "test_input_claims.c"
 #include "test_content_axis.c"
 #include "test_content_fit.c"
@@ -492,6 +494,7 @@ int main(int argc, char **argv) {
     RUN_SUITE(modified_enter);
     RUN_SUITE(focus_request);
     RUN_SUITE(follow_focus);
+    RUN_SUITE(arrow_nav);
     RUN_SUITE(input_claims);
     RUN_SUITE(content_axis);
     RUN_SUITE(content_fit);
