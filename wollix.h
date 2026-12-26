@@ -163,6 +163,11 @@
  *     Maximum text units (grapheme clusters; a malformed byte is its own
  *     unit) processed in a single text-layout run.
  *
+ * WLX_TEXT_ONE_LINE_MAX_UNITS  (default 4096)
+ *     The same for one line that ends where its box does (.text_overflow with
+ *     the ellipsis, wlx_draw_text_in): more than a screen is wide, so the box
+ *     ends the line and not the count.
+ *
  * WLX_TEXT_RUN_MAX_LINES  (default 128)
  *     Maximum visual lines produced by a single text-layout run.
  *
@@ -6541,7 +6546,8 @@ static inline int wlx_circle_segments(int segments) {
 WLXDEF void wlx_draw_rect_rounded(WLX_Context *ctx, WLX_Rect rect, float roundness, int segments, WLX_Color color) {
     if (wlx_rect_inverted(rect)) return;
     roundness = wlx_roundness_in_range(roundness);
-    if (roundness >= 1.0f && fabsf(rect.w - rect.h) < 0.5f
+    // An empty box is no circle: Raylib lights a pixel for one of radius 0.
+    if (roundness >= 1.0f && fabsf(rect.w - rect.h) < 0.5f && !wlx_rect_empty(rect)
             && ctx->backend.draw_circle) {
         float r = rect.w * 0.5f;
         wlx_cmd_record_circle(ctx, rect.x + r, rect.y + r, r, wlx_circle_segments(segments), color);
@@ -12127,6 +12133,12 @@ static inline bool wlx_text_hard_line_start_at(const char *text, size_t length, 
 #ifndef WLX_TEXT_RUN_MAX_UNITS
 #define WLX_TEXT_RUN_MAX_UNITS 512
 #endif
+// One line of text that its box is to end, not a count: more than any screen
+// shows. Still a count, because a line is measured from its start in steps, so
+// one of a million characters in a box as wide would take seconds.
+#ifndef WLX_TEXT_ONE_LINE_MAX_UNITS
+#define WLX_TEXT_ONE_LINE_MAX_UNITS 4096
+#endif
 #ifndef WLX_TEXT_RUN_MAX_LINES
 #define WLX_TEXT_RUN_MAX_LINES 128
 #endif
@@ -15135,6 +15147,7 @@ static bool wlx_draw_text_one_line(WLX_Context *ctx, WLX_Rect rect, const char *
     WLX_Rect fit = rect;
     fit.w += WLX_TEXT_FIT_SLACK;
     opt.wrap = false;
+    opt.text_unit_cap = WLX_TEXT_ONE_LINE_MAX_UNITS;
     if (!wlx_text_prepare_lines_slice(ctx, fit, text, length, style, opt, &line, 1, &result)) return false;
     if (result.line_count == 0) return true;
 
@@ -15145,11 +15158,14 @@ static bool wlx_draw_text_one_line(WLX_Context *ctx, WLX_Rect rect, const char *
     bool mark = mark_w > 0.0f && mark_w <= fit.w;
     if (mark) {
         // The text again, in the room beside the mark. Its first character is a
-        // record's even where it does not fit; then the mark stands alone.
+        // record's even where it does not fit; then the mark stands alone, as it
+        // does without any room: one without a width (a byte order mark) would
+        // fit there and push the mark out by the gap.
         fit.w -= gap + mark_w;
-        if (fit.w < 0.0f) fit.w = 0.0f;
+        bool room = fit.w > 0.0f;
+        if (!room) fit.w = 0.0f;
         if (!wlx_text_prepare_lines_slice(ctx, fit, text, length, style, opt, &line, 1, &result)) return false;
-        if (line.advance_w > fit.w) {
+        if (!room || line.advance_w > fit.w) {
             line.visible_end = line.visible_start;
             line.empty_visual = true;
             line.advance_w = 0.0f;

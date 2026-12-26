@@ -513,6 +513,7 @@ are expressed in text units and visual lines:
 | Budget | Default | Scope |
 |---|---|---|
 | `WLX_TEXT_RUN_MAX_UNITS` | 512 | Units per build for ordinary fitted text (labels, buttons, single-line inputbox). |
+| `WLX_TEXT_ONE_LINE_MAX_UNITS` | 4096 | Units of one line that ends where its box does (`.text_overflow` with the ellipsis, `wlx_draw_text_in`): the box ends it first on any screen. |
 | `WLX_TEXT_RUN_MAX_LINES` | 128 | Line records per build on the same paths. |
 | `WLX_INPUTBOX_MULTILINE_MAX_UNITS` | 4096 | Units per build for multiline inputbox / textarea geometry. |
 | `WLX_INPUTBOX_MULTILINE_MAX_LINES` | 512 | Line records for the same path. |
@@ -794,6 +795,7 @@ All caps are compile-time macros, overridable before including
 
 ```c
 #define WLX_TEXT_RUN_MAX_UNITS          512   // units per ordinary fitted build
+#define WLX_TEXT_ONE_LINE_MAX_UNITS    4096   // units of one line its box ends (the ellipsis)
 #define WLX_TEXT_RUN_MAX_LINES          128   // lines per ordinary fitted build
 #define WLX_INPUTBOX_MULTILINE_MAX_UNITS 4096 // multiline inputbox geometry budget
 #define WLX_INPUTBOX_MULTILINE_MAX_LINES 512

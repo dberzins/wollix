@@ -150,7 +150,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   - A backend is handed a negative source height for it, which draws the rows
     bottom up with `src.y` still the top edge of the region. Raylib, SDL3 and the
     web follow it. **A custom backend** has to learn it before an application on
-    it can use the option; nothing else sends one, and no contract version
+    it can use the option. Nothing sends one unless the application asks, by the
+    option or by a negative `src.h` in `wlx_draw_texture`, and no contract version
     changes.
 - **A custom widget can tell a key press from a click.** `by_key`, last in
   `WLX_Interaction`, is true when `clicked` came from Enter or Space. A widget
@@ -220,6 +221,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the number for a corner, and a square box at roundness 1 took it for the whole
   circle: with 8 it was an octagon. A circle now has at least 16, as SDL3 already
   drew it. No built-in theme asks for fewer.
+- **Raylib and the web: a thick rounded outline keeps its round corners.** An
+  outline thicker than its corner radius came out square on the outside on Raylib,
+  and one of twice the radius on the web. The outer corner now keeps its radius, as
+  on SDL3 and as the backend contract says; only the inner one is sharp.
+- **Raylib: a see-through outline too thick for its box is even.** Its sides
+  overlapped and were darker there. Such an outline fills its box, as on SDL3 and
+  the web.
 - **Layouts with content-sized slots and a gap no longer grow on every frame at 125,
   150 or 175 % display scale.** At these scales a gap such as `.gap = 1` is not a
   whole number of device pixels, and the slots around it were. A slot sized to its

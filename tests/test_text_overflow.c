@@ -477,6 +477,53 @@ TEST(text_overflow_costs_no_more_for_a_longer_text) {
     wlx_context_destroy(&ctx);
 }
 
+// A text that starts with a character without a width (U+FEFF, a byte order
+// mark), in boxes from none to a few letters: the mark never leaves its box,
+// neither alone nor behind that character.
+TEST(text_in_mark_stays_in_its_box_behind_a_character_without_width) {
+    WLX_Context ctx;
+    to_ctx_init(&ctx, 200, 40);
+    float mark = to_width(WLX_TEXT_ELLIPSIS, 10);
+    int marked = 0;
+    for (float w = mark; w < mark + 12.0f; w += 0.25f) {
+        TO_Seen s = to_draw_in(&ctx, (WLX_Rect){ 5, 0, w, 20 }, "\xEF\xBB\xBFname of a file", WLX_LEFT, WLX_TEXT_OVERFLOW_ELLIPSIS);
+        marked += to_marks();
+        ASSERT_TRUE(s.left >= 5.0f - 0.01f && s.right <= 5.0f + w + 0.02f);
+    }
+    ASSERT_EQ_INT(48, marked);
+    wlx_context_destroy(&ctx);
+}
+
+// The box ends a line, not a count of characters: a long text in a box that has
+// room for it is whole and gets no mark. Past WLX_TEXT_ONE_LINE_MAX_UNITS, wider
+// than any screen, the count does, so a huge text in a box as huge stays cheap.
+TEST(text_in_a_long_line_that_fits_is_whole) {
+    WLX_Context ctx;
+    to_ctx_init(&ctx, 200, 40);
+    static char text[200 * 1024];
+    static const struct { size_t len, drawn; } t[] = {
+        { 512, 512 }, { 513, 513 }, { 3000, 3000 }, { WLX_TEXT_ONE_LINE_MAX_UNITS, WLX_TEXT_ONE_LINE_MAX_UNITS },
+        { WLX_TEXT_ONE_LINE_MAX_UNITS + 1, WLX_TEXT_ONE_LINE_MAX_UNITS }, { sizeof text - 1, WLX_TEXT_ONE_LINE_MAX_UNITS },
+    };
+    for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+        memset(text, 'n', t[i].len);
+        text[t[i].len] = '\0';
+        for (int mark = 0; mark < 2; mark++) {
+            WLX_Text_Overflow overflow = mark ? WLX_TEXT_OVERFLOW_ELLIPSIS : WLX_TEXT_OVERFLOW_CUT;
+            to_measured = 0;
+            (void)to_draw_in(&ctx, (WLX_Rect){ 0, 0, 1e7f, 20 }, text, WLX_LEFT, overflow);
+            size_t measured = to_measured;
+            size_t drawn = 0;
+            for (size_t k = 0; k < rec_len; k++)
+                if (rec_log[k].type == WLX_CMD_TEXT && strcmp(rec_log[k].text, WLX_TEXT_ELLIPSIS) != 0) drawn += rec_log[k].text_len;
+            ASSERT_EQ_INT((long)t[i].drawn, (long)drawn);
+            ASSERT_EQ_INT(mark && t[i].len > t[i].drawn, to_marks());
+            ASSERT_TRUE(measured < 200 * 1024);
+        }
+    }
+    wlx_context_destroy(&ctx);
+}
+
 // The example in the docs: the size whole at the right end, the name before it.
 #include "fixtures/example_draw_text_in.h"
 
@@ -516,4 +563,6 @@ SUITE(text_overflow) {
     RUN_TEST(text_overflow_leaves_a_text_in_a_content_slot_alone_at_any_scale);
     RUN_TEST(text_overflow_leaves_the_alignment_alone);
     RUN_TEST(text_overflow_costs_no_more_for_a_longer_text);
+    RUN_TEST(text_in_mark_stays_in_its_box_behind_a_character_without_width);
+    RUN_TEST(text_in_a_long_line_that_fits_is_whole);
 }

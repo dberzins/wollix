@@ -3274,6 +3274,7 @@ prefer [`wlx_image`](#widget--wlx_image). Mode is selected by the inputs:
 | *placement* | | | See [Shared Option Field Macros](#shared-option-field-macros) |
 | *sizing* | | | See [Shared Option Field Macros](#shared-option-field-macros) |
 | *typography* | | | `font`, `font_size`, `content_align`, `wrap` (default `true`) |
+| `text_overflow` | `WLX_Text_Overflow` | `WLX_TEXT_OVERFLOW_CUT` | Whether a text that does not fit ends in `...`. See [Text that does not fit](WIDGETS.md#text-that-does-not-fit-wlx_text_overflow_fields) |
 | *colors* | | | `front_color`, `back_color` |
 | *border* | | | `border_color`, `border_width`, `roundness`, `rounded_segments` |
 | `show_background` | `bool` | `false` | Draw filled background behind content. Hover brightens the fill only when this is `true`. |
@@ -3382,7 +3383,7 @@ Mode is selected by the inputs:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| *shared fields* | | | placement, sizing, typography (default `wrap = true`), colors, border |
+| *shared fields* | | | placement, sizing, state, typography (default `wrap = true`), `text_overflow`, colors, border |
 | `hover_brightness` | `float` | `WLX_UNSET` | Per-call hover brightness shift for the fill. Unset uses `theme->hover_brightness`; a negative value darkens (e.g. for an already-bright accent fill). |
 | `hover_back_color` | `WLX_Color` | `{0}` | Per-call hover fill replacement. When set, replaces `back_color` while hovered instead of using the brightness path. `{0}` = unset. |
 | `texture` | `WLX_Texture` | zero handle | Optional image content. `width/height <= 0` means no image. |
@@ -3444,7 +3445,7 @@ content height below the glyph row's top edge.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| *shared fields* | | | placement, sizing, typography (default `wrap = false`), colors |
+| *shared fields* | | | placement, sizing, state, typography (default `wrap = false`), `text_overflow`, colors |
 | `full_slot_hit` | `bool` | `true` | Use the full slot rect for hover/click interaction |
 | `border_color` | `WLX_Color` | `{0}` | Indicator border. `{0}` = theme `checkbox.border` |
 | `border_width` | `float` | `WLX_UNSET` | Indicator border width. unset = theme `checkbox.border_width` |
@@ -3549,7 +3550,7 @@ no caret, selection edge, delete or truncation ever lands inside one):
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| *shared fields* | | | placement, sizing, typography, colors. `wrap` (default `false`) wraps the body of a multiline field into field-wide rows; a single-line or password field ignores it |
+| *shared fields* | | | placement, sizing, state, typography, colors. `wrap` (default `false`) wraps the body of a multiline field into field-wide rows; a single-line or password field ignores it |
 | `label_wrap` | `bool` | `false` | A label too wide for the field wraps into rows over the field's height instead of being clipped at the field box. Applies in any mode; a label that fits is unaffected |
 | `content_padding` | `float` | `WLX_UNSET` (10) | Outer gutter inset applied to all sides. See `WLX_CONTENT_PADDING_FIELDS`. |
 | `content_padding_top` | `float` | `WLX_UNSET` | Top-side override. `< 0` falls back to `content_padding`. |
@@ -3683,7 +3684,7 @@ and survive runtime mode toggles.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| *shared fields* | | | placement, sizing, typography (text is top-left; `content_align` places the label), colors |
+| *shared fields* | | | placement, sizing, state, typography (text is top-left; `content_align` places the label), colors |
 | `wrap` | `bool` | `false` | Wrapped mode: band-wide rows per hard line, row-based motion, approximate vertical thumb, no horizontal scroll |
 | `content_padding` (+ per-side) | `float` | `WLX_UNSET` (10) | Outer inset; same model as `wlx_inputbox` |
 | `border_color` / `border_width` / `roundness` / `rounded_segments` | | theme | Chrome, as on `wlx_inputbox` |
@@ -3808,6 +3809,7 @@ repeat; never on hover).
 |-------|------|---------|-------------|
 | *placement* | | | `pos`, `span`, `padding` |
 | *sizing* | | | `overflow`, `slot_align`, `width`, `height`, min/max, `opacity` |
+| *state* | | | `disabled`, `take_focus`, `out_focused`. See [`WLX_WIDGET_STATE_FIELDS`](#wlx_widget_state_fields--wlx_widget_state_defaults) |
 | `font` | `WLX_Font` | `WLX_FONT_DEFAULT` | Font for label/value text |
 | `font_size` | `int` | `0` | Font size |
 | `content_align` | `WLX_Align` | `WLX_LEFT` | Label text alignment |
@@ -3915,7 +3917,9 @@ content height below the glyph row's top edge.
 |-------|------|---------|-------------|
 | *placement* | | | See [Shared Option Field Macros](#shared-option-field-macros) |
 | *sizing* | | | See [Shared Option Field Macros](#shared-option-field-macros) |
+| *state* | | | `disabled`, `take_focus`, `out_focused`. See [`WLX_WIDGET_STATE_FIELDS`](#wlx_widget_state_fields--wlx_widget_state_defaults) |
 | *typography* | | | `font`, `font_size`, `content_align`, `wrap` (default `false`) |
+| `text_overflow` | `WLX_Text_Overflow` | `WLX_TEXT_OVERFLOW_CUT` | Whether a text that does not fit ends in `...`. See [Text that does not fit](WIDGETS.md#text-that-does-not-fit-wlx_text_overflow_fields) |
 | `front_color` | `WLX_Color` | `{0}` | Label text. `{0}` = theme `foreground` |
 | *stroke* | | | `border_color`, `border_width`, `roundness`, `rounded_segments`, shadow, glow. An unset `roundness` is `1.0` (a pill), not the theme's; the thumb takes the same roundness; `0` draws a square switch |
 | `track_color` | `WLX_Color` | `{0}` | Inactive track color. `{0}` = theme `toggle.track`, falling back to `slider.track` |
@@ -3957,7 +3961,9 @@ content height below the glyph row's top edge.
 |-------|------|---------|-------------|
 | *placement* | | | See [Shared Option Field Macros](#shared-option-field-macros) |
 | *sizing* | | | See [Shared Option Field Macros](#shared-option-field-macros) |
+| *state* | | | `disabled`, `take_focus`, `out_focused`. See [`WLX_WIDGET_STATE_FIELDS`](#wlx_widget_state_fields--wlx_widget_state_defaults) |
 | *typography* | | | `font`, `font_size`, `content_align`, `wrap` (default `false`) |
+| `text_overflow` | `WLX_Text_Overflow` | `WLX_TEXT_OVERFLOW_CUT` | Whether a text that does not fit ends in `...`. See [Text that does not fit](WIDGETS.md#text-that-does-not-fit-wlx_text_overflow_fields) |
 | `front_color` | `WLX_Color` | `{0}` | Label text. `{0}` = theme `radio.label` |
 | `ring_color` | `WLX_Color` | `{0}` | Ring color. `{0}` = theme `radio.ring`, falling back to `border` |
 | `fill_color` | `WLX_Color` | `{0}` | Selected fill color. `{0}` = theme `radio.fill`, falling back to `accent` |
@@ -4231,8 +4237,8 @@ opens. Persistent state:
 `WLX_Dropdown_State` (open flag), keyed like the face.
 
 **Option struct:** `WLX_Dropdown_Opt` — shared placement, sizing, state,
-typography (no wrap), color, border, and content-padding fields for the
-face, plus:
+typography (no wrap), `text_overflow`, color, border, and content-padding
+fields for the face, plus:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -4306,6 +4312,7 @@ nothing. Persistent state: `WLX_Menu_State`
 | `row_height` | `float` | `0` | `<= 0` = `font_size + 12` |
 | `item_padding` | `float` | `WLX_UNSET` | Item text left/right inset. `< 0` = 8 |
 | *typography* | | | `font`, `font_size`, `content_align`, `spacing` |
+| `text_overflow` | `WLX_Text_Overflow` | `WLX_TEXT_OVERFLOW_CUT` | Whether a text that does not fit ends in `...`. See [Text that does not fit](WIDGETS.md#text-that-does-not-fit-wlx_text_overflow_fields) |
 | `front_color` / `back_color` | `WLX_Color` | `{0}` | `{0}` = theme foreground / background |
 | `border_color` / `border_width` | | `{0}` / `WLX_UNSET` | Panel border. Unset = theme |
 | `roundness` / `rounded_segments` | | `WLX_UNSET` | Unset = theme |
@@ -4338,8 +4345,8 @@ toolbar menus; keep `wlx_menu_begin` for context menus and submenus,
 where reopening at the summoning press's position is intended.
 
 **Option struct:** `WLX_Menu_Button_Opt` — shared placement, sizing,
-state, typography (no wrap), color, border, content-padding, and hover
-fields for the face (`.width` sizes the face; intrinsic width follows the
+state, typography (no wrap), `text_overflow`, color, border,
+content-padding, and hover fields for the face (`.width` sizes the face; intrinsic width follows the
 label in CONTENT columns), plus the list fields:
 
 | Field | Type | Default | Description |
@@ -4388,6 +4395,14 @@ Injected fields: `overflow`, `slot_align`, `width`,
 `height`, `min_width`, `min_height`,
 `max_width`, `max_height`, `opacity`.
 
+### `WLX_WIDGET_STATE_FIELDS` / `WLX_WIDGET_STATE_DEFAULTS`
+
+Injected fields: `disabled`, `take_focus`, `out_focused`. Every widget that can
+hold the keyboard focus has them
+([State fields](WIDGETS.md#state-fields-wlx_widget_state_fields)). A custom
+widget may embed them too, and then has to act on them
+([Adding `.disabled` to a new widget](WIDGETS.md#adding-disabled-to-a-new-widget)).
+
 ### `WLX_TEXT_TYPOGRAPHY_FIELDS` / `WLX_TEXT_TYPOGRAPHY_DEFAULTS`
 
 Injected fields: `font`, `font_size`, `content_align`, `wrap`, `spacing`.
@@ -4396,7 +4411,8 @@ Injected fields: `font`, `font_size`, `content_align`, `wrap`, `spacing`.
 
 ### `WLX_TEXT_OVERFLOW_FIELDS` / `WLX_TEXT_OVERFLOW_DEFAULTS`
 
-Injected field: `text_overflow`, `WLX_TEXT_OVERFLOW_CUT` by default.
+Injected field: `text_overflow`, `WLX_TEXT_OVERFLOW_CUT` by default. The label,
+button, checkbox, toggle, radio, dropdown, menu and menu button have it.
 
 ### `WLX_TEXT_COLOR_FIELDS` / `WLX_TEXT_COLOR_DEFAULTS`
 

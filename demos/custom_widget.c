@@ -99,13 +99,16 @@ int main(void) {
         BeginDrawing();
         ClearBackground(ctx->theme->background);
         wlx_push_opacity(ctx, on[2] ? 0.5f : 1.0f);
+        // U is a shortcut here, Ctrl+U is not.
+        bool chord = (ctx->input.modifiers & (WLX_MOD_CTRL | WLX_MOD_ALT | WLX_MOD_SUPER)) != 0;
 
         wlx_layout_begin(ctx, 2, WLX_HORZ, .padding = 24, .gap = 24);
             wlx_layout_begin_s(ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(36), WLX_SLOT_PX(36), WLX_SLOT_PX(36),
                 WLX_SLOT_PX(40), WLX_SLOT_PX(40), WLX_SLOT_FLEX(1)), .gap = 12);
                 for (int i = 0; i < 3; i++) {
                     wlx_push_id(ctx, i);
-                    if (menu_item(ctx, names[i], keys[i], on[i]) || wlx_is_key_pressed(ctx, codes[i])) on[i] = !on[i];
+                    bool key = !chord && wlx_is_key_pressed(ctx, codes[i]);
+                    if (menu_item(ctx, names[i], keys[i], on[i]) || key) on[i] = !on[i];
                     wlx_pop_id(ctx);
                 }
                 char text[48];

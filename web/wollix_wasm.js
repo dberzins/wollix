@@ -1358,8 +1358,10 @@ async function main() {
 
         // Outlines lie inside the rect: each strokes the centre line of the
         // rect inset by half the stroke, so the stroke's outer edge is the
-        // rect's, and a rounded one keeps the outer corner radius. A stroke
-        // too thick for its rect fills it.
+        // rect's, and a rounded one keeps the outer corner radius. That line
+        // has no radius left under a stroke of twice the corner's, so a stroke
+        // thicker than the corner is a filled frame: the rounded rect less the
+        // square one inside. A stroke too thick for its rect fills it.
         draw_rect_lines(x, y, w, h, thick, rgba) {
             if (w - 2 * thick <= 0 || h - 2 * thick <= 0) {
                 ctx.fillStyle = cssColor(rgba);
@@ -1386,6 +1388,14 @@ async function main() {
                 ctx.beginPath();
                 ctx.roundRect(x, y, w, h, r);
                 ctx.fill();
+                return;
+            }
+            if (r > 0 && thick > r) {
+                ctx.fillStyle = cssColor(rgba);
+                ctx.beginPath();
+                ctx.roundRect(x, y, w, h, r);
+                ctx.rect(x + thick, y + thick, w - 2 * thick, h - 2 * thick);
+                ctx.fill("evenodd");
                 return;
             }
             ctx.strokeStyle = cssColor(rgba);

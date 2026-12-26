@@ -224,6 +224,7 @@ HOOK = r"""
         if (x < 12 || x >= 52 || y < 12 || y >= 52) m.outside += v / 255;
       }
       m.middle = at(col * cell + cell / 2, row * cell + cell / 2);
+      m.corner = at(col * cell + 12, row * cell + 12);
       out.push(m);
     }
     return out;
@@ -249,7 +250,7 @@ HOOK = r"""
         W.result = { accuracy: rows };
       }
       if (W.scenario === "shapes")
-        W.result = { shapes: readCells(8, 4, 64), textures: readBands(7, 4, 64) };
+        W.result = { shapes: readCells(8, 6, 64), textures: readBands(7, 4, 64) };
     } catch (e) { W.error = String(e && e.stack || e); }
     W.ready = true;
     if (q.get("post") === "1") {
@@ -654,17 +655,27 @@ class Report:
 
 
 # text_check.c draws one row a shape and one column a thickness.
-SHAPE_ROWS = (("square outline", 0.0), ("rounded outline", 10.0), ("circle outline", 20.0), ("line", None))
+# The fifth row holds the textures and, last, a box with a roundness below 0.
+SHAPE_ROWS = (("square outline", 0.0), ("rounded outline", 10.0), ("circle outline", 20.0), ("line", None),
+              None, ("outline of small corners", 5.0))
 SHAPE_THICK = (2.0, 1.0, 0.5, 0.0, -1.0, 15.0, 30.0, 50.0)
 
 
 def shapes_rows(report, browser, cells):
     """Each cell's light against the shape's area: an outline of a 40 px box with
     the corner radius of its row, or a 40 px line. A browser's anti-aliasing takes
-    up to 13 % off a 1 px arc."""
+    up to 13 % off a 1 px arc. The box's corner pixel is lit where the corner is
+    square, and only there."""
     bad = 0
     for i, m in enumerate(cells):
-        (name, r), asked = SHAPE_ROWS[i // len(SHAPE_THICK)], SHAPE_THICK[i % len(SHAPE_THICK)]
+        row, asked = SHAPE_ROWS[i // len(SHAPE_THICK)], SHAPE_THICK[i % len(SHAPE_THICK)]
+        if row is None:
+            if i % len(SHAPE_THICK) == len(SHAPE_THICK) - 1 and (abs(m["light"] - 1600) > 1 or m["corner"] != 255):
+                bad += 1
+                report.failure("shapes", browser, "a box with a roundness below 0: light %.1f for 1600, "
+                               "corner %d" % (m["light"], m["corner"]))
+            continue
+        name, r = row
         if r is None and asked > 2.0:
             continue
         t, alpha = max(asked, 1.0), min(max(asked, 0.0), 1.0)
@@ -676,12 +687,14 @@ def shapes_rows(report, browser, cells):
         filled = r is not None and asked >= 20.0
         ok = (abs(m["light"] - area * alpha) <= (0.03 if t > 1.0 else 0.15) * area * alpha
               and m["outside"] == 0 and abs(m["top"] - 255 * alpha) <= 5
-              and (r is None or (m["middle"] == 255) == filled))
+              and (r is None or (m["middle"] == 255) == filled)
+              and (r is None or abs(m["corner"] - (255 * alpha if r == 0.0 else 0)) <= 5))
         if not ok:
             bad += 1
             report.failure("shapes", browser, "%s, %g px: light %.1f for %.1f, brightest %d, "
-                           "outside its box %.1f, middle %d" % (name, asked, m["light"], area * alpha,
-                                                                m["top"], m["outside"], m["middle"]))
+                           "outside its box %.1f, middle %d, corner %d" % (
+                               name, asked, m["light"], area * alpha, m["top"], m["outside"],
+                               m["middle"], m["corner"]))
     if not bad:
         report.line("shapes", browser, "outlines and lines from -1 to 50 px as thick and as bright as asked")
 

@@ -241,6 +241,19 @@ TEST(roundness_stays_from_0_to_1) {
     wlx_context_destroy(&ctx);
 }
 
+// A box without a size is no circle: Raylib lights a pixel for a radius of 0.
+TEST(empty_box_is_not_a_circle) {
+    WLX_Context ctx;
+    cd_init(&ctx);
+    cd_draw(&ctx, false, (WLX_Rect){ 10, 10, 0, 0 }, 1.0f, 16);
+    ASSERT_EQ_INT(0, _cd_circle_count);
+    cd_draw(&ctx, false, (WLX_Rect){ 10, 10, 0, 0.4f }, 1.0f, 16);
+    ASSERT_EQ_INT(0, _cd_circle_count);
+    cd_draw(&ctx, false, (WLX_Rect){ 10, 10, 0.4f, 0.4f }, 1.0f, 16);
+    ASSERT_EQ_INT(1, _cd_circle_count);
+    wlx_context_destroy(&ctx);
+}
+
 TEST(toggle_routes_thumb_through_draw_circle) {
     cd_reset();
     WLX_Context ctx = {0};
@@ -336,6 +349,7 @@ SUITE(circle_dispatch) {
     RUN_TEST(low_roundness_bypasses_circle);
     RUN_TEST(circle_has_at_least_16_segments);
     RUN_TEST(roundness_stays_from_0_to_1);
+    RUN_TEST(empty_box_is_not_a_circle);
     RUN_TEST(toggle_routes_thumb_through_draw_circle);
     RUN_TEST(radio_routes_ring_through_draw_ring);
     RUN_TEST(toggle_fallback_without_circle);

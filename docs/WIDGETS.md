@@ -112,6 +112,8 @@ wlx_button(ctx, file_name, .text_overflow = WLX_TEXT_OVERFLOW_ELLIPSIS);
 With the ellipsis the text is one line, whatever `.wrap` says. A line break ends it, and
 the mark shows that more follows. `content_align` places the text and the mark as one. A
 text that fits gets no mark, and neither does one in a box too narrow for the mark itself.
+A line stops after 4,096 characters (`WLX_TEXT_ONE_LINE_MAX_UNITS`), more than a screen is
+wide.
 
 A dropdown and a menu button use the option for the face and for the rows of the list, a
 menu for its items. A submenu left at the default takes its parent's.

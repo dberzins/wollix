@@ -601,7 +601,7 @@ static WLX_Texture bands_texture(int w, int h) {
     return wlx_wasm_texture_create(g_band_pixels, w, h);
 }
 
-// The grid's last row, drawn first: a transform the host left behind would move
+// The grid's fifth row, drawn first: a transform the host left behind would move
 // the shapes. tools/web_check.py (TEXTURE_CELLS) says what each cell shows.
 static void textures_row(void) {
     if (g_bands.handle == 0) {
@@ -637,7 +637,12 @@ static void shapes_frame(float width, float height) {
         // A line lies on both sides of its y: on whole rows at 1 px and at 2.
         float y = t > 1.0f ? 224.0f : 224.5f;
         if (t <= 2.0f) wlx_draw_line(&g_ctx, x, y, x + 40, y, t, white);
+        // A corner of 5 px, a third of the 15 px stroke.
+        wlx_draw_rect_rounded_lines(&g_ctx, (WLX_Rect){ x, 332, 40, 40 }, 0.25f, 16, t, white);
     }
+    // Beside the textures: a roundness below 0 is a square box. The canvas throws
+    // on a negative radius, and the frame would end here.
+    wlx_draw_rect_rounded(&g_ctx, (WLX_Rect){ 7.0f * SHAPE_CELL + 12.0f, 4.0f * SHAPE_CELL + 12.0f, 40, 40 }, -0.5f, 16, white);
 }
 
 __attribute__((export_name("wlx_wasm_frame")))

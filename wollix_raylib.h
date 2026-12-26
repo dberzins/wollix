@@ -160,7 +160,13 @@ static inline void wlx_raylib_draw_rect_lines(WLX_Rect rect, float thick, WLX_Co
     WLX_RAYLIB_SCOPE_BEGIN();
     WLX_RAYLIB_PERF_INC(draw_rect_lines_calls);
     WLX_RAYLIB_PERF_INC(geometry_submit_calls);
-    DrawRectangleLinesEx((Rectangle){rect.x, rect.y, rect.w, rect.h}, thick, color);
+    // Too thick for its rect, it fills it: Raylib's own sides would overlap, and
+    // a translucent outline would be darker there.
+    if (rect.w <= 2.0f * thick || rect.h <= 2.0f * thick) {
+        DrawRectangleRec((Rectangle){rect.x, rect.y, rect.w, rect.h}, color);
+    } else {
+        DrawRectangleLinesEx((Rectangle){rect.x, rect.y, rect.w, rect.h}, thick, color);
+    }
     WLX_RAYLIB_SCOPE_END(geometry_ns);
 }
 
@@ -199,6 +205,28 @@ static inline void wlx_raylib_draw_rect_rounded(WLX_Rect rect, float roundness, 
     WLX_RAYLIB_SCOPE_END(geometry_ns);
 }
 
+// The outline of a corner radius no larger than the stroke: sharp inside,
+// and outside the fill's own corners still. Quarter discs for those, rects for
+// the rest of the stroke, none overlapping.
+static inline void wlx_raylib_draw_thick_corners(WLX_Rect rect, float r, int segments, float thick, WLX_Color color) {
+    float left = rect.x + r, right = (rect.x + rect.w) - r;
+    float top = rect.y + r, bottom = (rect.y + rect.h) - r;
+    float rest = thick - r;   // of the upper and the lower side, past the corners
+    DrawCircleSector((Vector2){left,  top},    r, 180.0f, 270.0f, segments, color);
+    DrawCircleSector((Vector2){right, top},    r, 270.0f, 360.0f, segments, color);
+    DrawCircleSector((Vector2){right, bottom}, r,   0.0f,  90.0f, segments, color);
+    DrawCircleSector((Vector2){left,  bottom}, r,  90.0f, 180.0f, segments, color);
+    DrawRectangleRec((Rectangle){left, rect.y, right - left, r}, color);
+    DrawRectangleRec((Rectangle){left, bottom, right - left, r}, color);
+    if (rest > 0.0f) {
+        DrawRectangleRec((Rectangle){rect.x, top, rect.w, rest}, color);
+        DrawRectangleRec((Rectangle){rect.x, bottom - rest, rect.w, rest}, color);
+    }
+    float inner_top = top + rest, inner_h = (bottom - rest) - inner_top;
+    DrawRectangleRec((Rectangle){rect.x, inner_top, thick, inner_h}, color);
+    DrawRectangleRec((Rectangle){(rect.x + rect.w) - thick, inner_top, thick, inner_h}, color);
+}
+
 // Outlines lie inside the rect. A rounded one is built from rings and
 // rects on the fill's own corner centres and outer radius, so its outer
 // edge is the edge DrawRectangleRounded draws: rings for the corners
@@ -207,8 +235,8 @@ static inline void wlx_raylib_draw_rect_rounded(WLX_Rect rect, float roundness, 
 // DrawRectangleRoundedLinesEx: where that one strokes differs between
 // Raylib versions (master moves it half a pixel in against 5.5), and at a
 // stroke of 1 px or less it draws a line centred on the rect's edge. At
-// r <= thick there is no inner radius and the outline is square. A stroke
-// too thick for its rect fills it.
+// r <= thick there is no inner radius (wlx_raylib_draw_thick_corners). A
+// stroke too thick for its rect fills it.
 static inline void wlx_raylib_draw_rect_rounded_lines(WLX_Rect rect, float roundness, int segments, float thick, WLX_Color color, void *user) {
     WLX_UNUSED(user);
     WLX_RAYLIB_SCOPE_BEGIN();
@@ -218,8 +246,10 @@ static inline void wlx_raylib_draw_rect_rounded_lines(WLX_Rect rect, float round
     if (r > 0.0f) segments = wlx_raylib_corner_segments(segments, r);
     if (rect.w - 2.0f * thick <= 0.0f || rect.h - 2.0f * thick <= 0.0f) {
         DrawRectangleRounded((Rectangle){rect.x, rect.y, rect.w, rect.h}, roundness, segments, color);
-    } else if (r <= thick) {
+    } else if (!(r > 0.0f)) {
         DrawRectangleLinesEx((Rectangle){rect.x, rect.y, rect.w, rect.h}, thick, color);
+    } else if (r <= thick) {
+        wlx_raylib_draw_thick_corners(rect, r, segments, thick, color);
     } else {
         float left = rect.x + r, right = (rect.x + rect.w) - r;
         float top = rect.y + r, bottom = (rect.y + rect.h) - r;

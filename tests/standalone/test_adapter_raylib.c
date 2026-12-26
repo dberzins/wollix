@@ -1650,13 +1650,14 @@ typedef struct {
 } RO_Ring;
 
 static struct {
-    int       rounded_lines, fills, square_lines, ring_count, rect_count;
+    int       rounded_lines, fills, square_lines, ring_count, rect_count, sector_count;
     Rectangle fill_rec;          // the last DrawRectangleRounded
     float     fill_roundness;
     int       fill_segments;
     Rectangle square_rec;        // the last DrawRectangleLinesEx
     float     square_thick;
     RO_Ring   rings[8];
+    RO_Ring   sectors[8];        // inner is 0
     Rectangle rects[8];
 } ro;
 
@@ -1696,7 +1697,9 @@ void DrawLineEx(Vector2 startPos, Vector2 endPos, float thick, Color color) {
     (void)startPos; (void)endPos; (void)thick; (void)color;
 }
 void DrawCircleSector(Vector2 center, float radius, float startAngle, float endAngle, int segments, Color color) {
-    (void)center; (void)radius; (void)startAngle; (void)endAngle; (void)segments; (void)color;
+    (void)color;
+    if (ro.sector_count < 8) ro.sectors[ro.sector_count] = (RO_Ring){ center, 0.0f, radius, startAngle, endAngle, segments };
+    ro.sector_count++;
 }
 void DrawRectangleGradientEx(Rectangle rec, Color topLeft, Color bottomLeft, Color bottomRight, Color topRight) {
     (void)rec; (void)topLeft; (void)bottomLeft; (void)bottomRight; (void)topRight;
@@ -1778,15 +1781,108 @@ TEST(raylib_rounded_outline_lies_inside_the_rect) {
     ro_check_outline((WLX_Rect){ 10.5f, 20.5f, 32, 18 }, 1.0f, 1.0f);
     ASSERT_EQ_INT(2, ro.rect_count);
 
-    // A corner radius no larger than the stroke leaves no inner radius:
-    // the stroke stays inside, square.
+    // A corner radius no larger than the stroke leaves no inner radius: quarter
+    // discs on the fill's corner centres, in the fill's segments.
     ro_outline((WLX_Rect){ 0, 0, 100, 40 }, 0.1f, 8, 4.0f);
     ASSERT_EQ_INT(0, ro.rounded_lines);
     ASSERT_EQ_INT(0, ro.ring_count);
+    ASSERT_EQ_INT(0, ro.square_lines);
+    ASSERT_EQ_INT(4, ro.sector_count);
+    for (int k = 0; k < 4; k++) {
+        ASSERT_EQ_F(2.0f, ro.sectors[k].outer, 0.0f);
+        ASSERT_EQ_INT(8, ro.sectors[k].segments);
+    }
+
+    // Without a radius it is Raylib's square one.
+    ro_outline((WLX_Rect){ 0, 0, 100, 40 }, 0.0f, 8, 4.0f);
     ASSERT_EQ_INT(1, ro.square_lines);
+    ASSERT_EQ_INT(0, ro.sector_count);
     ASSERT_EQ_F(0.0f, ro.square_rec.x, 0.0f);
     ASSERT_EQ_F(100.0f, ro.square_rec.width, 0.0f);
     ASSERT_EQ_F(4.0f, ro.square_thick, 0.0f);
+}
+
+static bool ro_in_rect(Rectangle q, float x, float y) {
+    if (q.height < 0.0f) { q.y += q.height; q.height = -q.height; }   // drawn all the same
+    if (q.width < 0.0f) { q.x += q.width; q.width = -q.width; }
+    return x > q.x && x < q.x + q.width && y > q.y && y < q.y + q.height;
+}
+
+// The angle Raylib counts: clockwise from the right, y down.
+static bool ro_in_ring(const RO_Ring *g, float x, float y) {
+    float dx = x - g->center.x, dy = y - g->center.y, d = sqrtf(dx * dx + dy * dy);
+    float a = atan2f(dy, dx) * 180.0f / PI;
+    if (a < 0.0f) a += 360.0f;
+    return d > g->inner && d < g->outer && a > g->start && a < g->end;
+}
+
+// How often the recorded calls draw over a point: DrawRectangleLinesEx's four
+// sides as Raylib lays them, and a fill by its own corners.
+static int ro_covered(float x, float y) {
+    int n = 0;
+    for (int k = 0; k < ro.rect_count && k < 8; k++) n += ro_in_rect(ro.rects[k], x, y);
+    for (int k = 0; k < ro.ring_count && k < 8; k++) n += ro_in_ring(&ro.rings[k], x, y);
+    for (int k = 0; k < ro.sector_count && k < 8; k++) n += ro_in_ring(&ro.sectors[k], x, y);
+    if (ro.square_lines > 0) {
+        Rectangle r = ro.square_rec;
+        float t = ro.square_thick;
+        if (t > r.width || t > r.height) t = (r.width < r.height ? r.width : r.height) / 2.0f;
+        const Rectangle side[4] = {
+            { r.x, r.y, r.width, t }, { r.x, r.y - t + r.height, r.width, t },
+            { r.x, r.y + t, t, r.height - t * 2.0f }, { r.x - t + r.width, r.y + t, t, r.height - t * 2.0f },
+        };
+        for (int k = 0; k < 4; k++) n += ro_in_rect(side[k], x, y);
+    }
+    if (ro.fills > 0) {
+        Rectangle r = ro.fill_rec;
+        float c = ro_fill_radius(r, ro.fill_roundness);
+        float cx = x < r.x + c ? r.x + c : x > r.x + r.width - c ? r.x + r.width - c : x;
+        float cy = y < r.y + c ? r.y + c : y > r.y + r.height - c ? r.y + r.height - c : y;
+        n += ro_in_rect(r, x, y) && (c <= 0.0f || (x - cx) * (x - cx) + (y - cy) * (y - cy) < c * c);
+    }
+    return n;
+}
+
+// Inside a rect whose corners have the radius c; `edge` is set near its edge,
+// where a pixel may go either way.
+static bool ro_inside(WLX_Rect r, float c, float x, float y, bool *edge) {
+    if (r.w <= 0.0f || r.h <= 0.0f) return false;
+    float cx = r.x + r.w / 2.0f, cy = r.y + r.h / 2.0f;
+    float qx = fabsf(x - cx) - (r.w / 2.0f - c), qy = fabsf(y - cy) - (r.h / 2.0f - c);
+    float ox = qx > 0.0f ? qx : 0.0f, oy = qy > 0.0f ? qy : 0.0f;
+    float d = sqrtf(ox * ox + oy * oy) + (qx > qy ? (qx < 0.0f ? qx : 0.0f) : (qy < 0.0f ? qy : 0.0f)) - c;
+    if (fabsf(d) < 0.02f) *edge = true;
+    return d < 0.0f;
+}
+
+// Every outline covers the pixels between the rect and the one `thick` inside
+// it, each once, whatever the corner's radius: a translucent one is even, and
+// the outer corner keeps its radius.
+TEST(raylib_outlines_cover_their_pixels_once) {
+    const WLX_Rect boxes[] = { { 10, 10, 40, 40 }, { 5, 7, 60, 24 }, { 3, 4, 13, 50 } };
+    const float roundness[] = { 0.0f, 0.1f, 0.25f, 0.5f, 0.8f, 1.0f };
+    const float thick[] = { 1.0f, 2.0f, 3.5f, 5.0f, 8.0f, 11.9f, 12.0f, 15.0f, 19.9f, 20.0f, 30.0f, 50.0f };
+    for (size_t b = 0; b < 3; b++) for (size_t k = 0; k < 6; k++) for (size_t i = 0; i < 12; i++) {
+        WLX_Rect r = boxes[b];
+        float t = thick[i], c = ro_fill_radius((Rectangle){ r.x, r.y, r.w, r.h }, roundness[k]);
+        WLX_Rect hole = { r.x + t, r.y + t, r.w - 2.0f * t, r.h - 2.0f * t };
+        for (int square = 0; square < 2; square++) {
+            if (square && roundness[k] > 0.0f) continue;
+            memset(&ro, 0, sizeof ro);
+            if (square) wlx_raylib_draw_rect_lines(r, t, (WLX_Color){ 1, 2, 3, 128 }, NULL);
+            else        wlx_raylib_draw_rect_rounded_lines(r, roundness[k], 8, t, (WLX_Color){ 1, 2, 3, 128 }, NULL);
+            int wrong = 0;
+            for (int py = 0; py < 70; py++) for (int px = 0; px < 80; px++) {
+                // A hair off the centre: a seam between two pieces may run through
+                // it, and which of them has it is the rasterizer's business.
+                float x = (float)px + 0.503f, y = (float)py + 0.505f;
+                bool edge = false;
+                bool in = ro_inside(r, c, x, y, &edge) && !ro_inside(hole, c > t ? c - t : 0.0f, x, y, &edge);
+                if (!edge && ro_covered(x, y) != (in ? 1 : 0)) wrong++;
+            }
+            ASSERT_EQ_INT(0, wrong);
+        }
+    }
 }
 
 // A fill and its outline draw one corner polygon: the same segment count,
@@ -1857,6 +1953,7 @@ SUITE(adapter_raylib) {
     RUN_TEST(raylib_presses_inside_one_poll_keep_their_order);
     RUN_TEST(raylib_rounded_outline_lies_inside_the_rect);
     RUN_TEST(raylib_rounded_outline_too_thick_fills);
+    RUN_TEST(raylib_outlines_cover_their_pixels_once);
     RUN_TEST(raylib_rounded_fill_and_outline_share_the_segment_count);
     RUN_TEST(raylib_text_places_glyphs_like_draw_text_ex);
     RUN_TEST(raylib_text_looks_a_codepoint_up_once);
