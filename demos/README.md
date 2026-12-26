@@ -25,6 +25,7 @@ README for the full target list.
 | [label_image.c](label_image.c) | Image-capable `wlx_label`: four placements and four scale modes; documents the image-only label edge case |
 | [popup.c](popup.c) | Overlay popups over a scrollable base: `wlx_dropdown`, `wlx_tooltip_for`, and `wlx_menu_button_begin` with one submenu level; the wheel stays on the pointer's layer and an outside press closes the popup without eating the click |
 | [custom_widget.c](custom_widget.c) | Widgets built from the public pieces: a menu item and a stepper on `wlx_slot_rect`, `wlx_get_interaction` and the `wlx_draw_` functions, long names that end in `...`, `by_key`, `.out_focused`, and a Raylib render texture turned the right way up with `.flip_y` |
+| [game_menu.c](game_menu.c) | A game's menus without a mouse: `.arrow_nav` on a column of buttons, on a scrolling grid of 60 levels that follows the focus, and around a slider, a toggle and a dropdown; `.take_focus` for the button to come back to, and a gamepad through `wlx_raylib_set_gamepad_nav`, switched off while the game runs |
 
 ## Layout demos
 
