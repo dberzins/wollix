@@ -1099,7 +1099,10 @@ Pressed with Ctrl, Alt or Super, the two keys activate nothing and Enter blurs n
 `FOCUS_HOLD_TAB` makes a focused widget keep Tab for itself (the editor
 inserts `\t`); the user leaves it with Escape, then Tab. A Tab-focused
 `FOCUS` widget also acquires typing focus (`focused = true`), exactly as a
-click would.
+click would. A query whose rect is scrolled out of view is a stop too if the
+scroll panels around it can bring it into view (`.follow_focus`), and they do when
+the focus arrives: a custom widget in a panel needs nothing for it. One that a
+`.clip` layout crops away is none.
 
 **Taking the focus from code.** `TAKE_FOCUS` asks for the keyboard focus. It
 moves to the widget at the start of the next frame, and the request asks for
@@ -1867,7 +1870,7 @@ The delay is `0` when any of these holds for the frame that just ended:
   their resolved positions, differ from the previous frame's. The first
   frame differs by definition.
 - **The focus ring moved** to another widget or went away, also when nothing
-  shows it: with `WLX_FOCUS_RING_THICKNESS` 0, or on a widget scrolled out of
+  shows it: with `WLX_FOCUS_RING_THICKNESS` 0, or on a widget cropped out of
   view. The application may show the focus itself (`.out_focused`).
 
 Otherwise it is the earliest timed request, or negative when there is
@@ -2052,8 +2055,9 @@ Contract and boundary rules:
   tooltip, the same rule scroll panel viewports already follow. A scroll
   panel inside a clip layout is scissored to the intersection, and the clip
   is re-armed after the panel ends. A scroll panel takes the wheel only over
-  the visible part of its viewport by the same rule, and a widget whose hit
-  zone is clipped away entirely is not a Tab stop.
+  the visible part of its viewport by the same rule. A widget that a `.clip`
+  layout crops away entirely is not a Tab stop; one scrolled out of a scroll
+  panel is, since the panel scrolls to it (`.follow_focus`).
 - **Backend contract.** Clipping records `SCISSOR_BEGIN`/`SCISSOR_END` into the
   deferred command buffer and the replay calls the backend's `begin_scissor` /
   `end_scissor`, which are required callbacks (the frame-start readiness check
@@ -2765,7 +2769,7 @@ ring through its `.out_focused` option. Tab / Shift-Tab move it through the prev
 frame's Tab stops in declaration order (topmost layer only, wrapping at both
 ends), and so does a widget that asks for the focus (`.take_focus`, or
 `WLX_INTERACT_TAKE_FOCUS`), except that a text field takes it only when it is
-already showing; any pointer press clears it (a Tab in the same frame does not move it),
+already showing; the scroll panels around the widget scroll to it. Any pointer press clears it (a Tab in the same frame does not move it),
 and so does Escape with nothing active; a widget that stops being declared
 releases it at `wlx_end`. While non-zero, `wlx_end` draws an accent outline
 around the focused widget's rect (`WLX_FOCUS_RING_THICKNESS` /
@@ -4008,6 +4012,7 @@ unrelated layout.
 | `scrollbar_width` | `float` | `WLX_UNSET` | Scrollbar width. unset = theme `scrollbar.width` |
 | `wheel_scroll_speed` | `float` | `20.0` | Pixels per wheel tick (`0` reads as 20) |
 | `show_scrollbar` | `bool` | `true` | Draw the scrollbar |
+| `follow_focus` | `bool` | `true` | Widgets scrolled out of view are Tab stops, and the panel scrolls to the widget the keyboard focus moves to. `false` = the panel stays, and Tab skips what is out of view |
 | `id` | `const char *` | `NULL` | Combined State + Scope ID. Keys the panel's own scroll state and scopes all descendant widget and state IDs for the full panel body. `NULL` = auto from call-site (no descendant scoping) |
 
 ---
@@ -4066,7 +4071,9 @@ wlx_list_clipper_end(ctx, &c);
 
 **Caveat:** rows outside `[first, last)` are not produced, so they receive no
 ids, interactions, or persistent state that frame. Keep stateful or interactive
-widgets out of virtualized rows, or widen the range with `overscan`.
+widgets out of virtualized rows, or widen the range with `overscan`. Tab goes
+through all rows one by one, since the panel scrolls the next one into view; it
+cannot jump to a row that is not built.
 
 Pair with `wlx_set_cull_offscreen` to also trim over-drawn bounded fills; note
 the clipper (not culling) is what bounds text-only rows, since text is never

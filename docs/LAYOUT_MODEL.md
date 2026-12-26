@@ -1246,7 +1246,9 @@ Tab and Shift-Tab move the keyboard focus through the previous frame's
 **Tab stops** — the candidates recorded with `WLX_INTERACT_FOCUS`, or with
 `WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD`, minus any flagged
 `WLX_INTERACT_TAB_SKIP` (decoration widgets) and minus disabled widgets
-(which record no candidate). Order is declaration order; both ends wrap;
+(which record no candidate). A widget out of view is a stop if scrolling can show
+it: if every scroll panel that hides it follows the focus (`.follow_focus`, on by
+default) and no `.clip` layout crops it away. Order is declaration order; both ends wrap;
 only the **highest layer that has a Tab stop** participates, so an open
 menu or dropdown owns the ring. A held Tab auto-repeats through the ring.
 
@@ -1256,6 +1258,14 @@ one frame later. Tab continues from a mouse-focused field; a field that
 loses the ring is released at frame begin and reports `just_unfocused`,
 and a `FOCUS`-class widget the ring lands on acquires typing focus on its
 own query that frame (`just_focused`), exactly as a click would.
+
+The panels around the new holder scroll to it in the same step, before the frame
+is laid out, so the frame of the key already shows it: from the innermost panel
+outwards, each as little as needed, with room for the ring. The positions are the
+previous frame's. If content came or went since, the widget can still be cut off;
+the next frame therefore looks once more, unless a press or the wheel comes first.
+After that the focus holds no panel: the wheel, the scrollbar and new content move
+the widget as they move any other.
 
 Keyboard activation (`WLX_INTERACT_KEYBOARD`) fires on Space/Enter for one
 widget: the one that holds the ring, or the hovered one while no ring shows.
@@ -1302,9 +1312,11 @@ was disabled or not drawn, for a frame. A flag that is always on thus means
 
 A field gets its caret and no ring, as with a click, unless the ring is showing,
 or was when the field asked: then the ring moves along. A button, checkbox or slider always gets the ring,
-since it has no other focus. A widget that is scrolled out of view or covered by
-an open overlay gets the focus too. Tab skips those; here the application chose
-the widget, and bringing it into view is its part.
+since it has no other focus. A widget that is scrolled out of view gets the focus
+too, and its panels scroll to it as they do for Tab; if it has the focus already,
+they show it again. A widget that a `.clip` layout crops away, one in a panel with
+`.follow_focus = false`, and one covered by an open overlay get the focus as well.
+Tab skips those; here the application chose the widget, and showing it is its part.
 
 If the widget is missing or disabled in the very frame where the focus moves,
 nobody has the focus afterwards.

@@ -276,6 +276,39 @@ static bool ic_editor_frame(WLX_Context *ctx, char *buf, size_t cap, size_t *len
     return ic_editor_frame_away(ctx, buf, cap, len, mx, my, clicked, key, false);
 }
 
+// A list whose end is scrolled out of view: its hidden rows are stops, so Tab
+// stays inside until the last of them. In a list that does not follow the
+// focus it leaves after the last row in view.
+TEST(claims_tab_goes_through_the_hidden_rows_of_a_list) {
+    for (int still = 0; still < 2; still++) {
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 200, 90);
+        test_reset_mock_claims();
+        for (int f = 0; f < 12; f++) {
+            bool keys[WLX_KEY_COUNT] = {0};
+            keys[WLX_KEY_TAB] = f >= 2;
+            test_frame_begin_ex(&ctx, -50, -50, false, false, 0.0f, NULL, keys, NULL);
+            wlx_layout_begin(&ctx, 1, WLX_VERT);
+            wlx_scroll_panel_begin(&ctx, -1, .follow_focus = !still);
+            wlx_layout_begin_auto(&ctx, WLX_VERT, 30);
+            for (int i = 0; i < 10; i++) {
+                wlx_push_id(&ctx, (size_t)i);
+                wlx_button(&ctx, "row", .height = 30);
+                wlx_pop_id(&ctx);
+            }
+            wlx_layout_end(&ctx);
+            wlx_scroll_panel_end(&ctx);
+            wlx_layout_end(&ctx);
+            test_frame_end(&ctx);
+            if (f < 2) continue;
+            int row = (f - 2) % (still ? 3 : 10);           // the walk itself wraps
+            ASSERT_EQ_INT(row != (still ? 2 : 9), ic_tab_claimed());
+            ASSERT_EQ_INT(row != 0, ic_shift_tab_claimed());
+        }
+        wlx_context_destroy(&ctx);
+    }
+}
+
 TEST(claims_tab_editor_keeps_it_until_escape) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
@@ -898,6 +931,7 @@ SUITE(input_claims) {
     RUN_TEST(claims_tab_dropped_stop_starts_over);
     RUN_TEST(claims_tab_request_keeps_the_tab);
     RUN_TEST(claims_tab_popup_ring_keeps_the_tab);
+    RUN_TEST(claims_tab_goes_through_the_hidden_rows_of_a_list);
     RUN_TEST(claims_tab_editor_keeps_it_until_escape);
     RUN_TEST(claims_tab_composition_keeps_it);
     RUN_TEST(claims_tab_none_while_the_keyboard_is_away);

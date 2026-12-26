@@ -52,6 +52,9 @@ it above the suite's results.
   line-separator corpora.
 - `fixtures/example_take_focus.h`: an example of the documentation, word for
   word, so that a test can run it; `make docs-check` compares the two.
+- `fixtures/focus_scene.h`: pages of numbered widgets and one question, who has
+  the focus ring and does it show whole (`fs_`), for tests that drive an
+  interface by keyboard.
 - `fixtures/wasm_host.h`: a host stand-in for the WASM adapter, off
   wasm, that counts its measuring calls.
 - `option_structs.h`: every option struct, listed once; the defaults and

@@ -165,6 +165,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Scroll panels follow the keyboard focus.** Tab went only through the rows in
+  view, so a list showing 3 of 10 could not be used without a mouse. Now every row
+  is a Tab stop, and the panel scrolls to the widget the ring moves to, as little as
+  needed, in the same frame. Panels inside panels all scroll. `.take_focus` on a
+  widget out of view shows it too. All panels do this, also the list of a dropdown
+  and the panes of a split.
+  - `.follow_focus = false` on a scroll panel brings the old behaviour back: the
+    panel stays, and Tab skips what is out of view.
+  - An application that scrolled its panel to the focused widget itself can drop
+    that code. Tab past a long list now takes as many steps as it has rows, where it
+    took as many as were in view.
+  - A click scrolls nothing. What a `.clip` layout crops away is still skipped.
 - **Enter and Space with Ctrl, Alt or Super held are the application's.** Alt+Enter
   for fullscreen also pressed the focused button, or the one under the pointer,
   took the focus from a single-line field, and added a line to a textarea or an

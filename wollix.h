@@ -3102,6 +3102,9 @@ typedef struct {
     float scrollbar_width;  // [U]
     float wheel_scroll_speed;  // [0 unset]
     bool show_scrollbar;  // [literal]
+    // Widgets scrolled out of view are Tab stops, and the panel scrolls to
+    // the widget the keyboard focus moves to. Default true.
+    bool follow_focus;  // [literal]
 
     // Border
     WLX_BORDER_FIELDS;
@@ -3130,6 +3133,7 @@ typedef struct {
         .scrollbar_width = WLX_UNSET, \
         .wheel_scroll_speed = WLX_WHEEL_SCROLL_SPEED, \
         .show_scrollbar = true, \
+        .follow_focus = true, \
         /* Border */ \
         WLX_BORDER_DEFAULTS, \
         __VA_ARGS__ \
@@ -4381,13 +4385,17 @@ typedef struct {
 // arbitrate this frame's press/hover ownership: the highest layer wins,
 // then the latest query (array order). rect is container-clipped at record
 // time (scroll panel viewports, .clip layouts, a popup's own rect) so
-// scrolled-away or clipped-away widgets cannot own the pointer.
+// scrolled-away or clipped-away widgets cannot own the pointer; full is the
+// widget's whole rect, which the focus needs: a widget scrolled out of its
+// panel can be a Tab stop.
 typedef struct {
     WLX_Id   id;
     WLX_Rect rect;
+    WLX_Rect full;
+    WLX_Id   panel;     // the innermost scroll panel around it, 0 = none
     int      layer;
     uint8_t  cursor;    // WLX_Cursor_Shape the widget wants while it owns the pointer
-    bool     focusable; // a Tab stop: FOCUS-class, CLICK+KEYBOARD or DRAG+KEYBOARD, and not TAB_SKIP
+    bool     focusable; // a Tab stop: FOCUS-class, CLICK+KEYBOARD or DRAG+KEYBOARD, not TAB_SKIP, and in view or where a panel can scroll it into view
     bool     asks_focus; // queried with TAKE_FOCUS by a widget that can hold the focus
     bool     field;      // FOCUS-class (inputbox, editor): the focus landing here takes active_id
 } WLX_Interaction_Candidate;
@@ -4485,6 +4493,7 @@ typedef struct WLX_Context {
         WLX_Id   focus_request_id;    // the widget that asked for the focus last and has not got it yet; 0 = none
         bool     focus_request_field; // that widget is FOCUS-class
         bool     focus_request_ring;  // the ring was showing when it asked
+        WLX_Id   focus_look_id;       // the focus moved here this frame: its panels look once more in the next, over this frame's rects; 0 = none
         bool     focus_id_seen;       // focus_id holder was queried this frame (GC mirror of active_id_seen)
         bool     active_consumes_tab; // active_id holder was queried with FOCUS_HOLD_TAB (editor): Tab inserts, no traversal
         bool     tab_consumed;        // one-shot: traversal, a press or a request ate this frame's Tab; text edit must not also insert
@@ -5641,9 +5650,16 @@ typedef struct {
 
 typedef struct WLX_Scroll_Panel_State {
     float scroll_offset;
+    float drawn_offset;       // the offset the content was last laid out at (the wheel moves scroll_offset after it)
     float content_height;
     bool auto_height;
     WLX_Rect panel_rect;
+    // For the keyboard focus, which scrolls panels before their begin runs.
+    WLX_Id self;
+    WLX_Id outer;             // the panel around this one in the same layer, 0 = none
+    int depth;                // how many are around it
+    WLX_Rect view;            // the part of panel_rect that can be seen, whatever is scrolled around it
+    bool follow_focus;
     WLX_Thumb_Drag vbar;      // scrollbar thumb drag gesture
     bool hovered;            // mouse is over this panel's rect this frame
     float wheel_scroll_speed;
@@ -6223,6 +6239,29 @@ static inline WLX_Scroll_Panel_State *wlx_layer_scroll_panel(const WLX_Context *
     if (ctx->arena.scroll_panels.count > ctx->clip_base.panels_from)
         return wlx_pool_scroll_panels(ctx)[ctx->arena.scroll_panels.count - 1];
     return NULL;
+}
+
+// What of a rect in a panel's content, as laid out now, the panel can show: the
+// part in its view, or, if it follows the focus, all that scrolling can bring
+// there. In height that is everything, unless something around the panel crops
+// its view: then the scroll range counts, since content at the end of it stays
+// below a view without its lower part.
+static inline WLX_Rect wlx_scroll_panel_reach(const WLX_Scroll_Panel_State *p, WLX_Rect r) {
+    if (!p->follow_focus) return wlx_rect_intersect(r, p->view);
+    float top = r.y, bottom = r.y + r.h;
+    if (p->view.y > p->panel_rect.y) {
+        float least = p->view.y - p->drawn_offset;
+        if (top < least) top = least;
+    }
+    if (p->view.y + p->view.h < p->panel_rect.y + p->panel_rect.h) {
+        float max = p->content_height - p->panel_rect.h;
+        float most = p->view.y + p->view.h - p->drawn_offset + (max > 0.0f ? max : 0.0f);
+        if (bottom > most) bottom = most;
+    }
+    if (bottom <= top || p->view.h <= 0.0f) return (WLX_Rect){ r.x, top, 0.0f, 0.0f };
+    r.y = top;
+    r.h = bottom - top;
+    return wlx_rect_intersect(r, (WLX_Rect){ p->view.x, top, p->view.w, r.h });
 }
 
 // The viewport FILL resolves against: the layer's innermost scroll panel,
@@ -8194,12 +8233,83 @@ static WLX_Id wlx_focus_next_stop(const WLX_Candidate_List *prev,
     return wlx_focus_walk(prev, start_id, backward, &leaves, &layer);
 }
 
+// A widget's record in a candidate list, NULL when it was not queried then.
+static const WLX_Interaction_Candidate *wlx_candidate_find(const WLX_Candidate_List *list, WLX_Id id) {
+    for (size_t i = 0; i < list->count; i++) {
+        if (list->items[i].id == id) return &list->items[i];
+    }
+    return NULL;
+}
+
 // Whether a widget of the frame before is a text field.
 static bool wlx_candidate_is_field(const WLX_Candidate_List *prev, WLX_Id id) {
-    for (size_t i = 0; i < prev->count; i++) {
-        if (prev->items[i].id == id) return prev->items[i].field;
+    const WLX_Interaction_Candidate *c = wlx_candidate_find(prev, id);
+    return c != NULL && c->field;
+}
+
+// A scroll panel's state by its id; NULL when it is gone.
+static WLX_Scroll_Panel_State *wlx_scroll_panel_by_id(WLX_Context *ctx, WLX_Id id) {
+    WLX_State_Map_Slot *slot = id != 0 ? wlx_state_map_lookup(&ctx->states, id) : NULL;
+    return slot != NULL ? (WLX_Scroll_Panel_State *)slot->data : NULL;
+}
+
+// The panel around a scroll panel, NULL for none. Panels that share an id
+// share this record, so one inside the other would lead back to itself; the
+// depth tells.
+static WLX_Scroll_Panel_State *wlx_scroll_panel_outer(WLX_Context *ctx, const WLX_Scroll_Panel_State *p) {
+    WLX_Scroll_Panel_State *outer = wlx_scroll_panel_by_id(ctx, p->outer);
+    return outer != NULL && outer->depth < p->depth ? outer : NULL;
+}
+
+// Scroll the panels around a widget until it shows, from the inside out, each
+// as little as needed and with room for the focus ring; of a widget taller
+// than the view the top shows. prev holds the rects of the last drawn frame.
+// A panel that does not follow the focus stays, and so do the ones around it
+// when it hides the widget.
+static void wlx_focus_scroll_to(WLX_Context *ctx, const WLX_Candidate_List *prev, WLX_Id id) {
+    const WLX_Interaction_Candidate *c = wlx_candidate_find(prev, id);
+    if (c == NULL) return;
+    // At least 1 unit, so the next row of a clipped list comes into view and
+    // is built, whatever the ring's size is set to.
+    float room = WLX_FOCUS_RING_GAP + WLX_FOCUS_RING_THICKNESS;
+    if (room < 1.0f) room = 1.0f;
+    WLX_Rect r = c->full;
+    for (WLX_Scroll_Panel_State *p = wlx_scroll_panel_by_id(ctx, c->panel); p != NULL;
+            p = wlx_scroll_panel_outer(ctx, p)) {
+        float top = r.y + p->drawn_offset;   // where it is at offset 0
+        if (p->follow_focus) {
+            float off = p->scroll_offset;
+            float max = p->content_height - p->panel_rect.h;
+            float bottom_edge = p->view.y + p->view.h;
+            if (top + r.h + room - off > bottom_edge) off = top + r.h + room - bottom_edge;
+            if (top - room - off < p->view.y)         off = top - room - p->view.y;
+            if (off > max)  off = max;
+            if (off < 0.0f) off = 0.0f;
+            p->scroll_offset = off;
+        }
+        r.y = top - p->scroll_offset;
+        r = wlx_rect_intersect(r, p->view);
+        if (r.w <= 0.0f || r.h <= 0.0f) break;
     }
-    return false;
+}
+
+// The keyboard focus has moved to a widget: scroll to it, and look again in
+// the next frame, since the rects are those of the frame before and content
+// may have come or gone since. Nothing has to ask for that frame: one follows
+// a key press, a focus that moved and a changed picture anyway. A wheel in
+// this frame has the last word.
+static void wlx_focus_arrived(WLX_Context *ctx, const WLX_Candidate_List *prev, WLX_Id id) {
+    wlx_focus_scroll_to(ctx, prev, id);
+    ctx->interaction.focus_look_id = ctx->input.wheel_delta == 0.0f ? id : 0;
+}
+
+// The second look of wlx_focus_arrived. A press keeps the panels still.
+static void wlx_focus_look_again(WLX_Context *ctx, const WLX_Candidate_List *prev) {
+    WLX_Id id = ctx->interaction.focus_look_id;
+    ctx->interaction.focus_look_id = 0;
+    if (id == 0 || ctx->input.mouse_clicked) return;
+    if (id != ctx->interaction.focus_id && id != ctx->interaction.active_id) return;
+    wlx_focus_scroll_to(ctx, prev, id);
 }
 
 // Release the typing-focus holder (inputbox / editor) at frame begin: it
@@ -8229,10 +8339,7 @@ static inline void wlx_interaction_blur(WLX_Context *ctx, WLX_Interaction *resul
 // already (an input handler reported the press and the release in one frame)
 // would nothing bring the next.
 static bool wlx_focus_request_declared(const WLX_Context *ctx, const WLX_Candidate_List *prev) {
-    for (size_t i = 0; i < prev->count; i++) {
-        if (prev->items[i].id == ctx->interaction.focus_request_id) return true;
-    }
-    return false;
+    return wlx_candidate_find(prev, ctx->interaction.focus_request_id) != NULL;
 }
 
 static bool wlx_focus_request_waits(const WLX_Context *ctx, bool press_held) {
@@ -8338,6 +8445,7 @@ static void wlx_input_claims_flush(WLX_Context *ctx) {
 // (WLX_Input_State.keyboard_away) none of this runs: the ring and the typing
 // focus are dropped.
 static void wlx_arbitrate_focus_ring(WLX_Context *ctx, const WLX_Candidate_List *prev, bool press_held) {
+    wlx_focus_look_again(ctx, prev);
     // The keyboard is elsewhere (another control of a page the application
     // shares): no widget holds the keyboard focus in a frame that starts so.
     // A field being typed in lets go as a press elsewhere would make it, a
@@ -8366,6 +8474,7 @@ static void wlx_arbitrate_focus_ring(WLX_Context *ctx, const WLX_Candidate_List 
     // leaves both alone.
     if (wlx_focus_request_due(ctx, prev, press_held)) {
         wlx_focus_request_land(ctx);
+        wlx_focus_arrived(ctx, prev, ctx->interaction.focus_gained_id);
         if (wlx_is_key_actuated(ctx, WLX_KEY_TAB)) {
             ctx->interaction.tab_consumed = true;
         }
@@ -8409,6 +8518,7 @@ static void wlx_arbitrate_focus_ring(WLX_Context *ctx, const WLX_Candidate_List 
                     && ctx->interaction.active_id != next_id) {
                 wlx_interaction_release_focus_holder(ctx);
             }
+            wlx_focus_arrived(ctx, prev, next_id);
         }
     }
 }
@@ -8531,6 +8641,21 @@ static inline bool wlx_interaction_mouse_over(WLX_Context *ctx, WLX_Rect rect) {
     float mx = (float)ctx->input.mouse_x, my = (float)ctx->input.mouse_y;
     if (!wlx_rect_contains(rect, mx, my)) return false;
     return wlx_rect_contains(wlx_interaction_clip_rect(ctx, rect), mx, my);
+}
+
+// Whether scrolling shows some of a rect that is out of view now: it has to be
+// where the panel around it can bring it into view, and not cropped away by a
+// .clip layout inside the panel. What crops the panel is in its own view.
+static bool wlx_focus_can_show(const WLX_Context *ctx, WLX_Rect r) {
+    const WLX_Scroll_Panel_State *panel = wlx_layer_scroll_panel(ctx);
+    if (panel == NULL) return false;
+    for (size_t i = ctx->arena.layouts.count; i > ctx->clip_base.layouts_from; i--) {
+        const WLX_Layout *l = &wlx_pool_layouts(ctx)[i - 1];
+        if (l->owner == WLX_OWNER_SCROLL_PANEL) break;
+        if (l->clip_active) r = wlx_rect_intersect(r, l->clip_rect);
+    }
+    r = wlx_scroll_panel_reach(panel, r);
+    return r.w > 0.0f && r.h > 0.0f;
 }
 
 // Record the focus ring geometry at the focused widget's query: the rect
@@ -8689,10 +8814,7 @@ static inline void wlx_interaction_handle_keyboard(WLX_Context *ctx, WLX_Id id, 
 // Append one interactive query to this frame's candidate list (consumed by
 // next frame's ownership arbitration). Grow-and-reuse storage; a failed
 // grow drops the candidate and arbitration degrades gracefully.
-static inline void wlx_candidates_push(WLX_Context *ctx, WLX_Id id,
-                                       WLX_Rect rect, int layer,
-                                       WLX_Cursor_Shape cursor, bool focusable,
-                                       bool asks_focus, bool field) {
+static inline void wlx_candidates_push(WLX_Context *ctx, WLX_Interaction_Candidate cand) {
     WLX_Candidate_List *cur = &ctx->cands[ctx->cand_frame & 1];
     if (cur->count == cur->capacity) {
         size_t new_cap = cur->capacity == 0 ? WLX_GROW_INIT_CAP : cur->capacity * 2;
@@ -8704,9 +8826,7 @@ static inline void wlx_candidates_push(WLX_Context *ctx, WLX_Id id,
         cur->items = ni;
         cur->capacity = new_cap;
     }
-    cur->items[cur->count++] = (WLX_Interaction_Candidate){
-        .id = id, .rect = rect, .layer = layer, .cursor = (uint8_t)cursor,
-        .focusable = focusable, .asks_focus = asks_focus, .field = field };
+    cur->items[cur->count++] = cand;
 }
 
 // A widget that can hold the focus asks for it. The flag left on is one
@@ -8714,10 +8834,9 @@ static inline void wlx_candidates_push(WLX_Context *ctx, WLX_Id id,
 // already. One that was disabled or not queried then left no candidate, so it
 // asks anew. The latest request replaces one that is still waiting.
 static void wlx_focus_request(WLX_Context *ctx, WLX_Id id, bool field) {
-    const WLX_Candidate_List *prev = &ctx->cands[(ctx->cand_frame ^ 1) & 1];
-    for (size_t i = 0; i < prev->count; i++) {
-        if (prev->items[i].id == id && prev->items[i].asks_focus) return;
-    }
+    const WLX_Interaction_Candidate *before =
+        wlx_candidate_find(&ctx->cands[(ctx->cand_frame ^ 1) & 1], id);
+    if (before != NULL && before->asks_focus) return;
     ctx->interaction.focus_request_id = id;
     ctx->interaction.focus_request_field = field;
     ctx->interaction.focus_request_ring = ctx->interaction.focus_id != 0;
@@ -8770,12 +8889,12 @@ static inline WLX_Interaction wlx_get_interaction_for(WLX_Context *ctx, WLX_Rect
         bool holds_focus = !(flags & WLX_INTERACT_TAB_SKIP)
             && ((flags & WLX_INTERACT_FOCUS)
                 || ((flags & (WLX_INTERACT_CLICK | WLX_INTERACT_DRAG)) && (flags & WLX_INTERACT_KEYBOARD)));
-        // A Tab stop must also be visible somewhere: a widget scrolled out of
-        // its panel or cropped away by a .clip layout has an empty hit zone
-        // and is skipped, or keystrokes would reach an invisible widget. A
-        // request may come from out there: the application chose the widget
-        // and brings it into view.
-        bool focusable = holds_focus && crect.w > 0.0f && crect.h > 0.0f;
+        // A Tab stop must also be visible somewhere, or keystrokes would
+        // reach an invisible widget: in view now, or out of a scroll panel
+        // that scrolls to it when the focus arrives. A request may come from
+        // anywhere: the application chose the widget.
+        bool focusable = holds_focus
+            && ((crect.w > 0.0f && crect.h > 0.0f) || wlx_focus_can_show(ctx, rect));
         bool asks_focus = holds_focus && (flags & WLX_INTERACT_TAKE_FOCUS) != 0;
         bool field = (flags & WLX_INTERACT_FOCUS) != 0;
 #ifdef WLX_DEBUG
@@ -8785,9 +8904,13 @@ static inline WLX_Interaction wlx_get_interaction_for(WLX_Context *ctx, WLX_Rect
                 "with FOCUS, or with CLICK or DRAG together with KEYBOARD, and without TAB_SKIP");
         }
 #endif
-        wlx_candidates_push(ctx, id, crect, ctx->current_layer,
-            (flags & WLX_INTERACT_TEXT_CURSOR) ? WLX_CURSOR_IBEAM : WLX_CURSOR_ARROW,
-            focusable, asks_focus, field);
+        const WLX_Scroll_Panel_State *panel = wlx_layer_scroll_panel(ctx);
+        wlx_candidates_push(ctx, (WLX_Interaction_Candidate){
+            .id = id, .rect = crect, .full = rect,
+            .panel = panel != NULL ? panel->self : 0,
+            .layer = ctx->current_layer,
+            .cursor = (uint8_t)((flags & WLX_INTERACT_TEXT_CURSOR) ? WLX_CURSOR_IBEAM : WLX_CURSOR_ARROW),
+            .focusable = focusable, .asks_focus = asks_focus, .field = field });
         if (asks_focus) wlx_focus_request(ctx, id, field);
         // The keyboard-focused widget records its rect for the focus ring
         // and proves it is still declared (GC otherwise drops the focus).
@@ -20162,6 +20285,23 @@ typedef struct {
     float                   max_scroll;     // content_height - rect.h, clamped >= 0
 } WLX_Scroll_Panel_Call;
 
+// The panel around this one, and the part of this one's viewport that can be
+// seen: the .clip layouts up to that panel crop it, and so does what that panel
+// cannot bring into view. Called before the panel is pushed.
+static inline void wlx_scroll_panel_find_view(const WLX_Context *ctx, WLX_Scroll_Panel_State *state) {
+    const WLX_Scroll_Panel_State *outer = wlx_layer_scroll_panel(ctx);
+    WLX_Rect view = state->panel_rect;
+    for (size_t i = ctx->arena.layouts.count; i > ctx->clip_base.layouts_from; i--) {
+        const WLX_Layout *l = &wlx_pool_layouts(ctx)[i - 1];
+        if (l->owner == WLX_OWNER_SCROLL_PANEL) break;
+        if (l->clip_active) view = wlx_rect_intersect(view, l->clip_rect);
+    }
+    if (outer != NULL) view = wlx_scroll_panel_reach(outer, view);
+    state->view = view;
+    state->outer = outer != NULL ? outer->self : 0;
+    state->depth = outer != NULL ? outer->depth + 1 : 0;
+}
+
 // Common prologue for wlx_scroll_panel_begin_impl: pushes id, resolves opt, resolves
 // rects, fetches and initialises persistent state, contributes to parent, saves and
 // updates auto-scroll context, detects hover, and pushes onto the scroll-panel stack.
@@ -20193,6 +20333,9 @@ static inline WLX_Scroll_Panel_Call wlx_scroll_panel_open(
     state->auto_height = (content_height < 0);
     state->panel_rect = wr;
     state->wheel_scroll_speed = opt->wheel_scroll_speed;
+    state->self = persistent.id;
+    state->follow_focus = opt->follow_focus;
+    wlx_scroll_panel_find_view(ctx, state);
 
     // The panel reports its viewport to its parent as a widget reports
     // itself: its height, or its cell, with its slot padding where the
@@ -20263,6 +20406,7 @@ WLXDEF void wlx_scroll_panel_begin_impl(WLX_Context *ctx, float content_height, 
     // Clamp scroll offset.
     if (call.state->scroll_offset < 0) call.state->scroll_offset = 0;
     if (call.state->scroll_offset > call.max_scroll) call.state->scroll_offset = call.max_scroll;
+    call.state->drawn_offset = call.state->scroll_offset;
 
     // Recompute scrollbar position after drag may have changed scroll_offset.
     if (sb_visible) {

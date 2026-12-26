@@ -444,13 +444,23 @@ Every operable widget can be reached and driven without a pointer.
 declaration order (wrapping at both ends): buttons, checkboxes, toggles,
 radios, dropdowns, menu buttons, sliders, inputboxes, textareas, and the
 editor are Tab stops; separators, labels, progress bars, scrollbars,
-disabled widgets, and widgets whose hit zone is clipped away entirely (scrolled out of a panel or
-cropped by a `.clip` layout) are skipped. When a popup (menu, dropdown list)
+disabled widgets, and widgets a `.clip` layout crops away entirely are skipped.
+When a popup (menu, dropdown list)
 is open, Tab cycles only inside it; Escape closes it. While a widget holds the ring, an accent
 outline is drawn around its visible part, kept inside the viewport or `.clip`
 layout that crops it (`theme->accent`; thickness and gap are
 `WLX_FOCUS_RING_THICKNESS` / `WLX_FOCUS_RING_GAP`, overridable before
 include).
+
+**A scroll panel follows the focus.** A widget scrolled out of view is a Tab stop
+too: the panel scrolls to it as the ring arrives, as little as needed, and so do
+the panels around it. A widget taller than the panel shows its top. A click
+scrolls nothing, and the wheel may take the focused widget out of view again. The
+next Tab still goes on from there. With `.follow_focus = false` a panel stays
+where it is, and Tab skips what is out of view in it. Rows that are not built, as
+in a [clipped list](#wlx_list_clipper_begin--wlx_list_clipper_end), do not exist for Tab: one by one it reaches
+them all, but going around from the first row it lands on the last one that is
+built.
 
 **In a web page shared with other content** (an iframe, or HTML beside the
 canvas), the ring wraps no more: Tab past the last stop and Shift-Tab before
@@ -612,9 +622,10 @@ void viewer(WLX_Context *ctx, Viewer *v) {
 - **A field gets its caret, not the outline,** as with a click, unless the outline
   is already showing. A button, checkbox or slider shows the outline, since it
   has no other focus.
-- **A widget scrolled out of view or behind an open popup gets the focus too.**
-  Bring it into view yourself. Until then it is not in Tab's round, and the next
-  Tab starts at the first widget.
+- **A widget scrolled out of view gets the focus too, and its panel scrolls to
+  it.** In a panel with `.follow_focus = false`, or behind an open popup, showing it
+  is your part. Until then it is not in Tab's round, and the next Tab starts at the
+  first widget.
 - The caret goes to the end of a field's text; nothing is selected. An editor
   keeps its caret and its view.
 
@@ -2578,6 +2589,7 @@ In `WLX_Scroll_Panel_Opt`:
 | `scrollbar_width` | `float` | `WLX_UNSET` | Width of the scrollbar. unset = theme default |
 | `wheel_scroll_speed` | `float` | `20.0` | Pixels scrolled per mouse wheel tick. `0` reads as 20 |
 | `show_scrollbar` | `bool` | `true` | Whether to draw the scrollbar |
+| `follow_focus` | `bool` | `true` | Widgets scrolled out of view are Tab stops, and the panel scrolls to the widget the keyboard focus moves to. `false` = the panel stays, and Tab skips what is out of view. See [Keyboard operation](#keyboard-operation) |
 | `border_color` | `WLX_Color` | `{0}` | Panel border color. `{0}` = theme `border` |
 | `border_width` | `float` | `WLX_UNSET` | Panel border width. unset = theme `border_width` |
 | `roundness` | `float` | `WLX_UNSET` | Corner rounding of the panel's fill and border. Unset = `0`, square (not the theme's roundness). The scissor stays rectangular, so scrolled content can draw past a rounded corner; `corner_radius` behaves the same |
@@ -2681,7 +2693,8 @@ above/below the viewport — use it to keep a margin of pre-built rows).
 **Caveat:** rows outside `[first, last)` are not produced, so they get no ids,
 interactions, or persistent state that frame. Do not place stateful or
 interactive widgets in virtualized rows expecting per-frame execution, or widen
-the range with `overscan`.
+the range with `overscan`. Tab goes through all rows one by one, since the panel
+scrolls the next one into view; it cannot jump to a row that is not built.
 
 To additionally trim over-drawn bounded fills/borders elsewhere, enable
 `wlx_set_cull_offscreen(ctx, true)`. Note that text is never culled, so the
