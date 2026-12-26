@@ -704,6 +704,10 @@ inside has the option too, the outermost one counts.
   or menu needs none. A text field that is being typed in below keeps the arrows it
   uses.
 
+**With a gamepad.** On Raylib, one call turns the D-pad and the left stick into these
+arrows, A into Enter and B into Escape:
+[`wlx_raylib_set_gamepad_nav`](API_REFERENCE.md#wlx_raylib_set_gamepad_nav).
+
 ## Disabled state
 
 Wollix exposes a single first-class disabled-state contract that covers

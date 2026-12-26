@@ -1,6 +1,6 @@
 // test_adapter_raylib.c - the Raylib adapter's input path,
-// wlx_raylib_wait_frame, its text draw, its rounded outline and its
-// clipboard cap against a Raylib stand-in.
+// wlx_raylib_wait_frame, the gamepad as keys, its text draw, its rounded
+// outline and its clipboard cap against a Raylib stand-in.
 //
 // Raylib's PollInputEvents erases what the poll before it brought: press
 // edges, repeat flags, the wheel, the character queue, a close request, a
@@ -40,6 +40,7 @@ enum {
     EV_KEY_DOWN, EV_KEY_UP, EV_KEY_REPEAT, EV_CHAR, EV_BUTTON_DOWN, EV_BUTTON_UP,
     EV_MOVE, EV_WHEEL, EV_CLOSE, EV_RESIZE, EV_FOCUS, EV_SCALE,
     EV_OTHER,   // a window event Wollix has no use for (an expose, a move)
+    EV_PAD_DOWN, EV_PAD_UP, EV_STICK, EV_PAD_THERE,   // gamepad 0's; they do not end a blocking poll
 };
 
 typedef struct {
@@ -73,6 +74,8 @@ static struct {
     int      polls, blocking_polls;
     bool     stuck;           // a blocking poll with nothing left to wake it
     double   longest_sleep;
+    struct { bool there, down[32]; float x, y; } pads[2];
+    int      pad_calls;       // calls of any gamepad function
 } rl;
 
 static void rl_reset(void) {
@@ -108,6 +111,10 @@ static void rl_deliver(const RL_Event *e) {
         case EV_RESIZE:      rl.resized = true; break;
         case EV_FOCUS:       rl.focused = e->a != 0; break;
         case EV_SCALE:       rl.dpi = e->x; break;
+        case EV_PAD_DOWN:    rl.pads[0].down[e->a] = true; break;
+        case EV_PAD_UP:      rl.pads[0].down[e->a] = false; break;
+        case EV_STICK:       rl.pads[0].x = e->x; rl.pads[0].y = e->y; break;
+        case EV_PAD_THERE:   rl.pads[0].there = e->a != 0; break;
         default: break;
     }
 }
@@ -115,6 +122,7 @@ static void rl_deliver(const RL_Event *e) {
 // What the real poll does first: everything the previous poll brought goes.
 void PollInputEvents(void) {
     rl.polls++;
+    if (rl.clock > 600.0) { fprintf(stderr, "a wait that nothing ends\n"); exit(2); }
     memcpy(rl.key_prev, rl.key_down, sizeof rl.key_prev);
     memset(rl.key_repeat, 0, sizeof rl.key_repeat);
     memcpy(rl.button_prev, rl.button_down, sizeof rl.button_prev);
@@ -127,8 +135,10 @@ void PollInputEvents(void) {
 
     if (rl.event_waiting) {
         rl.blocking_polls++;
-        if (rl.event_next >= rl.event_count) { rl.stuck = true; return; }
-        if (rl.events[rl.event_next].at > rl.clock) rl.clock = rl.events[rl.event_next].at;
+        int wakes = rl.event_next;
+        while (wakes < rl.event_count && rl.events[wakes].kind >= EV_PAD_DOWN) wakes++;
+        if (wakes >= rl.event_count) { rl.stuck = true; return; }
+        if (rl.events[wakes].at > rl.clock) rl.clock = rl.events[wakes].at;
     }
     while (rl.event_next < rl.event_count && rl.events[rl.event_next].at <= rl.clock) {
         rl_deliver(&rl.events[rl.event_next++]);
@@ -153,6 +163,19 @@ Vector2 GetMouseDelta(void) {
     return (Vector2){ rl.mouse.x - rl.mouse_prev.x, rl.mouse.y - rl.mouse_prev.y };
 }
 Vector2 GetMouseWheelMoveV(void)  { return rl.wheel; }
+
+// Raylib answers for a gamepad that is connected, whatever window is in front.
+bool IsGamepadAvailable(int g) {
+    rl.pad_calls++;
+    return g >= 0 && g < 2 && rl.pads[g].there;
+}
+bool IsGamepadButtonDown(int g, int button) {
+    return IsGamepadAvailable(g) && button >= 0 && button < 32 && rl.pads[g].down[button];
+}
+float GetGamepadAxisMovement(int g, int axis) {
+    if (!IsGamepadAvailable(g)) return 0.0f;
+    return axis == GAMEPAD_AXIS_LEFT_X ? rl.pads[g].x : axis == GAMEPAD_AXIS_LEFT_Y ? rl.pads[g].y : 0.0f;
+}
 
 // EndDrawing: the frame's work and its pacing, Raylib's frame time, then
 // Raylib's own poll. Raylib measures its frame time here, from one
@@ -1937,6 +1960,505 @@ TEST(raylib_clipboard_get_is_capped) {
     ASSERT_EQ_STR(wlx_raylib_clipboard_get(NULL), "");
 }
 
+// ============================================================================
+// Gamepad as keys
+// ============================================================================
+
+// A loop over an .arrow_nav column of four custom widgets that notes every key
+// a frame is told of: "Down", "Down~" for a repeat, "S-Tab" with Shift, "C-"
+// with Ctrl; also typed text, "h", and a click or the wheel, "click", "wheel".
+static struct {
+    WLX_Context ctx;
+    char   log[1024];
+    double at[64];
+    int    count, frames;
+    int    ring, clicks;
+    bool   by_key;           // of the last click
+    bool   helper;
+    bool   every;            // switched on again before every frame
+    float  request;
+} rg;
+
+static void rg_note(const char *name, bool repeat) {
+    uint32_t m = rg.ctx.input.modifiers;
+    char one[40];
+    snprintf(one, sizeof one, "%s%s%s%s%s", rg.log[0] ? " " : "", m & WLX_MOD_CTRL ? "C-" : "",
+             m & WLX_MOD_SHIFT ? "S-" : "", name, repeat ? "~" : "");
+    strncat(rg.log, one, sizeof rg.log - strlen(rg.log) - 1);
+    if (rg.count < 64) rg.at[rg.count] = rl.clock;
+    rg.count++;
+}
+
+static void rg_input(WLX_Context *ctx) {
+    static const struct { WLX_Key_Code key; const char *name; } keys[] = {
+        { WLX_KEY_UP, "Up" }, { WLX_KEY_DOWN, "Down" }, { WLX_KEY_LEFT, "Left" }, { WLX_KEY_RIGHT, "Right" },
+        { WLX_KEY_ENTER, "Enter" }, { WLX_KEY_ESCAPE, "Escape" }, { WLX_KEY_TAB, "Tab" }, { WLX_KEY_F, "F" },
+    };
+    wlx_process_raylib_input(ctx);
+    for (int i = 0; i < 8; i++) {
+        if (ctx->input.keys_pressed[keys[i].key]) rg_note(keys[i].name, false);
+        if (ctx->input.keys_repeated[keys[i].key]) rg_note(keys[i].name, true);
+    }
+    if (ctx->input.text_input[0]) rg_note(ctx->input.text_input, false);
+    if (ctx->input.mouse_clicked || ctx->input.mouse_right_clicked || ctx->input.mouse_middle_clicked) rg_note("click", false);
+    if (ctx->input.wheel_delta != 0.0f || ctx->input.wheel_delta_x != 0.0f) rg_note("wheel", false);
+}
+
+static void rg_frame(void) {
+    WLX_Context *ctx = &rg.ctx;
+    if (rg.every) wlx_raylib_set_gamepad_nav(0, (WLX_Gamepad_Nav_Opt){0});
+    wlx_begin(ctx, (WLX_Rect){ 0, 0, 400, 300 }, rg_input);
+    wlx_layout_begin(ctx, 1, WLX_VERT, .arrow_nav = true);
+    rg.ring = -1;
+    for (int i = 0; i < 4; i++) {
+        WLX_Rect r = { 0, 30.0f * (float)i, 200, 30 };
+        wlx_push_id(ctx, (size_t)i + 1);
+        WLX_Interaction hit = wlx_get_interaction(ctx, r, WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD);
+        wlx_pop_id(ctx);
+        if (wlx_focused_id(ctx) == hit.id) rg.ring = i;
+        if (hit.clicked) { rg.clicks++; rg.by_key = hit.by_key; }
+    }
+    wlx_layout_end(ctx);
+    wlx_end(ctx);
+    rg.frames++;
+    if (rg.request > 0.0f) wlx_request_frame_after(ctx, rg.request);
+    rl_end_drawing();
+    if (rg.helper) wlx_raylib_wait_frame(ctx);
+}
+
+static void rg_frames(int n) { while (n-- > 0) rg_frame(); }
+
+// Forgets what was noted; the time of the next note counts from here.
+static double rg_clear(void) {
+    rg.log[0] = '\0';
+    rg.count = rg.frames = rg.clicks = 0;
+    return rl.clock;
+}
+
+// Gamepad 0 connected and switched on, two quiet frames.
+static void rg_init(void) {
+    rl_reset();
+    memset(&g_wlx_raylib_gamepad, 0, sizeof g_wlx_raylib_gamepad);
+    memset(&rg, 0, sizeof rg);
+    ra_ctx_init(&rg.ctx);
+    rl.mouse = rl.mouse_prev = (Vector2){ -50, -50 };
+    rl.pads[0].there = true;
+    wlx_raylib_set_gamepad_nav(0, (WLX_Gamepad_Nav_Opt){0});
+    rg_frames(2);
+    (void)rg_clear();
+}
+static void rg_done(void) { wlx_context_destroy(&rg.ctx); }
+
+// A button down for a frame and up again.
+static void rg_tap(int button) {
+    rl_push(rl.clock, EV_PAD_DOWN, button, 0, 0);
+    PollInputEvents();
+    rg_frame();
+    rl_push(rl.clock, EV_PAD_UP, button, 0, 0);
+    rg_frames(2);
+}
+
+enum {
+    PAD_UP = GAMEPAD_BUTTON_LEFT_FACE_UP, PAD_DOWN = GAMEPAD_BUTTON_LEFT_FACE_DOWN,
+    PAD_LEFT = GAMEPAD_BUTTON_LEFT_FACE_LEFT, PAD_RIGHT = GAMEPAD_BUTTON_LEFT_FACE_RIGHT,
+    PAD_A = GAMEPAD_BUTTON_RIGHT_FACE_DOWN, PAD_B = GAMEPAD_BUTTON_RIGHT_FACE_RIGHT,
+    PAD_L1 = GAMEPAD_BUTTON_LEFT_TRIGGER_1, PAD_R1 = GAMEPAD_BUTTON_RIGHT_TRIGGER_1,
+};
+
+TEST(raylib_gamepad_presses_keys) {
+    static const struct { int button; const char *key; } map[] = {
+        { PAD_UP, "Up" }, { PAD_DOWN, "Down" }, { PAD_LEFT, "Left" }, { PAD_RIGHT, "Right" },
+        { PAD_A, "Enter" }, { PAD_B, "Escape" }, { PAD_L1, "S-Tab" }, { PAD_R1, "Tab" },
+    };
+    for (int button = 0; button <= GAMEPAD_BUTTON_RIGHT_THUMB; button++) {
+        rg_init();
+        const char *want = "";
+        for (int i = 0; i < 8; i++) if (map[i].button == button) want = map[i].key;
+        rl_push(rl.clock, EV_PAD_DOWN, button, 0, 0);
+        rg_frames(20);                          // held for a third of a second: one press
+        ASSERT_EQ_STR(want, rg.log);
+        rg_done();
+    }
+    // It works the widgets: the first arrow shows the ring, the next move it,
+    // and A clicks, which counts as a key.
+    rg_init();
+    rg_tap(PAD_DOWN);
+    ASSERT_EQ_INT(0, rg.ring);
+    rg_tap(PAD_DOWN);
+    rg_tap(PAD_R1);
+    ASSERT_EQ_INT(2, rg.ring);
+    rg_tap(PAD_L1);
+    ASSERT_EQ_INT(1, rg.ring);
+    rg_tap(PAD_A);
+    ASSERT_EQ_INT(1, rg.clicks);
+    ASSERT_TRUE(rg.by_key);
+    rg_tap(PAD_B);
+    ASSERT_EQ_INT(-1, rg.ring);
+    // The shoulder buttons switched off. Held while they are switched on
+    // again, they still do nothing.
+    (void)rg_clear();
+    wlx_raylib_set_gamepad_nav(0, (WLX_Gamepad_Nav_Opt){ .no_shoulders = true });
+    rg_tap(PAD_L1);
+    rg_tap(PAD_R1);
+    rg_tap(PAD_DOWN);
+    rl_push(rl.clock, EV_PAD_DOWN, PAD_R1, 0, 0);
+    rg_frames(2);
+    wlx_raylib_set_gamepad_nav(0, (WLX_Gamepad_Nav_Opt){0});
+    rg_frames(2);
+    ASSERT_EQ_STR("Down", rg.log);
+    rl_push(rl.clock, EV_PAD_UP, PAD_R1, 0, 0);
+    rg_frames(2);
+    rg_tap(PAD_R1);
+    ASSERT_EQ_STR("Down Tab", rg.log);
+    rg_done();
+}
+
+// Switched off, which is the default, Raylib is not asked about gamepads.
+TEST(raylib_gamepad_off_is_not_looked_at) {
+    for (int way = 0; way < 2; way++) {
+        rg_init();
+        if (way == 0) memset(&g_wlx_raylib_gamepad, 0, sizeof g_wlx_raylib_gamepad);
+        else wlx_raylib_set_gamepad_nav(-1, (WLX_Gamepad_Nav_Opt){0});
+        rl.pad_calls = 0;
+        rg.helper = true;
+        rl_push(rl.clock, EV_PAD_DOWN, PAD_DOWN, 0, 0);
+        rl_push(rl.clock + 1.0, EV_STICK, 0, 0.0f, 1.0f);
+        rl_push(rl.clock + 2.0, EV_KEY_DOWN, KEY_F, 0, 0);
+        rl_push(rl.clock + 3.0, EV_OTHER, 0, 0, 0);
+        double until = rl.clock + 3.0;
+        while (rl.clock < until && rg.frames < 100) rg_frame();
+        ASSERT_EQ_STR("F", rg.log);
+        ASSERT_EQ_INT(0, rl.pad_calls);
+        ASSERT_TRUE(rl.blocking_polls > 0);
+        ASSERT_TRUE(rg.frames < 10);
+        rg_done();
+    }
+}
+
+// The times of the steps of a held direction, against a delay and an interval;
+// a step comes with the first frame after its time.
+static void rg_check_steps(double from, double delay, double interval, int steps) {
+    ASSERT_EQ_INT(steps, rg.count);
+    for (int i = 0; i < steps; i++) {
+        double due = i == 0 ? 0.0 : delay + interval * (i - 1), at = rg.at[i] - from;
+        ASSERT_TRUE(at >= due - 1e-6 && at <= due + 2.0 * RL_FRAME + 1e-6);
+    }
+}
+
+TEST(raylib_gamepad_directions_repeat) {
+    double from;
+    for (int every = 0; every < 2; every++) {
+        rg_init();
+        rg.every = every != 0;
+        from = rg_clear();
+        rl_push(from, EV_PAD_DOWN, PAD_DOWN, 0, 0);
+        rl_push(from + 0.93, EV_PAD_UP, PAD_DOWN, 0, 0);
+        rg_frames(120);
+        ASSERT_EQ_STR("Down Down~ Down~ Down~ Down~ Down~", rg.log);    // 0, .40, .52, .64, .76, .88
+        rg_check_steps(from, 0.40, 0.12, 6);
+        if (!every) rg_done();
+    }
+    rg.every = false;
+    // The stick repeats as the D-pad does; other times.
+    wlx_raylib_set_gamepad_nav(0, (WLX_Gamepad_Nav_Opt){ .repeat_delay = 0.2f, .repeat_interval = 0.05f });
+    from = rg_clear();
+    rl_push(from, EV_STICK, 0, -0.9f, 0.0f);
+    rl_push(from + 0.45, EV_STICK, 0, 0.0f, 0.0f);
+    rg_frames(60);
+    ASSERT_EQ_STR("Left Left~ Left~ Left~ Left~ Left~", rg.log);
+    rg_check_steps(from, 0.2, 0.05, 6);
+    // A stall while it is held is one step, and the next is an interval away.
+    wlx_raylib_set_gamepad_nav(0, (WLX_Gamepad_Nav_Opt){0});
+    (void)rg_clear();
+    rl_push(rl.clock, EV_PAD_DOWN, PAD_UP, 0, 0);
+    rg_frames(2);
+    ASSERT_EQ_STR("Up", rg.log);
+    rl.clock += 2.0;
+    from = rl.clock;
+    rg_frames(6);
+    ASSERT_EQ_STR("Up Up~", rg.log);
+    rg_frames(4);
+    ASSERT_EQ_STR("Up Up~ Up~", rg.log);
+    ASSERT_TRUE(rg.at[2] - rg.at[1] >= 0.12 - 1e-6);
+    // Two directions held: each repeats, one a frame.
+    rl_push(rl.clock, EV_PAD_UP, PAD_UP, 0, 0);
+    rg_frames(2);
+    (void)rg_clear();
+    rl_push(rl.clock, EV_PAD_DOWN, PAD_UP, 0, 0);
+    rl_push(rl.clock, EV_PAD_DOWN, PAD_LEFT, 0, 0);
+    rg_frames(28);
+    ASSERT_EQ_STR("Up Left Up~ Left~", rg.log);
+    ASSERT_TRUE(rg.at[3] > rg.at[2]);
+    rg_done();
+}
+
+TEST(raylib_gamepad_presses_of_one_poll_are_frames) {
+    rg_init();
+    rl_push(rl.clock, EV_PAD_DOWN, PAD_A, 0, 0);
+    rl_push(rl.clock, EV_PAD_DOWN, PAD_DOWN, 0, 0);
+    PollInputEvents();
+    rg_frame();
+    ASSERT_EQ_STR("Down", rg.log);
+    rg_frame();
+    ASSERT_EQ_STR("Down Enter", rg.log);
+    ASSERT_EQ_INT(1, rg.clicks);                // what the ring came to
+    rg_done();
+    // Beside typing: both arrive.
+    rg_init();
+    rl_push(rl.clock, EV_PAD_DOWN, PAD_DOWN, 0, 0);
+    rl_push(rl.clock, EV_KEY_DOWN, KEY_F, 0, 0);
+    rl_push(rl.clock, EV_CHAR, 'f', 0, 0);
+    rg_frames(5);
+    ASSERT_EQ_STR("F f Down", rg.log);
+    rg_done();
+}
+
+TEST(raylib_gamepad_stick_is_one_direction) {
+    // Turned from down to the right: one change, at or after the middle.
+    rg_init();
+    for (int deg = 0; deg <= 90; deg += 3) {
+        float a = (float)deg * 3.14159265f / 180.0f;
+        rl_push(rl.clock, EV_STICK, 0, 0.9f * sinf(a), 0.9f * cosf(a));
+        rg_frame();
+        if (deg == 45) ASSERT_EQ_STR("Down", rg.log);
+    }
+    rg_frame();
+    ASSERT_EQ_STR("Down Right", rg.log);
+    rg_done();
+    // Held at the middle between two, trembling: the first one stays.
+    rg_init();
+    rl_push(rl.clock, EV_STICK, 0, 0.5f, -0.7f);
+    rg_frame();
+    for (int i = 0; i < 20; i++) {
+        float d = (i & 1) ? 0.03f : -0.03f;
+        rl_push(rl.clock, EV_STICK, 0, 0.6f + d, -0.6f + d);
+        rg_frame();
+    }
+    ASSERT_EQ_STR("Up", rg.log);
+    rg_done();
+    // Trembling where a direction begins: one press. Back to the middle, it
+    // can press again.
+    static const float limits[] = { 0.0f, 0.8f };
+    for (int i = 0; i < 2; i++) {
+        float limit = i ? limits[i] : 0.5f;
+        rg_init();
+        wlx_raylib_set_gamepad_nav(0, (WLX_Gamepad_Nav_Opt){ .stick_threshold = limits[i] });
+        rl_push(rl.clock, EV_STICK, 0, 0.0f, limit - 0.02f);
+        rg_frames(3);
+        ASSERT_EQ_STR("", rg.log);
+        for (int j = 0; j < 20; j++) {
+            rl_push(rl.clock, EV_STICK, 0, 0.0f, limit + ((j & 1) ? -0.02f : 0.02f));
+            rg_frame();
+        }
+        ASSERT_EQ_STR("Down", rg.log);
+        rl_push(rl.clock, EV_STICK, 0, 0.0f, limit * 0.7f);
+        rg_frames(2);
+        rl_push(rl.clock, EV_STICK, 0, 0.0f, -limit - 0.02f);
+        rg_frames(2);
+        ASSERT_EQ_STR("Down Up", rg.log);
+        rg_done();
+    }
+}
+
+// Modifiers held on the keyboard are not the gamepad's, and a repeat does not
+// take them from a click, the wheel or a key: it waits for the frame after.
+TEST(raylib_gamepad_and_modifiers) {
+    rg_init();
+    rl_push(rl.clock, EV_KEY_DOWN, KEY_LEFT_CONTROL, 0, 0);
+    rl_push(rl.clock, EV_KEY_DOWN, KEY_LEFT_SHIFT, 0, 0);
+    rg_frames(2);
+    double from = rl.clock;
+    rl_push(from, EV_PAD_DOWN, PAD_DOWN, 0, 0);
+    rg_frames(30);
+    ASSERT_EQ_STR("Down Down~", rg.log);
+    rg_done();
+
+    // What happens in the very frame the repeat is due in.
+    static const struct { int kind, a; float x, y; const char *log; } with[] = {
+        { EV_BUTTON_DOWN, MOUSE_BUTTON_LEFT, 0, 0, "Down C-click Down~" }, { EV_BUTTON_DOWN, MOUSE_BUTTON_RIGHT, 0, 0, "Down C-click Down~" },
+        { EV_BUTTON_DOWN, MOUSE_BUTTON_MIDDLE, 0, 0, "Down C-click Down~" }, { EV_WHEEL, 0, 0, 1.0f, "Down C-wheel Down~" },
+        { EV_WHEEL, 0, 1.0f, 0, "Down C-wheel Down~" }, { EV_KEY_DOWN, KEY_F, 0, 0, "Down C-F Down~" },
+        { EV_CHAR, 'x', 0, 0, "Down C-x Down~" }, { EV_KEY_REPEAT, KEY_F, 0, 0, "Down C-F~ Down~" },
+    };
+    // And in the poll after it: nothing, the direction let go, the window sent
+    // to the back.
+    static const int then[] = { EV_OTHER, EV_PAD_UP, EV_FOCUS };
+    for (int i = 0; i < 8; i++) {
+        for (int next = 0; next < 3; next++) {
+            rg_init();
+            rl_push(rl.clock, EV_KEY_DOWN, KEY_LEFT_CONTROL, 0, 0);
+            rg_frames(2);
+            rl_push(rl.clock, EV_PAD_DOWN, PAD_DOWN, 0, 0);
+            rg_frames(2);
+            ASSERT_EQ_STR("Down", rg.log);
+            double due = g_wlx_raylib_gamepad.next[WLX_RAYLIB_PAD_DOWN];
+            while (rl.clock + RL_FRAME < due) rg_frame();
+            // The poll at the end of this frame is the first after the time.
+            rl_push(rl.clock + 0.5 * RL_FRAME, with[i].kind, with[i].a, with[i].x, with[i].y);
+            rl_push(rl.clock + 1.5 * RL_FRAME, then[next], next == 1 ? PAD_DOWN : 0, 0, 0);
+            rg_frames(5);
+            // Let go or in the background, the step that waited does not come.
+            char want[64];
+            snprintf(want, sizeof want, "%s", with[i].log);
+            if (next > 0) want[strlen(want) - strlen(" Down~")] = '\0';
+            ASSERT_EQ_STR(want, rg.log);
+            rg_done();
+        }
+    }
+    // A key that repeats on the keyboard in every other frame does not stop it.
+    rg_init();
+    rl_push(rl.clock, EV_PAD_DOWN, PAD_DOWN, 0, 0);
+    for (int i = 0; i < 44; i++) {
+        if (i & 1) rl_push(rl.clock, EV_KEY_REPEAT, KEY_X, 0, 0);
+        rg_frame();
+    }
+    ASSERT_EQ_STR("Down Down~ Down~ Down~", rg.log);
+    rg_done();
+}
+
+// What is held as the gamepad comes into play does nothing until it is let go.
+TEST(raylib_gamepad_held_from_before_does_nothing) {
+    enum { ON, OTHER, PLUGGED, FRONT, REBOUND, WAYS };
+    for (int way = 0; way < WAYS; way++) {
+        for (int stick = 0; stick < 2; stick++) {
+            rg_init();
+            int pad = way == OTHER ? 1 : 0;
+            if (way == ON) wlx_raylib_set_gamepad_nav(-1, (WLX_Gamepad_Nav_Opt){0});
+            if (way == OTHER) rl.pads[1].there = true;
+            if (way == PLUGGED) rl.pads[0].there = false;
+            if (way == FRONT) rl_push(rl.clock, EV_FOCUS, 0, 0, 0);
+            rg_frames(2);
+            if (way == REBOUND) {
+                // A press taken for the context bound before.
+                rl.pads[0].down[PAD_DOWN] = true;
+                PollInputEvents();
+                (void)wlx_raylib_look_at_gamepad();
+                ASSERT_EQ_INT(1, g_wlx_raylib_frame.keys.press_count);
+                WLX_Backend mock = rg.ctx.backend;
+                wlx_context_init_raylib(&rg.ctx);
+                rg.ctx.backend = mock;
+            }
+            if (stick) rl.pads[pad].y = 1.0f; else rl.pads[pad].down[PAD_DOWN] = true;
+            rl.pads[pad].down[PAD_A] = true;
+            if (way != REBOUND) rg_frames(2);
+            if (way == ON) wlx_raylib_set_gamepad_nav(0, (WLX_Gamepad_Nav_Opt){0});
+            if (way == OTHER) wlx_raylib_set_gamepad_nav(1, (WLX_Gamepad_Nav_Opt){0});
+            if (way == PLUGGED) rl.pads[0].there = true;
+            if (way == FRONT) rl_push(rl.clock, EV_FOCUS, 1, 0, 0);
+            for (int i = 0; i < 60; i++) {
+                rg_frame();
+                wlx_raylib_set_gamepad_nav(pad, (WLX_Gamepad_Nav_Opt){0});      // in every frame: starts nothing over
+            }
+            ASSERT_EQ_STR("", rg.log);
+            rl.pads[pad].y = 0.0f;
+            rl.pads[pad].down[PAD_DOWN] = rl.pads[pad].down[PAD_A] = false;
+            rg_frames(2);
+            rl.pads[pad].down[PAD_A] = true;
+            rg_frames(2);
+            rl.pads[pad].down[PAD_DOWN] = true;
+            rg_frames(2);
+            ASSERT_EQ_STR("Enter Down", rg.log);
+            rg_done();
+        }
+    }
+    // A stick that rests short of the threshold is not held, whatever it did
+    // before: past the threshold it presses.
+    for (int way = 0; way < 2; way++) {
+        rg_init();
+        if (way == 0) {
+            wlx_zero_struct(g_wlx_raylib_gamepad);      // as at start-up
+        } else {
+            rl.pads[0].y = 1.0f;
+            rg_frames(2);
+            rl_push(rl.clock, EV_FOCUS, 0, 0, 0);
+            rg_frames(2);
+        }
+        rl.pads[0].y = 0.45f;
+        rg_frames(2);
+        wlx_raylib_set_gamepad_nav(0, (WLX_Gamepad_Nav_Opt){0});
+        rl_push(rl.clock, EV_FOCUS, 1, 0, 0);
+        rg_frames(3);
+        ASSERT_EQ_STR(way == 0 ? "" : "Down", rg.log);
+        rl.pads[0].y = 0.6f;
+        rg_frames(3);
+        ASSERT_EQ_STR(way == 0 ? "Down" : "Down Down", rg.log);
+        rg_done();
+    }
+    // In the background nothing counts, a repeat that was due included.
+    rg_init();
+    rl_push(rl.clock, EV_PAD_DOWN, PAD_DOWN, 0, 0);
+    rg_frames(2);
+    rl_push(rl.clock, EV_FOCUS, 0, 0, 0);
+    rg_frames(60);
+    rg_tap(PAD_A);
+    rl_push(rl.clock, EV_FOCUS, 1, 0, 0);
+    rg_frames(60);
+    ASSERT_EQ_STR("Down", rg.log);
+    rg_done();
+    // Unplugged for good, it is quiet, and so is a number no gamepad has.
+    rg_init();
+    rl_push(rl.clock, EV_PAD_DOWN, PAD_DOWN, 0, 0);
+    rg_frames(2);
+    rl.pads[0].there = false;
+    rg_frames(60);
+    wlx_raylib_set_gamepad_nav(7, (WLX_Gamepad_Nav_Opt){0});
+    rl.pads[0].there = true;
+    rg_frames(60);
+    ASSERT_EQ_STR("Down", rg.log);
+    rg_done();
+}
+
+// The wait looks at the gamepad while there is one to look at, and blocks, as
+// it always did, while there is none.
+TEST(raylib_wait_watches_the_gamepad) {
+    enum { WATCHED, SCHEDULED, OFF, AWAY, BACK, UNPLUGGED, CASES };
+    for (int c = 0; c < CASES; c++) {
+        rg_init();
+        if (c == SCHEDULED) rg.request = 2.0f;
+        if (c == OFF) wlx_raylib_set_gamepad_nav(-1, (WLX_Gamepad_Nav_Opt){0});
+        if (c == AWAY) rl.pads[0].there = false;
+        if (c == BACK) rl.focused = false;
+        rg_frames(6);
+        ASSERT_TRUE(wlx_frame_delay(&rg.ctx) != 0.0f);
+        rg.helper = true;
+        double from = rg_clear();
+        rl.blocking_polls = 0;
+        int polls = rl.polls;
+        if (c == UNPLUGGED) rl_push(from + 0.5, EV_PAD_THERE, 0, 0, 0);
+        rl_push(from + 1.0, EV_PAD_DOWN, PAD_DOWN, 0, 0);
+        rl_push(from + 1.5, EV_PAD_UP, PAD_DOWN, 0, 0);
+        rl_push(from + 3.0, EV_KEY_DOWN, KEY_F, 0, 0);          // ends the last wait
+        while (rl.clock < from + 1.9 && rg.frames < 100) rg_frame();
+        ASSERT_FALSE(rl.event_waiting);
+        ASSERT_TRUE(rg.frames < 12);
+        if (c <= SCHEDULED) {
+            // A press and one repeat, each within a slice of its time.
+            ASSERT_EQ_STR("Down Down~", rg.log);
+            ASSERT_TRUE(rg.at[0] - from >= 1.0 && rg.at[0] - from < 1.0 + 1.5 / 240.0);
+            ASSERT_TRUE(rg.at[1] - rg.at[0] >= 0.4 - 1e-6 && rg.at[1] - rg.at[0] < 0.4 + 1.5 / 240.0);
+            ASSERT_EQ_INT(0, rl.blocking_polls);
+        } else {
+            ASSERT_EQ_STR("", rg.log);
+            ASSERT_TRUE(rl.blocking_polls > 0);
+            if (c != UNPLUGGED) ASSERT_TRUE(rl.polls - polls < 10);
+        }
+        rg_done();
+    }
+    // A repeat that has to wait for a frame does not find the loop asleep.
+    rg_init();
+    rg.helper = true;
+    rl_push(rl.clock, EV_PAD_DOWN, PAD_DOWN, 0, 0);
+    PollInputEvents();
+    rg_frame();
+    double due = g_wlx_raylib_gamepad.next[WLX_RAYLIB_PAD_DOWN];
+    rl_push(due + 0.001, EV_WHEEL, 0, 0, 1.0f);
+    rl_push(due + 0.2, EV_KEY_DOWN, KEY_F, 0, 0);               // ends the last wait
+    while (rl.clock < due + 0.1 && rg.frames < 100) rg_frame();
+    ASSERT_EQ_STR("Down wheel Down~", rg.log);
+    ASSERT_TRUE(rg.at[2] - rg.at[1] < 1.5 * RL_FRAME);
+    rg_done();
+}
+
 SUITE(adapter_raylib) {
     RUN_TEST(raylib_clipboard_get_is_capped);
     RUN_TEST(raylib_presses_keep_the_modifiers_they_were_made_with);
@@ -1984,6 +2506,14 @@ SUITE(adapter_raylib) {
     RUN_TEST(raylib_frame_time_covers_the_wait);
     RUN_TEST(raylib_frame_time_stays_real_when_the_helper_is_skipped);
     RUN_TEST(raylib_frame_time_is_raylibs_without_the_helper);
+    RUN_TEST(raylib_gamepad_presses_keys);
+    RUN_TEST(raylib_gamepad_off_is_not_looked_at);
+    RUN_TEST(raylib_gamepad_directions_repeat);
+    RUN_TEST(raylib_gamepad_presses_of_one_poll_are_frames);
+    RUN_TEST(raylib_gamepad_stick_is_one_direction);
+    RUN_TEST(raylib_gamepad_and_modifiers);
+    RUN_TEST(raylib_gamepad_held_from_before_does_nothing);
+    RUN_TEST(raylib_wait_watches_the_gamepad);
 }
 
 int main(void) {

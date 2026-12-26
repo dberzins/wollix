@@ -175,6 +175,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     new flag `WLX_INTERACT_HOLD_LEFT_RIGHT`.
   - An arrow that moved the focus is not reported by `wlx_is_key_pressed` in that
     frame. One that did nothing still is.
+- **Raylib: a gamepad presses keys.** After `wlx_raylib_set_gamepad_nav(0, ...)` the
+  D-pad and the left stick are the arrow keys, A is Enter, B is Escape, and the
+  shoulder buttons are Shift+Tab and Tab. A held direction repeats. With
+  `.arrow_nav` on its containers, a menu works from the gamepad. Off by default.
+  - `wlx_raylib_wait_frame` wakes for these presses. While a gamepad is connected it
+    looks for them in short sleeps instead of blocking.
+  - What is held as the gamepad is switched on does nothing until it is let go, and
+    neither does a gamepad while the window is in the background.
 
 ### Changed
 

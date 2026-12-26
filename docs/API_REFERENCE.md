@@ -4869,7 +4869,7 @@ frame, as before. It acts on [`wlx_frame_delay`](#wlx_frame_delay):
 | Delay | The helper |
 |-------|------------|
 | `0` | Returns at once. So does input that `EndDrawing`'s own poll already brought |
-| Negative | Blocks in one `PollInputEvents` under Raylib's event waiting and returns when a window event ends that |
+| Negative | Blocks in one `PollInputEvents` under Raylib's event waiting and returns when a window event ends that. While it watches a gamepad it sleeps in slices instead, until input arrives |
 | Greater than `0` | Sleeps in slices of at most [`WLX_RAYLIB_WAIT_SLICE`](#wlx_raylib_wait_slice) (1/240 s), `WaitTime` then `PollInputEvents`, until input arrives or the delay has passed |
 
 **No input is lost.** A Raylib poll erases what the poll before it
@@ -4894,7 +4894,7 @@ loop that waits; read [`wlx_frame_time`](#wlx_frame_time). A loop
 that never calls the helper gets `GetFrameTime` exactly, as before.
 
 **Cost.** With nothing scheduled the wait blocks and uses no processor
-time. While a delay is pending (a blinking caret, a tooltip's delay)
+time, unless it watches a gamepad. While a delay is pending (a blinking caret, a tooltip's delay)
 Raylib's `WaitTime` spins for part of every interval: about 5 % of one
 core where it was measured, however few frames are drawn.
 
@@ -4917,10 +4917,12 @@ slice.
   took.
 - The helper leaves Raylib's event waiting switched off. It takes the
   place of `EnableEventWaiting`; the two do not combine.
-- Gamepads and gestures are not watched. An application that draws from
-  those, from its own animation or from data arriving elsewhere asks with
-  `wlx_request_frame` or `wlx_request_frame_after`, or does not call the
-  helper.
+- Of gamepads it watches the one
+  [`wlx_raylib_set_gamepad_nav`](#wlx_raylib_set_gamepad_nav) switched on, and
+  that only for the presses that become keys. Gestures are not watched. An
+  application that draws from those, from its own animation or from data
+  arriving elsewhere asks with `wlx_request_frame` or
+  `wlx_request_frame_after`, or does not call the helper.
 - It serves one context per window, as the adapter's input does.
 - The blocking wait needs a platform that honours Raylib's event waiting:
   the desktop GLFW platform, Raylib's default. Raylib 5.5's SDL, RGFW, DRM
@@ -4959,6 +4961,60 @@ optimisation, where each poll costs more than in a release build):
 A shorter slice than the default trades processor time for latency; a
 longer one saves no processor time. The SDL3 helper and the web host wake on input
 at once and have no such setting.
+
+### `wlx_raylib_set_gamepad_nav`
+
+```c
+typedef struct {
+    float repeat_delay;     // seconds a direction is held before it repeats; 0 = 0.40
+    float repeat_interval;  // seconds between its repeats; 0 = 0.12
+    float stick_threshold;  // how far the stick must lean, 0 to 1; 0 = 0.5
+    bool  no_shoulders;     // the shoulder buttons do nothing
+} WLX_Gamepad_Nav_Opt;
+
+static inline void wlx_raylib_set_gamepad_nav(int gamepad, WLX_Gamepad_Nav_Opt opt);
+```
+
+Lets a gamepad press keys. `gamepad` is Raylib's number, `0` for the first; a
+negative one switches it off, which is the default. Call it once at start-up,
+or in every frame:
+
+```c
+wlx_raylib_set_gamepad_nav(0, (WLX_Gamepad_Nav_Opt){0});
+```
+
+| Gamepad | Key |
+|---------|-----|
+| D-pad, left stick | Up, Down, Left, Right |
+| Lower face button (A on an Xbox gamepad) | Enter |
+| Right face button (B) | Escape |
+| Shoulder buttons | Shift+Tab, Tab |
+
+The arrows need a container with `.arrow_nav` to move the focus in; see
+[Moving with the arrow keys](WIDGETS.md#moving-with-the-arrow-keys). Open
+dropdowns and menus take them as they are.
+
+- **The presses are key presses** to the rest of the library and to your
+  application: `wlx_is_key_pressed` reports them, a held direction as repeats
+  (`wlx_is_key_actuated`), and a click made with A has `by_key` set.
+  `wlx_is_key_down` does not report them.
+- **Modifiers held on the keyboard do not count for them.** A repeat waits for a
+  frame in which no key, click, wheel turn or typed text could need those.
+- **What is held already does nothing until it is let go,** when the gamepad is
+  switched on or connected, or when the window comes to the front. So the A that
+  started a level does not press a button in the menu after it.
+- **In the background it does nothing.** Raylib reports a gamepad to a window that
+  is not in front too.
+- **[`wlx_raylib_wait_frame`](#wlx_raylib_wait_frame) wakes for the presses.** For
+  that it looks 240 times a second while the gamepad is connected and the window is
+  in front, at about the cost of a blinking caret. Without a gamepad it blocks as
+  before; on a platform where connecting one is no window event, it is noticed with
+  the next event.
+- To use the same buttons in a game, switch it off while you play:
+  `wlx_raylib_set_gamepad_nav(in_menu ? 0 : -1, (WLX_Gamepad_Nav_Opt){0})`.
+
+The setting is the adapter's, not a context's. The SDL3 adapter and the web host
+have no such function yet.
 
 ### High-DPI with Raylib
 
