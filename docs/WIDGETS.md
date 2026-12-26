@@ -3367,6 +3367,9 @@ void file_row(WLX_Context *ctx, const char *name, const char *size) {
 In a narrow window the name ends in `...` and the size stays whole. The colour, the font
 and the opacity are yours to fill in, as above.
 
+`demos/custom_widget.c` is a complete program with a menu item and a stepper built this
+way.
+
 ---
 
 ## `wlx_image`

@@ -255,7 +255,7 @@ if(WOLLIX_BUILD_DEMOS)
         checkbox_tex image input scroll_panel slider demo widget_size variable_slots
         nest2_panel nested_panel grid grid_auto flex_demo minmax_demo theme_demo
         font_demo opacity_demo border_demo disabled_demo gallery editor popup
-        frame_request)
+        frame_request custom_widget)
     foreach(_demo IN LISTS _wollix_raylib_demos)
       wollix_add_demo(${_demo} demos/${_demo}.c wollix_raylib_dep DEFINES WLX_DEBUG)
     endforeach()

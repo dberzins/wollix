@@ -24,6 +24,7 @@ README for the full target list.
 | [button_image.c](button_image.c) | Image-capable `wlx_button`: text-only, image-only, and image+text modes; four placements (LEFT/RIGHT/TOP/BOTTOM) and four scale modes |
 | [label_image.c](label_image.c) | Image-capable `wlx_label`: four placements and four scale modes; documents the image-only label edge case |
 | [popup.c](popup.c) | Overlay popups over a scrollable base: `wlx_dropdown`, `wlx_tooltip_for`, and `wlx_menu_button_begin` with one submenu level; the wheel stays on the pointer's layer and an outside press closes the popup without eating the click |
+| [custom_widget.c](custom_widget.c) | Widgets built from the public pieces: a menu item and a stepper on `wlx_slot_rect`, `wlx_get_interaction` and the `wlx_draw_` functions, long names that end in `...`, `by_key`, `.out_focused`, and a Raylib render texture turned the right way up with `.flip_y` |
 
 ## Layout demos
 

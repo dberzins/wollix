@@ -65,6 +65,7 @@ tests/standalone/perf_editor
 demos/editor
 demos/popup
 demos/frame_request
+demos/custom_widget
 demos/assets/icons/lucide-icons-1.14.0
 demos/dashboard/dashboard
 demos/dashboard/dashboard_sdl3
