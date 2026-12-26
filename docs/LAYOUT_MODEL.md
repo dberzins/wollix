@@ -240,7 +240,14 @@ window is high-density; see the API reference's "Coordinate space"). Slot
 boundaries snap to the device-pixel grid, measured from their layout's
 origin, so adjacent fills never leave a seam: at 1.0 that is the unit
 grid, exactly as before; at 2.0 boundaries may land on half units; at 1.5
-on thirds. Origins are not snapped: padding, alignment and the scroll
+on thirds. The gap between slots is rounded to whole device pixels as well, so
+that all gaps of a layout are equally wide and a slot of whole pixels keeps
+its size: at 1.5 a `.gap` of 1 is 2 device pixels, at 1.25 it is 1. In a row of
+fixed sizes this adds up, by up to half a device pixel per gap, and a row that
+fills its box exactly at 1.0 can come out a little longer. Give one slot
+`WLX_SLOT_FLEX` where that matters; it takes the difference.
+
+Origins are not snapped: padding, alignment and the scroll
 offset move a layout's origin, and its boundaries move with it, so at 1.5
 a padding of 5 units (7.5 device pixels) puts every boundary inside it on
 a half device pixel. Text that lands between pixels, as centred text often

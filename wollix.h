@@ -609,9 +609,10 @@ typedef struct {
 // position are in units. The backend maps units to device pixels by its
 // content scale (WLX_Backend.get_content_scale, 1.0 when absent); at 1.0 a
 // unit is a device pixel. Slot boundaries snap to the device-pixel grid,
-// measured from their layout's origin; origins (padding, alignment, the
-// scroll offset) are not snapped. Text between pixels is the backend's to
-// round (WLX_Backend.draw_text).
+// measured from their layout's origin, and the gap between slots is a whole
+// number of device pixels; origins (padding, alignment, the scroll offset) are
+// not snapped. Text between pixels is the backend's to round
+// (WLX_Backend.draw_text).
 typedef struct {
     float x;
     float y;
@@ -2414,11 +2415,11 @@ WLXDEF WLX_Rect wlx_slot_rect_impl(WLX_Context *ctx, WLX_Slot_Rect_Opt opt, cons
 // slots divides its own: PX, PERCENT, FLEX and min / max resolve as there,
 // with `gap` between slots (negative reads as 0). CONTENT and FILL resolve
 // as FLEX(1), since there is no content to measure and no viewport;
-// `sizes == NULL` divides equally. Boundaries land on whole units (a layout's
-// at content scale 1). No context and no frame buffer: the rects go to the
-// caller's `out` (count of them). Pure and safe to call any time; above
-// WLX_OFFSET_STACK_LIMIT sized slots it takes one heap buffer, freed before
-// it returns.
+// `sizes == NULL` divides equally. Boundaries and gaps are whole units (a
+// layout's at content scale 1). No context and no frame buffer: the rects go
+// to the caller's `out` (count of them). Pure and safe to call any time;
+// above WLX_OFFSET_STACK_LIMIT sized slots it takes one heap buffer, freed
+// before it returns.
 WLXDEF void wlx_rect_divide(WLX_Rect r, WLX_Orient orient, size_t count,
     const WLX_Slot_Size *sizes, float gap, WLX_Rect *out);
 
@@ -7151,9 +7152,23 @@ static inline float wlx_content_scale_of(const WLX_Context *ctx) {
 
 // Snap a unit coordinate to the device-pixel grid. Exact at scale 1.0: the
 // multiply and the divide are identities, so the result equals
-// floorf(v + 0.5f) bit for bit.
+// floorf(v + 0.5f) bit for bit. At any other scale a sum that should land on
+// half a pixel can come out just under it, so a hair below the half goes up
+// too: both edges of a slot then round the same way, and a slot of whole
+// pixels keeps its size.
 static inline float wlx_snap_unit(float v, float scale) {
-    return floorf(v * scale + 0.5f) / scale;
+    float half = (scale == 1.0f) ? 0.5f : 0.5f + 1.0f / 1024.0f;
+    return floorf(v * scale + half) / scale;
+}
+
+// A layout gap is a non-negative spacing (Rule U, unset = 0): WLX_UNSET and any
+// other negative value read as 0, silently. It is rounded to whole device pixels
+// here, once, as the boundaries around it are. A fraction left in the gap comes
+// back in the slot: a slot sized to its content is then too small for it, or
+// larger, and one whose child reports the slot's height back grows every frame.
+// NULL: the unit grid.
+static inline float wlx_layout_gap(const WLX_Context *ctx, float gap) {
+    return wlx_is_negative_unset(gap) ? 0.0f : wlx_snap_unit(gap, wlx_content_scale_of(ctx));
 }
 
 // A CONTENT measure as a size for the solver: rounded up to the device-pixel
@@ -7429,7 +7444,7 @@ WLXDEF void wlx_rect_divide(WLX_Rect r, WLX_Orient orient, size_t count,
 {
     if (count == 0 || out == NULL) return;
     if (count > WLX_MAX_SLOT_COUNT) count = WLX_MAX_SLOT_COUNT;
-    if (wlx_is_negative_unset(gap)) gap = 0.0f;
+    gap = wlx_layout_gap(NULL, gap);
     float extent = (orient == WLX_HORZ) ? r.w : r.h;
     if (sizes == NULL) {
         wlx_rect_divide_equal(r, orient, count, extent, gap, out);
@@ -8938,12 +8953,6 @@ static inline WLX_Rect wlx_resolve_content_rect_full(
         (opt).content_padding_bottom, (opt).content_padding_left)
 
 
-// A layout gap is a non-negative spacing (Rule U, unset = 0): WLX_UNSET
-// and any other negative value read as 0, silently.
-static inline float wlx_layout_gap(float gap) {
-    return wlx_is_negative_unset(gap) ? 0.0f : gap;
-}
-
 // ============================================================================
 // Layout containers
 //
@@ -8956,7 +8965,7 @@ static inline float wlx_layout_gap(float gap) {
 // on. They are internal: an application opens layouts with the begin macros
 // and takes a slot's rect with wlx_slot_rect.
 static WLX_Layout wlx_create_layout(WLX_Context *ctx, WLX_Rect r, size_t count, WLX_Orient orient, float gap) {
-    gap = wlx_layout_gap(gap);
+    gap = wlx_layout_gap(ctx, gap);
     count = wlx_contract_count(ctx, count,
         "layout slot count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", NULL, 0);
 
@@ -9015,7 +9024,7 @@ static WLX_Layout wlx_create_layout_auto(WLX_Context *ctx, WLX_Rect r, WLX_Orien
 static WLX_Layout wlx_create_grid(WLX_Context *ctx, WLX_Rect r,
     size_t rows, size_t cols, const WLX_Slot_Size *row_sizes, const WLX_Slot_Size *col_sizes, float gap)
 {
-    gap = wlx_layout_gap(gap);
+    gap = wlx_layout_gap(ctx, gap);
     rows = wlx_contract_count(ctx, rows,
         "grid row count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", NULL, 0);
     cols = wlx_contract_count(ctx, cols,
@@ -9051,7 +9060,7 @@ static WLX_Layout wlx_create_grid(WLX_Context *ctx, WLX_Rect r,
 static WLX_Layout wlx_create_grid_auto(WLX_Context *ctx, WLX_Rect r,
     size_t cols, float row_px, const WLX_Slot_Size *col_sizes, float gap)
 {
-    gap = wlx_layout_gap(gap);
+    gap = wlx_layout_gap(ctx, gap);
     cols = wlx_contract_count(ctx, cols,
         "grid column count is 0 or exceeds WLX_MAX_SLOT_COUNT (a negative int?)", NULL, 0);
     row_px = wlx_contract_positive_px(ctx, row_px,
@@ -9227,11 +9236,11 @@ static inline WLX_Layout_Call wlx_layout_open(
 // index) from co and the call to the already-created layout l.
 // Viewport assignment is left to each entry point since it depends on orient.
 static inline void wlx_layout_apply_common(
-    WLX_Layout *l, WLX_Layout_Common_Opt co, WLX_Layout_Call call)
+    const WLX_Context *ctx, WLX_Layout *l, WLX_Layout_Common_Opt co, WLX_Layout_Call call)
 {
     l->padding_top       = call.padding.top;
     l->padding_bottom    = call.padding.bottom;
-    l->gap               = wlx_layout_gap(co.gap);
+    l->gap               = wlx_layout_gap(ctx, co.gap);
     l->slot_back_color   = co.slot_back_color;
     l->slot_border_color = co.slot_border_color;
     l->slot_border_width = co.slot_border_width;
@@ -9444,7 +9453,7 @@ WLXDEF void wlx_layout_begin_impl(WLX_Context *ctx, size_t count, WLX_Orient ori
     WLX_Layout l = wlx_create_layout(ctx, call.rect, count, orient, opt.gap);
     l.file = file;
     l.line = line;
-    wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), call);
+    wlx_layout_apply_common(ctx, &l, WLX_LAYOUT_COMMON_OPT(opt), call);
     l.viewport = (orient == WLX_HORZ) ? call.viewport_horz : call.viewport_vert;
 
     // --- CONTENT slot pre-resolution ---
@@ -9584,7 +9593,7 @@ WLXDEF void wlx_layout_begin_auto_impl(WLX_Context *ctx, WLX_Orient orient, floa
     WLX_Layout l = wlx_create_layout_auto(ctx, call.rect, orient, slot_px);
     l.file = file;
     l.line = line;
-    wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), call);
+    wlx_layout_apply_common(ctx, &l, WLX_LAYOUT_COMMON_OPT(opt), call);
     l.viewport = (orient == WLX_HORZ) ? call.viewport_horz : call.viewport_vert;
 
     wlx_layout_push(ctx, &l, call, NULL, 0, WLX_VERT, file, line);
@@ -9707,7 +9716,7 @@ WLXDEF void wlx_grid_begin_impl(WLX_Context *ctx, size_t rows, size_t cols, WLX_
                                          effective_row_sizes, effective_col_sizes, opt.gap);
     l.file = file;
     l.line = line;
-    wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), call);
+    wlx_layout_apply_common(ctx, &l, WLX_LAYOUT_COMMON_OPT(opt), call);
 
     if (cstate != NULL) {
         l.has_slot_sizes = true;
@@ -9753,7 +9762,7 @@ WLXDEF void wlx_grid_begin_auto_impl(WLX_Context *ctx, size_t cols, float row_px
     WLX_Layout l = wlx_create_grid_auto(ctx, call.rect, cols, row_px, effective_col_sizes, opt.gap);
     l.file = file;
     l.line = line;
-    wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), call);
+    wlx_layout_apply_common(ctx, &l, WLX_LAYOUT_COMMON_OPT(opt), call);
     wlx_grid_col_content_attach(ctx, &l, &col_content);
     wlx_layout_push(ctx, &l, call, NULL, 0, WLX_VERT, file, line);
 }
@@ -9768,18 +9777,17 @@ WLXDEF void wlx_grid_begin_auto_tile_impl(WLX_Context *ctx, float tile_w, float 
 
     WLX_Layout_Call call = wlx_layout_open(ctx, WLX_LAYOUT_COMMON_OPT(opt), file, line);
 
-    size_t cols = (opt.gap > 0.0f)
-        ? (size_t)((call.rect.w + opt.gap) / (tile_w + opt.gap))
-        : (size_t)(call.rect.w / tile_w);
+    float gap = wlx_layout_gap(ctx, opt.gap);
+    size_t cols = (size_t)((call.rect.w + gap) / (tile_w + gap));
     if (cols < 1) cols = 1;
 
     // No CONTENT column tracking here: the column count is derived from the
     // width, so a column sized by its content would feed the count that
     // places that content. CONTENT in col_sizes resolves to its minimum.
-    WLX_Layout l = wlx_create_grid_auto(ctx, call.rect, cols, tile_h, opt.col_sizes, opt.gap);
+    WLX_Layout l = wlx_create_grid_auto(ctx, call.rect, cols, tile_h, opt.col_sizes, gap);
     l.file = file;
     l.line = line;
-    wlx_layout_apply_common(&l, WLX_LAYOUT_COMMON_OPT(opt), call);
+    wlx_layout_apply_common(ctx, &l, WLX_LAYOUT_COMMON_OPT(opt), call);
     wlx_layout_push(ctx, &l, call, NULL, 0, WLX_VERT, file, line);
 }
 
@@ -14911,6 +14919,11 @@ static bool wlx_text_emit_lines(WLX_Context *ctx, WLX_Rect rect, const char *tex
     return true;
 }
 
+// Room for the rounding in a box sized to its text: the box comes out of a sum
+// and a difference, which may lose the width's last bit. A line this much wider
+// than its box is neither cut nor clipped.
+static const float WLX_TEXT_FIT_SLACK = 1.0f / 64.0f;
+
 static bool wlx_text_lines_need_scissor(WLX_Rect rect, const WLX_Text_Line_Record *lines, size_t line_count) {
     if (lines == NULL && line_count > 0) return false;
 
@@ -14922,10 +14935,10 @@ static bool wlx_text_lines_need_scissor(WLX_Rect rect, const WLX_Text_Line_Recor
         if (line->empty_visual) continue;
         if (!(line_bottom > rect.y && line_top < rect.y + rect.h)) continue;
 
-        if (line->origin_x < rect.x) return true;
+        if (line->origin_x < rect.x - WLX_TEXT_FIT_SLACK) return true;
         // The ink extent decides: whitespace hanging past the rect on a
         // display build's wrapped row draws nothing and needs no scissor.
-        if (line->origin_x + line->advance_w > rect.x + rect.w) return true;
+        if (line->origin_x + line->advance_w > rect.x + rect.w + WLX_TEXT_FIT_SLACK) return true;
         // A single line is never clipped vertically: wlx_draw_text_lines_fitted
         // widens its clip to the line, so a line that fits horizontally would
         // get a scissor that contains it. Each scissor costs a batch flush
@@ -15069,10 +15082,6 @@ static bool wlx_draw_text_lines_fitted(WLX_Context *ctx, WLX_Rect rect, const ch
     return wlx_text_emit_lines(ctx, rect, text, length, style, lines, line_count);
 }
 
-// Room for the rounding in a box sized to its text: the box comes out of a sum
-// and a difference, which may lose the width's last bit.
-static const float WLX_TEXT_ONE_LINE_SLACK = 1.0f / 64.0f;
-
 // The width of the mark, and of the gap before it: what the backend leaves between
 // two characters (Raylib's own font, `.spacing`), which no measured width has at its
 // end. The mark measured twice in a row has one gap more than two marks.
@@ -15093,7 +15102,7 @@ static bool wlx_draw_text_one_line(WLX_Context *ctx, WLX_Rect rect, const char *
     WLX_Text_Line_Record line;
     WLX_Text_Line_Array_Result result;
     WLX_Rect fit = rect;
-    fit.w += WLX_TEXT_ONE_LINE_SLACK;
+    fit.w += WLX_TEXT_FIT_SLACK;
     opt.wrap = false;
     if (!wlx_text_prepare_lines_slice(ctx, fit, text, length, style, opt, &line, 1, &result)) return false;
     if (result.line_count == 0) return true;
@@ -15176,7 +15185,12 @@ static bool wlx_draw_text_fitted_slice(WLX_Context *ctx, WLX_Rect rect, const ch
     if (opt.overflow == WLX_TEXT_OVERFLOW_ELLIPSIS)
         return wlx_draw_text_one_line(ctx, rect, text, length, style, opt);
     WLX_Text_Prepared p;
-    if (!wlx_text_prepare(ctx, rect, text, length, style, opt, &p)) return false;
+    WLX_Rect fit = rect;
+    fit.w += WLX_TEXT_FIT_SLACK;
+    if (!wlx_text_prepare(ctx, fit, text, length, style, opt, &p)) return false;
+    // Aligned in the rect itself, without the slack.
+    wlx_text_align_lines(rect, opt.align, p.result.line_h, opt.vmetric, style.font_size,
+        p.lines, p.result.line_count);
 
     return wlx_draw_text_lines_fitted(ctx, rect, text, p.result.text_length, style,
         p.lines, p.result.line_count);

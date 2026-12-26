@@ -285,9 +285,9 @@ device pixel.
 The core learns the scale through the optional
 `WLX_Backend.get_content_scale` callback (NULL means 1.0), samples it once
 per frame in `wlx_begin`, and uses it for exactly two things: slot
-boundaries snap to the device-pixel grid instead of the unit grid,
-measured from each layout's origin (at 1.0 the two grids are the same and
-the result is bit-identical), and
+boundaries and the gaps between slots snap to the device-pixel grid instead
+of the unit grid, the boundaries measured from each layout's origin (at 1.0
+the two grids are the same and the result is bit-identical), and
 [`wlx_content_scale`](#wlx_content_scale) reports it to the application.
 Origins (padding, alignment, the scroll offset) are not snapped, so at 1.5
 a padding of 5 units puts the boundaries inside it on half device pixels.
@@ -2002,7 +2002,7 @@ parent layout.
 | `span` | `size_t` | `1` | Slots to occupy in parent |
 | `padding` | `float` | `0` | Uniform inset on the slot |
 | `sizes` | `const WLX_Slot_Size *` | `NULL` | Array of `count` slot sizes. `NULL` = equal division |
-| `gap` | `float` | `0` | Spacing between adjacent slots; a negative value (`WLX_UNSET` included) reads as `0` |
+| `gap` | `float` | `0` | Spacing between adjacent slots, rounded to whole device pixels; a negative value (`WLX_UNSET` included) reads as `0` |
 | `slot_back_color` | `WLX_Color` | `{0}` | Background fill drawn behind every slot |
 | `slot_border_color` | `WLX_Color` | `{0}` | Border color drawn around every slot |
 | `slot_border_width` | `float` | `0` | Border thickness in units (`0` = no border) |
@@ -2253,7 +2253,7 @@ Push a fixed-size grid layout.
 | `corner_radius` | `float` | `0` | Absolute corner radius in units; `> 0` overrides `roundness`, `0` = unset |
 | `rounded_segments` | `int` | `0` | Segment count for rounded corners (`0` = theme default) |
 | `rounded_corners` | `int` | `0` | `WLX_CORNERS_*` mask of which corners use the radius; `0` = all four. Omitted corners are squared off (fill only) |
-| `gap` | `float` | `0` | Spacing between adjacent cells; a negative value reads as `0` |
+| `gap` | `float` | `0` | Spacing between adjacent cells, rounded to whole device pixels; a negative value reads as `0` |
 | `row_sizes` | `const WLX_Slot_Size *` | `NULL` | Array of `rows` row sizes. `NULL` = equal division. Supports `WLX_SLOT_CONTENT` (with min/max) for rows that adapt to the tallest one-row cell per row (one-frame delay). With a CONTENT row, at most 32 rows. |
 | `col_sizes` | `const WLX_Slot_Size *` | `NULL` | Array of `cols` column sizes. `NULL` = equal division. Supports `WLX_SLOT_CONTENT` (with min/max) for columns that fit the widest one-column cell per column: its explicit `.width`, else its intrinsic width (one-frame delay). With a CONTENT column, at most 32 columns. |
 | `slot_back_color` | `WLX_Color` | `{0}` | Background fill drawn behind every cell |
@@ -2291,7 +2291,7 @@ Push a dynamic grid whose row count grows as children are added.
 | `corner_radius` | `float` | `0` | Absolute corner radius in units; `> 0` overrides `roundness`, `0` = unset |
 | `rounded_segments` | `int` | `0` | Segment count for rounded corners (`0` = theme default) |
 | `rounded_corners` | `int` | `0` | `WLX_CORNERS_*` mask of which corners use the radius; `0` = all four. Omitted corners are squared off (fill only) |
-| `gap` | `float` | `0` | Spacing between adjacent cells; a negative value reads as `0` |
+| `gap` | `float` | `0` | Spacing between adjacent cells, rounded to whole device pixels; a negative value reads as `0` |
 | `col_sizes` | `const WLX_Slot_Size *` | `NULL` | Array of `cols` column sizes. Supports `WLX_SLOT_CONTENT` (with min/max): the column fits the widest one-column cell among the rows laid out in the frame (one-frame delay; at most 32 columns) |
 | `slot_back_color` | `WLX_Color` | `{0}` | Background fill drawn behind every cell |
 | `slot_border_color` | `WLX_Color` | `{0}` | Border color drawn around every cell |
@@ -2840,8 +2840,8 @@ slots divides its own rect, into the caller's `out` (`count` entries).
 `PX`, `PERCENT`, `FLEX` and min / max resolve as in a layout, with `gap`
 between slots (negative reads as 0). `CONTENT` and `FILL` resolve as
 `FLEX(1)`, since there is no content to measure and no viewport.
-`sizes == NULL` divides equally. Boundaries land on whole units, as a
-layout's do at content scale 1. It takes no context and no frame buffer,
+`sizes == NULL` divides equally. Boundaries and gaps are whole units, as a
+layout's are at content scale 1. It takes no context and no frame buffer,
 so it can be called at any time. Above `WLX_OFFSET_STACK_LIMIT` (64)
 sized slots it takes one heap buffer, freed before it returns; equal
 division never allocates.

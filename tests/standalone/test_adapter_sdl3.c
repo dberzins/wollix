@@ -851,9 +851,10 @@ TEST(sdl3_ttf_advances_end_at_the_measure) {
     TTF_Quit();
 }
 
-// A slot sized to its text holds it: no ellipsis and no lost letter, whatever a
-// real font's advances add up to, at whole and fractional display scales.
-TEST(sdl3_ttf_ellipsis_leaves_a_content_slot_alone) {
+// A slot sized to its text holds it: no ellipsis, no lost letter and no second line,
+// whatever a real font's advances add up to, at whole and fractional display scales,
+// with a gap beside it that is no whole number of device pixels there.
+TEST(sdl3_ttf_a_content_slot_holds_its_text) {
     ASSERT_TRUE(TTF_Init());
     TTF_Font *font = TTF_OpenFont(SA_FONT_PATH, 16.0f);
     ASSERT_TRUE(font != NULL);
@@ -862,21 +863,23 @@ TEST(sdl3_ttf_ellipsis_leaves_a_content_slot_alone) {
     WLX_Context *ctx = calloc(1, sizeof *ctx);
     wlx_context_init_sdl3(ctx, win, SDL_GetRenderer(win));
     static const char *const labels[] = { "Mute", "Snap to pixels", "Wrap long lines", "Left handed", "AVAWA fi ffl" };
-    static const float scales[] = { 1.0f, 1.25f, 1.5f, 2.0f };
+    static const float scales[] = { 1.0f, 1.25f, 1.5f, 1.75f, 2.0f };
     int drawn = 0;
-    for (int s = 0; s < 4; s++) for (int size = 10; size <= 24; size++) for (size_t l = 0; l < 5; l++) for (int k = 0; k < 4; k++) {
+    for (int s = 0; s < 5; s++) for (int size = 10; size <= 24; size++) for (size_t l = 0; l < 5; l++) for (int k = 0; k < 8; k++) {
         const char *t = labels[l];
+        const int gap = size % 4;   // 0 to 3
+        const WLX_Text_Overflow over = k < 4 ? WLX_TEXT_OVERFLOW_ELLIPSIS : WLX_TEXT_OVERFLOW_CUT;
         bool on = false;
         sa_scale = scales[s];
         WLX_Font f = wlx_font_from_sdl3(font);
         for (int frame = 0; frame < 3; frame++) {
             wlx_begin(ctx, wlx_sdl3_root_rect(), sa_input);
-            wlx_layout_begin_s(ctx, WLX_HORZ, WLX_SIZES(WLX_SLOT_PX(3.3f), WLX_SLOT_CONTENT, WLX_SLOT_FLEX(1)));
+            wlx_layout_begin_s(ctx, WLX_HORZ, WLX_SIZES(WLX_SLOT_PX(3.3f), WLX_SLOT_CONTENT, WLX_SLOT_FLEX(1)), .gap = (float)gap);
             wlx_slot_rect(ctx);
-            if (k == 0) wlx_label(ctx, t, .font = f, .font_size = size, .text_overflow = WLX_TEXT_OVERFLOW_ELLIPSIS);
-            if (k == 1) wlx_button(ctx, t, .font = f, .font_size = size, .text_overflow = WLX_TEXT_OVERFLOW_ELLIPSIS);
-            if (k == 2) wlx_checkbox(ctx, t, &on, .font = f, .font_size = size, .text_overflow = WLX_TEXT_OVERFLOW_ELLIPSIS);
-            if (k == 3) wlx_toggle(ctx, t, &on, .font = f, .font_size = size, .text_overflow = WLX_TEXT_OVERFLOW_ELLIPSIS);
+            if (k % 4 == 0) wlx_label(ctx, t, .font = f, .font_size = size, .text_overflow = over);
+            if (k % 4 == 1) wlx_button(ctx, t, .font = f, .font_size = size, .text_overflow = over);
+            if (k % 4 == 2) wlx_checkbox(ctx, t, &on, .font = f, .font_size = size, .text_overflow = over);
+            if (k % 4 == 3) wlx_toggle(ctx, t, &on, .font = f, .font_size = size, .text_overflow = over);
             wlx_slot_rect(ctx);
             wlx_layout_end(ctx);
             if (frame == 2) for (size_t i = 0; i < ctx->arena.commands.count; i++) {
@@ -888,7 +891,7 @@ TEST(sdl3_ttf_ellipsis_leaves_a_content_slot_alone) {
             wlx_end(ctx);
         }
     }
-    ASSERT_EQ_INT(4 * 15 * 5 * 4, drawn);
+    ASSERT_EQ_INT(5 * 15 * 5 * 8, drawn);
     sa_scale = 1.0f;
     wlx_sdl3_text_cache_clear();
     wlx_context_destroy(ctx);
@@ -1861,7 +1864,7 @@ SUITE(adapter_sdl3) {
     RUN_TEST(sdl3_text_starts_on_a_device_pixel);
     RUN_TEST(sdl3_ttf_advances_registered_with_font_variants);
     RUN_TEST(sdl3_ttf_advances_end_at_the_measure);
-    RUN_TEST(sdl3_ttf_ellipsis_leaves_a_content_slot_alone);
+    RUN_TEST(sdl3_ttf_a_content_slot_holds_its_text);
     RUN_TEST(sdl3_ttf_measure_holds_across_scale);
     RUN_TEST(sdl3_text_cache_lookup_cost_holds_at_any_fill);
     RUN_TEST(sdl3_text_cache_full_window_evicts_least_recently_used);

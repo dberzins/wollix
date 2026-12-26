@@ -200,6 +200,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Layouts with content-sized slots and a gap no longer grow on every frame at 125,
+  150 or 175 % display scale.** At these scales a gap such as `.gap = 1` is not a
+  whole number of device pixels, and the slots around it were. A slot sized to its
+  content came out a fraction too large, its widget reported that height back, and
+  the next frame rounded it up: a column of two labels got a pixel taller with every
+  frame. New in v0.11.0. A layout's gap is now rounded to whole device pixels.
+  - At these scales slots move by up to half a device pixel for each gap before
+    them. In a row of fixed sizes that adds up, so one that filled its box exactly
+    can come out a few pixels longer. Slots that share the space take the difference.
+  - At 100 and 200 % a gap of whole units stays as it is. A gap with a fraction is
+    rounded at 100 % too: 0.5 is 1. `wlx_rect_divide` does the same.
+- **Text keeps its last letter at these scales.** Where the same slot came out too
+  small, a label, button, checkbox or toggle lost the end of its text or wrapped it
+  onto a second line. Rounding in a sum's last bit could do it without a gap too.
 - **Raylib: text is sharp wherever it lands.** Centred text starts on a half pixel
   whenever a slot and its line differ in parity, and vertical centring is the
   default. Raylib drew it there: a smooth font went soft, and a pixel font could

@@ -220,6 +220,8 @@ typedef struct {
     float             width;  // of the popups' lists
     bool              image;
     WLX_Image_Placement placement;
+    float             gap;    // of the content slot case, and its display scale (0: 1)
+    float             scale;
 } TO_Case;
 
 static bool to_menu_open, to_sub_open;
@@ -270,10 +272,15 @@ static const struct { const char *name; int texts; } to_widgets[] = {
 };
 #define TO_WIDGETS (int)(sizeof to_widgets / sizeof to_widgets[0])
 
+static float to_scale;
+static float to_get_scale(void *user) { (void)user; return to_scale; }
+
 // The last of some frames of one widget in a root of w x h, a popup open.
 static TO_Seen to_frames(const TO_Case *c, float w, float h, bool content_slot) {
     WLX_Context ctx;
     to_ctx_init(&ctx, w, h);
+    to_scale = c->scale > 0.0f ? c->scale : 1.0f;
+    ctx.backend.get_content_scale = to_get_scale;
     to_menu_open = to_sub_open = false;
     to_picked = -1;
     // A click on the face opens a dropdown; the menus are open from the start.
@@ -284,10 +291,13 @@ static TO_Seen to_frames(const TO_Case *c, float w, float h, bool content_slot) 
         if (frame == 2 && !content_slot) to_sub_open = true;
         rec_frame_begin(&ctx, on_face ? 2 : 390, on_face ? 2 : 290, press, press);
         if (content_slot) {
-            // A fractional start, so that the box's edges are rounded sums.
-            wlx_layout_begin_s(&ctx, WLX_HORZ, WLX_SIZES(WLX_SLOT_PX(33.3f), WLX_SLOT_CONTENT, WLX_SLOT_FLEX(1)));
+            // A fractional start, so that the box's edges are rounded sums, and a
+            // second box behind the first, a gap away.
+            wlx_layout_begin_s(&ctx, WLX_HORZ, WLX_SIZES(WLX_SLOT_PX(33.3f), WLX_SLOT_CONTENT, WLX_SLOT_CONTENT, WLX_SLOT_FLEX(1)),
+                .gap = c->gap);
             wlx_slot_rect(&ctx);
             to_widget(&ctx, c);
+            wlx_progress(&ctx, 0.5f);
             wlx_slot_rect(&ctx);
         } else {
             wlx_layout_begin_s(&ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(c->image ? 60 : 20), WLX_SLOT_FLEX(1)));
@@ -394,6 +404,48 @@ TEST(text_overflow_leaves_a_text_in_a_content_slot_alone) {
     ASSERT_EQ_INT(0, bad);
 }
 
+// The same with a gap beside the box and at fractional display scales, where the
+// gap is no whole number of device pixels; with the mark and without. A text that
+// lies in its box needs no clip either.
+TEST(text_overflow_leaves_a_text_in_a_content_slot_alone_at_any_scale) {
+    static const float scales[] = { 1.0f, 1.25f, 1.5f, 1.75f, 2.0f };
+    int bad = 0, clipped = 0;
+    for (int k = 0; k < TO_WIDGETS; k++) {
+        if (strcmp(to_widgets[k].name, "menu") == 0) continue;   // takes no slot
+        for (int s = 0; s < 5; s++) for (int gap = 0; gap <= 3; gap++) for (int len = 1; len <= 24; len++) for (int o = 0; o < 2; o++) {
+            char text[64];
+            for (int i = 0; i < len; i++) text[i] = (char)('a' + (i * 7 + len) % 26);
+            text[len] = '\0';
+            TO_Case c = { .name = to_widgets[k].name, .text = text, .gap = (float)gap, .scale = scales[s],
+                          .overflow = o ? WLX_TEXT_OVERFLOW_ELLIPSIS : WLX_TEXT_OVERFLOW_CUT };
+            TO_Seen seen = to_frames(&c, 900, 30, true);
+            if (strcmp(seen.text, text) != 0 || seen.rows != 1) {
+                if (bad++ < 5) printf("    %s at %g, gap %d: \"%s\" on %d rows for \"%s\"\n",
+                    c.name, (double)scales[s], gap, seen.text, seen.rows, text);
+            }
+            if (k < 2) clipped += (int)rec_count(WLX_CMD_SCISSOR_BEGIN);
+        }
+    }
+    ASSERT_EQ_INT(0, bad);
+    ASSERT_EQ_INT(0, clipped);
+}
+
+// The room for rounding is not room to stand in: a text ends where its box does.
+TEST(text_overflow_leaves_the_alignment_alone) {
+    WLX_Context ctx;
+    to_ctx_init(&ctx, 90, 40);
+    for (int o = 0; o < 2; o++) for (int right = 0; right < 2; right++) {
+        rec_frame_begin(&ctx, 0, 0, false, false);
+        wlx_layout_begin(&ctx, 1, WLX_VERT);
+        wlx_label(&ctx, "one two", .font_size = 10, .padding = 0, .content_align = right ? WLX_RIGHT : WLX_CENTER,
+            .text_overflow = o ? WLX_TEXT_OVERFLOW_ELLIPSIS : WLX_TEXT_OVERFLOW_CUT);
+        rec_frame_end(&ctx);
+        TO_Seen s = to_seen();
+        ASSERT_EQ_F(right ? 90.0f : 45.0f, right ? s.right : (s.left + s.right) * 0.5f, 0.001f);
+    }
+    wlx_context_destroy(&ctx);
+}
+
 // A cut text costs the same to measure at 600 bytes and at 60 KB: the units are
 // measured in small groups, up to the one that no longer fits.
 TEST(text_overflow_costs_no_more_for_a_longer_text) {
@@ -461,5 +513,7 @@ SUITE(text_overflow) {
     RUN_TEST(text_overflow_ellipsis_is_one_line_whatever_wrap_says);
     RUN_TEST(text_overflow_beside_an_image);
     RUN_TEST(text_overflow_leaves_a_text_in_a_content_slot_alone);
+    RUN_TEST(text_overflow_leaves_a_text_in_a_content_slot_alone_at_any_scale);
+    RUN_TEST(text_overflow_leaves_the_alignment_alone);
     RUN_TEST(text_overflow_costs_no_more_for_a_longer_text);
 }
