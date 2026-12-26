@@ -1053,6 +1053,40 @@ TEST(frame_digest_includes_the_focus_ring) {
     wlx_context_destroy(&ctx);
 }
 
+// The focus moves to a button scrolled out of view: nothing drawn changes, and
+// a line at the top that names it was drawn before the button reported. The
+// next frame is asked for, and once more nothing after it.
+TEST(frame_delay_focus_moved_out_of_view_asks_for_the_next_frame) {
+    WLX_Context ctx;
+    _fd_reset(&ctx);
+    bool focused = false, named = false;
+    for (int step = 0; step < 3; step++) {           // no focus, on the last button, on the one before it
+        int frames = 0;
+        do {
+            test_frame_begin(&ctx, -5, -5, false, false);
+            wlx_layout_begin_s(&ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(40), WLX_SLOT_PX(100)));
+            named = focused;
+            wlx_label(&ctx, named ? "the last" : "none", .height = 40);
+            wlx_scroll_panel_begin(&ctx, 400.0f);
+            wlx_layout_begin_auto(&ctx, WLX_VERT, 40);
+            for (int i = 0; i < 10; i++) {
+                wlx_push_id(&ctx, (WLX_Id)i);
+                (void)wlx_button(&ctx, "b", .height = 40, .take_focus = step > 0 && i == 10 - step,
+                    .out_focused = i == 9 ? &focused : NULL);
+                wlx_pop_id(&ctx);
+            }
+            wlx_layout_end(&ctx);
+            wlx_scroll_panel_end(&ctx);
+            wlx_layout_end(&ctx);
+            test_frame_end(&ctx);
+        } while (wlx_frame_delay(&ctx) == 0.0f && ++frames < 10);
+        ASSERT_TRUE(wlx_frame_delay(&ctx) < 0.0f);   // at rest
+        ASSERT_EQ_INT(step == 1, focused);
+        ASSERT_EQ_INT(focused, named);               // and what is on screen is right
+    }
+    wlx_context_destroy(&ctx);
+}
+
 static WLX_Text_Style _fd_tinted(WLX_Text_Style style, void *user) {
     (void)user;
     style.color = (WLX_Color){ 250, 20, 20, 255 };
@@ -1216,6 +1250,7 @@ SUITE(frame_demand) {
     RUN_TEST(frame_input_digest_folds_every_held_field);
     RUN_TEST(frame_input_digest_one_frame_fields_raise_the_event_only);
     RUN_TEST(frame_digest_includes_the_focus_ring);
+    RUN_TEST(frame_delay_focus_moved_out_of_view_asks_for_the_next_frame);
     RUN_TEST(frame_digest_follows_the_style_transform);
     RUN_TEST(frame_delay_scroll_panel_growth_asks_for_its_scrollbar);
     RUN_TEST(frame_delay_grid_content_track_growth_asks_to_settle);

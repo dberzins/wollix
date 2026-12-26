@@ -35,6 +35,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   lost to it.
   - **Migration:** read keys through Wollix (`wlx_is_key_pressed`), or with
     Raylib's `IsKeyPressed`, which is unaffected.
+- **`WLX_WIDGET_STATE_FIELDS` has two more fields,** `bool take_focus` and
+  `bool *out_focused`. A custom widget that embeds the macro and has a field of
+  its own with one of these names does not compile any more ("duplicate member").
+  One that has none compiles, and the two options do nothing on it yet.
+  - **Migration:** remove the field of your own. Add
+    `wlx_take_focus_flag(opt.take_focus)` to the flags of the widget's query, and
+    call `wlx_report_ring(ctx, &inter, opt.out_focused)` after it.
+- **Option structs have new fields in between.** It matters only to C code that
+  fills one by position (`{ 0, 0, 1, ... }`): every value after a new field lands
+  one or more fields early. The structs are those of the button, label, checkbox,
+  toggle, radio, slider, image, dropdown, menu, menu item, menu button, inputbox
+  (with the textarea) and editor.
+  - **Migration:** name the fields, as the widget calls do.
 
 ### Added
 
@@ -107,8 +120,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   button, checkbox, toggle, radio, slider, dropdown, menu item and menu button.
   An application can colour the button that Enter would press, or remember it for
   the next visit, without building the button itself. The text fields report what
-  they did, whether they take typing. C code that fills `WLX_Inputbox_Opt` or
-  `WLX_Editor_Opt` by position instead of by name has to move the field.
+  they did, whether they take typing.
+  - A custom widget that embeds `WLX_WIDGET_STATE_FIELDS` has the option too, and
+    has to report for it (see Changed (Breaking)).
 - **An application can draw shapes and textures between its widgets.**
   `wlx_draw_rect`, `wlx_draw_rect_lines`, `wlx_draw_rect_rounded`,
   `wlx_draw_rect_rounded_lines`, `wlx_draw_line` and `wlx_draw_texture` draw as
@@ -118,7 +132,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   - The arguments are taken as they are. The colours and the opacity
     (`wlx_opacity`) are the caller's.
   - A box with a side below 0, an outline of 0 and a texture that is not loaded
-    draw nothing.
+    draw nothing. A roundness below 0 is a square corner.
 - **Text that does not fit can end in an ellipsis.** `.text_overflow =
   WLX_TEXT_OVERFLOW_ELLIPSIS` on a label, button, checkbox, toggle, radio, dropdown,
   menu and menu button makes the text one line and ends it with `...` where it is
@@ -178,12 +192,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   signature and no contract version changes: a custom backend draws as before.
 - **Thin outlines and lines look the same everywhere.** A square or rounded
   outline below 1 px is drawn 1 px wide and fainter to match. Circles and lines
-  now follow the same rule: a circle's 0.5 px border was broken and at full
-  brightness on Raylib and SDL3, and a line of 0 px still showed on SDL3 and the
-  web. A circle's outline is never thicker than its radius: one of 50 px in a
-  40 px box left its box on SDL3 and stopped the application in a browser. No
-  built-in theme has such a border. A backend is handed no outline or line below
-  1 px, and no ring with a negative inner radius.
+  now follow the same rule, and so does a border whose sides differ: a circle's
+  0.5 px border was broken and at full brightness on Raylib and SDL3, a line of
+  0 px still showed on SDL3 and the web, and a text field's own 0.5 px border
+  lost one or more of its sides, or showed them at full brightness, once one of
+  them was switched off (`.border_width_left = 0`). A circle's outline is never
+  thicker than its radius: one of 50 px in a 40 px box left its box on SDL3 and
+  stopped the application in a browser. A backend is handed no outline or line
+  below 1 px, and no ring with a negative inner radius.
 - **Raylib keeps key presses and typed text past its old limits as SDL3 does.**
   A press past the 64 waiting for frames is read from Raylib's key state, where
   it was dropped, and the text typed before a frame waits for it up to the 127
@@ -200,6 +216,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Raylib: a round widget is round with few segments.** `.rounded_segments` is
+  the number for a corner, and a square box at roundness 1 took it for the whole
+  circle: with 8 it was an octagon. A circle now has at least 16, as SDL3 already
+  drew it. No built-in theme asks for fewer.
 - **Layouts with content-sized slots and a gap no longer grow on every frame at 125,
   150 or 175 % display scale.** At these scales a gap such as `.gap = 1` is not a
   whole number of device pixels, and the slots around it were. A slot sized to its

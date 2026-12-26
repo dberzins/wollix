@@ -1866,6 +1866,9 @@ The delay is `0` when any of these holds for the frame that just ended:
 - **A change in what was drawn.** The frame's backend draw calls, with
   their resolved positions, differ from the previous frame's. The first
   frame differs by definition.
+- **The focus ring moved** to another widget or went away, also when nothing
+  shows it: with `WLX_FOCUS_RING_THICKNESS` 0, or on a widget scrolled out of
+  view. The application may show the focus itself (`.out_focused`).
 
 Otherwise it is the earliest timed request, or negative when there is
 none. The core requests its own frames: a focused text widget asks for the
@@ -3067,9 +3070,10 @@ void wlx_draw_rect_rounded(WLX_Context *ctx, WLX_Rect rect, float roundness,
 ```
 
 Fill a rect with rounded corners. `roundness`, 0 to 1, is the corner's radius as a
-fraction of half the shorter side: a square box at 1 is a circle. `segments` is how
-finely a corner is drawn on a backend that builds it from triangles; the themes use 8
-(`theme->rounded_segments`).
+fraction of half the shorter side: a square box at 1 is a circle, and below 0 is a
+square corner. `segments` is how finely a corner is drawn on a backend that builds it
+from triangles; 0 leaves it to the backend, as the themes do
+(`theme->rounded_segments`). A circle is drawn with at least 16.
 
 ### `wlx_draw_rect_rounded_lines`
 

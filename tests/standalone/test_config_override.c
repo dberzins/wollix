@@ -15,6 +15,7 @@
 #define WLX_TEXT_UNDO_BYTES 4096
 #define WLX_CONTENT_SCALE_MAX 3.0f
 #define WLX_STATE_MIN_AGE 1
+#define WLX_FOCUS_RING_THICKNESS 0.0f
 
 #define WOLLIX_IMPLEMENTATION
 #include "wollix.h"
@@ -56,6 +57,11 @@ static int   co_errors = 0;
 static float co_scale  = 1.0f;
 static void  co_capture(const WLX_Error *e, void *user) { (void)e; (void)user; co_errors++; }
 static float co_get_scale(void *user) { (void)user; return co_scale; }
+static int   co_outlines = 0;
+static void  co_rect_lines(WLX_Rect r, float thick, WLX_Color c, void *user) {
+    (void)r; (void)thick; (void)c; (void)user;
+    co_outlines++;
+}
 
 int main(void) {
     // Smoke: the offset solver works under the overridden limits, on the
@@ -118,6 +124,31 @@ int main(void) {
         }
         assert(lost == 0);
         assert(skipped_reclaimed == 9);
+        wlx_context_destroy(&ctx);
+    }
+    // WLX_FOCUS_RING_THICKNESS 0 switches the core's ring off, for an application
+    // that shows the focus itself: no ring is drawn, and a loop that draws on
+    // demand still gets the frame in which the widget's own colour follows.
+    {
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 100, 50);
+        ctx.backend.draw_rect_lines = co_rect_lines;
+        bool focused = false, coloured = false;
+        for (int step = 0; step < 2; step++) {
+            int frames = 0;
+            do {
+                test_frame_begin(&ctx, -5, -5, false, false);
+                wlx_layout_begin(&ctx, 1, WLX_VERT);
+                coloured = focused;
+                (void)wlx_button(&ctx, "b", .take_focus = step == 1, .out_focused = &focused, .border_width = 0,
+                    .back_color = coloured ? (WLX_Color){ 200, 0, 0, 255 } : (WLX_Color){ 40, 40, 40, 255 });
+                wlx_layout_end(&ctx);
+                test_frame_end(&ctx);
+            } while (wlx_frame_delay(&ctx) == 0.0f && ++frames < 10);
+            assert(wlx_frame_delay(&ctx) < 0.0f);     // at rest
+            assert(focused == (step == 1) && coloured == focused);
+        }
+        assert(co_outlines == 0);
         wlx_context_destroy(&ctx);
     }
     printf("test_config_override: OK (pre-include limit overrides honored, MIN_AGE 1 keeps every-frame state)\n");

@@ -1689,7 +1689,8 @@ WLXDEF bool wlx_rect_contains(WLX_Rect r, float px, float py);
 //
 // `roundness` is the corner radius as a fraction of half the shorter side, 0
 // to 1 (a square box at 1 is a circle), `segments` how finely a corner is
-// drawn where the backend draws it from triangles.
+// drawn where the backend draws it from triangles: 0 is its own choice, and a
+// circle gets at least 16.
 WLXDEF void wlx_draw_rect(WLX_Context *ctx, WLX_Rect rect, WLX_Color color);
 WLXDEF void wlx_draw_rect_lines(WLX_Context *ctx, WLX_Rect rect, float thick, WLX_Color color);
 WLXDEF void wlx_draw_rect_rounded(WLX_Context *ctx, WLX_Rect rect, float roundness,
@@ -4422,17 +4423,19 @@ typedef struct WLX_Context {
 
     // Frame demand (wlx_frame_delay). frame_delay is the earliest frame
     // request in seconds, negative when none: wlx_begin clears it, requests
-    // lower it, and wlx_end sets it to 0 when the frame's input or its draw
-    // calls differ from the previous frame's. The digests are compared, never
-    // stored beyond one frame: frame_digest folds the backend draw calls in
-    // replay order with their resolved arguments, input_digest the input
-    // the handler delivered. input_event marks an input that carries a
-    // per-frame event; frame_seen is false until the first wlx_end.
+    // lower it, and wlx_end sets it to 0 when the frame's input, its draw
+    // calls or its focus ring's holder differ from the previous frame's. The
+    // digests are compared, never stored beyond one frame: frame_digest folds
+    // the backend draw calls in replay order with their resolved arguments,
+    // input_digest the input the handler delivered. input_event marks an input
+    // that carries a per-frame event; frame_seen is false until the first
+    // wlx_end.
     float    frame_delay;
     uint64_t frame_digest;
     uint64_t prev_frame_digest;
     uint64_t input_digest;
     uint64_t prev_input_digest;
+    WLX_Id   prev_focus_id;
     bool     input_event;
     bool     frame_seen;
 
@@ -6520,12 +6523,28 @@ WLXDEF void wlx_draw_rect_lines(WLX_Context *ctx, WLX_Rect rect, float thick, WL
     wlx_cmd_record_rect_lines(ctx, rect, thick, color);
 }
 
+// Roundness as a backend is handed it, from 0 to 1. An application computes it
+// from its boxes, and a negative one stops a browser's canvas: below 0, and for
+// a NaN, the corners are square.
+static inline float wlx_roundness_in_range(float roundness) {
+    if (!(roundness > 0.0f)) return 0.0f;
+    return roundness < 1.0f ? roundness : 1.0f;
+}
+
+// The segments of a whole circle. The caller named those of a corner, and a
+// number that is good for a corner makes a circle a polygon: at least 16, the
+// themes' min_rounded_segments. 0 or less leaves the count to the backend.
+static inline int wlx_circle_segments(int segments) {
+    return segments > 0 && segments < 16 ? 16 : segments;
+}
+
 WLXDEF void wlx_draw_rect_rounded(WLX_Context *ctx, WLX_Rect rect, float roundness, int segments, WLX_Color color) {
     if (wlx_rect_inverted(rect)) return;
+    roundness = wlx_roundness_in_range(roundness);
     if (roundness >= 1.0f && fabsf(rect.w - rect.h) < 0.5f
             && ctx->backend.draw_circle) {
         float r = rect.w * 0.5f;
-        wlx_cmd_record_circle(ctx, rect.x + r, rect.y + r, r, segments, color);
+        wlx_cmd_record_circle(ctx, rect.x + r, rect.y + r, r, wlx_circle_segments(segments), color);
         return;
     }
     wlx_cmd_record_rect_rounded(ctx, rect, roundness, segments, color);
@@ -6534,12 +6553,13 @@ WLXDEF void wlx_draw_rect_rounded(WLX_Context *ctx, WLX_Rect rect, float roundne
 WLXDEF void wlx_draw_rect_rounded_lines(WLX_Context *ctx, WLX_Rect rect, float roundness, int segments, float thick, WLX_Color color) {
     if (wlx_rect_empty(rect)) return;
     if (!wlx_outline_subpixel(&thick, &color)) return;
+    roundness = wlx_roundness_in_range(roundness);
     if (roundness >= 1.0f && fabsf(rect.w - rect.h) < 0.5f
             && ctx->backend.draw_ring) {
         float r = rect.w * 0.5f;
         if (thick > r) thick = r;   // too thick for its box: a full disc
         wlx_cmd_record_ring(ctx, rect.x + r, rect.y + r, r - thick, r,
-                            segments, color);
+                            wlx_circle_segments(segments), color);
         return;
     }
     wlx_cmd_record_rect_rounded_lines(ctx, rect, roundness, segments, thick, color);
@@ -6874,18 +6894,24 @@ static inline WLX_Border_Sides wlx_border_sides_for_widget(
     WLX_BOX_STYLE_GRADIENT(o), \
     WLX_BOX_STYLE_CORNER(o) })
 
+// One side of such a border, `side` wide or high: the thickness rule of every
+// outline, and nothing for a side without a colour.
+static inline bool wlx_box_edge_shows(float *side, WLX_Color *color) {
+    return !wlx_color_is_zero(*color) && wlx_outline_subpixel(side, color);
+}
+
 // Draw four independent sharp edge spans, one per side. Edges overlap at the
 // corners; the draw order top, left, bottom, right keeps light edges before
 // dark for a two-tone bevel look.
 static inline void wlx_draw_box_edges(WLX_Context *ctx, WLX_Rect r, WLX_Border_Sides s)
 {
-    if (s.top.width    > 0 && !wlx_color_is_zero(s.top.color))
+    if (wlx_box_edge_shows(&s.top.width, &s.top.color))
         wlx_draw_rect(ctx, (WLX_Rect){ r.x, r.y, r.w, s.top.width }, s.top.color);
-    if (s.left.width   > 0 && !wlx_color_is_zero(s.left.color))
+    if (wlx_box_edge_shows(&s.left.width, &s.left.color))
         wlx_draw_rect(ctx, (WLX_Rect){ r.x, r.y, s.left.width, r.h }, s.left.color);
-    if (s.bottom.width > 0 && !wlx_color_is_zero(s.bottom.color))
+    if (wlx_box_edge_shows(&s.bottom.width, &s.bottom.color))
         wlx_draw_rect(ctx, (WLX_Rect){ r.x, r.y + r.h - s.bottom.width, r.w, s.bottom.width }, s.bottom.color);
-    if (s.right.width  > 0 && !wlx_color_is_zero(s.right.color))
+    if (wlx_box_edge_shows(&s.right.width, &s.right.color))
         wlx_draw_rect(ctx, (WLX_Rect){ r.x + r.w - s.right.width, r.y, s.right.width, r.h }, s.right.color);
 }
 
@@ -10677,15 +10703,20 @@ WLXDEF void wlx_request_frame(WLX_Context *ctx) {
 }
 
 // Close the frame-demand comparison at wlx_end: the next frame is needed now
-// when this one is the first, or differs from the previous one in its input
-// or in what it drew. Otherwise the earliest request stands.
+// when this one is the first, or differs from the previous one in its input,
+// in what it drew or in who holds the focus ring. The ring can move without
+// being seen (a thickness of 0, a widget scrolled out of view), and an
+// application that shows the focus itself draws it a frame after it was told.
+// Otherwise the earliest request stands.
 static void wlx_frame_demand_finish(WLX_Context *ctx) {
     bool output_changed = ctx->frame_digest != ctx->prev_frame_digest;
     bool input_active = ctx->input_digest != ctx->prev_input_digest || ctx->input_event;
+    bool focus_moved = ctx->interaction.focus_id != ctx->prev_focus_id;
     WLX_FRAME_CHECK_HOOK(finish, ctx, output_changed, input_active);
-    if (!ctx->frame_seen || output_changed || input_active) {
+    if (!ctx->frame_seen || output_changed || input_active || focus_moved) {
         ctx->frame_delay = 0.0f;
     }
+    ctx->prev_focus_id = ctx->interaction.focus_id;
     ctx->prev_frame_digest = ctx->frame_digest;
     ctx->frame_seen = true;
 }

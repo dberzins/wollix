@@ -141,7 +141,7 @@ directly even though it does not use the macro.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `border_color` | `WLX_Color` | `{0}` | Border color. `{0}` = theme or widget-specific border fallback |
-| `border_width` | `float` | `WLX_UNSET` | Border width. unset = theme/widget default, `0` = no border. Below 1 it is drawn 1 unit wide and fainter to match, a circle's border included; at half the widget's shorter side or more it fills the widget |
+| `border_width` | `float` | `WLX_UNSET` | Border width. unset = theme/widget default, `0` = no border. Below 1 it is drawn 1 unit wide and fainter to match, a circle's border and a single side's included; at half the widget's shorter side or more it fills the widget |
 | `roundness` | `float` | `WLX_UNSET` | Corner roundness (fraction of the shorter side). unset = theme default |
 | `corner_radius` | `float` | `0` | Absolute corner radius in **units**. `> 0` overrides `roundness`; `0` = unset |
 | `rounded_segments` | `int` | `WLX_UNSET` | Segment count for rounded drawing. unset = theme default |
@@ -678,7 +678,8 @@ greyed-out and inert:
 
 1. Embed `WLX_WIDGET_STATE_FIELDS` in the option struct (adds
    `bool disabled`, `bool take_focus` and `bool *out_focused`) and
-   `WLX_WIDGET_STATE_DEFAULTS` in the default-opt macro.
+   `WLX_WIDGET_STATE_DEFAULTS` in the default-opt macro. A field of your own
+   with one of these names no longer compiles: take it out.
 2. Route the interaction call through the library's internal
    `wlx_get_interaction_for(ctx, rect, flags, opt.disabled, file, line)`, and
    add `wlx_take_focus_flag(opt.take_focus)` to the flags: without it the

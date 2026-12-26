@@ -70,7 +70,7 @@ static AD_Got ad_stroke(WLX_Context *ctx, AD_Kind kind, float thick) {
 }
 
 TEST(stroke_thickness_rule_for_every_outline_and_line) {
-    static const struct { float asked, drawn; int alpha; } t[] = {
+    const struct { float asked, drawn; int alpha; } t[] = {   // not static: MSVC's NAN is no constant
         { 2.0f,  2.0f, 200 }, { 1.5f, 1.5f, 200 }, { 1.0f, 1.0f, 200 },
         { 0.5f,  1.0f, 100 }, { 0.1f, 1.0f, 20 },
         { 0.0f,  0.0f, 0 },   { -1.0f, 0.0f, 0 },  { NAN, 0.0f, 0 },
@@ -153,7 +153,7 @@ TEST(draw_a_box_with_nothing_in_it) {
     rec_ctx_init(&ctx, 200, 200);
     WLX_Texture texture = { .handle = 7, .width = 8, .height = 8 };
     WLX_Rect all = { 0, 0, 8, 8 };
-    static const WLX_Rect inverted[] = {
+    const WLX_Rect inverted[] = {
         { 50, 50, -10, 20 }, { 50, 50, 20, -10 }, { 50, 50, -10, -10 }, { 50, 50, NAN, 20 }, { 50, 50, 20, NAN },
     };
     static const WLX_Rect empty[] = { { 50, 50, 0, 20 }, { 50, 50, 20, 0 }, { 50, 50, 0, 0 } };

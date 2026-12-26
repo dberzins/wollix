@@ -205,6 +205,56 @@ TEST(psb_container_left_only_records_one_span) {
     wlx_context_destroy(&ctx);
 }
 
+// A border below 1 px with one side switched off: the other three are 1 px wide
+// and fainter to match, inside the box, as the whole border would be.
+TEST(psb_thin_sides_follow_the_rule_of_thin_outlines) {
+    static const struct { float asked, drawn; uint8_t alpha; } t[] = {
+        { 2.0f, 2.0f, 200 }, { 1.0f, 1.0f, 200 }, { 0.5f, 1.0f, 100 }, { 0.1f, 1.0f, 20 }, { 0.0f, 0.0f, 0 },
+    };
+    WLX_Context ctx;
+    psb_ctx_init(&ctx, 200, 200);
+    for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+        float d = t[i].drawn;
+        const WLX_Rect side[4] = {
+            { 0, 0, 200, d }, { 200 - d, 0, d, 200 }, { 0, 200 - d, 200, d }, { 0, 0, d, 200 },
+        };
+        for (int off = 0; off < 4; off++) {
+            float w[4];
+            for (int k = 0; k < 4; k++) w[k] = k == off ? 0.0f : t[i].asked;
+            rec_reset();
+            test_frame_begin(&ctx, 0, 0, false, false);
+            wlx_layout_begin(&ctx, 1, WLX_VERT, .border_color = (WLX_Color){ 255, 120, 0, 200 },
+                .border_width_top = w[0], .border_width_right = w[1],
+                .border_width_bottom = w[2], .border_width_left = w[3]);
+            wlx_layout_end(&ctx);
+            test_frame_end(&ctx);
+            WLX_Color drawn = { 255, 120, 0, t[i].alpha };
+            ASSERT_EQ_INT(d > 0.0f ? 3 : 0, rec_count(WLX_CMD_RECT));
+            for (int k = 0; k < 4 && d > 0.0f; k++) {
+                ASSERT_EQ_INT(k != off, psb_has_rect(drawn, side[k].x, side[k].y, side[k].w, side[k].h, 0.001f));
+            }
+        }
+    }
+    wlx_context_destroy(&ctx);
+}
+
+// A side without a colour is not drawn, however wide it is.
+TEST(psb_side_without_a_colour_is_not_drawn) {
+    WLX_Context ctx;
+    psb_ctx_init(&ctx, 200, 200);
+    WLX_Border_Sides s = {
+        .top = { PSB_ACCENT, 2.0f }, .right = { (WLX_Color){0}, 2.0f },
+        .bottom = { (WLX_Color){0}, 0.5f }, .left = { PSB_ACCENT, 0.0f },
+    };
+    rec_reset();
+    test_frame_begin(&ctx, 0, 0, false, false);
+    wlx_draw_box_edges(&ctx, (WLX_Rect){ 10, 10, 40, 40 }, s);
+    test_frame_end(&ctx);
+    ASSERT_EQ_INT(1, rec_count(WLX_CMD_RECT));
+    ASSERT_TRUE(psb_has_rect(PSB_ACCENT, 10, 10, 40, 2, 0.001f));
+    wlx_context_destroy(&ctx);
+}
+
 // Uniform-border layout records the legacy single sharp border line.
 TEST(psb_container_uniform_no_regression) {
     rec_reset();
@@ -309,6 +359,8 @@ SUITE(per_side_border) {
     RUN_TEST(psb_widget_uniform_no_regression);
     RUN_TEST(psb_container_glass_bevel_records_four_spans);
     RUN_TEST(psb_container_left_only_records_one_span);
+    RUN_TEST(psb_thin_sides_follow_the_rule_of_thin_outlines);
+    RUN_TEST(psb_side_without_a_colour_is_not_drawn);
     RUN_TEST(psb_container_uniform_no_regression);
     RUN_TEST(psb_container_uniform_rounded_no_regression);
     RUN_TEST(psb_container_fill_takes_the_theme_border);

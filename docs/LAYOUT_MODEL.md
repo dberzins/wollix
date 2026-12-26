@@ -146,7 +146,8 @@ Three things set it, and the earliest wins:
   frame's. A frame that differs asks for one more. A hover highlight, a
   popup that opens, a value that changed and a CONTENT slot that settles
   a frame late all finish this way: frames continue until one repeats
-  the frame before it.
+  the frame before it. A focus ring that moved counts as a change too, also
+  where it cannot be seen.
 - **Requests.** `wlx_request_frame(ctx)` asks for the next frame now, and
   `wlx_request_frame_after(ctx, seconds)` for one no later than that.
   Wollix asks for its own timers through the same two calls: the caret's
