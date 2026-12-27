@@ -287,6 +287,7 @@ struct Gallery_State {
     // Slider
     float slider_demo_value;
     float slider_int_value;
+    int stepper_choice, stepper_volume;
     ColorF slider_color;
     float slider_track_height;
     float slider_thumb_width;
@@ -363,7 +364,7 @@ struct Gallery_State {
     float auto_header_pct;
     float auto_sidebar_pct;
 
-    // Progress / Toggle / Radio
+    // Progress / Toggle / Stepper / Radio
     float  progress_value;
     bool   toggle_a;
     bool   toggle_b;
@@ -399,6 +400,7 @@ static Gallery_State g = {
 
     .slider_demo_value = 0.5f,
     .slider_int_value = 50.0f,
+    .stepper_volume = 70,
     .slider_color = { 0.2f, 0.5f, 0.8f },
     .slider_track_height = 6.0f,
     .slider_thumb_width = 14.0f,
@@ -3691,7 +3693,7 @@ static void section_auto_layout(WLX_Context *ctx, Gallery_State *st) {
 }
 
 // ---------------------------------------------------------------------------
-// Section: Progress / Toggle / Radio
+// Section: Progress / Toggle / Stepper / Radio
 // ---------------------------------------------------------------------------
 static void section_progress_toggle_radio(WLX_Context *ctx, Gallery_State *st) {
     Gallery_Semantic_Theme semantic = gallery_semantic_theme(ctx->theme);
@@ -3714,11 +3716,11 @@ static void section_progress_toggle_radio(WLX_Context *ctx, Gallery_State *st) {
     SECTION_NEXT(ctx);
 
         // ======== RIGHT: Content ========
-        wlx_panel_begin(ctx, .title = "Progress / Toggle / Radio",
+        wlx_panel_begin(ctx, .title = "Progress / Toggle / Stepper / Radio",
             PANEL_TITLE_DEFAULTS,
             .title_back_color = SECTION_BG(ctx));
 
-    wlx_label(ctx, "widgets: progress bar, toggle switch, radio button.",
+    wlx_label(ctx, "widgets: progress bar, toggle switch, steppers, radio button.",
         .height = DESC_H,
         .front_color = semantic.color_text_2);
 
@@ -3758,6 +3760,16 @@ static void section_progress_toggle_radio(WLX_Context *ctx, Gallery_State *st) {
     SUB_HEADING(ctx, "Toggle Switch");
     wlx_toggle(ctx, "Enable notifications", &st->toggle_a, .height = ROW_H);
     wlx_toggle(ctx, "Dark mode", &st->toggle_b, .height = ROW_H);
+
+    // -- Stepper --
+    SUB_HEADING(ctx, "Steppers");
+    {
+        static const char *const qualities[] = { "Low", "Medium", "High", "Ultra" };
+        wlx_stepper(ctx, "Quality", &st->stepper_choice, qualities, 4,
+            .height = ROW_H, .content_padding_left = 12, .value_width = 220);
+        wlx_stepper_int(ctx, "Volume", &st->stepper_volume, .step = 10,
+            .height = ROW_H, .content_padding_left = 12, .value_width = 220);
+    }
 
     // -- Radio --
     SUB_HEADING(ctx, "Radio Buttons");

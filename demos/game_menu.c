@@ -4,13 +4,17 @@
 // Things to try:
 //   - Levels: the panel follows as you go down, and comes back to the level you
 //     played last.
-//   - Settings: Left and Right turn the volume. Open the difficulty with Enter,
-//     choose with the arrows. The focus is back on it when the list closes.
+//   - Settings: Left and Right turn the volume and choose the ship's color, also
+//     while held. Open the difficulty with Enter, choose with the arrows. The
+//     focus is back on it when the list closes.
+//   - Sounds: a tick for every step and a lower tone for a button, from one place
+//     in the loop. They follow the volume.
 //   - Play: the game reads the gamepad itself, so that presses no keys here.
 
 #include <stdio.h>
 #include <stdbool.h>
 #include <stdlib.h>
+#include <math.h>
 #include <raylib.h>
 #define WLX_FOCUS_RING_THICKNESS 3.0f   // to be seen from a sofa
 #define WOLLIX_IMPLEMENTATION
@@ -27,8 +31,8 @@ typedef enum { MENU, PICK_LEVEL, SETTINGS, PLAYING } Screen;
 typedef struct {
     Screen  screen;
     int     entry;          // the menu's button to come back to
-    int     level, difficulty;
-    float   volume;
+    int     level, difficulty, color;
+    int     volume;         // 0 to 100
     bool    rumble, quit;
     bool    escape;         // pressed in the settings a frame ago
     Vector2 ship;
@@ -75,11 +79,20 @@ static void levels(WLX_Context *ctx, Game *g) {
     wlx_scroll_panel_end(ctx);
 }
 
+// The first of the ship's colors is the theme's.
+static const char *const color_names[] = { "Sky", "Mint", "Amber", "Rose" };
+static WLX_Color ship_color(WLX_Context *ctx, int i) {
+    static const WLX_Color colors[] = { {0}, { 110, 215, 160, 255 }, { 240, 185, 85, 255 }, { 240, 120, 150, 255 } };
+    return i == 0 ? ctx->theme->accent : colors[i];
+}
+
 static void settings(WLX_Context *ctx, Game *g) {
     static const char *names[] = { "Calm", "Normal", "Hard", "Nightmare" };
     bool difficulty = false;
     wlx_layout_begin_auto(ctx, WLX_VERT, 48, .gap = 12, .arrow_nav = true);
-        wlx_slider(ctx, "Volume", &g->volume, .font_size = 20, .content_padding_left = 14, .take_focus = true);
+        wlx_stepper_int(ctx, "Volume", &g->volume, .step = 10, .font_size = 20, .content_padding_left = 14,
+            .roundness = 0.3f, .take_focus = true);
+        wlx_stepper(ctx, "Ship", &g->color, color_names, 4, .font_size = 20, .content_padding_left = 14, .roundness = 0.3f);
         wlx_toggle(ctx, "Rumble", &g->rumble, .font_size = 20, .content_padding_left = 14);
         wlx_dropdown(ctx, "Difficulty", &g->difficulty, names, 4, .font_size = 20, .row_height = 40,
             .content_padding_left = 14, .roundness = 0.2f, .out_focused = &difficulty);
@@ -98,11 +111,25 @@ static void play(WLX_Context *ctx, Game *g) {
     float y = (float)(wlx_is_key_down(ctx, WLX_KEY_DOWN) - wlx_is_key_down(ctx, WLX_KEY_UP));
     g->ship.x += step * (x + GetGamepadAxisMovement(0, GAMEPAD_AXIS_LEFT_X));
     g->ship.y += step * (y + GetGamepadAxisMovement(0, GAMEPAD_AXIS_LEFT_Y));
-    wlx_draw_rect_rounded(ctx, (WLX_Rect){ g->ship.x - 14, g->ship.y - 14, 28, 28 }, 1.0f, 16, ctx->theme->accent);
+    wlx_draw_rect_rounded(ctx, (WLX_Rect){ g->ship.x - 14, g->ship.y - 14, 28, 28 }, 1.0f, 16, ship_color(ctx, g->color));
     if (wlx_is_key_pressed(ctx, WLX_KEY_ESCAPE) || IsGamepadButtonPressed(0, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)) {
         g->screen = g->entry == 1 ? PICK_LEVEL : MENU;
     }
     wlx_request_frame(ctx);     // it moves by itself: the loop must not rest
+}
+
+// A short tone that fades out, computed, so that the demo needs no files.
+static Sound tone(float hz, float seconds) {
+    enum { RATE = 22050, MOST = RATE / 4 };
+    static short samples[MOST];
+    int count = (int)(seconds * RATE);
+    if (count > MOST) count = MOST;
+    for (int i = 0; i < count; i++) {
+        float left = 1.0f - (float)i / (float)count;
+        samples[i] = (short)(9000.0f * left * left * sinf(2.0f * PI * hz * (float)i / RATE));
+    }
+    Wave wave = { .frameCount = (unsigned int)count, .sampleRate = RATE, .sampleSize = 16, .channels = 1, .data = samples };
+    return LoadSoundFromWave(wave);
 }
 
 int main(void) {
@@ -110,9 +137,11 @@ int main(void) {
     InitWindow(720, 520, "Game menu");
     SetExitKey(KEY_NULL);       // Escape goes back here, it does not close the window
     SetTargetFPS(60);
+    InitAudioDevice();          // without a device the demo is silent
+    Sound tick = tone(880.0f, 0.04f), press = tone(440.0f, 0.12f);
     WLX_Context *ctx = calloc(1, sizeof(*ctx));
     wlx_context_init_raylib(ctx);
-    Game g = { .volume = 0.7f, .rumble = true, .difficulty = 1, .ship = { 360, 260 } };
+    Game g = { .volume = 70, .rumble = true, .difficulty = 1, .ship = { 360, 260 } };
 
     while (!WindowShouldClose() && !g.quit) {
         // Off while playing, or the stick would press arrow keys too.
@@ -145,6 +174,12 @@ int main(void) {
         wlx_layout_end(ctx);
         if (now == PLAYING) play(ctx, &g);
 
+        // Every widget is drawn: what did the user do? No widget is asked.
+        WLX_Feedback did = wlx_feedback(ctx);
+        SetMasterVolume((float)g.volume / 100.0f);
+        if (did.activated) PlaySound(press);
+        else if (did.focus_moved || did.changed) PlaySound(tick);
+
         wlx_end(ctx);
         EndDrawing();
         wlx_raylib_wait_frame(ctx);
@@ -152,6 +187,9 @@ int main(void) {
 
     wlx_context_destroy(ctx);
     free(ctx);
+    UnloadSound(tick);
+    UnloadSound(press);
+    CloseAudioDevice();
     CloseWindow();
     return 0;
 }
