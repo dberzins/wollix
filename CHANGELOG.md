@@ -181,9 +181,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   shoulder buttons are Shift+Tab and Tab. A held direction repeats. With
   `.arrow_nav` on its containers, a menu works from the gamepad. Off by default.
   - `wlx_raylib_wait_frame` wakes for these presses. While a gamepad is connected it
-    looks for them in short sleeps instead of blocking.
-  - What is held as the gamepad is switched on does nothing until it is let go, and
-    neither does a gamepad while the window is in the background.
+    looks for them in short sleeps instead of blocking, and returns once a second.
+  - What is held as the gamepad is switched on, or as the window comes to the front,
+    does nothing until it is let go. In the background a gamepad does nothing at all.
 
 ### Changed
 

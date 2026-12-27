@@ -835,6 +835,7 @@ typedef struct {
     bool   frame_timed;  // this frame's time is frame_time, not GetFrameTime()
     bool   clock_set;    // frame_clock holds a reading
     bool   wait_used;    // the helper has run at least once
+    bool   looked;       // the wait helper has looked at the last poll
     bool   seen;         // focused and scale hold a reading
     bool   focused;
     float  scale;
@@ -1007,19 +1008,25 @@ typedef struct {
     WLX_Gamepad_Nav_Opt opt;                    // its unset values resolved
     bool   held[WLX_RAYLIB_PAD_COUNT];          // pressed and reported, not let go yet
     bool   muted[WLX_RAYLIB_PAD_COUNT];         // does nothing until it is let go
+    int    polls;                               // polls looked at since all of them were muted, up to 2
     int    stick;                               // the direction the stick leans, -1 none
     double next[WLX_RAYLIB_PAD_DIRECTIONS];     // when a held direction repeats
     bool   repeat[WLX_RAYLIB_PAD_DIRECTIONS];   // a repeat waits for its frame
+    int    press[2 * WLX_RAYLIB_PAD_COUNT];     // presses that wait for theirs, the oldest first
+    int    press_count;
 } WLX_Raylib_Gamepad;
 
 static WLX_Raylib_Gamepad g_wlx_raylib_gamepad = {0};
 
-// Whatever is held now counts only once it has been let go.
+// Whatever is held now counts only once it has been let go. What waits for a
+// frame is forgotten.
 static inline void wlx_raylib_gamepad_mute(void) {
     WLX_Raylib_Gamepad *p = &g_wlx_raylib_gamepad;
     for (int i = 0; i < WLX_RAYLIB_PAD_COUNT; i++) p->muted[i] = true;
     wlx_zero_struct(p->repeat);
+    p->press_count = 0;
     p->stick = -1;
+    p->polls = 0;
 }
 
 // Lets a gamepad press keys: the D-pad and the left stick are the arrows, the
@@ -1033,12 +1040,16 @@ static inline void wlx_raylib_gamepad_mute(void) {
 // repeats, and by_key set for a click made with A. Modifiers held on the
 // keyboard do not count for them. What is held as the gamepad is switched on,
 // connected, or the window comes to the front does nothing until it is let go,
-// and in the background the gamepad does nothing at all.
+// and in the background the gamepad does nothing at all. A program that stops
+// calling wlx_process_raylib_input for a while, a game without its menu, should
+// switch it off meanwhile, or a stick that leans as the menu comes back is a
+// press; a button held since then is none.
 static inline void wlx_raylib_set_gamepad_nav(int gamepad, WLX_Gamepad_Nav_Opt opt) {
     WLX_Raylib_Gamepad *p = &g_wlx_raylib_gamepad;
     if (!(opt.repeat_delay > 0.0f))    opt.repeat_delay = 0.40f;
     if (!(opt.repeat_interval > 0.0f)) opt.repeat_interval = 0.12f;
     if (!(opt.stick_threshold > 0.0f)) opt.stick_threshold = 0.5f;
+    if (opt.stick_threshold > 1.0f)    opt.stick_threshold = 1.0f;
     p->opt = opt;
     if (p->on == (gamepad >= 0) && (!p->on || p->gamepad == gamepad)) return;
     p->on = gamepad >= 0;
@@ -1060,7 +1071,7 @@ static inline int wlx_raylib_stick_direction(const WLX_Raylib_Gamepad *p) {
     float y = GetGamepadAxisMovement(p->gamepad, GAMEPAD_AXIS_LEFT_Y);
     float ax = fabsf(x), ay = fabsf(y);
     float needed = p->stick >= 0 ? p->opt.stick_threshold * 0.8f : p->opt.stick_threshold;
-    if (!((ax > ay ? ax : ay) > needed)) return -1;
+    if (!((ax > ay ? ax : ay) >= needed)) return -1;
     bool sideways = ax > ay;
     if (p->stick >= 0 && fabsf(ax - ay) < 0.1f) sideways = p->stick >= WLX_RAYLIB_PAD_LEFT;
     if (sideways) return x < 0.0f ? WLX_RAYLIB_PAD_LEFT : WLX_RAYLIB_PAD_RIGHT;
@@ -1075,11 +1086,17 @@ static inline WLX_Key_Code wlx_raylib_pad_key(int control) {
     return keys[control];
 }
 
-// Looks at the gamepad: call it after every poll, as wlx_raylib_take_queues.
-// Presses go into the key queue. A repeat waits in the state, one at most for
-// a direction, so a stall is followed by one step. True when it brought
-// either.
-static inline bool wlx_raylib_look_at_gamepad(void) {
+// Looks at the gamepad: call it after every poll, as wlx_raylib_take_queues;
+// again: this poll was looked at before. Presses wait in the state for their
+// frames, and so does a repeat, one at most for a direction, so a stall is
+// followed by one step. True when it brought either.
+//
+// A press is a button that went down in this poll; one found down was pressed
+// while nobody looked. And Raylib reads the gamepad first in a poll and the
+// window's events, for which it may wait, after it: the poll that brings the
+// window to the front still tells of the gamepad as it was before. So nothing
+// counts as let go before the second poll.
+static inline bool wlx_raylib_look_at_gamepad(bool again) {
     static const int buttons[WLX_RAYLIB_PAD_COUNT] = {
         GAMEPAD_BUTTON_LEFT_FACE_UP, GAMEPAD_BUTTON_LEFT_FACE_DOWN,
         GAMEPAD_BUTTON_LEFT_FACE_LEFT, GAMEPAD_BUTTON_LEFT_FACE_RIGHT,
@@ -1092,6 +1109,7 @@ static inline bool wlx_raylib_look_at_gamepad(void) {
         wlx_raylib_gamepad_mute();
         return false;
     }
+    if (p->polls < 2 && (!again || p->polls == 0)) p->polls++;
     p->stick = wlx_raylib_stick_direction(p);
     double now = GetTime();
     bool any = false;
@@ -1099,15 +1117,19 @@ static inline bool wlx_raylib_look_at_gamepad(void) {
         bool direction = i < WLX_RAYLIB_PAD_DIRECTIONS;
         if (i >= WLX_RAYLIB_PAD_BACK && p->opt.no_shoulders) p->muted[i] = true;
         if (!IsGamepadButtonDown(p->gamepad, buttons[i]) && p->stick != i) {
-            p->held[i] = p->muted[i] = false;
+            p->held[i] = false;
+            if (p->polls == 2) p->muted[i] = false;
             if (direction) p->repeat[i] = false;   // no step after it was let go
         } else if (p->muted[i]) {
             p->held[i] = false;
         } else if (!p->held[i]) {
+            if (p->stick != i && !IsGamepadButtonPressed(p->gamepad, buttons[i])) {
+                p->muted[i] = true;
+                continue;
+            }
             p->held[i] = true;
             if (direction) p->next[i] = now + (double)p->opt.repeat_delay;
-            wlx_key_queue_press(&g_wlx_raylib_frame.keys, wlx_raylib_pad_key(i),
-                i == WLX_RAYLIB_PAD_BACK ? (uint32_t)WLX_MOD_SHIFT : 0u);
+            if (p->press_count < 2 * WLX_RAYLIB_PAD_COUNT) p->press[p->press_count++] = i;
             any = true;
         } else if (direction && now >= p->next[i]) {
             p->repeat[i] = true;
@@ -1119,23 +1141,32 @@ static inline bool wlx_raylib_look_at_gamepad(void) {
     return any;
 }
 
-// One waiting repeat into the frame, once its keys and its mouse are read. The
-// frame then reports no modifiers, so it must be one in which nothing else
-// happens that they could belong to. After such a frame the core asks for the
-// next at once, so the wait helper need not know that a repeat waits.
-static inline void wlx_raylib_take_gamepad_repeat(WLX_Input_State *in) {
+// One waiting press into the frame, or else one repeat, once its keys and its
+// mouse are read. The frame then reports the modifiers of that press, so it
+// must be one in which nothing else happens that the ones held could belong to.
+// What still waits needs no wait helper to know of it: this frame brought
+// something, after which the core asks for the next at once.
+static inline void wlx_raylib_take_gamepad(WLX_Input_State *in) {
     WLX_Raylib_Gamepad *p = &g_wlx_raylib_gamepad;
     int i = 0;
     while (i < WLX_RAYLIB_PAD_DIRECTIONS && !p->repeat[i]) i++;
-    if (i == WLX_RAYLIB_PAD_DIRECTIONS) return;
+    if (p->press_count == 0 && i == WLX_RAYLIB_PAD_DIRECTIONS) return;
     if (in->mouse_clicked || in->mouse_right_clicked || in->mouse_middle_clicked
             || in->wheel_delta != 0.0f || in->wheel_delta_x != 0.0f || in->text_input[0] != '\0') return;
     for (int key = 1; key < WLX_KEY_COUNT; key++) {
         if (in->keys_pressed[key] || in->keys_repeated[key]) return;
     }
+    in->modifiers = 0;
+    if (p->press_count > 0) {
+        int pressed = p->press[0];
+        p->press_count--;
+        for (int k = 0; k < p->press_count; k++) p->press[k] = p->press[k + 1];
+        in->keys_pressed[wlx_raylib_pad_key(pressed)] = true;
+        if (pressed == WLX_RAYLIB_PAD_BACK) in->modifiers = WLX_MOD_SHIFT;
+        return;
+    }
     p->repeat[i] = false;
     in->keys_repeated[wlx_raylib_pad_key(i)] = true;
-    in->modifiers = 0;
 }
 
 static inline void wlx_process_raylib_input(WLX_Context *ctx) {
@@ -1181,7 +1212,8 @@ static inline void wlx_process_raylib_input(WLX_Context *ctx) {
     // edge.
     WLX_Raylib_Frame_State *st = &g_wlx_raylib_frame;
     (void)wlx_raylib_take_queues();
-    (void)wlx_raylib_look_at_gamepad();
+    (void)wlx_raylib_look_at_gamepad(st->looked);
+    st->looked = false;
     wlx_zero_struct(ctx->input.keys_pressed);
     wlx_zero_struct(ctx->input.keys_repeated);
     uint32_t held = wlx_raylib_held_mods();
@@ -1205,7 +1237,7 @@ static inline void wlx_process_raylib_input(WLX_Context *ctx) {
         }
     }
     wlx_key_queue_take(&st->keys, &ctx->input, held);
-    wlx_raylib_take_gamepad_repeat(&ctx->input);
+    wlx_raylib_take_gamepad(&ctx->input);
 
     // Once wlx_raylib_wait_frame has run, the frame time is read off the
     // clock here, once a frame, for good. GetFrameTime cannot serve: a wait
@@ -1291,7 +1323,8 @@ static inline bool wlx_raylib_frame_input_arrived(void) {
     }
     // A key pressed and let go within the poll shows only in the queue.
     if (wlx_raylib_take_queues()) any = true;
-    if (wlx_raylib_look_at_gamepad()) any = true;
+    if (wlx_raylib_look_at_gamepad(false)) any = true;
+    st->looked = true;
 
     if (WindowShouldClose() || IsWindowResized()) any = true;
 
@@ -1330,7 +1363,8 @@ static inline bool wlx_raylib_frame_input_arrived(void) {
 // when a window event ends that. With a frame scheduled it sleeps in short
 // slices, WaitTime and then PollInputEvents, until input arrives or the
 // delay has passed. It does so with nothing scheduled too while it watches a
-// gamepad, for a gamepad does not end Raylib's event waiting.
+// gamepad, for a gamepad does not end Raylib's event waiting, and returns after
+// a second at the latest.
 //
 // A poll erases what the poll before it brought: press edges, repeat flags,
 // the wheel, the character queue, a close request, a resize. So the helper
@@ -1379,9 +1413,12 @@ static inline void wlx_raylib_wait_frame(WLX_Context *ctx) {
         (void)wlx_raylib_frame_input_arrived();
     } else {
         const double slice = WLX_RAYLIB_WAIT_SLICE;
-        double end = GetTime() + (double)delay;
+        // With nothing scheduled, a second: a window that is uncovered may have
+        // to be drawn again. That ends the blocking wait, but Raylib does not
+        // tell a wait in slices.
+        double end = GetTime() + (delay < 0.0f ? 1.0 : (double)delay);
         for (;;) {
-            double left = delay < 0.0f ? slice : end - GetTime();
+            double left = end - GetTime();
             if (left <= 0.0) break;
             WaitTime(left < slice ? left : slice);
             PollInputEvents();

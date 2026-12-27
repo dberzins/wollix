@@ -4873,7 +4873,7 @@ frame, as before. It acts on [`wlx_frame_delay`](#wlx_frame_delay):
 | Delay | The helper |
 |-------|------------|
 | `0` | Returns at once. So does input that `EndDrawing`'s own poll already brought |
-| Negative | Blocks in one `PollInputEvents` under Raylib's event waiting and returns when a window event ends that. While it watches a gamepad it sleeps in slices instead, until input arrives |
+| Negative | Blocks in one `PollInputEvents` under Raylib's event waiting and returns when a window event ends that. While it watches a gamepad it sleeps in slices instead, until input arrives, for a second at most |
 | Greater than `0` | Sleeps in slices of at most [`WLX_RAYLIB_WAIT_SLICE`](#wlx_raylib_wait_slice) (1/240 s), `WaitTime` then `PollInputEvents`, until input arrives or the delay has passed |
 
 **No input is lost.** A Raylib poll erases what the poll before it
@@ -4915,7 +4915,7 @@ slice.
 - A timed wait cannot see the window being uncovered, because no public
   Raylib call reports it. On an X server without a compositor the window
   is repainted when the wait ends, not before. The blocking wait wakes
-  for it.
+  for it, and the wait that watches a gamepad ends once a second for it.
 - An application that reads `GetCharPressed` or `GetKeyPressed` itself,
   beside Wollix, does not see the characters and key presses the helper
   took.
@@ -5002,11 +5002,12 @@ dropdowns and menus take them as they are.
   application: `wlx_is_key_pressed` reports them, a held direction as repeats
   (`wlx_is_key_actuated`), and a click made with A has `by_key` set.
   `wlx_is_key_down` does not report them.
-- **Modifiers held on the keyboard do not count for them.** A repeat waits for a
+- **Modifiers held on the keyboard do not count for them.** A press waits for a
   frame in which no key, click, wheel turn or typed text could need those.
 - **What is held already does nothing until it is let go,** when the gamepad is
   switched on or connected, or when the window comes to the front. So the A that
-  started a level does not press a button in the menu after it.
+  started a level does not press a button in the menu after it. A button that went
+  down while your program did not call the adapter does nothing either.
 - **In the background it does nothing.** Raylib reports a gamepad to a window that
   is not in front too.
 - **[`wlx_raylib_wait_frame`](#wlx_raylib_wait_frame) wakes for the presses.** For
@@ -5015,7 +5016,9 @@ dropdowns and menus take them as they are.
   before; on a platform where connecting one is no window event, it is noticed with
   the next event.
 - To use the same buttons in a game, switch it off while you play:
-  `wlx_raylib_set_gamepad_nav(in_menu ? 0 : -1, (WLX_Gamepad_Nav_Opt){0})`.
+  `wlx_raylib_set_gamepad_nav(in_menu ? 0 : -1, (WLX_Gamepad_Nav_Opt){0})`. Do so too
+  when the game runs without any Wollix frames: a stick that leans as the menu comes
+  back would be a press.
 
 The setting is the adapter's, not a context's. The SDL3 adapter and the web host
 have no such function yet.
