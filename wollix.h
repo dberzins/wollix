@@ -1392,7 +1392,7 @@ typedef enum {
     WLX_INTERACT_FOCUS_HOLD_ENTER = 1 << 5,  // Modifies FOCUS: Enter does not blur (multiline input); inert without FOCUS
     WLX_INTERACT_TEXT_CURSOR = 1 << 6,  // Show the I-beam while this rect owns the pointer (text-editing surfaces)
     WLX_INTERACT_FOCUS_HOLD_TAB = 1 << 7,  // Modifies FOCUS: while focused, Tab stays with the widget (editor indent) instead of traversing
-    WLX_INTERACT_TAB_SKIP = 1 << 8,  // Never a Tab stop (decoration widgets that query interaction but are not operable)
+    WLX_INTERACT_TAB_SKIP = 1 << 8,  // Never a Tab stop: for what only the mouse operates. It still takes the pointer from what is behind it
     WLX_INTERACT_TAKE_FOCUS = 1 << 9,  // Ask for the keyboard focus, once each time the flag turns on; it moves here at the start of the next frame
     WLX_INTERACT_HOLD_LEFT_RIGHT = 1 << 10,  // Left and Right stay with the widget while it has the focus ring in an .arrow_nav container (a slider, a stepper); inert elsewhere
 } WLX_Interact_Flags;
@@ -4414,7 +4414,8 @@ typedef struct {
 
 // One interactive query's hit candidate. The previous frame's candidates
 // arbitrate this frame's press/hover ownership: the highest layer wins,
-// then the latest query (array order). rect is container-clipped at record
+// then the latest query (array order), a decoration only where its layer has
+// nothing else under the pointer. rect is container-clipped at record
 // time (scroll panel viewports, .clip layouts, a popup's own rect) so
 // scrolled-away or clipped-away widgets cannot own the pointer; full is the
 // widget's whole rect, which the focus needs: a widget scrolled out of its
@@ -4428,6 +4429,7 @@ typedef struct {
     uint8_t  arrow_holds; // the arrows it keeps while it has the ring: WLX_Arrow_Holds
     bool     opens_menu;  // a menu item with a submenu: Right opens it
     bool     in_submenu;  // an item of a submenu: Left closes it
+    bool     decoration;  // a label or wlx_widget: gives way to anything else on its layer
     int      layer;
     uint8_t  cursor;    // WLX_Cursor_Shape the widget wants while it owns the pointer
     bool     focusable; // a Tab stop: FOCUS-class, CLICK+KEYBOARD or DRAG+KEYBOARD, not TAB_SKIP, and in view or where a panel can scroll it into view
@@ -4505,7 +4507,8 @@ typedef struct WLX_Context {
         bool   enter_consumed; // Enter already used this frame (focus blur or newline insert); blocks keyboard activation
         bool   enter_refused;  // the last Enter press came with Ctrl, Alt or Super: its auto-repeat adds no line breaks either
         // Frame-begin ownership arbitration (computed from the previous
-        // frame's candidate list): press_owner is the topmost candidate
+        // frame's candidate list; "topmost" is wlx_frame_arbitrate's, where
+        // decorations give way): press_owner is the topmost candidate
         // under a fresh press, latched until mouse release; hot_id holds
         // the hover owner. arbitrate is false only when the previous frame
         // recorded no candidates (first frame of a context) - acquisition
@@ -8830,12 +8833,12 @@ static void wlx_arbitrate_focus_ring(WLX_Context *ctx, const WLX_Candidate_List 
 
 // Frame-begin ownership arbitration from the previous frame's candidate
 // list: the topmost candidate under the pointer (highest layer, then latest
-// query) owns hover and the cursor shape, a fresh left or right press
-// latches its owner at the press point until release, a press or a
-// bare Escape drops the keyboard focus ring, and Tab walks the ring unless a
-// widget's request for the focus is due. A frame with no previous candidates
-// (first frame of a context) has nothing to arbitrate with and falls back to
-// query-time capture.
+// query that is not a decoration, else the latest) owns hover and the cursor
+// shape, a fresh left or right press latches its owner at the press point until
+// release, a press or a bare Escape drops the keyboard focus ring, and Tab walks
+// the ring unless a widget's request for the focus is due. A frame with no
+// previous candidates (first frame of a context) has nothing to arbitrate with
+// and falls back to query-time capture.
 static void wlx_frame_arbitrate(WLX_Context *ctx)
 {
     ctx->cand_frame ^= 1;
@@ -8843,25 +8846,26 @@ static void wlx_frame_arbitrate(WLX_Context *ctx)
     WLX_Candidate_List *prev = &ctx->cands[(ctx->cand_frame ^ 1) & 1];
     ctx->interaction.arbitrate = prev->count > 0;
 
-    WLX_Id owner = 0;
-    int best_layer = -1;
-    uint8_t owner_cursor = WLX_CURSOR_ARROW;
+    const WLX_Interaction_Candidate *top = NULL;
     uint8_t active_cursor = WLX_CURSOR_ARROW;
     for (size_t i = 0; i < prev->count; i++) {
-        if (ctx->interaction.active_id != 0
-                && prev->items[i].id == ctx->interaction.active_id) {
-            active_cursor = prev->items[i].cursor;
+        const WLX_Interaction_Candidate *c = &prev->items[i];
+        if (ctx->interaction.active_id != 0 && c->id == ctx->interaction.active_id) {
+            active_cursor = c->cursor;
         }
-        if (!wlx_rect_contains(prev->items[i].rect,
+        if (!wlx_rect_contains(c->rect,
                 (float)ctx->input.mouse_x, (float)ctx->input.mouse_y)) continue;
-        if (prev->items[i].layer >= best_layer) {
-            best_layer = prev->items[i].layer;
-            owner = prev->items[i].id;
-            owner_cursor = prev->items[i].cursor;
+        if (top != NULL) {
+            if (c->layer < top->layer) continue;
+            // A click on the text of a card is a click on the card. Across
+            // layers a decoration blocks: what an overlay covers stays covered.
+            if (c->layer == top->layer && c->decoration && !top->decoration) continue;
         }
+        top = c;
     }
+    WLX_Id owner = top != NULL ? top->id : 0;
 
-    ctx->interaction.pointer_layer = (best_layer >= 0) ? best_layer : 0;
+    ctx->interaction.pointer_layer = top != NULL ? top->layer : 0;
     ctx->interaction.pointer_owner = owner;
 
     // Cursor shape follows the pointer's topmost candidate; while a
@@ -8869,7 +8873,7 @@ static void wlx_frame_arbitrate(WLX_Context *ctx)
     // selection drag keeps the I-beam after leaving the rect. Pushed to
     // the backend only on change.
     {
-        uint8_t shape = owner_cursor;
+        uint8_t shape = top != NULL ? top->cursor : (uint8_t)WLX_CURSOR_ARROW;
         if (ctx->interaction.active_id != 0 && ctx->input.mouse_down) {
             shape = active_cursor;
         }
@@ -9361,6 +9365,18 @@ static inline void wlx_interaction_covers(WLX_Context *ctx, WLX_Interaction inte
     WLX_Candidate_List *cur = &ctx->cands[ctx->cand_frame & 1];
     if (cur->count > 0 && cur->items[cur->count - 1].id == inter.id) cur->items[cur->count - 1].full = rect;
     if (ctx->interaction.focus_id == inter.id) wlx_focus_rect_record(ctx, rect);
+}
+
+// The query of a label and of wlx_widget: nothing in them can be operated, and
+// they ask only to brighten their background under the pointer. Their hit record
+// says so, and the pointer goes to what is behind them on their layer.
+static WLX_Interaction wlx_get_decoration_interaction(WLX_Context *ctx, WLX_Rect rect, const char *file, int line) {
+    WLX_Interaction inter = wlx_get_interaction_for(ctx, rect,
+        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD | WLX_INTERACT_TAB_SKIP,
+        false, file, line);
+    WLX_Candidate_List *cur = &ctx->cands[ctx->cand_frame & 1];
+    if (cur->count > 0 && cur->items[cur->count - 1].id == inter.id) cur->items[cur->count - 1].decoration = true;
+    return inter;
 }
 
 WLXDEF WLX_Id wlx_focused_id(WLX_Context *ctx) {
@@ -18101,18 +18117,8 @@ WLXDEF void wlx_widget_impl(WLX_Context *ctx, WLX_Widget_Opt opt, const char *fi
     WLX_Rect wr = call.rect;
 
     // wlx_widget intentionally does not carry .disabled (the coverage
-    // table under "Disabled state" in WIDGETS.md); the _for form with
-    // disabled=false keeps the call shape consistent with the
-    // disabled-aware widgets and makes a future opt-in a one-line
-    // change.
-    WLX_Interaction inter = wlx_get_interaction_for(
-        ctx,
-        wr,
-        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD
-            | WLX_INTERACT_TAB_SKIP,
-        false,
-        file, line
-    );
+    // table under "Disabled state" in WIDGETS.md).
+    WLX_Interaction inter = wlx_get_decoration_interaction(ctx, wr, file, line);
 
     opt.back_color = wlx_color_hover_tint(
         opt.back_color, inter.hover, inter.disabled, ctx->theme->hover_brightness);
@@ -18194,18 +18200,8 @@ WLXDEF void wlx_label_impl(WLX_Context *ctx, const char *text, WLX_Label_Opt opt
     WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, opt, wr);
 
     // wlx_label intentionally does not carry .disabled (the coverage
-    // table under "Disabled state" in WIDGETS.md); the _for form with
-    // disabled=false keeps the call shape consistent with the
-    // disabled-aware widgets and makes a future opt-in a one-line
-    // change.
-    WLX_Interaction inter = wlx_get_interaction_for(
-        ctx,
-        wr,
-        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD
-            | WLX_INTERACT_TAB_SKIP,
-        false,
-        file, line
-    );
+    // table under "Disabled state" in WIDGETS.md).
+    WLX_Interaction inter = wlx_get_decoration_interaction(ctx, wr, file, line);
 
     WLX_Border_Sides label_sides = wlx_border_sides_for_widget(
         ctx->theme, false, false, opt.opacity,

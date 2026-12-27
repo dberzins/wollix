@@ -131,6 +131,10 @@ static void *test_realloc(void *ptr, size_t size) {
 // chrome) and the per-call wlx_button hover override.
 #include "test_interactive_container.c"
 
+// Labels and wlx_widget over something that can be operated: who gets the
+// pointer.
+#include "test_decoration.c"
+
 // WASM clipboard transport against a test-TU host (owns the wasm header's
 // first include so its cap override applies)
 #include "test_wasm_clipboard.c"
@@ -427,6 +431,7 @@ int main(int argc, char **argv) {
     RUN_SUITE(sentinel);
     RUN_SUITE(backend_contract);
     RUN_SUITE(interactive_container);
+    RUN_SUITE(decoration);
     RUN_SUITE(wasm_clipboard);
     RUN_SUITE(wasm_pool);
     RUN_SUITE(wasm_schedule);

@@ -402,6 +402,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   alone, and its right edge ran through the value beside it. The label and the value
   are now inside, as for the other widgets. The mouse still moves the thumb on the
   track only.
+- **A click on the text of a clickable card or row counts again.** A `wlx_label` or
+  `wlx_widget` in a container with `.interact` took its click, right click and hover,
+  and so did one on a `wlx_get_interaction` area: the card did nothing where its text
+  was. Broken since v0.8.0. Both now leave the pointer to whatever else is under it
+  on their layer. On an overlay and in a menu they still stop a click from reaching
+  what is below.
+  - A label over a text field lets the click through as well, and the field takes the
+    focus.
+  - A label or `wlx_widget` drawn over a button on the same layer no longer shields
+    it, as before v0.8.0. Use the button's `.disabled`, or put the cover on an overlay.
+  - A label with a background in a clickable container no longer brightens by itself.
+    The container shows the hover.
 - **A slider's number stands clear of the track.** It began right where the track
   ends, and the thumb touched it at the maximum. The gap, half the font size, was
   kept on the far side of the number. It now lies between the two, as between the

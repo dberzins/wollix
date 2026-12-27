@@ -1075,7 +1075,7 @@ typedef enum {
     WLX_INTERACT_FOCUS_HOLD_ENTER = 1 << 5,  // Modifies FOCUS: Enter does not blur (multiline input); inert without FOCUS
     WLX_INTERACT_TEXT_CURSOR = 1 << 6,  // Show the I-beam while this rect owns the pointer
     WLX_INTERACT_FOCUS_HOLD_TAB = 1 << 7,  // Modifies FOCUS: while focused, Tab stays with the widget (editor indent)
-    WLX_INTERACT_TAB_SKIP = 1 << 8,  // Never a Tab stop (decoration widgets that query interaction)
+    WLX_INTERACT_TAB_SKIP = 1 << 8,  // Never a Tab stop: for what only the mouse operates. It still takes the pointer from what is behind it
     WLX_INTERACT_TAKE_FOCUS = 1 << 9,  // Ask for the keyboard focus, once each time the flag turns on
     WLX_INTERACT_HOLD_LEFT_RIGHT = 1 << 10,  // Left and Right stay with the focused widget in an .arrow_nav container (slider, stepper)
 } WLX_Interact_Flags;
@@ -1574,7 +1574,8 @@ typedef struct {
         bool   focus_id_seen;   // focus_id holder was queried this frame (else released at wlx_end)
         bool   enter_consumed;  // an Enter already blurred a field this frame: no keyboard activation
         // Frame-begin ownership arbitration over the previous frame's
-        // candidates (see LAYOUT_MODEL.md "Ownership Arbitration"):
+        // candidates (see LAYOUT_MODEL.md "Ownership Arbitration", also for
+        // which one is topmost):
         bool   arbitrate;          // previous frame recorded candidates (false on a context's first frame)
         WLX_Id press_owner;        // topmost candidate under a fresh left press, latched until release
         WLX_Id right_press_owner;  // same for the right button; never touches focus or hot
@@ -2120,15 +2121,20 @@ for child styling and side effects. `interact = 0` (the default) skips the query
 entirely, so non-interactive containers are unchanged.
 
 ```c
-WLX_Interaction it;
-wlx_layout_begin(ctx, 1, WLX_VERT, .id = row_id,
-    .interact = WLX_INTERACT_CLICK | WLX_INTERACT_HOVER, .interact_out = &it,
-    .back_color = (WLX_Color){0}, .hover_back_color = wash,
-    .border_width_left = 2, .border_color_left = (WLX_Color){0},
-    .hover_border_color_left = accent);   // appearing left bar
-    // body reads it.hover for child text / icon colors
-wlx_layout_end(ctx);
-if (it.clicked) navigate();
+// A row that is one click target, its text included. True when it was clicked.
+bool file_link(WLX_Context *ctx, const char *name, WLX_Color accent) {
+    WLX_Color wash = accent;
+    wash.a = 40;
+    WLX_Interaction it;
+    wlx_layout_begin(ctx, 1, WLX_VERT, .id = name,
+        .interact = WLX_INTERACT_CLICK | WLX_INTERACT_HOVER, .interact_out = &it,
+        .back_color = (WLX_Color){0}, .hover_back_color = wash,
+        .border_width_left = 2, .border_color_left = (WLX_Color){0},
+        .hover_border_color_left = accent);   // the bar appears on hover
+        wlx_label(ctx, name, .front_color = it.hover ? accent : ctx->theme->foreground);
+    wlx_layout_end(ctx);
+    return it.clicked;
+}
 ```
 
 Rules:
@@ -2147,8 +2153,8 @@ Rules:
   topmost-wins: the innermost candidate under the pointer - the
   latest query at that point - owns them, so a `wlx_button` inside a `CLICK`
   container fires its own click and the container reports `clicked` only for
-  presses on its own non-interactive area (labels, images, separators,
-  progress). Give the container `CLICK` for the composite region and let
+  presses on its own non-interactive area (labels, `wlx_widget` boxes, images,
+  separators, progress, disabled widgets). Give the container `CLICK` for the composite region and let
   child buttons keep theirs.
 
 ### `wlx_layout_begin_auto`

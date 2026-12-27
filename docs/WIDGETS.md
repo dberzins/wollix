@@ -736,8 +736,8 @@ not.
 | `wlx_slider` | yes | Reports drag / `active`; gates drag when disabled |
 | `wlx_toggle` | yes | Reports `clicked`; gates click when disabled |
 | `wlx_radio` | yes | Reports `clicked`; gates click when disabled |
-| `wlx_widget` | no | Decoration primitive; hover only for tooltip anchoring |
-| `wlx_label` | no | Non-interactive text; hover only for tooltip anchoring |
+| `wlx_widget` | no | Decoration primitive; the hover only brightens it |
+| `wlx_label` | no | Non-interactive text; the hover only brightens its background |
 | `wlx_image` | no | Pure visual; no interaction |
 | `wlx_separator` | no | Pure visual; no interaction |
 | `wlx_progress` | no | Read-only indicator; no interaction |
@@ -867,7 +867,11 @@ that drew something new although no input arrived and no request was due.
 
 Static text label. Does not return a value and is non-interactive regardless
 of content mode — the only hover behavior is brightening the optional
-background fill (when `show_background` is true). Wrapped labels are measured
+background fill (when `show_background` is true). A click on a label goes to what
+is behind it on the same layer: the clickable container it is in, an area of your
+own, a text field, a button. There the hover is that one's too, and the label's
+background does not brighten. On an overlay or in a menu a label still stops the
+click from reaching what is below. Wrapped labels are measured
 and drawn as whole visible lines, and explicit newlines preserve empty visual
 lines.
 
@@ -950,7 +954,7 @@ sentinel.
   `image_size > 0`.
 - The texture is always centered inside its reserved image rect. Hover
   feedback applies to the optional background only — texture tint is not
-  modulated by hover, and labels never intercept clicks.
+  modulated by hover.
 
 ### Common overrides
 
@@ -3441,6 +3445,10 @@ inherits the parent menu's resolved value instead of the theme's.
 
 Low-level colored rectangle or outlined box. Use it for dividers, color
 swatches, spacers, or any situation where you need a simple rect without text.
+
+It is decoration: like a [label](#wlx_label), it leaves clicks and the hover to what
+is behind it on the same layer. It does not shield a button there. For that, use
+the button's `.disabled`, or draw the box on an overlay.
 
 ### Signature
 

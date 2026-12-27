@@ -932,15 +932,20 @@ styling and side effects. `interact = 0` (the default) skips the query, so
 non-interactive containers pay nothing.
 
 ```c
-WLX_Interaction it;
-wlx_layout_begin(ctx, 1, WLX_VERT, .id = row_id,
-    .interact = WLX_INTERACT_CLICK | WLX_INTERACT_HOVER, .interact_out = &it,
-    .back_color = (WLX_Color){0}, .hover_back_color = wash,
-    .border_width_left = 2, .border_color_left = (WLX_Color){0},
-    .hover_border_color_left = accent);   // bar appears on hover
-    // body reads it.hover for child text / icon colors
-wlx_layout_end(ctx);
-if (it.clicked) navigate();
+// A row that is one click target, its text included. True when it was clicked.
+bool file_link(WLX_Context *ctx, const char *name, WLX_Color accent) {
+    WLX_Color wash = accent;
+    wash.a = 40;
+    WLX_Interaction it;
+    wlx_layout_begin(ctx, 1, WLX_VERT, .id = name,
+        .interact = WLX_INTERACT_CLICK | WLX_INTERACT_HOVER, .interact_out = &it,
+        .back_color = (WLX_Color){0}, .hover_back_color = wash,
+        .border_width_left = 2, .border_color_left = (WLX_Color){0},
+        .hover_border_color_left = accent);   // the bar appears on hover
+        wlx_label(ctx, name, .front_color = it.hover ? accent : ctx->theme->foreground);
+    wlx_layout_end(ctx);
+    return it.clicked;
+}
 ```
 
 - **Color-only, replace semantics.** Hover twins exist for the background and
@@ -958,6 +963,9 @@ if (it.clicked) navigate();
   non-interactive area. Hover is resolved the same way. Keep a container's
   own `CLICK` for the composite region (the card, the row); a child button
   inside it fires its own click without stealing the container's.
+- **Everything else inside is part of it:** labels, `wlx_widget` boxes, images,
+  separators, progress bars and disabled widgets. A click on the text of a card
+  is a click on the card.
 
 ### Absolute corner radius (`corner_radius`)
 
@@ -1207,6 +1215,12 @@ next `wlx_begin`, the previous frame's candidates arbitrate ownership:
 - The **topmost candidate under the pointer** — highest layer first, then
   the latest query — becomes the **hover owner**. Exactly one widget
   reports `hover` per frame (one-hot), no matter how many rects overlap.
+- **`wlx_label` and `wlx_widget` give way** to every other candidate under the
+  pointer on their own layer, whichever came first: nothing in them can be
+  operated. With nothing else there, the topmost of them is the owner. So on an
+  overlay or in a menu they still stop a click from reaching what is below, but
+  one drawn over a button on the same layer does not shield it. Use the button's
+  `.disabled`, or put the cover on an overlay.
 - A fresh press latches the hover owner as the **press owner** until the
   button releases. Only the press owner can activate, so a widget covered
   by an overlay can never steal a click aimed at the overlay.
