@@ -156,6 +156,30 @@ static void check_v09_entries(void) {
     wlx_context_destroy(&ctx);
 }
 
+// Both steppers through their own defaults, on both kinds of array, and the
+// feedback of a frame in which the user did nothing.
+static void check_steppers(void) {
+    static const char *const fixed[] = { "a", "b" };
+    const char *plain[] = { "a", "b", "c" };
+    int first = 9, second = 1, number = 50;
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    test_frame_begin(&ctx, 390, 290, false, false);
+    wlx_layout_begin_impl(&ctx, 3, WLX_VERT, wlx_layout_opt_defaults(), __FILE__, __LINE__);
+    CHECK(wlx_stepper_impl(&ctx, "fixed", &first, fixed, 2, wlx_stepper_opt_defaults(), __FILE__, __LINE__));
+    CHECK(!wlx_stepper_impl(&ctx, "plain", &second, plain, 3, wlx_stepper_opt_defaults(), __FILE__, __LINE__));
+    WLX_Stepper_Opt so = wlx_stepper_int_opt_defaults();
+    CHECK(so.max_value == 100 && so.step == 1 && !so.wrap_around);
+    so.max_value = 20;
+    CHECK(wlx_stepper_int_impl(&ctx, "number", &number, so, __FILE__, __LINE__));
+    wlx_layout_end(&ctx);
+    test_frame_end(&ctx);
+    CHECK(first == 1 && second == 1 && number == 20);
+    WLX_Feedback f = wlx_feedback(&ctx);
+    CHECK(!f.focus_moved && !f.activated && !f.changed);
+    wlx_context_destroy(&ctx);
+}
+
 // The six drawing functions, each from C++ once.
 static void check_drawing(void) {
     WLX_Context ctx;
@@ -287,6 +311,7 @@ int main(void) {
     check_v09_entries();
     check_take_focus();
     check_auto_begins();
+    check_steppers();
     check_drawing();
     check_frame();
     if (g_failures == 0) {

@@ -36,6 +36,10 @@
                                           G(BORDER)) \
     X(slider,       WLX_Slider_Opt,       G(LAYOUT_SLOT) G(WIDGET_SIZING) G(WIDGET_STATE) \
                                           G(TEXT_TYPOGRAPHY) G(STROKE) G(CONTENT_PADDING)) \
+    X(stepper,      WLX_Stepper_Opt,      G(LAYOUT_SLOT) G(WIDGET_SIZING) G(WIDGET_STATE) \
+                                          G(TEXT_TYPOGRAPHY) G(TEXT_OVERFLOW) G(TEXT_COLOR) G(BORDER) G(CONTENT_PADDING)) \
+    X(stepper_int,  WLX_Stepper_Opt,      G(LAYOUT_SLOT) G(WIDGET_SIZING) G(WIDGET_STATE) \
+                                          G(TEXT_TYPOGRAPHY) G(TEXT_OVERFLOW) G(TEXT_COLOR) G(BORDER) G(CONTENT_PADDING)) \
     X(separator,    WLX_Separator_Opt,    G(LAYOUT_SLOT) G(WIDGET_SIZING)) \
     X(progress,     WLX_Progress_Opt,     G(LAYOUT_SLOT) G(WIDGET_SIZING) G(BORDER) G(CONTENT_PADDING)) \
     X(image,        WLX_Image_Opt,        G(LAYOUT_SLOT) G(WIDGET_SIZING)) \

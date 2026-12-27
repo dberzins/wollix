@@ -674,7 +674,7 @@ by that padding.
   intrinsic width; there is no cell-width fallback.
 
 Built-in widgets (label, button, checkbox, inputbox, editor, slider,
-toggle, radio, dropdown, menu button) default `min_height` to the resolved
+stepper, toggle, radio, dropdown, menu button) default `min_height` to the resolved
 `font_size` when unset; `wlx_progress` defaults it to its track height.  This guarantees CONTENT slots measure to a non-zero value on
 the first frame, even when nested layouts allocate zero space due to
 the frame-delayed measurement model.
@@ -1030,6 +1030,15 @@ float vol = 0.5f;
 wlx_slider(ctx, "Volume", &vol, .min_value = 0, .max_value = 1);
 ```
 
+**`wlx_stepper`** / **`wlx_stepper_int`** — one value between two arrows, an entry of
+a list or a whole number, returns `true` when it changes:
+```c
+static const char *const scales[] = { "Auto", "1x", "2x" };
+int scale = 0, percent = 70;
+wlx_stepper(ctx, "Scale", &scale, scales, 3);
+wlx_stepper_int(ctx, "Music", &percent, .step = 10);
+```
+
 **`wlx_scroll_panel`** — scrollable container (begin/end pair):
 ```c
 wlx_scroll_panel_begin(ctx, content_height);
@@ -1342,8 +1351,8 @@ was disabled or not drawn, for a frame. A flag that is always on thus means
   dropped instead.
 
 A field gets its caret and no ring, as with a click, unless the ring is showing,
-or was when the field asked: then the ring moves along. A button, checkbox or slider always gets the ring,
-since it has no other focus. A widget that is scrolled out of view gets the focus
+or was when the field asked: then the ring moves along. A button, checkbox, slider or stepper always gets
+the ring, since it has no other focus. A widget that is scrolled out of view gets the focus
 too, and its panels scroll to it as they do for Tab; if it has the focus already,
 they show it again. A widget that a `.clip` layout crops away, one in a panel with
 `.follow_focus = false`, and one covered by an open overlay get the focus as well.

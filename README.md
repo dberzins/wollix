@@ -21,7 +21,7 @@ The dashboard is the primary Wollix showcase. Try the live demo:
 - Zero dependencies in the core library
 - Backend adapters for Raylib, SDL3, and bare WASM32 included
 - Built-in widgets and compound helpers: labels, buttons, checkboxes,
-    toggles, radios, input boxes and multiline textareas, sliders, progress
+    toggles, radios, input boxes and multiline textareas, sliders, steppers, progress
     bars, images, separators, scroll panels, panels, split layouts, list
     clipper for virtualized rows, and fixed/auto-growing grid helpers
 - Popups on overlay layers: dropdowns, tooltips, menus with submenus and
@@ -343,6 +343,7 @@ The library includes the following widgets and layout/container primitives:
   line-number gutter, undo/redo, O(viewport) frames up to the 10 MB /
   1M-line envelope
 - **Slider** - Value slider with label and drag interaction
+- **Stepper** - An entry of a list, or a whole number, between two arrows (`wlx_stepper`, `wlx_stepper_int`)
 - **Progress Bar** - Read-only progress indicator with continuous or segmented track/fill styling
 - **Image** - Draw a `WLX_Texture` in a slot with scale modes (stretch/fit/fill/none) and alignment
 - **Separator** - Horizontal or vertical divider for grouping related controls
@@ -364,9 +365,9 @@ retained widget tree to hand to UI Automation, NSAccessibility, AT-SPI or
 ARIA, and its output is drawn pixels, so an application with an accessibility
 requirement should not rely on Wollix to meet it today. Keyboard operation is
 what exists: Tab and Shift-Tab move a visible focus ring through buttons,
-checkboxes, toggles, radios, dropdowns, menu buttons, sliders, text fields
+checkboxes, toggles, radios, dropdowns, menu buttons, sliders, steppers, text fields
 and the editor, Enter and Space activate, the arrow keys move a focused
-slider, the choice in an open dropdown or menu and, where you switch it on, the
+slider or stepper, the choice in an open dropdown or menu and, where you switch it on, the
 ring itself, and text editing is fully keyboard-driven.
 [Keyboard operation](docs/WIDGETS.md#keyboard-operation) has the details, and accessibility needs are tracked as
 [GitHub issues](https://github.com/dberzins/wollix/issues).

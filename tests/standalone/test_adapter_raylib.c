@@ -2074,6 +2074,9 @@ static struct {
     bool   helper;
     bool   every;            // switched on again before every frame
     float  request;
+    bool   steppers;         // two of them in the column's place
+    int    values[2];
+    int    moved, activated, changed;       // frames of wlx_feedback
 } rg;
 
 static void rg_note(const char *name, bool repeat) {
@@ -2107,7 +2110,15 @@ static void rg_frame(void) {
     wlx_begin(ctx, (WLX_Rect){ 0, 0, 400, 300 }, rg_input);
     wlx_layout_begin(ctx, 1, WLX_VERT, .arrow_nav = true);
     rg.ring = -1;
-    for (int i = 0; i < 4; i++) {
+    if (rg.steppers) {
+        static const char *const names[] = { "one", "two", "three" };
+        bool on[2];
+        wlx_layout_begin(ctx, 2, WLX_VERT);
+        wlx_stepper(ctx, "list", &rg.values[0], names, 3, .out_focused = &on[0]);
+        wlx_stepper_int(ctx, "number", &rg.values[1], .step = 10, .out_focused = &on[1]);
+        wlx_layout_end(ctx);
+        rg.ring = on[0] ? 0 : on[1] ? 1 : -1;
+    } else for (int i = 0; i < 4; i++) {
         WLX_Rect r = { 0, 30.0f * (float)i, 200, 30 };
         wlx_push_id(ctx, (size_t)i + 1);
         WLX_Interaction hit = wlx_get_interaction(ctx, r, WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD);
@@ -2116,6 +2127,10 @@ static void rg_frame(void) {
         if (hit.clicked) { rg.clicks++; rg.by_key = hit.by_key; }
     }
     wlx_layout_end(ctx);
+    WLX_Feedback did = wlx_feedback(ctx);
+    rg.moved += did.focus_moved;
+    rg.activated += did.activated;
+    rg.changed += did.changed;
     wlx_end(ctx);
     rg.frames++;
     if (rg.request > 0.0f) wlx_request_frame_after(ctx, rg.request);
@@ -2208,6 +2223,37 @@ TEST(raylib_gamepad_presses_keys) {
     rg_frames(2);
     rg_tap(PAD_R1);
     ASSERT_EQ_STR("Down Tab", rg.log);
+    rg_done();
+}
+
+// A page of steppers: up and down choose the row, left and right step, a held
+// direction goes on, A steps forward. Each press is one sound.
+TEST(raylib_gamepad_works_a_stepper) {
+    rg_init();
+    rg.steppers = true;
+    rg_frames(2);
+    rg_tap(PAD_DOWN);
+    ASSERT_EQ_INT(0, rg.ring);
+    rg_tap(PAD_RIGHT);
+    ASSERT_EQ_INT(1, rg.values[0]);
+    rg_tap(PAD_A);
+    ASSERT_EQ_INT(2, rg.values[0]);
+    rg_tap(PAD_RIGHT);                      // a list goes around
+    ASSERT_EQ_INT(0, rg.values[0]);
+    rg_tap(PAD_DOWN);
+    ASSERT_EQ_INT(1, rg.ring);
+    rg_tap(PAD_LEFT);                       // the number is at its end
+    ASSERT_EQ_INT(0, rg.values[1]);
+    ASSERT_EQ_INT(2, rg.moved);
+    ASSERT_EQ_INT(0, rg.activated);
+    ASSERT_EQ_INT(3, rg.changed);
+    rl_push(rl.clock, EV_PAD_DOWN, PAD_RIGHT, 0, 0);
+    rg_frames(60);                          // held for a second
+    rl_push(rl.clock, EV_PAD_UP, PAD_RIGHT, 0, 0);
+    rg_frames(2);
+    ASSERT_TRUE(rg.values[1] >= 50);
+    ASSERT_EQ_INT(3 + rg.values[1] / 10, rg.changed);
+    ASSERT_EQ_INT(1, rg.ring);
     rg_done();
 }
 
@@ -2771,6 +2817,7 @@ SUITE(adapter_raylib) {
     RUN_TEST(raylib_frame_time_stays_real_when_the_helper_is_skipped);
     RUN_TEST(raylib_frame_time_is_raylibs_without_the_helper);
     RUN_TEST(raylib_gamepad_presses_keys);
+    RUN_TEST(raylib_gamepad_works_a_stepper);
     RUN_TEST(raylib_gamepad_off_is_not_looked_at);
     RUN_TEST(raylib_gamepad_directions_repeat);
     RUN_TEST(raylib_gamepad_presses_of_one_poll_are_frames);

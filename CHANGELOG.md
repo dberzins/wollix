@@ -184,6 +184,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     looks for them in short sleeps instead of blocking, and returns once a second.
   - What is held as the gamepad is switched on, or as the window comes to the front,
     does nothing until it is let go. In the background a gamepad does nothing at all.
+- **Steppers: `wlx_stepper` and `wlx_stepper_int`.** One value between two arrows, in
+  a row that looks like a button: an entry of a list, or a whole number with
+  `.min_value`, `.max_value` and `.step`. Left and Right step, Enter and Space step
+  forward, Home and End go to the ends, and the mouse steps on the arrows. Up and
+  Down stay with the focus, so a settings page works from the keyboard and from a
+  gamepad.
+  - A step that would pass an end stops on it. The next one goes around with
+    `.wrap_around`, on for a list and off for a number.
+  - `.value_width` sets the width of the value with its arrows, half of the row
+    otherwise.
 - **An application can answer the user with sounds in one place.** `wlx_feedback`,
   read after the frame's last widget, says what the user did: a key moved the focus
   (`focus_moved`), something was clicked (`activated`), or a widget got a new value
@@ -399,6 +409,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   with no field focused. Text of the page selected beside the canvas could not be
   copied at all. The browser is now given only what the key just copied. Update
   `wollix_wasm.js`; the headers have not changed for this.
+- **Web: the lowest `int` can be printed.** `snprintf` with `%d` and `INT_MIN`
+  crashed the module.
 - **Web: punctuation typed with no field focused stays with the application.**
   Firefox took `/` and `'` for its quick find, which then took the letters typed
   next. Letters and digits were kept already.

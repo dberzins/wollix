@@ -54,25 +54,26 @@ text editor, with backends for Raylib, SDL3 and the web.
 23. [Widget — `wlx_inputbox`](#widget--wlx_inputbox)
 24. [Widget — `wlx_editor`](#widget--wlx_editor)
 25. [Widget — `wlx_slider`](#widget--wlx_slider)
-26. [Widget — `wlx_separator`](#widget--wlx_separator)
-27. [Widget — `wlx_progress`](#widget--wlx_progress)
-28. [Widget — `wlx_toggle`](#widget--wlx_toggle)
-29. [Widget — `wlx_radio`](#widget--wlx_radio)
-30. [Widget — `wlx_scroll_panel`](#widget--wlx_scroll_panel)
-31. [List Clipper — `wlx_list_clipper`](#list-clipper--wlx_list_clipper)
-32. [Compound Widget — `wlx_split`](#compound-widget--wlx_split)
-33. [Compound Widget — `wlx_panel`](#compound-widget--wlx_panel)
-34. [Overlay — `wlx_overlay`](#overlay--wlx_overlay)
-35. [Widget — `wlx_dropdown`](#widget--wlx_dropdown)
-36. [Widget — `wlx_tooltip_for`](#widget--wlx_tooltip_for)
-37. [Compound Widget — `wlx_menu`](#compound-widget--wlx_menu)
-38. [Shared Option Field Macros](#shared-option-field-macros)
-39. [Calling from C++](#calling-from-c)
-40. [Theme Presets](#theme-presets)
-41. [Backend — Raylib](#backend--raylib)
-42. [Backend — SDL3](#backend--sdl3)
-43. [Backend — WASM](#backend--wasm)
-44. [Performance Diagnostics](#performance-diagnostics)
+26. [Widget — `wlx_stepper`](#widget--wlx_stepper)
+27. [Widget — `wlx_separator`](#widget--wlx_separator)
+28. [Widget — `wlx_progress`](#widget--wlx_progress)
+29. [Widget — `wlx_toggle`](#widget--wlx_toggle)
+30. [Widget — `wlx_radio`](#widget--wlx_radio)
+31. [Widget — `wlx_scroll_panel`](#widget--wlx_scroll_panel)
+32. [List Clipper — `wlx_list_clipper`](#list-clipper--wlx_list_clipper)
+33. [Compound Widget — `wlx_split`](#compound-widget--wlx_split)
+34. [Compound Widget — `wlx_panel`](#compound-widget--wlx_panel)
+35. [Overlay — `wlx_overlay`](#overlay--wlx_overlay)
+36. [Widget — `wlx_dropdown`](#widget--wlx_dropdown)
+37. [Widget — `wlx_tooltip_for`](#widget--wlx_tooltip_for)
+38. [Compound Widget — `wlx_menu`](#compound-widget--wlx_menu)
+39. [Shared Option Field Macros](#shared-option-field-macros)
+40. [Calling from C++](#calling-from-c)
+41. [Theme Presets](#theme-presets)
+42. [Backend — Raylib](#backend--raylib)
+43. [Backend — SDL3](#backend--sdl3)
+44. [Backend — WASM](#backend--wasm)
+45. [Performance Diagnostics](#performance-diagnostics)
 
 ---
 
@@ -1764,9 +1765,11 @@ sites the default prints one suppression line and stays silent.
 | A `.span`, or a `wlx_grid_cell` `row_span` / `col_span`, above `WLX_MAX_SLOT_COUNT` (a negative `int` or `WLX_UNSET`, converted) | `WLX_ERR_BAD_ARGUMENT` | Takes one slot (one cell); a span of `0` takes one slot without a report |
 | A non-positive auto slot, row or tile size; a variable-size auto layout child with no `wlx_layout_auto_slot_px` before it | `WLX_ERR_BAD_ARGUMENT` | 1 px |
 | Positional `.pos` on a dynamic layout | `WLX_ERR_BAD_ARGUMENT` | Taken in sequence |
-| A required pointer that is NULL in a widget that takes a slot (`wlx_inputbox` / `wlx_textarea` `buffer`, `wlx_slider` / `wlx_toggle` `value`, `wlx_checkbox` `checked`, `wlx_radio` `active`, `wlx_dropdown` `selected`, `wlx_menu_button_begin` `open`) | `WLX_ERR_BAD_ARGUMENT` | The widget is drawn disabled on a stand-in value (empty, off, unselected, closed), keeps its slot so the widgets after it keep theirs, and returns `false` |
+| A required pointer that is NULL in a widget that takes a slot (`wlx_inputbox` / `wlx_textarea` `buffer`, `wlx_slider` / `wlx_toggle` / `wlx_stepper_int` `value`, `wlx_stepper` `index`, `wlx_checkbox` `checked`, `wlx_radio` `active`, `wlx_dropdown` `selected`, `wlx_menu_button_begin` `open`) | `WLX_ERR_BAD_ARGUMENT` | The widget is drawn disabled on a stand-in value (empty, off, unselected, closed), keeps its slot so the widgets after it keep theirs, and returns `false` |
 | A NULL `open` to `wlx_menu_begin` or `wlx_submenu_begin`, or a NULL `buffer` or `length` to `wlx_editor` | `WLX_ERR_BAD_ARGUMENT` | Returns `false` and draws nothing (the menus take no slot; the editor has no document to stand in for) |
 | A dropdown with `options == NULL` and a nonzero count | `WLX_ERR_BAD_ARGUMENT` | Shows no options; the widget still runs |
+| A `wlx_stepper` with `options == NULL` and a nonzero count | `WLX_ERR_BAD_ARGUMENT` | Drawn empty and disabled, `*index` left alone, as with a count of `0`, which is not reported |
+| A `.step` below 1 on `wlx_stepper_int` | `WLX_ERR_BAD_ARGUMENT` | Counts as 1 |
 | A `wlx_inputbox` / `wlx_textarea` buffer with no NUL inside `buffer_size` | `WLX_ERR_BAD_ARGUMENT` | The buffer is terminated at its last byte and the widget runs; nothing reads or writes past `buffer_size` |
 | A `wlx_image` texture with `width` or `height` at most 0 (unloaded) | `WLX_ERR_BAD_ARGUMENT` | Nothing is drawn; the widget still takes its slot |
 | More slots than `WLX_CONTENT_SLOTS_MAX` with CONTENT sizes | `WLX_ERR_LIMIT` | CONTENT tracking is off for that layout; its CONTENT slots take their minimum size |
@@ -2816,7 +2819,7 @@ What the user did in this frame, for an application that answers with a sound:
 |-------|-----------|
 | `focus_moved` | Tab or an arrow key moved the focus ring to another widget, or made it appear |
 | `activated` | A button, a menu item, the face of a dropdown or a menu button, the option a dropdown already has, a container with `.interact`, or a widget of the application's own that queries `wlx_get_interaction` was clicked, with the mouse or a key |
-| `changed` | The user gave a checkbox, toggle, radio button, slider or dropdown a new value |
+| `changed` | The user gave a checkbox, toggle, radio button, slider, stepper or dropdown a new value |
 
 Read it after the frame's last widget, before or after `wlx_end`; `wlx_begin` clears
 it. One action sets one flag, in one frame. What the application or a popup does by
@@ -3239,6 +3242,7 @@ into `max(1, rect.h / 4)` solid bands interpolating the two stops (each band
 | `wlx_toggle` | `bool` | **changed** — a click flipped `*value` this frame |
 | `wlx_radio` | `bool` | **changed** — a click selected this option this frame; a click on the option already selected returns `false` |
 | `wlx_slider` | `bool` | **changed** — the value moved this frame (drag or keyboard) |
+| `wlx_stepper`, `wlx_stepper_int` | `bool` | **changed** — a step changed the value this frame, or it lay outside the range and was put inside |
 | `wlx_inputbox` | `bool` | **changed** — the buffer text was mutated this frame (typed or deleted). Focus is reported through the `.out_focused` out-param |
 | `wlx_editor` | `bool` | **changed** — the document was mutated this frame (`*length` already updated); focus is reported through the `.out_focused` out-param |
 | `wlx_label`, `wlx_image`, `wlx_separator`, `wlx_progress`, `wlx_widget` | `void` | No interaction result; decoration / display only |
@@ -3886,6 +3890,55 @@ repeat; never on hover).
 | `content_padding_bottom` | `float` | `WLX_UNSET` | Bottom-side override. `< 0` falls back to `content_padding`. |
 | `content_padding_left` | `float` | `WLX_UNSET` | Left-side override. `< 0` falls back to `content_padding`. |
 | `id` | `const char *` | `NULL` | Explicit widget ID. `NULL` = auto from call-site |
+
+---
+
+## Widget — `wlx_stepper`
+
+```c
+#define wlx_stepper(ctx, label, index, options, count, ...options)
+#define wlx_stepper_int(ctx, label, value, ...options)
+// Return: bool — true when the value changes
+```
+
+One value between two arrows: an entry of a list, or a whole number. A Tab stop:
+while it holds the focus ring, Left/Right step (held keys repeat), Enter/Space step
+forward and Home/End go to the ends. The mouse steps on the arrows. A step that would
+pass an end stops on it; the next one goes around with `.wrap_around`.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `label` | `const char *` | Text at the left (can be `NULL`) |
+| `index` | `int *` | The chosen entry. Outside the list it is put inside and written back, and the call returns `true` |
+| `options` | `const char *const *` | The entries. A `NULL` entry shows as empty |
+| `count` | `size_t` | How many there are. `0` draws the row disabled and leaves `*index` alone |
+| `value` | `int *` | The number. Outside `[min_value, max_value]` it is put inside and written back, and the call returns `true`; a reversed range is reported and the value takes `max_value` |
+
+**Option struct:** `WLX_Stepper_Opt`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| *placement* | | | `pos`, `span`, `padding` |
+| *sizing* | | | `overflow`, `slot_align`, `width`, `height`, min/max, `opacity` |
+| *state* | | | `disabled`, `take_focus`, `out_focused`. See [`WLX_WIDGET_STATE_FIELDS`](#wlx_widget_state_fields--wlx_widget_state_defaults) |
+| *typography* | | | `font`, `font_size`, `content_align` (the label's), `spacing` |
+| `text_overflow` | `WLX_Text_Overflow` | `WLX_TEXT_OVERFLOW_CUT` | How a label or value that does not fit ends |
+| *colours* | | | `front_color` (texts and arrows), `back_color` |
+| *border* | | | See [`WLX_BORDER_FIELDS`](#wlx_border_fields--wlx_border_defaults) |
+| `hover_brightness` | `float` | `WLX_UNSET` | Brightness shift of the row under the pointer. Uses `theme->hover_brightness` when unset |
+| `hover_back_color` | `WLX_Color` | `{0}` | Fill under the pointer instead of the shift |
+| *content padding* | | | See [`WLX_CONTENT_PADDING_FIELDS`](#wlx_content_padding_fields--wlx_content_padding_defaults) |
+| `value_width` | `float` | `0` | Width of the value with its two arrows. `<= 0` = half of the row, or all of it without a label |
+| `wrap_around` | `bool` | on for `wlx_stepper`, off for `wlx_stepper_int` | A step from the last value goes to the first, and back |
+| `min_value` | `int` | `0` | Lowest value (`wlx_stepper_int` only, as the next two) |
+| `max_value` | `int` | `100` | Highest value |
+| `step` | `int` | `1` | What one step adds. Below 1 it is reported and counts as 1 |
+| `id` | `const char *` | `NULL` | Explicit widget ID. `NULL` = auto from call-site |
+
+Each has its own defaults: `wlx_default_stepper_opt` / `wlx_stepper_opt_defaults()` and
+`wlx_default_stepper_int_opt` / `wlx_stepper_int_opt_defaults()`. They differ in
+`.wrap_around` alone. See [Widgets - `wlx_stepper`](WIDGETS.md#wlx_stepper) for an
+example.
 
 ---
 
@@ -4645,7 +4698,7 @@ wlx_button_impl(ctx, "OK", o, __FILE__, __LINE__);
 One function exists per option struct: `slot_style`, `grid`, `grid_auto`,
 `layout`, `overlay`, `widget`, `label`, `button`, `dropdown`, `tooltip`,
 `menu`, `menu_item`, `menu_button`, `checkbox`, `inputbox`, `slider`,
-`separator`, `progress`, `image`, `toggle`, `radio`, `scroll_panel`,
+`stepper` and `stepper_int` (two sets of defaults for one struct), `separator`, `progress`, `image`, `toggle`, `radio`, `scroll_panel`,
 `list_clipper`, `split`, `split_next`, `panel` (core) and `editor`
 (`wollix_editor.h`).
 
@@ -4721,6 +4774,8 @@ line`:
 | `wlx_inputbox_impl(ctx, label, buffer, buffer_size, opt, file, line)` | `WLX_Inputbox_Opt` |
 | `wlx_editor_impl(ctx, label, buffer, buffer_cap, length, opt, file, line)` | `WLX_Editor_Opt` |
 | `wlx_slider_impl(ctx, label, value, opt, file, line)` | `WLX_Slider_Opt` |
+| `wlx_stepper_impl(ctx, label, index, options, count, opt, file, line)` | `WLX_Stepper_Opt` |
+| `wlx_stepper_int_impl(ctx, label, value, opt, file, line)` | `WLX_Stepper_Opt` |
 | `wlx_separator_impl(ctx, opt, file, line)` | `WLX_Separator_Opt` |
 | `wlx_progress_impl(ctx, value, opt, file, line)` | `WLX_Progress_Opt` |
 | `wlx_image_impl(ctx, texture, opt, file, line)` | `WLX_Image_Opt` |

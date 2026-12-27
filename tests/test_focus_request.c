@@ -866,6 +866,12 @@ static bool frq_widget(WLX_Context *ctx, const char *kind, bool take, FRQ_Widget
     else if (strcmp(kind, "dropdown") == 0)
         wlx_dropdown(ctx, "w", &w->sel, rows, 2, .take_focus = take,
             .out_focused = &w->focused);
+    else if (strcmp(kind, "stepper") == 0)
+        w->hits += wlx_stepper(ctx, "w", &w->sel, rows, 2, .take_focus = take,
+            .out_focused = &w->focused);
+    else if (strcmp(kind, "stepper_int") == 0)
+        w->hits += wlx_stepper_int(ctx, "w", &w->sel, .take_focus = take,
+            .out_focused = &w->focused);
     else if (strcmp(kind, "menu_button") == 0) {
         if (wlx_menu_button_begin(ctx, "w", &w->open, .take_focus = take,
             .out_focused = &w->focused)) wlx_menu_end(ctx);
@@ -953,7 +959,7 @@ TEST(take_focus_works_on_every_widget_that_has_it) {
         ASSERT_TRUE(reacts);
         ASSERT_FALSE(frq_widget_reacts(all[i].name, false, &known));   // the key alone does nothing
     }
-    ASSERT_EQ_INT(12, widgets);
+    ASSERT_EQ_INT(14, widgets);
 }
 
 // ============================================================================
@@ -1034,7 +1040,7 @@ TEST(out_focused_names_the_one_widget_tab_reached) {
         if (strcmp(ofc_all[i].name, "editor") == 0) ofc_key(&t, WLX_KEY_ESCAPE);   // it keeps Tab
         seen++;
     }
-    ASSERT_EQ_INT(10, seen);
+    ASSERT_EQ_INT(12, seen);
     wlx_context_destroy(&t.ctx);
 }
 

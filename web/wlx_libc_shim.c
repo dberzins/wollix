@@ -192,35 +192,6 @@ FILE *stderr = &_stderr_obj;
 // undefined, the link (--allow-undefined) turns it into the env.puts import,
 // and the host prints its line to the console.
 
-static int fmt_int(char *buf, size_t remaining, int value) {
-    char tmp[16];
-    int len = 0;
-    unsigned int uval;
-
-    if (value < 0) {
-        if (remaining > 0) { *buf = '-'; }
-        uval = (unsigned int)(-value);
-        int digits = fmt_int(buf + 1, remaining > 1 ? remaining - 1 : 0, (int)uval);
-        return 1 + digits;
-    }
-
-    // special case for 0
-    if (value == 0) {
-        if (remaining > 0) *buf = '0';
-        return 1;
-    }
-
-    uval = (unsigned int)value;
-    while (uval > 0) {
-        tmp[len++] = '0' + (char)(uval % 10);
-        uval /= 10;
-    }
-    for (int i = 0; i < len; i++) {
-        if ((size_t)i < remaining) buf[i] = tmp[len - 1 - i];
-    }
-    return len;
-}
-
 static int fmt_uint(char *buf, size_t remaining, unsigned int value) {
     char tmp[16];
     int len = 0;
@@ -238,6 +209,13 @@ static int fmt_uint(char *buf, size_t remaining, unsigned int value) {
         if ((size_t)i < remaining) buf[i] = tmp[len - 1 - i];
     }
     return len;
+}
+
+static int fmt_int(char *buf, size_t remaining, int value) {
+    if (value >= 0) return fmt_uint(buf, remaining, (unsigned int)value);
+    if (remaining > 0) *buf = '-';
+    // Negated as unsigned: INT_MIN has no positive int.
+    return 1 + fmt_uint(buf + 1, remaining > 1 ? remaining - 1 : 0, 0u - (unsigned int)value);
 }
 
 static int fmt_hex(char *buf, size_t remaining, unsigned int value, int upper) {

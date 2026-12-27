@@ -51,7 +51,7 @@ Layouts and grids take these placement fields too.
 ### State fields (`WLX_WIDGET_STATE_FIELDS`)
 
 Embedded by every widget that can hold the keyboard focus: `wlx_button`,
-`wlx_checkbox`, `wlx_toggle`, `wlx_radio`, `wlx_slider`, `wlx_inputbox` and
+`wlx_checkbox`, `wlx_toggle`, `wlx_radio`, `wlx_slider`, `wlx_stepper`, `wlx_inputbox` and
 `wlx_textarea`, `wlx_dropdown`, `wlx_menu_button_begin`, `wlx_menu_item`, and
 `wlx_editor`. Containers and non-interactive widgets (`wlx_label`, `wlx_panel`,
 `wlx_split`, `wlx_scroll_panel`) do not have these fields.
@@ -98,8 +98,8 @@ span is not NUL-terminated at `len`.
 
 ### Text that does not fit (`WLX_TEXT_OVERFLOW_FIELDS`)
 
-Used by `label`, `button`, `checkbox`, `toggle`, `radio`, `dropdown`, `menu` and
-`menu button`.
+Used by `label`, `button`, `checkbox`, `toggle`, `radio`, `stepper`, `dropdown`, `menu`
+and `menu button`.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -189,7 +189,7 @@ follows the panel and the bottom stays square against the body.
 
 corner_radius` is honored on everything drawn through the shared
 decor path: containers (`wlx_layout_begin`, grids), panels, scroll panels, and
-the rectangular chrome of `widget`, `label`, `button`, and `inputbox`. It is
+the rectangular chrome of `widget`, `label`, `button`, `stepper`, and `inputbox`. It is
 accepted but **ignored** on widget primitives that draw their own rounded
 shapes - `checkbox`, `slider`, `progress`, `scrollbar`, and `radio` - which keep
 their fractional `roundness` (mostly circular) behavior. Only the fill follows
@@ -341,6 +341,7 @@ Per-widget uniform defaults:
 | `wlx_radio` | `WLX_UNSET` | `0` (no inset) |
 | `wlx_toggle` | `WLX_UNSET` | `0` (no inset) |
 | `wlx_slider` | `WLX_UNSET` | `0` (no inset) |
+| `wlx_stepper` | `WLX_UNSET` | `0` (no inset) |
 | `wlx_progress` | `WLX_UNSET` | `0` (no inset) |
 | `wlx_tooltip_for` | `WLX_UNSET` | `6 px` all sides (`WLX_TOOLTIP_CONTENT_PADDING`) |
 | `wlx_split_begin` | `WLX_UNSET` | `4 px` all sides (`WLX_SPLIT_CONTENT_PADDING`) |
@@ -414,6 +415,7 @@ the measurement stays stable):
 | `wlx_label`, `wlx_button` | single-line measured text + resolved left/right content padding + the image band the face draws (`image_size`, else the auto band `font_size * 1.5` when text is present, else `texture_src` / texture width for image-only faces; + `image_text_gap` beside text; `TOP`/`BOTTOM` placements take the wider of image and text) |
 | `wlx_checkbox`, `wlx_toggle`, `wlx_radio` | glyph box + label gap + single-line label measure + padding (checkbox uses `font_size` as the glyph's upper bound) |
 | `wlx_dropdown` | the widest of the label and every option (single-line measures) + resolved left/right content padding, so the face does not resize when the selection changes |
+| `wlx_stepper` | twice the wider of the label and the longest value with its two arrows; just that value without a label; the label and `value_width` where it is set. + resolved left/right content padding. A number counts the longer end of its range, so the width does not change with the value |
 | `wlx_menu_button_begin` | single-line measured label + resolved left/right content padding (the face; the list takes `list_width`) |
 | `wlx_image` | source sub-rect width, else texture width |
 | `wlx_separator` | its `thickness` (it renders as a vertical divider) |
@@ -442,7 +444,7 @@ Every operable widget can be reached and driven without a pointer.
 
 **Tab / Shift-Tab** move the keyboard focus ring through the widgets in
 declaration order (wrapping at both ends): buttons, checkboxes, toggles,
-radios, dropdowns, menu buttons, sliders, inputboxes, textareas, and the
+radios, dropdowns, menu buttons, sliders, steppers, inputboxes, textareas, and the
 editor are Tab stops; separators, labels, progress bars, scrollbars,
 disabled widgets, and widgets a `.clip` layout crops away entirely are skipped.
 When a popup (menu, dropdown list)
@@ -467,7 +469,7 @@ row is gone and the next Tab starts at the first widget.
 
 **Arrow keys** move the ring too, inside a container with `.arrow_nav = true`. See
 [Moving with the arrow keys](#moving-with-the-arrow-keys). Without the option they do
-nothing outside sliders and text.
+nothing outside sliders, steppers and text.
 
 **In a web page shared with other content** (an iframe, or HTML beside the
 canvas), the ring wraps no more: Tab past the last stop and Shift-Tab before
@@ -495,6 +497,9 @@ the slider holds the ring, never on hover; Enter and Space do nothing on
 a slider. In a container with `.arrow_nav` and in an open menu, Up and Down leave the
 value alone and move the ring.
 
+**Stepper.** Left and Right step while it holds the ring, and again while held. Enter
+and Space step forward, Home and End go to the ends. Up and Down are never its own.
+
 **Inputbox / textarea.** Tabbing onto a field focuses it for typing; Tab
 again moves on (the field never swallows Tab - a form should stay
 traversable). Enter in a single-line field blurs it without activating the
@@ -509,7 +514,7 @@ the ring *onto* the editor focuses it without inserting.
 
 **Leaving keyboard mode.** Any pointer press drops the ring, so the outline
 does not show in mouse-driven sessions, unless the application itself focuses a
-button, checkbox or slider; Escape drops it when no field is focused.
+button, checkbox, slider or stepper; Escape drops it when no field is focused.
 
 **Tab and the mouse.** A Tab in the same frame as a press does not move the
 ring: the press decides which widget is focused, and the Tab is dropped, unless
@@ -555,7 +560,7 @@ int start_menu(WLX_Context *ctx, Start_Menu *m) {
 
 | Widget | `.out_focused` is true while |
 |--------|------------------------------|
-| button, checkbox, toggle, radio, slider, dropdown, menu item, menu button | it holds the focus ring |
+| button, checkbox, toggle, radio, slider, stepper, dropdown, menu item, menu button | it holds the focus ring |
 | inputbox, textarea, editor | it takes typing |
 
 - **A field that Enter or Escape has left reports false,** although the ring
@@ -631,8 +636,8 @@ void viewer(WLX_Context *ctx, Viewer *v) {
   before a dropdown or a menu that takes the ring in as it opens or gives it back as
   it closes.
 - **A field gets its caret, not the outline,** as with a click, unless the outline
-  is already showing. A button, checkbox or slider shows the outline, since it
-  has no other focus.
+  is already showing. A button, checkbox, slider or stepper shows the outline, since
+  it has no other focus.
 - **A widget scrolled out of view gets the focus too, and its panel scrolls to
   it.** In a panel with `.follow_focus = false`, or behind an open popup, showing it
   is your part. Until then it is not in Tab's round, and the next Tab starts at the
@@ -694,7 +699,7 @@ inside has the option too, the outermost one counts.
   |---|---|
   | text field, while it takes typing | Left, Right |
   | textarea and editor, while they take typing | all four; Escape, then an arrow, leaves them, but after a click into them that arrow starts the typing again |
-  | slider | Left, Right |
+  | slider, stepper | Left, Right |
   | custom widget with `WLX_INTERACT_HOLD_LEFT_RIGHT` | Left, Right |
 
 - **An arrow is used once.** One that moved or showed the ring is no longer reported
@@ -755,7 +760,7 @@ Sound_Id options_screen(WLX_Context *ctx, Options_Screen *o) {
 |------|----------------------------|
 | `focus_moved` | Tab or an arrow key moved the focus outline to another widget, or made it appear; also into a submenu and out of it |
 | `activated` | a button, a menu item, the face of a dropdown or a menu button, a container with `.interact` or a widget of your own (`wlx_get_interaction`) was clicked, with the mouse or with Enter or Space |
-| `changed` | the user gave a checkbox, toggle, radio button, slider or dropdown a new value |
+| `changed` | the user gave a checkbox, toggle, radio button, slider, stepper or dropdown a new value |
 
 - **Read it after the frame's last widget,** before or after `wlx_end`. The next
   `wlx_begin` clears it. Reading changes nothing.
@@ -765,7 +770,7 @@ Sound_Id options_screen(WLX_Context *ctx, Options_Screen *o) {
 - **A slider reports when it is pressed and for each key,** not while it is dragged.
 - **Only what the user does counts.** `.take_focus`, a popup that takes the outline
   or gives it back, and a value that a widget corrects set nothing.
-- **Nothing is reported for** disabled widgets, typing, the wheel, scrollbars, the
+- **Nothing is reported for** disabled widgets, a stepper at its end, typing, the wheel, scrollbars, the
   right mouse button, Escape, and a popup closed by a click beside it.
 - **Another sound for one widget, or none,** is a variable of your own, as `quiet` is
   above. A checkbox you draw yourself is such a case: Wollix sees a click on it, not
@@ -789,6 +794,7 @@ not.
 | `wlx_checkbox` | yes | Reports `clicked`; gates click when disabled |
 | `wlx_inputbox` | yes | Reports text changes (focus via `.out_focused`); gates focus when disabled |
 | `wlx_slider` | yes | Reports drag / `active`; gates drag when disabled |
+| `wlx_stepper` | yes | Reports steps; gates clicks and keys when disabled |
 | `wlx_toggle` | yes | Reports `clicked`; gates click when disabled |
 | `wlx_radio` | yes | Reports `clicked`; gates click when disabled |
 | `wlx_widget` | no | Decoration primitive; the hover only brightens it |
@@ -2395,6 +2401,109 @@ wlx_slider(ctx, "Speed", &speed,
     .min_value = 0.0f, .max_value = 100.0f,
     .font_size = 18
 );
+```
+
+---
+
+## `wlx_stepper`
+
+One value between two arrows, in a row that looks like a button: `wlx_stepper` for
+the entries of a list, `wlx_stepper_int` for a whole number. It shows the choice
+without opening anything, which suits a settings page and a gamepad. A slider fits a
+value that is dragged, a dropdown a list that is better seen as a whole.
+
+### Signature
+
+```c
+bool wlx_stepper(WLX_Context *ctx, const char *label, int *index,
+    const char *const *options, size_t count, ...options);
+bool wlx_stepper_int(WLX_Context *ctx, const char *label, int *value, ...options);
+```
+
+| Parameter | Description |
+|-----------|-------------|
+| `label` | Text at the left of the row (can be `NULL`) |
+| `index` | Pointer to the index of the chosen entry |
+| `options`, `count` | The entries. A list without any draws the row disabled and leaves `*index` alone |
+| `value` | Pointer to the number, from `.min_value` to `.max_value` |
+
+Both return `true` on frames where the value changes. A value outside the list or
+the range is put inside and written back, also on a disabled stepper, and the call
+returns `true` on that frame, as the slider does.
+
+### Minimal example: a list and a number
+
+```c
+typedef struct {
+    int volume;     // 0 to 100
+    int scale;      // an entry of scales
+} Settings;
+
+// Returns true when a setting has changed and is to be saved.
+bool settings_page(WLX_Context *ctx, Settings *s) {
+    static const char *const scales[] = { "Auto", "1x", "2x", "4x" };
+    bool changed = false;
+    wlx_layout_begin(ctx, 2, WLX_VERT, .arrow_nav = true);
+        changed |= wlx_stepper_int(ctx, "Volume", &s->volume, .step = 10);
+        changed |= wlx_stepper(ctx, "Scale", &s->scale, scales, 4);
+    wlx_layout_end(ctx);
+    return changed;
+}
+```
+
+### Keys and mouse
+
+| While it holds the focus outline | Does |
+|---|---|
+| Left, Right | one step, and again while held |
+| Enter, Space | one step forward |
+| Home, End | the first or the last value |
+| Up, Down | nothing: they move the focus in a container with `.arrow_nav` and in a menu |
+
+- **The mouse steps on the arrows,** each over the row's whole height. A click on the
+  rest of the row changes nothing.
+- **At an end** a step that would pass it stops on it: with `.step = 10`, 93 goes to
+  100. The next step goes around to the other end with `.wrap_around`, which is on for
+  a list and off for a number. An arrow that can do nothing is dimmed.
+
+### Widget-specific options
+
+`WLX_Stepper_Opt` serves both. Besides the fields below it has the shared
+[state](#state-fields-wlx_widget_state_fields),
+[typography](#typography-fields-wlx_text_typography_fields),
+[overflow](#text-that-does-not-fit-wlx_text_overflow_fields),
+[colour](#color-fields-wlx_text_color_fields),
+[border](#border-fields-wlx_border_fields) and
+[content padding](#content-padding-wlx_content_padding_fields) fields, which mean what
+they mean on a button. `.content_align` places the label; the value is always centred
+between the arrows. Shared placement and sizing fields also apply.
+
+In `WLX_Stepper_Opt`:
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `value_width` | `float` | `0` | Width of the value with its two arrows, at the right end of the row. `<= 0` = half of the row, or all of it without a label |
+| `wrap_around` | `bool` | on for `wlx_stepper`, off for `wlx_stepper_int` | A step from the last value goes to the first, and back |
+| `min_value` | `int` | `0` | The number's lowest value. A list does not read this one and the next two |
+| `max_value` | `int` | `100` | The number's highest value |
+| `step` | `int` | `1` | What one step adds. Below 1 it is reported through the error surface and counts as 1 |
+| `hover_brightness` | `float` | `WLX_UNSET` | Brightness shift of the row under the pointer. Unset = theme default; negative darkens |
+| `hover_back_color` | `WLX_Color` | `{0}` | Fill of the row under the pointer instead of the brightness shift |
+
+- **In a CONTENT slot** the widget is wide enough for its longest value, so it keeps its
+  width while the value changes.
+- **`.min_value` above `.max_value`** is reported through the error surface. The value
+  takes `.max_value`, and no step changes it.
+
+### Common overrides
+
+A column of rows whose values line up, whatever the labels are:
+
+```c
+wlx_stepper_int(ctx, "Music", &music, .step = 5, .value_width = 160,
+    .content_padding_left = 12, .content_padding_right = 4);
+wlx_stepper(ctx, "Difficulty", &difficulty, names, 3, .value_width = 160,
+    .content_padding_left = 12, .content_padding_right = 4);
 ```
 
 ---

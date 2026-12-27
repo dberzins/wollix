@@ -947,7 +947,7 @@ TEST(sentinel_group_defaults) {
     OPTION_STRUCTS(X)
 #undef X
 #undef G
-    ASSERT_EQ_INT(28, structs);
+    ASSERT_EQ_INT(30, structs);
     ASSERT_EQ_INT(0, sgd_failures);
 }
 

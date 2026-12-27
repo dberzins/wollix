@@ -76,6 +76,7 @@ static void *test_realloc(void *ptr, size_t size) {
 #include "test_arrow_nav.c"
 // What wlx_feedback reports, and what it does not.
 #include "test_feedback.c"
+#include "test_stepper.c"
 #include "test_input_claims.c"
 #include "test_content_axis.c"
 #include "test_content_fit.c"
@@ -503,6 +504,7 @@ int main(int argc, char **argv) {
     RUN_SUITE(follow_focus);
     RUN_SUITE(arrow_nav);
     RUN_SUITE(feedback);
+    RUN_SUITE(stepper);
     RUN_SUITE(input_claims);
     RUN_SUITE(content_axis);
     RUN_SUITE(content_fit);

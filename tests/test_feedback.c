@@ -468,23 +468,26 @@ typedef struct {
     const char *name;
     WLX_Key_Code key;               // what operates it
     int activated, changed;
+    float part;                     // where along its width a click does; 0: in the middle
 } FB_Expect;
 
 // One row for each option struct with the state fields; a new widget without one
 // fails the test below.
 static const FB_Expect fb_expect[] = {
-    { "button",      WLX_KEY_SPACE, 1, 0 },
-    { "menu_button", WLX_KEY_SPACE, 1, 0 },
-    { "menu_item",   WLX_KEY_SPACE, 1, 0 },
-    { "dropdown",    WLX_KEY_SPACE, 1, 0 },
-    { "container",   WLX_KEY_SPACE, 1, 0 },
-    { "checkbox",    WLX_KEY_SPACE, 0, 1 },
-    { "toggle",      WLX_KEY_SPACE, 0, 1 },
-    { "radio",       WLX_KEY_SPACE, 0, 1 },
-    { "slider",      WLX_KEY_RIGHT, 0, 1 },
-    { "inputbox",    WLX_KEY_SPACE, 0, 0 },
-    { "textarea",    WLX_KEY_SPACE, 0, 0 },
-    { "editor",      WLX_KEY_SPACE, 0, 0 },
+    { "button",      WLX_KEY_SPACE, 1, 0, 0 },
+    { "menu_button", WLX_KEY_SPACE, 1, 0, 0 },
+    { "menu_item",   WLX_KEY_SPACE, 1, 0, 0 },
+    { "dropdown",    WLX_KEY_SPACE, 1, 0, 0 },
+    { "container",   WLX_KEY_SPACE, 1, 0, 0 },
+    { "checkbox",    WLX_KEY_SPACE, 0, 1, 0 },
+    { "toggle",      WLX_KEY_SPACE, 0, 1, 0 },
+    { "radio",       WLX_KEY_SPACE, 0, 1, 0 },
+    { "slider",      WLX_KEY_RIGHT, 0, 1, 0 },
+    { "stepper",     WLX_KEY_RIGHT, 0, 1, 0.98f },
+    { "stepper_int", WLX_KEY_RIGHT, 0, 1, 0.98f },
+    { "inputbox",    WLX_KEY_SPACE, 0, 0, 0 },
+    { "textarea",    WLX_KEY_SPACE, 0, 0, 0 },
+    { "editor",      WLX_KEY_SPACE, 0, 0, 0 },
 };
 
 // Operates the widget once, by key or with the mouse.
@@ -499,7 +502,7 @@ static void fb_operate(const FB_Expect *e, bool by_mouse) {
         in.preedit_cursor = in.preedit_sel_len = -1;
         in.mouse_x = in.mouse_y = -50;
         if (by_mouse && f >= 5) {
-            in.mouse_x = (int)(zone.x + zone.w / 2);
+            in.mouse_x = (int)(zone.x + zone.w * (e->part > 0 ? e->part : 0.5f));
             in.mouse_y = (int)(zone.y + zone.h / 2);
             in.mouse_down = in.mouse_clicked = f == 6;
         } else if (!by_mouse && f == 6) {

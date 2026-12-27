@@ -1549,7 +1549,7 @@ WLXDEF WLX_Id wlx_focused_id(WLX_Context *ctx);
 typedef struct {
     bool focus_moved;  // Tab or an arrow key moved the focus ring to another widget, or made it appear
     bool activated;    // a button, a menu item, a dropdown's face or a widget of the application's own was clicked, with the mouse or a key
-    bool changed;      // a checkbox, slider, dropdown or another widget with a value got a new one
+    bool changed;      // a checkbox, slider, stepper, dropdown or another widget with a value got a new one
 } WLX_Feedback;
 // Read it after the frame's last widget, before or after wlx_end; the next
 // wlx_begin clears it. Not reported: typing, scrolling, Escape, disabled
@@ -2387,7 +2387,7 @@ WLXDEF void wlx_grid_begin_auto_tile_impl(WLX_Context *ctx, float tile_w, float 
 //
 // The generic widget and slot rect, then each widget's option struct,
 // defaults macro and entry: label, button, checkbox, toggle, radio, slider,
-// progress, separator, image, inputbox and textarea, scroll panel.
+// stepper, progress, separator, image, inputbox and textarea, scroll panel.
 // ============================================================================
 
 // wlx_widget is a decoration primitive: it draws a rect and exposes hover
@@ -2905,6 +2905,102 @@ typedef struct {
 
 WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, WLX_Slider_Opt opt, const char *file, int line);
 #define wlx_slider(ctx, label, value, ...) wlx_slider_impl((ctx), (label), (value), wlx_default_slider_opt(__VA_ARGS__), __FILE__, __LINE__)
+
+// One value between two arrows, in a row that looks like a button: an entry of
+// a list (wlx_stepper) or a whole number (wlx_stepper_int). Left and Right step
+// while the widget holds the focus ring, Enter and Space step forward, Home and
+// End go to the ends; the mouse steps on the arrows. A step that would pass an
+// end stops on it.
+typedef struct {
+    // Placement
+    WLX_LAYOUT_SLOT_FIELDS;
+
+    // Sizing
+    WLX_WIDGET_SIZING_FIELDS;
+
+    // State
+    WLX_WIDGET_STATE_FIELDS;
+
+    // Typography (no wrap: label and value are one line each).
+    // .content_align places the label; the value is centred.
+    WLX_TEXT_TYPOGRAPHY_FIELDS;
+    WLX_TEXT_OVERFLOW_FIELDS;
+
+    // Styles
+    WLX_TEXT_COLOR_FIELDS;
+
+    // Border
+    WLX_BORDER_FIELDS;
+
+    // Hover override for the fill, as on wlx_button
+    float     hover_brightness;  // [U signed]
+    WLX_Color hover_back_color;  // [Z]
+
+    // Content padding: inset around the label and the value with its arrows.
+    // The whole row stays the hit rect.
+    WLX_CONTENT_PADDING_FIELDS;
+
+    // Width of the value with its two arrows, at the right end of the row.
+    float value_width;  // [Z] <= 0 -> half of the row, all of it without a label
+    // A step from the last value goes to the first one, and back. On in
+    // wlx_stepper's defaults, off in wlx_stepper_int's.
+    bool wrap_around;  // [literal]
+
+    // The number's range and step; wlx_stepper does not read them.
+    int min_value;  // [literal]
+    int max_value;  // [literal]
+    int step;       // [literal] below 1 is reported and counts as 1
+
+    // Explicit string ID (NULL = auto from call-site)
+    const char *id;  // [Z]
+    bool from_defaults;  // true when built from the defaults (see SENTINEL.md)
+} WLX_Stepper_Opt;
+
+// What the defaults of the two steppers share: all but .wrap_around.
+#define WLX_STEPPER_DEFAULTS \
+        /* Placement */ \
+        WLX_LAYOUT_SLOT_DEFAULTS, \
+        /* Sizing */ \
+        WLX_WIDGET_SIZING_DEFAULTS, \
+        /* State */ \
+        WLX_WIDGET_STATE_DEFAULTS, \
+        /* Typography */ \
+        WLX_TEXT_TYPOGRAPHY_DEFAULTS, \
+        WLX_TEXT_OVERFLOW_DEFAULTS, \
+        /* Styles */ \
+        WLX_TEXT_COLOR_DEFAULTS, \
+        /* Border */ \
+        WLX_BORDER_DEFAULTS, \
+        .hover_brightness = WLX_UNSET, \
+        .hover_back_color = {0}, \
+        /* Content padding */ \
+        WLX_CONTENT_PADDING_DEFAULTS, \
+        .value_width = 0, \
+        .min_value = 0, \
+        .max_value = 100, \
+        .step = 1
+
+#define wlx_default_stepper_opt(...) \
+    (WLX_Stepper_Opt) { .from_defaults = true, \
+        WLX_STEPPER_DEFAULTS, \
+        .wrap_around = true, \
+        __VA_ARGS__ \
+    }
+
+#define wlx_default_stepper_int_opt(...) \
+    (WLX_Stepper_Opt) { .from_defaults = true, \
+        WLX_STEPPER_DEFAULTS, \
+        .wrap_around = false, \
+        __VA_ARGS__ \
+    }
+
+// Both return true when the call changed the value: the user stepped, or it lay
+// outside the range and was put inside. An empty list draws the row disabled and
+// leaves *index alone.
+WLXDEF bool wlx_stepper_impl(WLX_Context *ctx, const char *label, int *index, const char *const *options, size_t count, WLX_Stepper_Opt opt, const char *file, int line);
+WLXDEF bool wlx_stepper_int_impl(WLX_Context *ctx, const char *label, int *value, WLX_Stepper_Opt opt, const char *file, int line);
+#define wlx_stepper(ctx, label, index, options, count, ...) wlx_stepper_impl((ctx), (label), (index), (options), (count), wlx_default_stepper_opt(__VA_ARGS__), __FILE__, __LINE__)
+#define wlx_stepper_int(ctx, label, value, ...) wlx_stepper_int_impl((ctx), (label), (value), wlx_default_stepper_int_opt(__VA_ARGS__), __FILE__, __LINE__)
 
 typedef struct {
     WLX_LAYOUT_SLOT_FIELDS;
@@ -3731,6 +3827,8 @@ WLXDEF WLX_Menu_Button_Opt  wlx_menu_button_opt_defaults(void);
 WLXDEF WLX_Checkbox_Opt     wlx_checkbox_opt_defaults(void);
 WLXDEF WLX_Inputbox_Opt     wlx_inputbox_opt_defaults(void);
 WLXDEF WLX_Slider_Opt       wlx_slider_opt_defaults(void);
+WLXDEF WLX_Stepper_Opt      wlx_stepper_opt_defaults(void);
+WLXDEF WLX_Stepper_Opt      wlx_stepper_int_opt_defaults(void);
 WLXDEF WLX_Separator_Opt    wlx_separator_opt_defaults(void);
 WLXDEF WLX_Progress_Opt     wlx_progress_opt_defaults(void);
 WLXDEF WLX_Image_Opt        wlx_image_opt_defaults(void);
@@ -18130,8 +18228,8 @@ static void wlx_draw_widget_content(WLX_Context *ctx, WLX_Rect content_rect,
 // W3 Leaf widgets
 //
 // The generic widget and the slot rect; label and button; the glyph-widget
-// frame checkbox, toggle and radio share; then slider, progress, separator
-// and image.
+// frame checkbox, toggle and radio share; then slider, stepper, progress,
+// separator and image.
 // ----------------------------------------------------------------------------
 
 WLXDEF void wlx_widget_impl(WLX_Context *ctx, WLX_Widget_Opt opt, const char *file, int line)
@@ -19138,6 +19236,240 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
     // Epilogue: close the widget call
     wlx_widget_close(ctx, call);
     return changed;
+}
+
+// The stepper's proportions, in font sizes: the room of one arrow, half the
+// arrow's width and height, and its lines.
+static const float WLX_STEPPER_ARROW_EM      = 1.5f;
+static const float WLX_STEPPER_ARROW_HALF_W  = 0.18f;
+static const float WLX_STEPPER_ARROW_HALF_H  = 0.32f;
+static const float WLX_STEPPER_ARROW_THICK   = 0.12f;
+static const float WLX_STEPPER_ARROW_DIMMED  = 0.3f;   // the alpha of an arrow that can do nothing
+static const float WLX_STEPPER_ARROW_MARK    = 0.18f;  // ... of the patch behind the one under the pointer
+
+static void wlx_resolve_opt_stepper(const WLX_Context *ctx, WLX_Stepper_Opt *opt) {
+    const WLX_Theme *theme = ctx->theme;
+
+    WLX_RESOLVE_FACE(theme, opt);
+
+    WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled,
+        &opt->front_color, &opt->back_color, WLX_BORDER_VISUAL_COLORS(opt));
+}
+
+// What a stepper steps through: the entries of a list, or the whole numbers
+// from lo to hi (options NULL). An empty list has hi below lo.
+typedef struct {
+    const char *const *options;
+    int lo, hi;
+    int step;
+} WLX_Stepper_Range;
+
+// The value `steps` steps from v. A step that would pass an end stops on it; one
+// from the end itself goes around to the other end, or nowhere.
+static int wlx_stepper_move(const WLX_Stepper_Range *r, int v, int steps, bool wrap_around) {
+    long long next = (long long)v + (long long)steps * r->step;
+    if (next > r->hi) return wrap_around && v == r->hi ? r->lo : r->hi;
+    if (next < r->lo) return wrap_around && v == r->lo ? r->hi : r->lo;
+    return (int)next;
+}
+
+// The stepper's input: a click on an arrow, Enter and Space one step forward,
+// and while it holds the focus ring (and no other widget owns the keyboard)
+// Left and Right, a held key repeating, Home and End. Up and Down are never the
+// stepper's: they move the focus in an .arrow_nav container. Returns true when
+// *value changed.
+static bool wlx_stepper_input(WLX_Context *ctx, const WLX_Stepper_Range *r, WLX_Interaction inter,
+    bool on_less, bool on_more, bool wrap_around, int *value)
+{
+    if (inter.disabled) return false;
+    int steps = 0;
+    if (inter.clicked) steps = inter.by_key || on_more ? 1 : on_less ? -1 : 0;
+    bool home = false, end = false;
+    if (ctx->interaction.focus_id == inter.id
+            && (ctx->interaction.active_id == 0 || ctx->interaction.active_id == inter.id)) {
+        if (wlx_is_key_actuated(ctx, WLX_KEY_RIGHT)) steps += 1;
+        if (wlx_is_key_actuated(ctx, WLX_KEY_LEFT))  steps -= 1;
+        home = wlx_is_key_actuated(ctx, WLX_KEY_HOME);
+        end  = wlx_is_key_actuated(ctx, WLX_KEY_END);
+    }
+    int to = end ? r->hi : home ? r->lo : steps != 0 ? wlx_stepper_move(r, *value, steps, wrap_around) : *value;
+    if (to == *value) return false;
+    *value = to;
+    return true;
+}
+
+// The width of the longest value: of every entry of a list, or of the end of the
+// range with the most digits, each counted as a zero, so that the widget keeps
+// its width while the number changes.
+static float wlx_stepper_value_width(WLX_Context *ctx, const WLX_Stepper_Range *r,
+    WLX_Text_Style ts, WLX_Text_Overflow overflow)
+{
+    float widest = 0.0f;
+    for (int i = r->lo; r->options != NULL && i <= r->hi; i++) {
+        const char *text = r->options[i];
+        float w = text != NULL ? wlx_intrinsic_text_width(ctx, text, strlen(text), ts, overflow) : 0.0f;
+        if (w > widest) widest = w;
+    }
+    for (int e = 0; r->options == NULL && e < 2; e++) {
+        char num[16];
+        int len = snprintf(num, sizeof num, "%d", e == 0 ? r->lo : r->hi);
+        for (int i = 0; i < len; i++) if (num[i] != '-') num[i] = '0';
+        float w = wlx_intrinsic_text_width(ctx, num, (size_t)len, ts, overflow);
+        if (w > widest) widest = w;
+    }
+    return widest;
+}
+
+// One arrow in its room: a patch behind it while the pointer is on it, then two
+// lines, so that no font has to have the sign. dir is -1 or 1.
+static void wlx_stepper_draw_arrow(WLX_Context *ctx, WLX_Rect room, int dir, const WLX_Stepper_Opt *opt,
+    bool can_step, bool marked)
+{
+    float em = (float)opt->font_size;
+    float cx = room.x + room.w / 2.0f, cy = room.y + room.h / 2.0f;
+    WLX_Color color = opt->front_color;
+    if (marked && can_step) {
+        float side = room.w < room.h ? room.w : room.h;
+        WLX_Color patch = opt->front_color;
+        patch.a = (unsigned char)((float)patch.a * WLX_STEPPER_ARROW_MARK);
+        wlx_draw_rect_rounded(ctx, wlx_rect(cx - side / 2.0f, cy - side / 2.0f, side, side),
+            opt->roundness, opt->rounded_segments, patch);
+    }
+    if (!can_step) color.a = (unsigned char)((float)color.a * WLX_STEPPER_ARROW_DIMMED);
+    float w = em * WLX_STEPPER_ARROW_HALF_W * (float)dir, h = em * WLX_STEPPER_ARROW_HALF_H;
+    float thick = em * WLX_STEPPER_ARROW_THICK;
+    if (thick < 1.0f) thick = 1.0f;
+    wlx_draw_line(ctx, cx - w, cy - h, cx + w, cy, thick, color);
+    wlx_draw_line(ctx, cx + w, cy, cx - w, cy + h, thick, color);
+}
+
+// Both steppers. The caller has reported and mended wrong arguments; *value lies
+// anywhere, unless the list is empty.
+static bool wlx_stepper_run(WLX_Context *ctx, const char *label, int *value, const WLX_Stepper_Range *r,
+    WLX_Stepper_Opt *opt, const char *file, int line)
+{
+    bool empty = r->hi < r->lo;
+    if (empty) opt->disabled = true;
+    wlx_resolve_opt_stepper(ctx, opt);
+
+    // A value outside the range is state, not an error, as in wlx_slider: put
+    // inside and written back, and the call returns true.
+    int v = *value;
+    if (!empty && v < r->lo) v = r->lo;
+    if (!empty && v > r->hi) v = r->hi;
+    bool changed = v != *value;
+    *value = v;
+
+    WLX_Text_Style ts = {
+        .font      = opt->font,
+        .font_size = opt->font_size,
+        .color     = opt->front_color,
+        .spacing   = opt->spacing,
+    };
+    float gap = (float)opt->font_size * WLX_TEXT_GAP_EM;
+    float arrow = (float)opt->font_size * WLX_STEPPER_ARROW_EM;
+
+    WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(*opt);
+    if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
+        float value_w = opt->value_width > 0.0f ? opt->value_width
+            : wlx_stepper_value_width(ctx, r, ts, opt->text_overflow) + 2.0f * arrow;
+        float label_w = label == NULL ? 0.0f
+            : wlx_intrinsic_text_width(ctx, label, strlen(label), ts, opt->text_overflow) + gap;
+        // Without .value_width the value gets half of the row, so the wider of
+        // the two decides both.
+        if (label != NULL && !(opt->value_width > 0.0f)) label_w = value_w = label_w > value_w ? label_w : value_w;
+        wly.intrinsic_w = label_w + value_w + WLX_INTRINSIC_PAD_LR(ctx, *opt);
+    }
+
+    WLX_Widget_Call call = wlx_widget_open(ctx, opt->id, wly, file, line);
+    WLX_Rect wr = call.rect;
+    WLX_Rect content_rect = WLX_RESOLVE_CONTENT_RECT(ctx, *opt, wr);
+
+    float value_w = opt->value_width > 0.0f ? opt->value_width
+        : label != NULL ? content_rect.w / 2.0f : content_rect.w;
+    if (value_w > content_rect.w) value_w = content_rect.w;
+    if (arrow > value_w / 2.0f) arrow = value_w / 2.0f;
+    float value_x = content_rect.x + content_rect.w - value_w;
+    // The arrows take clicks over the row's whole height.
+    WLX_Rect less = { value_x, wr.y, arrow, wr.h };
+    WLX_Rect more = { value_x + value_w - arrow, wr.y, arrow, wr.h };
+
+    WLX_Interaction inter = wlx_get_interaction_for(
+        ctx,
+        wr,
+        WLX_INTERACT_HOVER | WLX_INTERACT_CLICK | WLX_INTERACT_KEYBOARD
+            | WLX_INTERACT_HOLD_LEFT_RIGHT | wlx_take_focus_flag(opt->take_focus),
+        opt->disabled,
+        file, line
+    );
+    wlx_report_ring(ctx, &inter, opt->out_focused);
+
+    float mx = (float)ctx->input.mouse_x, my = (float)ctx->input.mouse_y;
+    bool on_less = wlx_rect_contains(less, mx, my);
+    bool on_more = !on_less && wlx_rect_contains(more, mx, my);
+    if (wlx_stepper_input(ctx, r, inter, on_less, on_more, opt->wrap_around, value)) {
+        changed = true;
+        ctx->feedback.changed = true;
+    }
+
+    WLX_Color bg = !wlx_color_is_zero(opt->hover_back_color) && inter.hover && !inter.disabled
+        ? opt->hover_back_color
+        : wlx_color_hover_tint(opt->back_color, inter.hover, inter.disabled, opt->hover_brightness);
+    wlx_draw_box(ctx, wr, WLX_WIDGET_CHROME(ctx, *opt, bg, false, inter.disabled));
+
+    if (label != NULL) {
+        wlx_draw_text_in(ctx, wlx_rect(content_rect.x, content_rect.y, content_rect.w - value_w - gap, content_rect.h),
+            label, ts, opt->content_align, opt->text_overflow);
+    }
+    char num[16];
+    const char *text = num;
+    if (r->options == NULL) snprintf(num, sizeof num, "%d", *value);
+    else text = empty ? NULL : r->options[*value];
+    wlx_draw_text_in(ctx, wlx_rect(value_x + arrow, content_rect.y, value_w - 2.0f * arrow, content_rect.h),
+        text, ts, WLX_CENTER, opt->text_overflow);
+
+    bool around = opt->wrap_around && r->lo < r->hi;
+    bool pointer = inter.hover && !inter.disabled;
+    wlx_stepper_draw_arrow(ctx, less, -1, opt, !empty && (around || *value > r->lo), pointer && on_less);
+    wlx_stepper_draw_arrow(ctx, more,  1, opt, !empty && (around || *value < r->hi), pointer && on_more);
+
+    wlx_widget_close(ctx, call);
+    return changed;
+}
+
+WLXDEF bool wlx_stepper_impl(WLX_Context *ctx, const char *label, int *index, const char *const *options, size_t count,
+    WLX_Stepper_Opt opt, const char *file, int line)
+{
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_stepper", "wlx_stepper_opt_defaults", file, line);
+    static const char *const none[1] = { NULL };
+    if (!WLX_CONTRACT_AT(ctx, options != NULL || count == 0, WLX_ERR_BAD_ARGUMENT,
+            "wlx_stepper: options is NULL with a nonzero count; drawn empty and disabled", file, line))
+        count = 0;
+    WLX_Stepper_Range r = { .options = count > 0 ? options : none, .lo = 0, .step = 1,
+                            .hi = count > (size_t)INT_MAX ? INT_MAX - 1 : (int)count - 1 };
+    int stand_in = 0;   // see wlx_inputbox: a missing pointer runs disabled on a stand-in
+    bool known = WLX_CONTRACT_AT(ctx, index != NULL, WLX_ERR_BAD_ARGUMENT,
+        "wlx_stepper: index must not be NULL; drawn disabled", file, line);
+    if (!known) opt.disabled = true;
+    return wlx_stepper_run(ctx, label, known ? index : &stand_in, &r, &opt, file, line) && known;
+}
+
+WLXDEF bool wlx_stepper_int_impl(WLX_Context *ctx, const char *label, int *value,
+    WLX_Stepper_Opt opt, const char *file, int line)
+{
+    WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_stepper_int", "wlx_stepper_int_opt_defaults", file, line);
+    WLX_Stepper_Range r = { .options = NULL, .lo = opt.min_value, .hi = opt.max_value, .step = opt.step };
+    if (!WLX_CONTRACT_AT(ctx, r.lo <= r.hi, WLX_ERR_BAD_ARGUMENT,
+            "wlx_stepper_int: min_value is greater than max_value; the value takes max_value", file, line))
+        r.lo = r.hi;
+    if (!WLX_CONTRACT_AT(ctx, r.step >= 1, WLX_ERR_BAD_ARGUMENT,
+            "wlx_stepper_int: step is below 1; it counts as 1", file, line))
+        r.step = 1;
+    int stand_in = 0;
+    bool known = WLX_CONTRACT_AT(ctx, value != NULL, WLX_ERR_BAD_ARGUMENT,
+        "wlx_stepper_int: value must not be NULL; drawn disabled", file, line);
+    if (!known) opt.disabled = true;
+    return wlx_stepper_run(ctx, label, known ? value : &stand_in, &r, &opt, file, line) && known;
 }
 
 // round(value * segments), clamped to [0, segments]. Maps a continuous 0..1
@@ -23288,6 +23620,8 @@ WLXDEF WLX_Menu_Button_Opt wlx_menu_button_opt_defaults(void) { return wlx_defau
 WLXDEF WLX_Checkbox_Opt wlx_checkbox_opt_defaults(void) { return wlx_default_checkbox_opt(); }
 WLXDEF WLX_Inputbox_Opt wlx_inputbox_opt_defaults(void) { return wlx_default_inputbox_opt(); }
 WLXDEF WLX_Slider_Opt wlx_slider_opt_defaults(void) { return wlx_default_slider_opt(); }
+WLXDEF WLX_Stepper_Opt wlx_stepper_opt_defaults(void) { return wlx_default_stepper_opt(); }
+WLXDEF WLX_Stepper_Opt wlx_stepper_int_opt_defaults(void) { return wlx_default_stepper_int_opt(); }
 WLXDEF WLX_Separator_Opt wlx_separator_opt_defaults(void) { return wlx_default_separator_opt(); }
 WLXDEF WLX_Progress_Opt wlx_progress_opt_defaults(void) { return wlx_default_progress_opt(); }
 WLXDEF WLX_Image_Opt wlx_image_opt_defaults(void) { return wlx_default_image_opt(); }

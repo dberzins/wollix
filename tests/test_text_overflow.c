@@ -243,6 +243,15 @@ static void to_widget(WLX_Context *ctx, const TO_Case *c) {
         const char *options[2] = { c->text, c->text };
         wlx_dropdown(ctx, c->text, &to_picked, options, 2, .font_size = 10, .text_overflow = o);
     }
+    if (strcmp(n, "stepper") == 0) {
+        const char *options[1] = { c->text };
+        int index = 0;
+        wlx_stepper(ctx, c->text, &index, options, 1, .font_size = 10, .text_overflow = o);
+    }
+    if (strcmp(n, "stepper_int") == 0) {
+        int value = 0;
+        wlx_stepper_int(ctx, c->text, &value, .max_value = 5, .font_size = 10, .text_overflow = o);
+    }
     if (strcmp(n, "menu") == 0) {
         if (wlx_menu_begin(ctx, &to_menu_open, 0, 0, .font_size = 10, .width = c->width, .text_overflow = o)) {
             wlx_menu_item(ctx, c->text, .keep_open = true);
@@ -267,10 +276,20 @@ static void to_widget(WLX_Context *ctx, const TO_Case *c) {
 static const struct { const char *name; int texts; } to_widgets[] = {
     { "label", 1 }, { "button", 1 }, { "checkbox", 1 }, { "toggle", 1 }, { "radio", 1 },
     { "dropdown", 3 },      // the face and two rows
+    { "stepper", 2 },       // the label and the value
+    { "stepper_int", 1 },   // the label; the number fits
     { "menu", 2 },          // an item and the submenu's
     { "menu_button", 2 },   // the face and an item
 };
 #define TO_WIDGETS (int)(sizeof to_widgets / sizeof to_widgets[0])
+
+// What a widget of one line shows of a text: a stepper has its value beside it.
+static const char *to_shown(const char *name, const char *text) {
+    static char shown[256];
+    const char *value = strcmp(name, "stepper") == 0 ? text : strcmp(name, "stepper_int") == 0 ? "0" : "";
+    snprintf(shown, sizeof shown, "%s%s", text, value);
+    return shown;
+}
 
 static float to_scale;
 static float to_get_scale(void *user) { (void)user; return to_scale; }
@@ -331,11 +350,12 @@ TEST(text_overflow_reaches_every_text_of_every_widget_with_it) {
     for (int k = 0; k < TO_WIDGETS; k++) {
         TO_Case c = { .name = to_widgets[k].name, .text = "a text that is much too long for it",
                       .overflow = WLX_TEXT_OVERFLOW_ELLIPSIS, .width = 80 };
-        TO_Seen s = to_frames(&c, 80, 300, false);
+        float w = strncmp(c.name, "stepper", 7) == 0 ? 160 : 80;   // a stepper has two arrows as well
+        TO_Seen s = to_frames(&c, w, 300, false);
         if (to_marks() != to_widgets[k].texts) printf("    %s: \"%s\"\n", c.name, s.text);
         ASSERT_EQ_INT(to_widgets[k].texts, to_marks());
         c.overflow = WLX_TEXT_OVERFLOW_CUT;
-        (void)to_frames(&c, 80, 300, false);
+        (void)to_frames(&c, w, 300, false);
         ASSERT_EQ_INT(0, to_marks());
     }
 }
@@ -395,10 +415,10 @@ TEST(text_overflow_leaves_a_text_in_a_content_slot_alone) {
             snprintf(want, sizeof want, "%s%s", text, WLX_TEXT_ELLIPSIS);
             TO_Case c = { .name = to_widgets[k].name, .text = text, .overflow = WLX_TEXT_OVERFLOW_ELLIPSIS, .image = image != 0 };
             TO_Seen s = to_frames(&c, 900, 30, true);
-            if (strcmp(s.text, text) != 0) { bad++; printf("    %s: \"%s\" for \"%s\"\n", c.name, s.text, text); }
+            if (strcmp(s.text, to_shown(c.name, text)) != 0) { bad++; printf("    %s: \"%s\" for \"%s\"\n", c.name, s.text, text); }
             c.text = broken;
             s = to_frames(&c, 900, 30, true);
-            if (strcmp(s.text, want) != 0) { bad++; printf("    %s: \"%s\" for \"%s\"\n", c.name, s.text, want); }
+            if (strcmp(s.text, to_shown(c.name, want)) != 0) { bad++; printf("    %s: \"%s\" for \"%s\"\n", c.name, s.text, want); }
         }
     }
     ASSERT_EQ_INT(0, bad);
@@ -419,7 +439,7 @@ TEST(text_overflow_leaves_a_text_in_a_content_slot_alone_at_any_scale) {
             TO_Case c = { .name = to_widgets[k].name, .text = text, .gap = (float)gap, .scale = scales[s],
                           .overflow = o ? WLX_TEXT_OVERFLOW_ELLIPSIS : WLX_TEXT_OVERFLOW_CUT };
             TO_Seen seen = to_frames(&c, 900, 30, true);
-            if (strcmp(seen.text, text) != 0 || seen.rows != 1) {
+            if (strcmp(seen.text, to_shown(c.name, text)) != 0 || seen.rows != 1) {
                 if (bad++ < 5) printf("    %s at %g, gap %d: \"%s\" on %d rows for \"%s\"\n",
                     c.name, (double)scales[s], gap, seen.text, seen.rows, text);
             }
