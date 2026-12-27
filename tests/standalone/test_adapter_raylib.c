@@ -334,6 +334,36 @@ static void rt_font_set(RT_Font *f, const int *cps, int count) {
                       .recs = f->recs, .glyphs = f->glyphs };
 }
 
+// Loading: a font of eight letters, their widths in thousandths of the size. As
+// Raylib's, a load cuts each width down to a whole pixel.
+static const int rf_widths[RT_GLYPHS] = { 250, 333, 455, 500, 523, 601, 722, 999 };
+
+static struct {
+    RT_Font fonts[2];
+    int     loads, unloads;
+    int     filter;             // the last SetTextureFilter
+    unsigned int filtered;      // ... and its texture
+} rf;
+
+static Font rf_load(const char *fileName, int fontSize, const int *codepoints, int codepointCount) {
+    (void)fileName; (void)codepoints; (void)codepointCount;
+    RT_Font *f = &rf.fonts[rf.loads++ % 2];
+    rt_font_set(f, (int[]){ 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h' }, RT_GLYPHS);
+    for (int k = 0; k < RT_GLYPHS; k++) f->glyphs[k].advanceX = rf_widths[k] * fontSize / 1000;
+    f->font.baseSize = fontSize;
+    f->font.texture.id = (unsigned int)(100 + rf.loads);
+    return f->font;
+}
+
+void UnloadFont(Font font) { (void)font; rf.unloads++; }
+
+void SetTextureFilter(Texture2D texture, int filter) { rf.filtered = texture.id; rf.filter = filter; }
+
+// By name, not by definition: Raylib 5.5 and 5.6 declare LoadFontEx differently.
+#define LoadFontEx rf_load
+#include "fixtures/example_raylib_font.h"
+#undef LoadFontEx
+
 static void rt_reset(void) {
     memset(&rt, 0, sizeof rt);
     wlx_raylib_text_cache_clear();
@@ -1319,6 +1349,50 @@ TEST(raylib_presses_the_application_took_are_read_from_the_key_state) {
     ASSERT_EQ_INT(2, enters);                             // and so did Wollix, once each
     ASSERT_EQ_INT((int)((0u << 4) | ((uint32_t)WLX_MOD_CTRL << 8)), (int)enter_mods);
     wlx_context_destroy(&ctx);
+}
+
+// The documentation's load_font: an atlas of the size the text has on this display,
+// every width the nearest whole pixel, and the second load gone again.
+TEST(raylib_font_example_loads_one_size_with_rounded_widths) {
+    static const float scales[] = { 1.0f, 1.25f, 1.5f, 2.0f };
+    rl_reset();
+    rl.high_dpi = true;
+    for (int s = 0; s < 4; s++) for (int size = 8; size <= 60; size++) {
+        memset(&rf, 0, sizeof rf);
+        rl.dpi = scales[s];
+        int px = (int)((float)size * scales[s] + 0.5f);
+        Font f = load_font("any.ttf", size);
+        ASSERT_EQ_INT(px, f.baseSize);
+        for (int k = 0; k < RT_GLYPHS; k++) {
+            ASSERT_EQ_INT((rf_widths[k] * px + 500) / 1000, f.glyphs[k].advanceX);
+        }
+        ASSERT_EQ_INT(2, rf.loads);
+        ASSERT_EQ_INT(1, rf.unloads);
+        ASSERT_EQ_INT(TEXTURE_FILTER_BILINEAR, rf.filter);
+        ASSERT_EQ_INT((int)f.texture.id, (int)rf.filtered);
+    }
+    // Without the flag Raylib does not scale the drawing.
+    rl.high_dpi = false;
+    ASSERT_EQ_INT(18, load_font("any.ttf", 18).baseSize);
+}
+
+// Drawn at the size it was loaded at, every letter is copied pixel for pixel:
+// on whole pixels, at the atlas's own size.
+TEST(raylib_font_example_draws_every_letter_on_whole_pixels) {
+    rl_reset();
+    for (int size = 8; size <= 60; size++) {
+        rt_reset();
+        Font f = load_font("any.ttf", size);
+        WLX_Text_Style st = { .font = wlx_font_from_raylib(&f), .font_size = size, .color = { 1, 2, 3, 255 } };
+        wlx_raylib_draw_text_slice("hgfedcbaabcdefgh", 16, 3.4f, 7.7f, st, NULL);
+        ASSERT_EQ_INT(16, rt.quad_count);
+        for (int q = 0; q < rt.quad_count; q++) {
+            ASSERT_EQ_F(floorf(rt.quads[q].dst.x), rt.quads[q].dst.x, 0.0f);
+            ASSERT_EQ_F(floorf(rt.quads[q].dst.y), rt.quads[q].dst.y, 0.0f);
+            ASSERT_EQ_F(rt.quads[q].src.width, rt.quads[q].dst.width, 0.0f);
+            ASSERT_EQ_F(rt.quads[q].src.height, rt.quads[q].dst.height, 0.0f);
+        }
+    }
 }
 
 TEST(raylib_text_places_glyphs_like_draw_text_ex) {
@@ -2665,6 +2739,8 @@ SUITE(adapter_raylib) {
     RUN_TEST(raylib_rounded_outline_too_thick_fills);
     RUN_TEST(raylib_outlines_cover_their_pixels_once);
     RUN_TEST(raylib_rounded_fill_and_outline_share_the_segment_count);
+    RUN_TEST(raylib_font_example_loads_one_size_with_rounded_widths);
+    RUN_TEST(raylib_font_example_draws_every_letter_on_whole_pixels);
     RUN_TEST(raylib_text_places_glyphs_like_draw_text_ex);
     RUN_TEST(raylib_text_looks_a_codepoint_up_once);
     RUN_TEST(raylib_text_table_follows_a_font_changed_in_place);

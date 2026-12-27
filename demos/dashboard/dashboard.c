@@ -67,6 +67,8 @@
 #include "wollix.h"
 
 #if defined(WLX_DASHBOARD_RAYLIB)
+    // The demo loads a font per drawn size, more than the default 8 at a time.
+    #define WLX_RAYLIB_GLYPH_TABLE_FONTS 24
     #include "wollix_raylib.h"
 #elif defined(WLX_DASHBOARD_SDL3)
     #include "wollix_sdl3.h"
@@ -90,13 +92,12 @@
 
 // Geist is the Stitch primary (sans) family; JetBrains Mono is the metadata
 // family. Both ship under demos/assets/. The whole weight set is loaded once on
-// desktop so any typography role can resolve to a real handle; faces are baked at
-// a base size and scaled per role by the backend. Bare-WASM has no font files and
-// resolves every face to the backend default.
-// Bake the glyph atlas large enough that every rendered size downscales. The
-// largest dashboard text is the hero stat value (display 36px) which the raylib
-// path further scales by DASHBOARD_RAYLIB_FONT_SCALE (~47px effective); a 32px
-// atlas would upscale it and the bilinear filter would only blur the result.
+// desktop so any typography role can resolve to a real handle. SDL3 renders every
+// size from a face opened at the base size; Raylib draws from fonts loaded per size
+// (dashboard_raylib_sizes) and uses the base size only for a size missing there. It
+// is larger than any drawn size, so such text is uneven but never blurred by
+// enlarging. Bare-WASM has no font files and resolves every face to the backend
+// default.
 #define DASHBOARD_FONT_BASE_SIZE 64
 #define DASHBOARD_FONT_FACE_COUNT 7
 
@@ -2897,6 +2898,25 @@ static WLX_Context    *g_dashboard_ctx;
 static Dashboard_Fonts g_dashboard_fonts;
 static Font            g_dashboard_faces[DASHBOARD_FONT_FACE_COUNT];
 
+// Every face and token size the pages draw, in the face order of
+// dashboard_font_paths. Each is loaded at the size it is drawn at. Shrunk from one
+// large atlas, a letter changes its weight with its place in the line: the bilinear
+// filter skips texels, and more or fewer of a stem's survive.
+static const struct { int face, size; } dashboard_raylib_sizes[] = {
+    { 0, 12 }, { 0, 14 },               // sans regular
+    { 1, 14 },                          // sans medium
+    { 2, 20 }, { 2, 32 },               // sans semibold
+    { 3, 14 }, { 3, 36 },               // sans bold
+    { 5, 11 }, { 5, 12 }, { 5, 13 },    // mono medium
+};
+#define DASHBOARD_RAYLIB_SIZE_COUNT \
+    ((int)(sizeof(dashboard_raylib_sizes) / sizeof(dashboard_raylib_sizes[0])))
+static struct {
+    WLX_Font face;      // the handle the widgets are given
+    int      drawn_px;  // the size it stands in for, as the style transform makes it
+    Font     font;
+} g_dashboard_sized[DASHBOARD_RAYLIB_SIZE_COUNT];
+
 // ASCII printable plus Latin-1 Supplement and Latin Extended-A, matching the
 // codepoint coverage the other demos load.
 static int *dashboard_raylib_codepoints(int *out_count) {
@@ -2910,9 +2930,37 @@ static int *dashboard_raylib_codepoints(int *out_count) {
     return cps;
 }
 
-// Load the font set into g_dashboard_faces (which must outlive use, since each
-// handle wraps a raylib Font) and fill g_dashboard_fonts. A face that fails to
-// load resolves to the backend default.
+// Cross-backend font-size normalization. At a given nominal font_size, raylib
+// renders the Geist/JetBrains faces about 1.31x smaller than SDL3/WASM (measured:
+// "Components"@100 -> raylib w=443.75 vs SDL3 w=581). The design system's sizes
+// are the nominal sizes the other backends render, so raylib's font_size is
+// scaled up to match, keeping the rendered glyph size -- and the measured metrics
+// that drive layout -- consistent across backends. SDL3/WASM are left at nominal.
+#define DASHBOARD_RAYLIB_FONT_SCALE 1.31f
+
+static int dashboard_raylib_px(int font_size) {
+    int px = (int)((float)font_size * DASHBOARD_RAYLIB_FONT_SCALE + 0.5f);
+    return px > 0 ? px : 1;
+}
+
+// A face for text drawn at `px`, its atlas at exactly that size on this display.
+// Raylib cuts every letter's width down to a whole pixel, which draws small text
+// too tight; the widths of a load twice as large round to the nearest one.
+static Font dashboard_raylib_load_sized(const char *path, int px, int *cps, int cp_count) {
+    int atlas_px = (int)((float)px * GetWindowScaleDPI().x + 0.5f);
+    Font font = LoadFontEx(path, atlas_px, cps, cp_count);
+    Font twice = LoadFontEx(path, 2 * atlas_px, cps, cp_count);
+    for (int i = 0; i < font.glyphCount && i < twice.glyphCount; i++) {
+        font.glyphs[i].advanceX = (twice.glyphs[i].advanceX + 1) / 2;
+    }
+    UnloadFont(twice);
+    SetTextureFilter(font.texture, TEXTURE_FILTER_BILINEAR);
+    return font;
+}
+
+// Load the font set into g_dashboard_faces and g_dashboard_sized (which must
+// outlive use, since each handle wraps a raylib Font) and fill g_dashboard_fonts. A
+// face that fails to load resolves to the backend default.
 static void dashboard_raylib_load_fonts(void) {
     int cp_count = 0;
     int *cps = dashboard_raylib_codepoints(&cp_count);
@@ -2935,25 +2983,35 @@ static void dashboard_raylib_load_fonts(void) {
         SetTextureFilter(g_dashboard_faces[i].texture, TEXTURE_FILTER_BILINEAR);
         *slots[i] = wlx_font_from_raylib(&g_dashboard_faces[i]);
     }
+    for (int i = 0; i < DASHBOARD_RAYLIB_SIZE_COUNT; i++) {
+        int face = dashboard_raylib_sizes[i].face;
+        if (*slots[face] == WLX_FONT_DEFAULT) continue;
+        Dashboard_Type_Role role = { .size = dashboard_raylib_sizes[i].size };
+        int px = dashboard_raylib_px(dashboard_type_px(role));
+        g_dashboard_sized[i].face = *slots[face];
+        g_dashboard_sized[i].drawn_px = px;
+        g_dashboard_sized[i].font = dashboard_raylib_load_sized(dashboard_font_paths[face],
+                                                                px, cps, cp_count);
+    }
     free(cps);
 }
 
-// Cross-backend font-size normalization. At a given nominal font_size, raylib
-// renders the Geist/JetBrains faces about 1.31x smaller than SDL3/WASM (measured:
-// "Components"@100 -> raylib w=443.75 vs SDL3 w=581). The design system's sizes
-// are the nominal sizes the other backends render, so raylib's font_size is
-// scaled up to match, keeping the rendered glyph size -- and the measured metrics
-// that drive layout -- consistent across backends. SDL3/WASM are left at nominal.
-#define DASHBOARD_RAYLIB_FONT_SCALE 1.31f
-
 // Installed as the context's style transform: the core applies it before
 // every text callback (draw, measure and advances alike), so the scaled
-// size drives layout, retained caret geometry and rendering together.
+// size drives layout, retained caret geometry and rendering together. It also
+// swaps the face for the font loaded at that size; a size that is not in the
+// table keeps the face's base atlas.
 static WLX_Text_Style dashboard_raylib_scale_style(WLX_Text_Style style, void *user) {
     (void)user;
     if (style.font_size > 0) {
-        int px = (int)((float)style.font_size * DASHBOARD_RAYLIB_FONT_SCALE + 0.5f);
-        style.font_size = px > 0 ? px : 1;
+        style.font_size = dashboard_raylib_px(style.font_size);
+        for (int i = 0; i < DASHBOARD_RAYLIB_SIZE_COUNT; i++) {
+            if (style.font != WLX_FONT_DEFAULT && g_dashboard_sized[i].face == style.font
+                    && g_dashboard_sized[i].drawn_px == style.font_size) {
+                style.font = wlx_font_from_raylib(&g_dashboard_sized[i].font);
+                break;
+            }
+        }
     }
     return style;
 }
@@ -2981,6 +3039,9 @@ static void dashboard_platform_shutdown(void) {
     dashboard_icon_atlas_destroy();
     for (int i = 0; i < DASHBOARD_FONT_FACE_COUNT; i++) {
         if (g_dashboard_faces[i].glyphCount > 0) UnloadFont(g_dashboard_faces[i]);
+    }
+    for (int i = 0; i < DASHBOARD_RAYLIB_SIZE_COUNT; i++) {
+        if (g_dashboard_sized[i].font.glyphCount > 0) UnloadFont(g_dashboard_sized[i].font);
     }
     CloseWindow();
     if (g_dashboard_ctx) {

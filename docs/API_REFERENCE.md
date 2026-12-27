@@ -4845,6 +4845,9 @@ theme.font = wlx_font_from_raylib(&my_font);
 ctx->theme = &theme;
 ```
 
+Load a font at the size you draw it at, and once more for every other size: see
+[Loading fonts for Raylib](#loading-fonts-for-raylib).
+
 ### `wlx_raylib_root_rect`
 
 ```c
@@ -5029,6 +5032,43 @@ dropdowns and menus take them as they are.
 The setting is the adapter's, not a context's. The SDL3 adapter and the web host
 have no such function yet.
 
+### Loading fonts for Raylib
+
+Load a font once for every size you draw it at. Raylib draws letters from the
+picture `LoadFontEx` makes of them, and shrinks or enlarges that picture when the
+text has another size. Shrunk, the same letter looks bold in one word and thin in
+the next, the more the smaller it gets. Enlarged, it is blurred.
+
+```c
+// The font at `path` for text drawn at `size`.
+static Font load_font(const char *path, int size)
+{
+    float scale = IsWindowState(FLAG_WINDOW_HIGHDPI) ? GetWindowScaleDPI().x : 1.0f;
+    int px = (int)((float)size * scale + 0.5f);     // what `size` is on this display
+    Font font = LoadFontEx(path, px, NULL, 0);
+    Font twice = LoadFontEx(path, 2 * px, NULL, 0); // for the widths of the letters
+    for (int i = 0; i < font.glyphCount && i < twice.glyphCount; i++) {
+        font.glyphs[i].advanceX = (twice.glyphs[i].advanceX + 1) / 2;
+    }
+    UnloadFont(twice);
+    SetTextureFilter(font.texture, TEXTURE_FILTER_BILINEAR);
+    return font;
+}
+```
+
+Use the font at the size it was loaded for: `.font = wlx_font_from_raylib(&title)`
+with `.font_size = 28` for a `title` from `load_font("myfont.ttf", 28)`.
+
+- **The second load is for the widths.** Raylib cuts the width of every letter down to
+  a whole pixel. On small text that is easy to see: at 18 px a line can be 5 % too
+  narrow. Half of the width at twice the size, rounded, is the nearest whole pixel.
+- **Call it after `InitWindow`,** when the display's scale is known.
+- **At a scale such as 1.25** text is sharpest at sizes that give whole pixels there: 16
+  and 20, not 18.
+- **More than 8 fonts at a time?** Define `WLX_RAYLIB_GLYPH_TABLE_FONTS` as their number
+  before you include `wollix_raylib.h`. The adapter keeps a lookup table for that many
+  fonts, and drawing with more is slower.
+
 ### High-DPI with Raylib
 
 Set `FLAG_WINDOW_HIGHDPI` before `InitWindow`; Raylib then draws, clips
@@ -5036,10 +5076,10 @@ and reports the mouse in screen units and scales to the framebuffer
 itself, and the adapter's `get_content_scale` reports that scale
 (`GetWindowScaleDPI().x` under the flag, 1.0 without it; on macOS the
 framebuffer is always the retina one, so the scale applies either way).
-Text crispness stays with the application, because it owns the atlas:
-load each font at its nominal size times `GetWindowScaleDPI().x` and
-keep a bilinear filter on the texture, and ask widgets for the nominal
-size as before. Raylib's built-in bitmap font has no scaled variant and
+Text crispness stays with the application, because it owns the fonts:
+load each one at its nominal size times `GetWindowScaleDPI().x`, as in
+[Loading fonts for Raylib](#loading-fonts-for-raylib), and ask widgets for the
+nominal size as before. Raylib's built-in bitmap font has no scaled variant and
 stays soft on a scaled display. The adapter starts each run of text on a
 whole device pixel, at 1.0 too; the glyphs after the first follow the font's
 advances, which are whole pixels when the atlas is loaded at the size it is
@@ -5053,9 +5093,7 @@ flag on X11 and Windows).
 ```c
 SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_HIGHDPI);
 InitWindow(800, 600, "app");
-int atlas_px = (int)(32.0f * GetWindowScaleDPI().x + 0.5f);
-Font font = LoadFontEx("myfont.ttf", atlas_px, NULL, 0);
-SetTextureFilter(font.texture, TEXTURE_FILTER_BILINEAR);
+// Load the fonts from here on: GetWindowScaleDPI() knows the display now.
 ```
 
 ### `WLX_RAYLIB_TEXT_CACHE_CAP`

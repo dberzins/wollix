@@ -382,7 +382,7 @@ $(TEST_SDL3_BIN): $(SOLO_DIR)/test_adapter_sdl3.c $(TEST_DIR)/tests.h wollix.h w
 test-raylib: $(TEST_RAYLIB_BIN)
 	./$(TEST_RAYLIB_BIN)
 
-$(TEST_RAYLIB_BIN): $(SOLO_DIR)/test_adapter_raylib.c $(TEST_DIR)/tests.h $(TEST_DIR)/test_mock_backend.h wollix.h wollix_raylib.h
+$(TEST_RAYLIB_BIN): $(SOLO_DIR)/test_adapter_raylib.c $(TEST_DIR)/tests.h $(TEST_DIR)/test_mock_backend.h $(TEST_DIR)/fixtures/example_raylib_font.h wollix.h wollix_raylib.h
 	$(CC) $(BASE_CFLAGS) $(INCLUDES) -I$(TEST_DIR) -o $@ $< -lm
 
 # The SDL3 translation units compiled once as a release build makes them:

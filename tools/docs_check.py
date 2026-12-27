@@ -297,6 +297,7 @@ RUN_EXAMPLES = [
     ("docs/WIDGETS.md", "### Text in a box of your own", "tests/fixtures/example_draw_text_in.h"),
     ("docs/LAYOUT_MODEL.md", "### Interactive containers", "tests/fixtures/example_clickable_row.h"),
     ("docs/API_REFERENCE.md", "#### Interactive containers", "tests/fixtures/example_clickable_row.h"),
+    ("docs/API_REFERENCE.md", "### Loading fonts for Raylib", "tests/fixtures/example_raylib_font.h"),
 ]
 
 

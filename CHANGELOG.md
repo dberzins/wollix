@@ -414,6 +414,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     it, as before v0.8.0. Use the button's `.disabled`, or put the cover on an overlay.
   - A label with a background in a clickable container no longer brightens by itself.
     The container shows the hover.
+- **The dashboard's text is even on Raylib.** The same letter looked bold in one word
+  and thin in the next. The demo loaded each font once, at 64 px, and Raylib shrank it
+  for every text. Now it loads a font for each size it draws. The API reference
+  explains it with a new example,
+  [Loading fonts for Raylib](docs/API_REFERENCE.md#loading-fonts-for-raylib). The
+  old one led to a milder form of the same when a font was used at several sizes.
 - **A slider's number stands clear of the track.** It began right where the track
   ends, and the thumb touched it at the maximum. The gap, half the font size, was
   kept on the far side of the number. It now lies between the two, as between the
