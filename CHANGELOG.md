@@ -184,6 +184,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     looks for them in short sleeps instead of blocking, and returns once a second.
   - What is held as the gamepad is switched on, or as the window comes to the front,
     does nothing until it is let go. In the background a gamepad does nothing at all.
+- **An application can answer the user with sounds in one place.** `wlx_feedback`,
+  read after the frame's last widget, says what the user did: a key moved the focus
+  (`focus_moved`), something was clicked (`activated`), or a widget got a new value
+  (`changed`). It covers the built-in widgets, containers with `.interact` and
+  widgets of the application's own.
+  - One action sets one flag, in one frame: a slider reports as it is pressed, not
+    for every frame of the drag.
+  - What the application or a popup does by itself sets none, and neither do typing,
+    scrolling, Escape and disabled widgets.
 
 ### Changed
 

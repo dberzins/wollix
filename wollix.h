@@ -1543,6 +1543,18 @@ WLXDEF bool wlx_command_is_super(WLX_Context *ctx);
 // drag / typing focus): a Tab-focused inputbox is both focused and active; a
 // Tab-focused button is focused only and activates on Enter/Space.
 WLXDEF WLX_Id wlx_focused_id(WLX_Context *ctx);
+// What the user did in this frame, for an application that answers with a
+// sound or a rumble of the gamepad. One action sets one flag, in one frame;
+// what the application itself does sets none.
+typedef struct {
+    bool focus_moved;  // Tab or an arrow key moved the focus ring to another widget, or made it appear
+    bool activated;    // a button, a menu item, a dropdown's face or a widget of the application's own was clicked, with the mouse or a key
+    bool changed;      // a checkbox, slider, dropdown or another widget with a value got a new one
+} WLX_Feedback;
+// Read it after the frame's last widget, before or after wlx_end; the next
+// wlx_begin clears it. Not reported: typing, scrolling, Escape, disabled
+// widgets, and a slider's further values while it is dragged.
+WLXDEF WLX_Feedback wlx_feedback(const WLX_Context *ctx);
 // A button's state this frame (down) and its one-frame press edge
 // (pressed), set by the backend on the frame the button goes down; they
 // mirror wlx_is_key_down / wlx_is_key_pressed. WLX_Interaction.clicked is
@@ -4548,6 +4560,11 @@ typedef struct WLX_Context {
         WLX_Rect focus_clip;          // container clip at that query; the ring is clamped to it
         bool     focus_clip_active;   // focus_clip holds a clip (false when no container clips the widget)
     } interaction;
+
+    // What the user did this frame (wlx_feedback). Set where a widget handles
+    // the click or the value, and where a key moves the ring; only wlx_begin
+    // clears it, and nothing in the library reads it.
+    WLX_Feedback feedback;
 
     // Text entry: the composition anchor and the composition's owners.
     // wlx_text_entry_frame_begin (wlx_begin) clears the frame's half and
@@ -8713,6 +8730,7 @@ static void wlx_arrow_keys(WLX_Context *ctx, const WLX_Candidate_List *prev, boo
     if (ctx->interaction.active_id != 0 && ctx->interaction.active_id != to->id) {
         wlx_interaction_release_focus_holder(ctx);
     }
+    if (ctx->interaction.focus_id != to->id) ctx->feedback.focus_moved = true;
     ctx->interaction.focus_id = to->id;
     ctx->interaction.focus_gained_id = to->id;
     wlx_key_use_up(ctx, keys[k]);
@@ -8815,6 +8833,7 @@ static void wlx_arbitrate_focus_ring(WLX_Context *ctx, const WLX_Candidate_List 
         bool press_owns = ctx->interaction.active_id != 0 && !ctx->interaction.active_is_focus;
         if (press_owns && wlx_candidate_is_field(prev, next_id)) next_id = 0;
         if (next_id != 0) {
+            if (ctx->interaction.focus_id != next_id) ctx->feedback.focus_moved = true;
             ctx->interaction.focus_id = next_id;
             ctx->interaction.focus_gained_id = next_id;
             ctx->interaction.tab_consumed = true;
@@ -9383,10 +9402,16 @@ WLXDEF WLX_Id wlx_focused_id(WLX_Context *ctx) {
     return ctx->interaction.focus_id;
 }
 
+WLXDEF WLX_Feedback wlx_feedback(const WLX_Context *ctx) {
+    return ctx->feedback;
+}
+
 WLXDEF WLX_Interaction wlx_get_interaction_impl(WLX_Context *ctx, WLX_Rect rect, uint32_t flags, const char *file, int line) {
     // ID = mix(hash(file, line) ^ id_stack_hash).
     // Use wlx_push_id()/wlx_pop_id() for loop disambiguation.
-    return wlx_get_interaction_for(ctx, rect, flags, false, file, line);
+    WLX_Interaction inter = wlx_get_interaction_for(ctx, rect, flags, false, file, line);
+    if (inter.clicked) ctx->feedback.activated = true;
+    return inter;
 }
 
 
@@ -9739,6 +9764,7 @@ static inline WLX_Layout_Call wlx_layout_open(
         }
 #endif
         WLX_Interaction it = wlx_get_interaction_for(ctx, r, co.interact, false, file, line);
+        if (it.clicked) ctx->feedback.activated = true;
         if (it.hover) {
             if (!wlx_color_is_zero(co.hover_back_color))          back = co.hover_back_color;
             if (!wlx_color_is_zero(co.hover_border_color))        bcol = co.hover_border_color;
@@ -11149,6 +11175,7 @@ static void wlx_frame_reset_interaction(WLX_Context *ctx) {
     ctx->interaction.focus_id_seen = false;
     ctx->interaction.focus_gained_id = 0;
     ctx->interaction.tab_consumed = false;
+    ctx->feedback = (WLX_Feedback){0};
 }
 
 // The frame's single content-scale sample. A NaN fails both comparisons
@@ -18335,7 +18362,9 @@ static WLX_Interaction wlx_button_face(WLX_Context *ctx,
     return inter;
 }
 
-WLXDEF bool wlx_button_impl(WLX_Context *ctx, const char *text, WLX_Button_Opt opt, const char *file, int line)
+// A button that does not report its click (wlx_feedback): the caller knows
+// what the click did.
+static bool wlx_button_quiet(WLX_Context *ctx, const char *text, WLX_Button_Opt opt, const char *file, int line)
 {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_button", "wlx_button_opt_defaults", file, line);
     wlx_resolve_opt_button(ctx, &opt);
@@ -18352,6 +18381,13 @@ WLXDEF bool wlx_button_impl(WLX_Context *ctx, const char *text, WLX_Button_Opt o
     }
 
     return wlx_button_face(ctx, text, text_len, &opt, wly, opt.id, NULL, file, line).clicked;
+}
+
+WLXDEF bool wlx_button_impl(WLX_Context *ctx, const char *text, WLX_Button_Opt opt, const char *file, int line)
+{
+    bool clicked = wlx_button_quiet(ctx, text, opt, file, line);
+    if (clicked) ctx->feedback.activated = true;
+    return clicked;
 }
 
 // A glyph widget's glyph (checkbox box, toggle track, radio ring) is
@@ -18581,6 +18617,7 @@ WLXDEF bool wlx_checkbox_impl(WLX_Context *ctx, const char *text, bool *checked,
 
     if (inter.clicked) {
         *checked = !(*checked);
+        ctx->feedback.changed = true;
     }
 
     WLX_Color checkbox_bg = wlx_color_hover_tint(
@@ -18684,6 +18721,7 @@ WLXDEF bool wlx_toggle_impl(WLX_Context *ctx, const char *label, bool *value, WL
 
     if (inter.clicked) {
         *value = !(*value);
+        ctx->feedback.changed = true;
     }
 
     bool on = *value;
@@ -18784,6 +18822,7 @@ WLXDEF bool wlx_radio_impl(WLX_Context *ctx, const char *label, int *active, int
     if (inter.clicked) {
         *active = index;
     }
+    if (changed) ctx->feedback.changed = true;
 
     int segs = ctx->theme->rounded_segments;
     if (segs < ctx->theme->min_rounded_segments) segs = ctx->theme->min_rounded_segments;
@@ -19086,7 +19125,11 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
     wlx_interaction_covers(ctx, inter, wr);
     wlx_report_ring(ctx, &inter, opt.out_focused);
 
-    if (wlx_slider_input(ctx, &opt, &g, inter, range, value)) changed = true;
+    if (wlx_slider_input(ctx, &opt, &g, inter, range, value)) {
+        changed = true;
+        // A drag is one action: it reports at the press.
+        if (!inter.active || ctx->input.mouse_clicked) ctx->feedback.changed = true;
+    }
     // The thumb follows the value the input left.
     float t = (*value - opt.min_value) / range;
     float thumb_cx = roundf(g.usable_x + t * g.usable_w);
@@ -21038,13 +21081,15 @@ static bool wlx_dropdown_rows(WLX_Context *ctx, const char **options, size_t cou
     wlx_layout_begin_impl(ctx, count, WLX_VERT, wlx_default_layout_opt(), file, line);
     for (size_t i = 0; i < count; i++) {
         wlx_push_id(ctx, i + 1);
-        bool row_clicked = wlx_button_impl(ctx, options[i], ropt, file, line);
+        bool row_clicked = wlx_button_quiet(ctx, options[i], ropt, file, line);
         wlx_pop_id(ctx);
         if (i == start) {
             ctx->interaction.arrow_first_id = wlx_last_queried(ctx);
             if (to_ring) wlx_focus_pass(ctx, wlx_last_queried(ctx), false);
         }
         if (row_clicked) {
+            if (*selected != (int)i) ctx->feedback.changed = true;
+            else ctx->feedback.activated = true;
             *selected = (int)i;
             clicked = true;
         }
@@ -21114,7 +21159,10 @@ WLXDEF bool wlx_dropdown_impl(WLX_Context *ctx, const char *label,
     WLX_Interaction inter = wlx_button_face(ctx, face_text, face_len, &face, wly,
                                             NULL, &wr, file, line);
 
-    if (inter.clicked) state->open = !state->open;
+    if (inter.clicked) {
+        state->open = !state->open;
+        ctx->feedback.activated = true;
+    }
     // Opened from the keyboard, the list takes the ring.
     bool to_ring = state->open && inter.clicked && (inter.by_key || ctx->interaction.focus_id != 0);
     // The ring goes back to the face when the list closes with the ring in it,
@@ -21399,11 +21447,14 @@ static bool wlx_menu_nested_keys(WLX_Context *ctx, WLX_Menu_Call *parent, WLX_Me
         state->opener = trigger->id;
     }
     WLX_Id id = ctx->interaction.submenu_key_id;
+    bool was_open = *open;
     if (id != 0 && ctx->interaction.submenu_key_opens) {
         if (trigger != NULL && id == trigger->id) *open = true;
     } else if (id != 0 && state->focus_own) {
         *open = false;
     }
+    // The ring follows, into the submenu or back to its trigger.
+    if (*open != was_open) ctx->feedback.focus_moved = true;
     return trigger != NULL;
 }
 
@@ -21551,7 +21602,10 @@ WLXDEF bool wlx_menu_button_begin_impl(WLX_Context *ctx, const char *label,
     WLX_Interaction inter = wlx_button_face(ctx, label, label_len, &face, wly,
                                             NULL, &wr, file, line);
 
-    if (inter.clicked) *open = !*open;
+    if (inter.clicked) {
+        *open = !*open;
+        ctx->feedback.activated = true;
+    }
     // In another menu it is a submenu, and its face the item that opens it.
     state->opener = inter.id;
     if (ctx->menu_stack_count > 0 && !opt.disabled) {

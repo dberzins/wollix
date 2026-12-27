@@ -292,6 +292,7 @@ RUN_EXAMPLES = [
     ("docs/WIDGETS.md", "### Which widget has the focus", "tests/fixtures/example_out_focused.h"),
     ("docs/WIDGETS.md", "### Focusing a widget from code", "tests/fixtures/example_take_focus.h"),
     ("docs/WIDGETS.md", "### Moving with the arrow keys", "tests/fixtures/example_arrow_nav.h"),
+    ("docs/WIDGETS.md", "### Sounds", "tests/fixtures/example_sounds.h"),
     ("docs/WIDGETS.md", "### Under a text field", "tests/fixtures/example_suggestions.h"),
     ("docs/WIDGETS.md", "### Shapes in a slot of your own", "tests/fixtures/example_draw_shapes.h"),
     ("docs/WIDGETS.md", "### Text in a box of your own", "tests/fixtures/example_draw_text_in.h"),

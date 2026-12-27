@@ -716,6 +716,61 @@ inside has the option too, the outermost one counts.
 arrows, A into Enter and B into Escape:
 [`wlx_raylib_set_gamepad_nav`](API_REFERENCE.md#wlx_raylib_set_gamepad_nav).
 
+### Sounds
+
+`wlx_feedback` tells what the user did in this frame, so an application can answer
+with a sound, or a rumble of the gamepad, in one place instead of at every widget:
+
+```c
+typedef struct {
+    bool  fullscreen, quit;
+    float volume;
+    int   test_tones;
+} Options_Screen;
+
+typedef enum { SOUND_NONE, SOUND_MOVE, SOUND_SELECT } Sound_Id;
+
+// Draws the screen and returns the sound to play.
+Sound_Id options_screen(WLX_Context *ctx, Options_Screen *o) {
+    bool quiet = false;
+    wlx_layout_begin(ctx, 4, WLX_VERT, .arrow_nav = true);
+        wlx_toggle(ctx, "Fullscreen", &o->fullscreen);
+        wlx_slider(ctx, "Volume", &o->volume);
+        if (wlx_button(ctx, "Test tone")) {
+            o->test_tones++;
+            quiet = true;               // the tone is its sound
+        }
+        if (wlx_button(ctx, "Quit")) o->quit = true;
+    wlx_layout_end(ctx);
+
+    WLX_Feedback f = wlx_feedback(ctx);
+    if (quiet)                      return SOUND_NONE;
+    if (f.activated)                return SOUND_SELECT;
+    if (f.focus_moved || f.changed) return SOUND_MOVE;
+    return SOUND_NONE;
+}
+```
+
+| Flag | True in the frame in which |
+|------|----------------------------|
+| `focus_moved` | Tab or an arrow key moved the focus outline to another widget, or made it appear; also into a submenu and out of it |
+| `activated` | a button, a menu item, the face of a dropdown or a menu button, a container with `.interact` or a widget of your own (`wlx_get_interaction`) was clicked, with the mouse or with Enter or Space |
+| `changed` | the user gave a checkbox, toggle, radio button, slider or dropdown a new value |
+
+- **Read it after the frame's last widget,** before or after `wlx_end`. The next
+  `wlx_begin` clears it. Reading changes nothing.
+- **One action sets one flag.** Choosing another option of a dropdown is `changed`,
+  choosing the one it already has is `activated`. Each repeat of a held key is an
+  action. Two flags in one frame are two actions, such as a key and a click.
+- **A slider reports when it is pressed and for each key,** not while it is dragged.
+- **Only what the user does counts.** `.take_focus`, a popup that takes the outline
+  or gives it back, and a value that a widget corrects set nothing.
+- **Nothing is reported for** disabled widgets, typing, the wheel, scrollbars, the
+  right mouse button, Escape, and a popup closed by a click beside it.
+- **Another sound for one widget, or none,** is a variable of your own, as `quiet` is
+  above. A checkbox you draw yourself is such a case: Wollix sees a click on it, not
+  its new value.
+
 ## Disabled state
 
 Wollix exposes a single first-class disabled-state contract that covers
@@ -784,9 +839,13 @@ greyed-out and inert:
 3. After the query, call `wlx_report_ring(ctx, &inter, opt.out_focused)`:
    without it the `.out_focused` option does nothing. A widget that takes typing
    writes `inter.focused` there instead.
-4. Use `wlx_color_hover_tint(c, inter.hover, inter.disabled, brightness)`
+4. Set `ctx->feedback.activated` where the click does its work, or
+   `ctx->feedback.changed` where the user gives the widget a new value: without it
+   [`wlx_feedback`](#sounds) does not report the widget. Set one of them, once for
+   each action.
+5. Use `wlx_color_hover_tint(c, inter.hover, inter.disabled, brightness)`
    for any hover tint; the helper applies the disabled gate.
-5. End the resolver with
+6. End the resolver with
    `WLX_RESOLVE_VISUAL_STATE(ctx, opt, opt->disabled, /*colors...*/)`
    so disabled-brightness and disabled-opacity flow through the standard
    tail.

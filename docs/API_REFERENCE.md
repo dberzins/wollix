@@ -2798,6 +2798,31 @@ around the focused widget's rect (`WLX_FOCUS_RING_THICKNESS` /
 Independent of `WLX_Interaction.focused`, which keeps its typing-focus
 meaning.
 
+### `wlx_feedback`
+
+```c
+typedef struct {
+    bool focus_moved;
+    bool activated;
+    bool changed;
+} WLX_Feedback;
+
+WLX_Feedback wlx_feedback(const WLX_Context *ctx);
+```
+
+What the user did in this frame, for an application that answers with a sound:
+
+| Field | True when |
+|-------|-----------|
+| `focus_moved` | Tab or an arrow key moved the focus ring to another widget, or made it appear |
+| `activated` | A button, a menu item, the face of a dropdown or a menu button, the option a dropdown already has, a container with `.interact`, or a widget of the application's own that queries `wlx_get_interaction` was clicked, with the mouse or a key |
+| `changed` | The user gave a checkbox, toggle, radio button, slider or dropdown a new value |
+
+Read it after the frame's last widget, before or after `wlx_end`; `wlx_begin` clears
+it. One action sets one flag, in one frame. What the application or a popup does by
+itself sets none. The example and the details are in
+[Widgets - Sounds](WIDGETS.md#sounds).
+
 ### `wlx_is_mouse_down` / `wlx_is_mouse_pressed`
 
 ```c
