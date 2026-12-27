@@ -46,7 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   fills one by position (`{ 0, 0, 1, ... }`): every value after a new field lands
   one or more fields early. The structs are those of the button, label, checkbox,
   toggle, radio, slider, image, dropdown, menu, menu item, menu button, inputbox
-  (with the textarea) and editor.
+  (with the textarea) and editor, and of the layout, grid, auto grid, scroll
+  panel, titled panel and overlay.
   - **Migration:** name the fields, as the widget calls do.
 
 ### Added
@@ -193,7 +194,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   widget out of view shows it too. All panels do this, also the list of a dropdown
   and the panes of a split.
   - `.follow_focus = false` on a scroll panel brings the old behaviour back: the
-    panel stays, and Tab skips what is out of view.
+    panel stays, and Tab skips what is out of view. A dropdown and a split have no
+    such option.
+  - `wlx_list_clipper_begin` in such a panel gives two rows more at each end than
+    show, so that Tab finds the next one.
   - An application that scrolled its panel to the focused widget itself can drop
     that code. Tab past a long list now takes as many steps as it has rows, where it
     took as many as were in view.
@@ -202,12 +206,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   left the ring on the button, and only Tab went through the rows. Now the ring goes
   to the selected option or to the first item, Up and Down move it, and when the
   popup closes the ring is back where it was opened. It needs no option.
+  - A second Enter chooses that option or item, where it closed the popup again.
+  - An open popup uses Up and Down up, so `wlx_is_key_pressed` does not report them.
+    An application that moves a highlight of its own through a list gets them only
+    while a text field outside the popup is being typed in, as in a list of
+    completions. A slider in a menu keeps only Left and Right.
   - Right opens a submenu and Left closes it. A Left or Right that did so is not
     reported by `wlx_is_key_pressed` in that frame.
   - The button's `.out_focused` therefore turns false as a key opens the popup, where
     it stayed true until the first Tab.
   - Your own `.take_focus` in the frame in which it opens or closes comes first.
-  - A menu that opens while someone types in a text field leaves the typing there.
+  - A menu that opens while someone types in a text field leaves the typing there,
+    and all keys but Tab with it: Escape leaves the field and closes the menu. Once
+    the focus has been in the menu, the typing goes on when it closes.
 - **Enter and Space with Ctrl, Alt or Super held are the application's.** Alt+Enter
   for fullscreen also pressed the focused button, or the one under the pointer,
   took the focus from a single-line field, and added a line to a textarea or an
@@ -387,6 +398,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   stopped following the pointer, and a button or a checkbox missed its click. Such
   a Tab is now dropped, and the press goes on. Tab to any other widget moves the
   outline during a press, as before.
+- **The focus outline goes around the whole slider.** It was drawn around the track
+  alone, and its right edge ran through the value beside it. The label and the value
+  are now inside, as for the other widgets. The mouse still moves the thumb on the
+  track only.
 - **The wheel scrolls an editor while another field has the focus.** With the
   focus in a search field, the wheel over an editor or a textarea did nothing, or
   scrolled the panel around it. It now goes to what is under the pointer, as it

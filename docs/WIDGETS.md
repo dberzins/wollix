@@ -460,9 +460,10 @@ the panels around it. A widget taller than the panel shows its top. A click
 scrolls nothing, and the wheel may take the focused widget out of view again. The
 next Tab still goes on from there. With `.follow_focus = false` a panel stays
 where it is, and Tab skips what is out of view in it. Rows that are not built, as
-in a [clipped list](#wlx_list_clipper_begin--wlx_list_clipper_end), do not exist for Tab: one by one it reaches
-them all, but going around from the first row it lands on the last one that is
-built.
+in a [clipped list](#wlx_list_clipper_begin--wlx_list_clipper_end), do not exist
+for Tab. One by one it reaches them all, but going around from the first row it lands
+on the last one that is built, and when the wheel takes the focused row away, that
+row is gone and the next Tab starts at the first widget.
 
 **Arrow keys** move the ring too, inside a container with `.arrow_nav = true`. See
 [Moving with the arrow keys](#moving-with-the-arrow-keys). Without the option they do
@@ -491,8 +492,8 @@ Shift+Enter and Shift+Space work as the plain keys do.
 Home/End to `min_value`/`max_value`. A held key repeats, and a key that
 moves the value returns `true`, as a drag does. The keys act only while
 the slider holds the ring, never on hover; Enter and Space do nothing on
-a slider. In a container with `.arrow_nav`, Up and Down leave the value alone and
-move the ring.
+a slider. In a container with `.arrow_nav` and in an open menu, Up and Down leave the
+value alone and move the ring.
 
 **Inputbox / textarea.** Tabbing onto a field focuses it for typing; Tab
 again moves on (the field never swallows Tab - a form should stay
@@ -679,13 +680,20 @@ inside has the option too, the outermost one counts.
   it:** where it was last, or on the widget clicked last; else on the one under the
   pointer, else on the first. If the last one is in no group, such as a canvas clicked
   beside the menu, the arrows stay with the application until the ring is back in
-  the group.
+  the group. For that the canvas has to be able to hold the focus
+  (`WLX_INTERACT_KEYBOARD`); a click on one that cannot says nothing.
+- **A row is what stands side by side** for more than half of the lower widget's
+  height. When nothing does, as between two lists half a row apart, Left and Right
+  take the widget that is beside this one the most.
+- **A widget that spans a row hides the ones it covers.** A card that can be pressed,
+  with a button as wide as the card in it, is one row with that button: the arrows
+  find one of the two, Tab finds both.
 - **A widget keeps the arrows it uses itself:**
 
   | Widget | Keeps |
   |---|---|
   | text field, while it takes typing | Left, Right |
-  | textarea and editor, while they take typing | all four; Escape, then an arrow, leaves them |
+  | textarea and editor, while they take typing | all four; Escape, then an arrow, leaves them, but after a click into them that arrow starts the typing again |
   | slider | Left, Right |
   | custom widget with `WLX_INTERACT_HOLD_LEFT_RIGHT` | Left, Right |
 
@@ -701,8 +709,8 @@ inside has the option too, the outermost one counts.
   built, not on the last of the list.
 - **An overlay is a group of its own.** While a dialog with buttons is open, the
   widgets below it get no arrows. Give the dialog the option too. An open dropdown
-  or menu needs none. A text field that is being typed in below keeps the arrows it
-  uses.
+  or menu needs none. While a text field below is being typed in, an open dropdown or
+  menu gets no arrows: the field has those it uses, and your application the others.
 
 **With a gamepad.** On Raylib, one call turns the D-pad and the left stick into these
 arrows, A into Enter and B into Escape:
@@ -2301,7 +2309,8 @@ Shared placement and sizing fields also apply.
 
 `content_padding*` insets the label, track, thumb, and value text together.
 The drag hit-rect tracks the inset track region, so a padded slider stays
-interactive only inside the inset.
+interactive only inside the inset. The focus outline goes around the whole
+slider, padding included: some `content_padding` keeps the label clear of it.
 
 ### Common overrides
 
@@ -2767,11 +2776,16 @@ wlx_list_clipper_end(ctx, &c);
 (variable mode; `NULL` = fixed pitch), `overscan` (extra units of rows built
 above/below the viewport — use it to keep a margin of pre-built rows).
 
+In a scroll panel that follows the keyboard focus (the default), two rows more than
+that are built at each end, so that Tab and the arrows find the next one.
+
 **Caveat:** rows outside `[first, last)` are not produced, so they get no ids,
 interactions, or persistent state that frame. Do not place stateful or
 interactive widgets in virtualized rows expecting per-frame execution, or widen
 the range with `overscan`. Tab goes through all rows one by one, since the panel
-scrolls the next one into view; it cannot jump to a row that is not built.
+scrolls the next one into view; it cannot jump to a row that is not built. It also
+gets past one heading or disabled row, but where two or more follow each other it may
+stop: set `overscan` to the height of the longest such run.
 
 To additionally trim over-drawn bounded fills/borders elsewhere, enable
 `wlx_set_cull_offscreen(ctx, true)`. Note that text is never culled, so the
@@ -3082,7 +3096,8 @@ mouse, the list shows no ring until the first arrow. The arrows need no `.arrow_
 here, and the rest of the page gets none while the list is open.
 
 When the list closes, the ring goes back to the face: if it was in the list, and
-always after Escape. After a choice with the mouse there is no ring to give back. If
+always after Escape, unless a text field elsewhere is being typed in: then the Escape
+was for that. After a choice with the mouse there is no ring to give back. If
 your code asks for the focus with `.take_focus` in the frame in which the list
 closes, the ring goes there instead.
 
@@ -3208,22 +3223,25 @@ frame after the item list changes.
 
 This holds for all three kinds of menu, and no option is needed.
 
-- **The ring moves into the menu** when a key opens it, or when the ring is showing as
-  it opens: to the first item that is not disabled. Opened with the mouse, the menu
-  shows no ring until the first arrow.
+- **The ring moves into the menu** when Enter or Space on a widget opens it, or when
+  the ring is showing as it opens: to the first item that is not disabled. Opened with
+  the mouse, or with a shortcut of yours while no ring shows, the menu shows none until
+  the first arrow.
 - **Up and Down move it, Enter chooses.** Right on an item with a submenu opens that,
   with the ring on its first item. Left closes one submenu and goes back to its item.
   Escape closes the whole menu.
-- **When the menu closes, the ring goes back** if it was in the menu, and always after
-  Escape: to the menu button, or for `wlx_menu_begin` to the widget that had the ring
-  when it opened. After a choice with the mouse there is no ring to give back.
+- **When the menu closes, the focus goes back** if it was in the menu, and always after
+  Escape: to the menu button, or for `wlx_menu_begin` to the widget that had it when
+  the menu opened. If that is a text field, the typing goes on there. After a choice
+  with the mouse there is nothing to give back.
 - **A Left or Right that opened or closed a submenu is used up.** Any other is still
-  your application's, for a menu bar say.
+  your application's, for a menu bar say. One that moved the ring is used up, as anywhere.
 - **Your own `.take_focus` in the same frame comes first,** so an item can open a
   dialog that takes the focus.
-- **A text field that is being typed in keeps the focus** when you open a menu below
-  it, such as a list of completions. Left and Right stay with the field; Down goes
-  into the list, unless the field uses Down itself, as a textarea and the editor do.
+- **A text field in the menu,** such as a command palette's search field, counts like
+  an item. Give it `.take_focus`, and Up and Down go on from it to the items.
+- **A text field outside the menu that is being typed in keeps the keys,** see
+  [Under a text field](#under-a-text-field).
 
 When your own code closes a menu from outside, set `open` to false and still call its
 begin in that frame, as the examples do: that call gives the ring back. If it is not
@@ -3232,6 +3250,44 @@ made, or the page with the menu is gone, the ring goes nowhere.
 Items you draw yourself, a `wlx_button` in the menu's body for example, count like
 `wlx_menu_item`. The item that opens a submenu is the widget right before the
 submenu's begin.
+
+### Under a text field
+
+A menu that opens while a text field is being typed in, such as a list of
+completions, leaves the typing there. No arrow goes into the menu: the field uses
+those it needs, and `wlx_is_key_pressed` reports all of them to you. Tab goes in, except
+from the editor, where it types a tab. Escape leaves the field and closes the menu.
+
+To let Down go into the list, have its first item ask for the focus:
+
+```c
+typedef struct {
+    char text[32];
+    bool open, typing;
+} Word;
+
+void word_field(WLX_Context *ctx, Word *w) {
+    static const char *words[] = { "alpha", "beta", "gamma" };
+    bool down = w->open && w->typing && wlx_is_key_pressed(ctx, WLX_KEY_DOWN);
+    if (wlx_inputbox(ctx, "Word", w->text, sizeof w->text, .out_focused = &w->typing)) {
+        w->open = w->text[0] != '\0';
+    }
+    WLX_Rect field = wlx_last_rect(ctx);
+    if (wlx_menu_begin(ctx, &w->open, field.x, field.y + field.h)) {
+        for (int i = 0; i < 3; i++) {
+            wlx_push_id(ctx, (size_t)i);
+            if (wlx_menu_item(ctx, words[i], .take_focus = down && i == 0)) {
+                snprintf(w->text, sizeof w->text, "%s", words[i]);
+            }
+            wlx_pop_id(ctx);
+        }
+        wlx_menu_end(ctx);
+    }
+}
+```
+
+When the menu closes after that, by Enter on a word or by Escape, the typing goes on in
+the field, with the caret at the end of the text; the editor keeps its caret.
 
 ### Signature
 

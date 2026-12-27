@@ -2715,8 +2715,9 @@ bool wlx_is_key_pressed(WLX_Context *ctx, WLX_Key_Code key);
 ```
 
 Returns `true` for one frame when the key is first pressed. An arrow that moved the
-keyboard focus in a container with `.arrow_nav` is used up and not reported, here and
-by `wlx_is_key_actuated`; `wlx_is_key_down` still reports it.
+keyboard focus in a container with `.arrow_nav`, or in an open dropdown or menu, is
+used up and not reported, here and by `wlx_is_key_actuated`; `wlx_is_key_down` still
+reports it.
 
 ### `wlx_is_key_actuated`
 
@@ -4068,7 +4069,9 @@ wlx_scroll_panel_end(ctx);
 | `overscan` | `float` | `0` | Extra units of rows built above/below the viewport |
 
 **Result struct:** `WLX_List_Clipper` exposes `size_t first` and `size_t last` — the
-visible item range `[first, last)`. Remaining fields are internal. A count
+range of rows to build, `[first, last)`: those that show, `overscan`, and in a scroll
+panel that follows the keyboard focus two more at each end, for the keyboard to go on
+to. Remaining fields are internal. A count
 past `PTRDIFF_MAX` (a negative `int` converted) is reported as
 `WLX_ERR_BAD_ARGUMENT` and builds no rows.
 
@@ -4088,7 +4091,8 @@ wlx_list_clipper_end(ctx, &c);
 ids, interactions, or persistent state that frame. Keep stateful or interactive
 widgets out of virtualized rows, or widen the range with `overscan`. Tab goes
 through all rows one by one, since the panel scrolls the next one into view; it
-cannot jump to a row that is not built.
+cannot jump to a row that is not built, and where two rows or more in succession
+hold nothing to focus it may need `overscan` to get past them.
 
 Pair with `wlx_set_cull_offscreen` to also trim over-drawn bounded fills; note
 the clipper (not culling) is what bounds text-only rows, since text is never

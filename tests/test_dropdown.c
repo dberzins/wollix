@@ -537,6 +537,70 @@ TEST(dropdown_gives_the_ring_back_when_it_closes) {
     }
 }
 
+// Keys right after the one that closed the list go on from the face, not from a
+// row of the list that is gone; and right after the one that opened it, from
+// the row. A Tab goes with the move back to the face, as with any request.
+TEST(dropdown_keys_in_neighbouring_frames) {
+    for (int escape = 0; escape < 2; escape++) {
+        for (int tab = 0; tab < 2; tab++) {
+            FS t;
+            _ddk_init(&t, 3);
+            t.ask = 1;
+            fs_frame(&t);
+            fs_frame(&t);
+            fs_key(&t, WLX_KEY_ENTER);
+            ASSERT_EQ_INT(104, fs_key(&t, WLX_KEY_DOWN));
+            fs_key(&t, escape ? WLX_KEY_ESCAPE : WLX_KEY_ENTER);
+            ASSERT_EQ_INT(escape ? 3 : 4, t.sel);
+            ASSERT_EQ_INT(tab ? 1 : 2, fs_key(&t, tab ? WLX_KEY_TAB : WLX_KEY_DOWN));
+            if (tab) fs_key(&t, WLX_KEY_TAB); else fs_frame(&t);
+            ASSERT_EQ_INT(2, t.ring);
+            fs_done(&t);
+        }
+    }
+}
+
+// The application has a field on the page take the typing while the list is
+// open. The list then gets none of its keys, and Escape leaves the field.
+static bool _ddf_ask, _ddf_typing;
+static void _ddf_body(FS *t) {
+    static char text[16];
+    wlx_layout_begin_s(&t->ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(100), WLX_SLOT_PX(30)));
+    _ddk_body(t);
+    wlx_inputbox(&t->ctx, "", text, sizeof text, .height = 30, .out_focused = &_ddf_typing, .take_focus = _ddf_ask);
+    wlx_layout_end(&t->ctx);
+}
+TEST(dropdown_leaves_the_keys_to_a_field_being_typed_in) {
+    for (int mouse = 0; mouse < 2; mouse++) {
+        FS t;
+        _ddf_ask = false;
+        _ddk_init(&t, 3);
+        t.body = _ddf_body;
+        if (mouse) {
+            fs_frame(&t);
+            fs_click(&t, 50, 45);
+        } else {
+            t.ask = 1;
+            fs_frame(&t);
+            fs_frame(&t);
+            fs_key(&t, WLX_KEY_ENTER);
+        }
+        fs_frame(&t);
+        _ddf_ask = true;
+        fs_frame(&t);
+        fs_frame(&t);
+        ASSERT_TRUE(_ddf_typing && _ddk_open(&t));
+        fs_key(&t, WLX_KEY_DOWN);
+        ASSERT_TRUE(t.left_over && _ddf_typing);
+        fs_key(&t, WLX_KEY_ESCAPE);
+        fs_frame(&t);
+        fs_frame(&t);
+        ASSERT_FALSE(_ddf_typing || _ddk_open(&t));
+        ASSERT_EQ_INT(-1, t.ring);
+        fs_done(&t);
+    }
+}
+
 // The application's .take_focus in the same frame comes first, whether its
 // widget is drawn before the dropdown (0) or after it (2): as the list opens,
 // as a row is taken, and at Escape.
@@ -618,6 +682,8 @@ SUITE(dropdown) {
     RUN_TEST(dropdown_opened_by_key_takes_the_ring);
     RUN_TEST(dropdown_opened_by_mouse_shows_the_ring_with_the_first_arrow);
     RUN_TEST(dropdown_gives_the_ring_back_when_it_closes);
+    RUN_TEST(dropdown_keys_in_neighbouring_frames);
+    RUN_TEST(dropdown_leaves_the_keys_to_a_field_being_typed_in);
     RUN_TEST(dropdown_gives_way_to_a_request_of_the_application);
     RUN_TEST(dropdown_enter_on_the_hovered_row_brings_no_ring);
     RUN_TEST(dropdown_ring_moves_in_a_loop_that_rests);

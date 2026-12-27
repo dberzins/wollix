@@ -3738,20 +3738,15 @@ WLXDEF bool wlx_editor_impl(WLX_Context *ctx, const char *label, char *buffer, s
         inter_rect.x += cut;
         inter_rect.w -= cut;
     }
-    bool ring_seen_before = ctx->interaction.focus_id_seen;
     WLX_Interaction inter = wlx_get_interaction_for(
         ctx, inter_rect,
         WLX_INTERACT_HOVER | WLX_INTERACT_FOCUS | WLX_INTERACT_FOCUS_HOLD_ENTER
             | WLX_INTERACT_FOCUS_HOLD_TAB | WLX_INTERACT_TEXT_CURSOR
             | wlx_take_focus_flag(opt.take_focus),
         opt.disabled, file, line);
-    // This query holds the keyboard focus ring (focus_id_seen flipped across
-    // it): recorded off the gutter-excluded hit zone above, the ring would
-    // cut through the widget at the gutter edge, so re-record it over the
-    // full editor rect, with the same container clip.
-    if (ctx->interaction.focus_id_seen && !ring_seen_before) {
-        wlx_focus_rect_record(ctx, wr);
-    }
+    // Around the hit zone alone the ring would cut through the widget at the
+    // gutter's edge.
+    wlx_interaction_covers(ctx, inter, wr);
 
     wlx_text_edit_tick_click_clock(ctx, &state->caret);
     if (inter.focused) wlx_text_edit_tick_blink(ctx, &state->caret);

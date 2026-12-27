@@ -126,6 +126,27 @@ TEST(arrow_nav_goes_by_the_left_edge) {
     fs_done(&t);
 }
 
+// Two columns, a slider with a long label at the top of the left one. The left
+// edge of a slider is its label's, not the track's.
+static void an_labelled(FS *t) {
+    WLX_Context *ctx = &t->ctx;
+    bool has = false;
+    wlx_grid_begin_auto(ctx, 2, 30, .arrow_nav = true);     // 0, 200
+    wlx_slider(ctx, "A label of many letters", &t->value, .font_size = 10, .out_focused = &has);
+    fs_say(t, 0, has);
+    for (int i = 1; i < 4; i++) fs_button(t, i, 30);
+    wlx_grid_end(ctx);
+}
+
+TEST(arrow_nav_goes_by_the_label_of_a_slider) {
+    FS t;
+    fs_init(&t, an_labelled, 400, 200);
+    AN_MOVES(&t, AN_DOWN, 0);
+    AN_MOVES(&t, AN_DOWN, 2);
+    AN_MOVES(&t, AN_UP, 0);
+    fs_done(&t);
+}
+
 static void an_one_row(FS *t) {
     wlx_layout_begin_s(&t->ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(30)));
     wlx_layout_begin(&t->ctx, 3, WLX_HORZ, .arrow_nav = true);
@@ -823,6 +844,70 @@ TEST(arrow_nav_left_and_right_go_by_what_shows) {
     fs_done(&t);
 }
 
+// Two columns of rows 0-5 and 100-105, 30 high and 8 apart, the right one b
+// lower.
+static void an_apart(FS *t) {
+    WLX_Context *ctx = &t->ctx;
+    wlx_layout_begin(ctx, 2, WLX_HORZ, .arrow_nav = true);
+    for (int side = 0; side < 2; side++) {
+        wlx_push_id(ctx, (size_t)side + 1);
+        wlx_layout_begin_auto(ctx, WLX_VERT, 30, .gap = 8, .padding_top = side ? (float)t->b : 0.0f);
+        for (int i = 0; i < 6; i++) fs_button(t, side * 100 + i, 30);
+        wlx_layout_end(ctx);
+        wlx_pop_id(ctx);
+    }
+    wlx_layout_end(ctx);
+}
+
+// Wherever the one column stands against the other, Right finds the widget that
+// is beside this one the most, and never nothing.
+TEST(arrow_nav_left_and_right_half_a_row_apart) {
+    for (int lower = 0; lower <= 38; lower++) {
+        FS t;
+        fs_init(&t, an_apart, 300, 300);
+        t.b = lower;
+        fs_frame(&t);
+        for (int from = 1; from < 5; from++) {
+            t.ask = from;
+            fs_frame(&t);
+            fs_frame(&t);
+            ASSERT_EQ_INT(from, t.ring);
+            int to = fs_key(&t, AN_RIGHT);
+            // 38 a row: up to 19 lower it is the same row, then the one above.
+            if (lower != 19) ASSERT_EQ_INT(100 + from - (lower > 19), to);
+            else ASSERT_TRUE(to == 100 + from || to == 100 + from - 1);
+            ASSERT_FALSE(t.left_over);
+            fs_key(&t, AN_LEFT);
+            ASSERT_TRUE(t.ring >= from - 1 && t.ring <= from + 1);
+        }
+        fs_done(&t);
+    }
+}
+
+// Beside only a corner of it is not beside it.
+static void an_corner(FS *t) {
+    WLX_Context *ctx = &t->ctx;
+    wlx_layout_begin(ctx, 2, WLX_HORZ, .arrow_nav = true);
+    fs_rows(t, 0, 1);
+    wlx_layout_begin_auto(ctx, WLX_VERT, 30, .padding_top = (float)t->b);
+    fs_button(t, 100, 30);
+    wlx_layout_end(ctx);
+    wlx_layout_end(ctx);
+}
+
+TEST(arrow_nav_right_ends_at_a_corner) {
+    for (int lower = 0; lower <= 30; lower++) {
+        FS t;
+        fs_init(&t, an_corner, 300, 300);
+        t.b = lower;
+        fs_frame(&t);
+        AN_MOVES(&t, AN_DOWN, 0);
+        if (lower < 22) AN_MOVES(&t, AN_RIGHT, 100);        // 30 - 22 is a quarter and a bit
+        else if (lower > 23) AN_STAYS(&t, AN_RIGHT, 0);
+        fs_done(&t);
+    }
+}
+
 static void an_clipped(FS *t) {
     WLX_Context *ctx = &t->ctx;
     wlx_layout_begin_s(ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(90)), .arrow_nav = true);
@@ -1036,6 +1121,7 @@ SUITE(arrow_nav) {
     RUN_TEST(arrow_nav_is_off_by_default);
     RUN_TEST(arrow_nav_in_a_grid_with_a_short_last_row);
     RUN_TEST(arrow_nav_goes_by_the_left_edge);
+    RUN_TEST(arrow_nav_goes_by_the_label_of_a_slider);
     RUN_TEST(arrow_nav_in_a_single_row);
     RUN_TEST(arrow_nav_stays_in_its_group_and_the_outermost_flag_counts);
     RUN_TEST(arrow_nav_repeats_and_ignores_modifiers);
@@ -1058,6 +1144,8 @@ SUITE(arrow_nav) {
     RUN_TEST(arrow_nav_beside_a_panel);
     RUN_TEST(arrow_nav_leaves_a_panel_as_a_whole);
     RUN_TEST(arrow_nav_left_and_right_go_by_what_shows);
+    RUN_TEST(arrow_nav_left_and_right_half_a_row_apart);
+    RUN_TEST(arrow_nav_right_ends_at_a_corner);
     RUN_TEST(arrow_nav_in_a_clipped_list);
     RUN_TEST(arrow_nav_on_every_container);
     RUN_TEST(arrow_nav_example_works_without_a_mouse);

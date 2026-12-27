@@ -110,7 +110,7 @@ zero, so `0` and `WLX_UNSET` both take the default:
 Every other field has no unset state: the macro installs its documented
 value and the widget uses it as written. This covers `span` (1; a span of
 0 takes one slot), `wrap`,
-`show_value`, `show_scrollbar`, `thickness`,
+`show_value`, `show_scrollbar`, `follow_focus` (true), `thickness`,
 `max_value`, tooltip `offset_x` / `offset_y`, `texture_scale`,
 `image_placement`, `orient`, `vertical_metric`, `clip`, the align fields,
 panel `title_align` (`WLX_CENTER`; an explicit `WLX_ALIGN_NONE` is honoured)

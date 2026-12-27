@@ -11,6 +11,7 @@
 
 #define FF_BEFORE 100
 #define FF_AFTER  101
+#define FF_ROOM   ceilf(WLX_FOCUS_RING_GAP + WLX_FOCUS_RING_THICKNESS)     // for the ring, in whole pixels
 
 // A button, a list of 10 rows of which 3 show, a button. a: the panel's
 // content height is given instead of measured. on: the panel stays still.
@@ -59,7 +60,7 @@ TEST(follow_focus_tab_visits_every_row) {
 // As little as needed: nothing moves while the next row shows with room for
 // its ring; then the row stops at the edge it came from, the ring's room away.
 TEST(follow_focus_scrolls_as_little_as_needed) {
-    const float room = WLX_FOCUS_RING_GAP + WLX_FOCUS_RING_THICKNESS;
+    const float room = FF_ROOM;
     FS t;
     fs_init(&t, ff_list, 200, 200);
     fs_key(&t, WLX_KEY_TAB);
@@ -82,6 +83,70 @@ TEST(follow_focus_scrolls_as_little_as_needed) {
     ASSERT_EQ_INT(9, fs_shift_tab(&t));
     ASSERT_EQ_F(210.0f, ff_offset(&t), 0.01f);          // the last: the end of the content
     fs_done(&t);
+}
+
+// The panel rests on a whole device pixel, or every line in it would lie across
+// two of them, and the ring has its room all the same.
+static float ff_scale;
+static float ff_get_scale(void *user) { (void)user; return ff_scale; }
+
+TEST(follow_focus_rests_on_a_whole_device_pixel) {
+    static const float scales[] = { 1.0f, 1.25f, 1.5f, 1.75f, 2.0f };
+    const float room = WLX_FOCUS_RING_GAP + WLX_FOCUS_RING_THICKNESS;
+    for (int i = 0; i < 5; i++) {
+        FS t;
+        fs_init(&t, ff_list, 200, 200);
+        ff_scale = scales[i];
+        t.ctx.backend.get_content_scale = ff_get_scale;
+        fs_frame(&t);
+        fs_frame(&t);
+        int fractions = 0;
+        for (int k = 0; k < 40; k++) {
+            if (k < 20) fs_key(&t, WLX_KEY_TAB); else fs_shift_tab(&t);
+            if (t.ring >= FF_BEFORE) continue;
+            float off = ff_offset(&t), device = off * ff_scale;
+            const WLX_Interaction_Candidate *c = fs_holder(&t);
+            const WLX_Scroll_Panel_State *panel = wlx_scroll_panel_by_id(&t.ctx, c->panel);
+            if (fabsf(device - roundf(device)) > 0.01f) fractions++;
+            ASSERT_TRUE(fs_whole(&t));
+            ASSERT_TRUE(off < 0.01f || c->full.y - panel->view.y >= room - 0.01f);
+            ASSERT_TRUE(t.ring == 9 || panel->view.y + panel->view.h - c->full.y - c->full.h >= room - 0.01f
+                || off < 0.01f);
+        }
+        ASSERT_EQ_INT(0, fractions);
+        fs_done(&t);
+    }
+}
+
+// The content height given leaves out the gaps between the rows, so no
+// scrolling brings the last ones into view: they are no stops, as before.
+static void ff_too_short(FS *t) {
+    WLX_Context *ctx = &t->ctx;
+    wlx_layout_begin_s(ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(90), WLX_SLOT_PX(30)));
+    wlx_scroll_panel_begin(ctx, t->a ? 300.0f : -1.0f);
+    wlx_layout_begin_auto(ctx, WLX_VERT, 30, .gap = 8);
+    for (int i = 0; i < 10; i++) fs_button(t, i, 30);
+    wlx_layout_end(ctx);
+    wlx_scroll_panel_end(ctx);
+    fs_button(t, FF_AFTER, 30);
+    wlx_layout_end(ctx);
+}
+
+TEST(follow_focus_ends_where_the_content_height_does) {
+    for (int given = 0; given < 2; given++) {
+        FS t;
+        fs_init(&t, ff_too_short, 200, 200);
+        t.a = given;
+        fs_frame(&t);
+        // Row 7 starts at 266 of the 300, row 8 at 304.
+        for (int i = 0; i < (given ? 8 : 10); i++) {
+            ASSERT_EQ_INT(i, fs_key(&t, WLX_KEY_TAB));
+            ASSERT_TRUE(fs_shows(&t) > 0.0f);
+        }
+        ASSERT_EQ_INT(FF_AFTER, fs_key(&t, WLX_KEY_TAB));
+        ASSERT_EQ_INT(given ? 7 : 9, fs_shift_tab(&t));
+        fs_done(&t);
+    }
 }
 
 TEST(follow_focus_off_skips_what_is_out_of_view) {
@@ -427,7 +492,7 @@ static void ff_clipped_list(FS *t) {
 }
 
 // Rows that are not built do not exist for Tab. One by one all are reached,
-// since the ring's room brings the next one into view.
+// since the clipper builds more at each end than show.
 TEST(follow_focus_reaches_the_rows_of_a_clipped_list_one_by_one) {
     FS t;
     fs_init(&t, ff_clipped_list, 200, 200);
@@ -437,6 +502,55 @@ TEST(follow_focus_reaches_the_rows_of_a_clipped_list_one_by_one) {
     }
     for (int i = 998; i > 900; i--) ASSERT_EQ_INT(i, fs_shift_tab(&t));
     fs_done(&t);
+}
+
+// Rows with a margin, a of it above and below their button, a heading or a
+// disabled button for every sixth, and heights of their own.
+enum { FF_PLAIN, FF_HEADINGS, FF_DISABLED, FF_KINDS };
+static bool ff_row_is_stop(const FS *t, int i) { return t->b == FF_PLAIN || i % 6 != 5; }
+static void ff_clipped_apart(FS *t) {
+    static float offsets[61];
+    WLX_Context *ctx = &t->ctx;
+    for (int i = 0; i < 60; i++) offsets[i + 1] = offsets[i] + (t->on ? 20.0f + (float)(i % 4) * 9.0f : 32.0f);
+    wlx_layout_begin_s(ctx, WLX_VERT, WLX_SIZES(WLX_SLOT_PX(96), WLX_SLOT_PX(30)));
+    wlx_scroll_panel_begin(ctx, offsets[60]);
+    WLX_List_Clipper c = wlx_list_clipper_begin(ctx, 60, 32, .item_offsets = t->on ? offsets : NULL);
+    for (size_t i = c.first; i < c.last; i++) {
+        float h = wlx_list_clipper_item_height(&c, i), margin = (float)t->a;
+        wlx_layout_auto_slot_px(ctx, h);
+        wlx_push_id(ctx, i + 1);
+        wlx_layout_begin(ctx, 1, WLX_VERT, .padding_top = margin, .padding_bottom = margin);
+        t->off = t->b == FF_DISABLED && !ff_row_is_stop(t, (int)i) ? (int)i : -1;
+        if (t->b == FF_HEADINGS && !ff_row_is_stop(t, (int)i)) wlx_label(ctx, "Heading", .height = h - 2.0f * margin);
+        else fs_button(t, (int)i, h - 2.0f * margin);
+        wlx_layout_end(ctx);
+        wlx_pop_id(ctx);
+    }
+    t->off = -1;
+    wlx_list_clipper_end(ctx, &c);
+    wlx_scroll_panel_end(ctx);
+    fs_button(t, FF_AFTER, 30);
+    wlx_layout_end(ctx);
+}
+
+TEST(follow_focus_reaches_the_rows_of_a_clipped_list_that_stand_apart) {
+    static const int margins[] = { 0, 1, 2, 4, 8 };
+    for (int i = 0; i < 5 * FF_KINDS * 2; i++) {
+        FS t;
+        fs_init(&t, ff_clipped_apart, 200, 200);
+        t.a = margins[i % 5];
+        t.b = i / 5 % FF_KINDS;
+        t.on = i >= 5 * FF_KINDS;
+        fs_frame(&t);
+        fs_frame(&t);
+        for (int row = 0; row < 60; row++) {
+            if (ff_row_is_stop(&t, row)) ASSERT_EQ_INT(row, fs_key(&t, WLX_KEY_TAB));
+        }
+        for (int row = 58; row > 0; row--) {
+            if (ff_row_is_stop(&t, row) && (t.b == FF_PLAIN || row < 58)) ASSERT_EQ_INT(row, fs_shift_tab(&t));
+        }
+        fs_done(&t);
+    }
 }
 
 // A text area taller than the panel shows its top, from both sides.
@@ -465,7 +579,7 @@ TEST(follow_focus_shows_the_top_of_a_tall_widget) {
         else    { for (int i = 0; i < 4; i++) fs_key(&t, WLX_KEY_TAB); }
         ASSERT_EQ_INT(3, t.ring);
         const WLX_Interaction_Candidate *c = fs_holder(&t);
-        ASSERT_EQ_F(WLX_FOCUS_RING_GAP + WLX_FOCUS_RING_THICKNESS, c->full.y, 0.01f);
+        ASSERT_EQ_F(FF_ROOM, c->full.y, 0.01f);
         for (int i = 0; i < 3; i++) fs_frame(&t);
         ASSERT_TRUE(wlx_frame_delay(&t.ctx) != 0.0f);       // cut off, but there is nothing left to do
         fs_done(&t);
@@ -559,7 +673,7 @@ TEST(follow_focus_never_scrolls_for_a_click) {
             t.in.mouse_down = t.in.mouse_clicked = true;
         }
         fs_frame(&t);
-        ASSERT_EQ_F(press ? 0.0f : 90.0f + WLX_FOCUS_RING_GAP + WLX_FOCUS_RING_THICKNESS, p->scroll_offset, 0.01f);
+        ASSERT_EQ_F(press ? 0.0f : 90.0f + FF_ROOM, p->scroll_offset, 0.01f);
         fs_done(&t);
     }
 }
@@ -606,7 +720,7 @@ TEST(follow_focus_right_after_the_wheel) {
     fs_key(&t, WLX_KEY_TAB);
     ASSERT_EQ_INT(4, t.ring);
     ASSERT_TRUE(fs_whole(&t));
-    ASSERT_EQ_F(60.0f + WLX_FOCUS_RING_GAP + WLX_FOCUS_RING_THICKNESS, ff_offset(&t), 0.01f);
+    ASSERT_EQ_F(60.0f + FF_ROOM, ff_offset(&t), 0.01f);
     fs_done(&t);
 }
 
@@ -648,6 +762,8 @@ TEST(follow_focus_looks_again_when_rows_came_in_above) {
 SUITE(follow_focus) {
     RUN_TEST(follow_focus_tab_visits_every_row);
     RUN_TEST(follow_focus_scrolls_as_little_as_needed);
+    RUN_TEST(follow_focus_rests_on_a_whole_device_pixel);
+    RUN_TEST(follow_focus_ends_where_the_content_height_does);
     RUN_TEST(follow_focus_off_skips_what_is_out_of_view);
     RUN_TEST(follow_focus_shows_the_widget_that_asks);
     RUN_TEST(follow_focus_off_leaves_the_asker_out_of_view);
@@ -660,6 +776,7 @@ SUITE(follow_focus) {
     RUN_TEST(follow_focus_uses_the_part_of_the_panel_that_shows);
     RUN_TEST(follow_focus_skips_what_is_beside_the_panel);
     RUN_TEST(follow_focus_reaches_the_rows_of_a_clipped_list_one_by_one);
+    RUN_TEST(follow_focus_reaches_the_rows_of_a_clipped_list_that_stand_apart);
     RUN_TEST(follow_focus_shows_the_top_of_a_tall_widget);
     RUN_TEST(follow_focus_in_both_panes_of_a_split);
     RUN_TEST(follow_focus_reaches_every_option_of_a_dropdown);

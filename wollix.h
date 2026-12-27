@@ -3559,8 +3559,8 @@ typedef struct {
 } WLX_List_Clipper_Opt;
 
 typedef struct {
-    size_t       first;         // first visible item index (inclusive)
-    size_t       last;          // one-past-last visible item index (exclusive)
+    size_t       first;         // first item to build (inclusive)
+    size_t       last;          // one past the last item to build (exclusive)
     // Internal bookkeeping - do not rely on these fields.
     size_t       count;
     float        row_height;
@@ -4418,7 +4418,7 @@ typedef struct {
 // time (scroll panel viewports, .clip layouts, a popup's own rect) so
 // scrolled-away or clipped-away widgets cannot own the pointer; full is the
 // widget's whole rect, which the focus needs: a widget scrolled out of its
-// panel can be a Tab stop.
+// panel can be a Tab stop, and a slider is more than the track it is dragged on.
 typedef struct {
     WLX_Id   id;
     WLX_Rect rect;
@@ -4529,6 +4529,8 @@ typedef struct WLX_Context {
         bool     focus_request_field; // that widget is FOCUS-class
         bool     focus_request_ring;  // the ring was showing when it asked
         bool     focus_request_yields; // a popup asked: any widget that asks in the same frame, before or after, comes first
+        bool     focus_request_back;  // ... to give the focus back as it closed: a popup that opens comes first
+        WLX_Id   typed_id;            // the field that was being typed in as the frame began, before a key or a press could end that; 0 = none
         WLX_Id   focus_last_id;       // the widget the ring was on last, or that was clicked last: the first arrow shows the ring there
         WLX_Id   arrow_first_id;      // an open popup's row for the first arrow when nothing else says where, from the frame before
         bool     submenu_key_opens;   // it was Right
@@ -5716,15 +5718,16 @@ typedef struct {
     int  item_count;
     bool was_open;   // menu body was built last frame (guards the open-press frame)
     uint32_t last_frame;   // the frame index of the previous begin
-    bool ring_own;   // that widget is in this menu itself, not in a submenu of it
-    WLX_Id ring_id;  // the widget the focus ring was on last frame, 0 = not in this menu
-    WLX_Id opener;   // where the ring goes when the menu closes, 0 = nowhere
+    bool from_typing;   // it opened while a field was being typed in
+    bool focus_own;     // focus_id is in this menu itself, not in a submenu of it
+    WLX_Id focus_id;    // the widget in it that had the focus last frame, the ring or the typing, or was about to get it; 0 = none
+    WLX_Id opener;      // where the focus goes when the menu closes, 0 = nowhere
 } WLX_Menu_State;
 
 // Persistent per-id dropdown state.
 typedef struct {
     bool   open;     // the option list overlay is showing
-    WLX_Id ring_id;  // the row the focus ring was on last frame, 0 = not in the list
+    WLX_Id ring_id;  // the row the focus ring was on last frame, or was about to go to; 0 = not in the list
 } WLX_Dropdown_State;
 
 // Persistent per-id tooltip state.
@@ -6290,9 +6293,10 @@ static inline WLX_Scroll_Panel_State *wlx_layer_scroll_panel(const WLX_Context *
 
 // What of a rect in a panel's content, as laid out now, the panel can show: the
 // part in its view, or, if it follows the focus, all that scrolling can bring
-// there. In height that is everything, unless something around the panel crops
-// its view: then the scroll range counts, since content at the end of it stays
-// below a view without its lower part.
+// there. The scroll range ends that at the bottom: with a content height given
+// too small, or where something around the panel crops its view, content at the
+// end stays below. A panel that measures its content knows the height only from
+// the frame before, so uncropped it counts as able to show everything.
 static inline WLX_Rect wlx_scroll_panel_reach(const WLX_Scroll_Panel_State *p, WLX_Rect r) {
     if (!p->follow_focus) return wlx_rect_intersect(r, p->view);
     float top = r.y, bottom = r.y + r.h;
@@ -6300,7 +6304,7 @@ static inline WLX_Rect wlx_scroll_panel_reach(const WLX_Scroll_Panel_State *p, W
         float least = p->view.y - p->drawn_offset;
         if (top < least) top = least;
     }
-    if (p->view.y + p->view.h < p->panel_rect.y + p->panel_rect.h) {
+    if (!p->auto_height || p->view.y + p->view.h < p->panel_rect.y + p->panel_rect.h) {
         float max = p->content_height - p->panel_rect.h;
         float most = p->view.y + p->view.h - p->drawn_offset + (max > 0.0f ? max : 0.0f);
         if (bottom > most) bottom = most;
@@ -8344,16 +8348,19 @@ static WLX_Scroll_Panel_State *wlx_scroll_panel_outer(WLX_Context *ctx, const WL
 
 // Scroll the panels around a widget until it shows, from the inside out, each
 // as little as needed and with room for the focus ring; of a widget taller
-// than the view the top shows. prev holds the rects of the last drawn frame.
+// than the view the top shows. A panel comes to rest on a whole device pixel, or
+// every line in it would lie across two. prev holds the rects of the last drawn
+// frame.
 // A panel that does not follow the focus stays, and so do the ones around it
 // when it hides the widget.
 static void wlx_focus_scroll_to(WLX_Context *ctx, const WLX_Candidate_List *prev, WLX_Id id) {
     const WLX_Interaction_Candidate *c = wlx_candidate_find(prev, id);
     if (c == NULL) return;
-    // At least 1 unit, so the next row of a clipped list comes into view and
-    // is built, whatever the ring's size is set to.
+    // At least 1 unit, whatever the ring's size is set to: its gap may be negative.
+    const float scale = wlx_content_scale_of(ctx);
     float room = WLX_FOCUS_RING_GAP + WLX_FOCUS_RING_THICKNESS;
     if (room < 1.0f) room = 1.0f;
+    room = ceilf(room * scale) / scale;
     WLX_Rect r = c->full;
     for (WLX_Scroll_Panel_State *p = wlx_scroll_panel_by_id(ctx, c->panel); p != NULL;
             p = wlx_scroll_panel_outer(ctx, p)) {
@@ -8364,6 +8371,7 @@ static void wlx_focus_scroll_to(WLX_Context *ctx, const WLX_Candidate_List *prev
             float bottom_edge = p->view.y + p->view.h;
             if (top + r.h + room - off > bottom_edge) off = top + r.h + room - bottom_edge;
             if (top - room - off < p->view.y)         off = top - room - p->view.y;
+            off = wlx_snap_unit(off, scale);
             if (off > max)  off = max;
             if (off < 0.0f) off = 0.0f;
             p->scroll_offset = off;
@@ -8498,13 +8506,19 @@ static bool wlx_input_claims_tab(const WLX_Context *ctx, const WLX_Candidate_Lis
 
 // ---- Arrow keys (.arrow_nav) ----
 
-// Whether two widgets stand in the same row: more than half of the lower
-// one's height is beside the other.
-static bool wlx_arrow_same_row(WLX_Rect a, WLX_Rect b) {
+// How much of the lower one of two widgets is beside the other, in height: 1 for
+// all of it, 0 or less for none.
+static float wlx_arrow_beside(WLX_Rect a, WLX_Rect b) {
     float bottom = a.y + a.h < b.y + b.h ? a.y + a.h : b.y + b.h;
     float top    = a.y > b.y ? a.y : b.y;
     float least  = a.h < b.h ? a.h : b.h;
-    return bottom - top > 0.5f * least;
+    return least > 0.0f ? (bottom - top) / least : 0.0f;
+}
+
+// Whether two widgets stand in the same row: more than half of the lower one
+// is beside the other.
+static bool wlx_arrow_same_row(WLX_Rect a, WLX_Rect b) {
+    return wlx_arrow_beside(a, b) > 0.5f;
 }
 
 // Whether b lies in a row below a (sign 1) or above it (-1).
@@ -8595,24 +8609,33 @@ static const WLX_Interaction_Candidate *wlx_arrow_up_down(WLX_Context *ctx,
     }
 }
 
-// Left and Right: the next widget in the same row, none past its end. Of
-// another panel only what shows of both counts, since the two scroll apart.
+// Left and Right: the next widget in the same row, none past its end. Two
+// lists may stand half a row apart; then nothing is in the row, and it is the
+// widget that is beside this one the most, by more than a quarter. Of another
+// panel only what shows of both counts, since the two scroll apart.
 static const WLX_Interaction_Candidate *wlx_arrow_left_right(const WLX_Candidate_List *prev,
     const WLX_Interaction_Candidate *start, int sign)
 {
-    const WLX_Interaction_Candidate *found = NULL;
-    float best = 0.0f;
+    const WLX_Interaction_Candidate *found = NULL, *near_miss = NULL;
+    float best = 0.0f, most = 0.25f;
     for (size_t i = 0; i < prev->count; i++) {
         const WLX_Interaction_Candidate *c = &prev->items[i];
         if (!c->focusable || c->arrow_group != start->arrow_group) continue;
-        if (!wlx_arrow_same_row(start->full, c->full)) continue;
+        float beside = wlx_arrow_beside(start->full, c->full);
+        if (beside <= 0.25f) continue;
         if (c->panel != start->panel && (c->rect.h <= 0.0f || start->rect.h <= 0.0f)) continue;
         float d = (c->full.x + c->full.w * 0.5f - start->full.x - start->full.w * 0.5f) * (float)sign;
-        if (d <= 0.0f || (found != NULL && d >= best)) continue;
-        found = c;
-        best = d;
+        if (d <= 0.0f) continue;
+        if (beside > 0.5f) {
+            if (found != NULL && d >= best) continue;
+            found = c;
+            best = d;
+        } else if (beside > most) {
+            near_miss = c;
+            most = beside;
+        }
     }
-    return found;
+    return found != NULL ? found : near_miss;
 }
 
 // Where the first arrow shows the ring: where it was last, or on the widget
@@ -8659,10 +8682,11 @@ static void wlx_arrow_keys(WLX_Context *ctx, const WLX_Candidate_List *prev, boo
     const WLX_Interaction_Candidate *at = wlx_candidate_find(prev, id);
     const WLX_Interaction_Candidate *to;
     // A field that Enter or Escape has left keeps nothing. One being typed in
-    // keeps its arrows also below an open popup (a list of completions).
+    // below an open popup (a list of completions) shares no arrow with it.
     bool typing = at != NULL && at->field
         && (ctx->interaction.active_id == id || ctx->interaction.focus_gained_id == id);
-    bool holds = at != NULL && (typing || (!at->field && at->layer == layer));
+    if (typing && at->layer != layer) return;
+    bool holds = at != NULL && at->layer == layer && (typing || !at->field);
     if (holds && (at->arrow_holds & (k < 2 ? WLX_ARROW_HOLDS_UP_DOWN : WLX_ARROW_HOLDS_LEFT_RIGHT))) return;
     if (at != NULL && at->layer == layer) {
         if (at->arrow_group == 0) return;
@@ -8870,6 +8894,7 @@ static void wlx_frame_arbitrate(WLX_Context *ctx)
 
     ctx->interaction.focus_released_id = 0;
     ctx->interaction.press_claimed = false;
+    ctx->interaction.typed_id = ctx->interaction.active_is_focus ? ctx->interaction.active_id : 0;
     // Read before the latch below lets go: true through the release frame.
     bool press_held = ctx->interaction.press_owner != 0;
     if (ctx->input.mouse_clicked) {
@@ -9120,6 +9145,7 @@ static void wlx_focus_ask(WLX_Context *ctx, WLX_Id id, bool field, bool ring, bo
     ctx->interaction.focus_request_field = field;
     ctx->interaction.focus_request_ring = ring;
     ctx->interaction.focus_request_yields = yields;
+    ctx->interaction.focus_request_back = false;
     wlx_request_frame(ctx);
 }
 
@@ -9137,11 +9163,16 @@ static void wlx_focus_request(WLX_Context *ctx, WLX_Id id, bool field) {
 // A popup moves the focus: into itself as it opens with the ring, and back to
 // what opened it as it closes. It lands as a request does, but gives way to
 // one: the application's wish in the same frame comes first, whichever was
-// made first.
-static void wlx_focus_pass(WLX_Context *ctx, WLX_Id id) {
+// made first. Of two popups the one that opens comes first, or the ring would
+// go to the button of the menu that made room for it.
+static void wlx_focus_pass(WLX_Context *ctx, WLX_Id id, bool back) {
     if (id == 0) return;
-    if (ctx->interaction.focus_request_id != 0 && !ctx->interaction.focus_request_yields) return;
+    if (ctx->interaction.focus_request_id != 0) {
+        if (!ctx->interaction.focus_request_yields) return;
+        if (back && !ctx->interaction.focus_request_back) return;
+    }
     wlx_focus_ask(ctx, id, false, true, true);
+    ctx->interaction.focus_request_back = back;
 }
 
 // The widget queried last this frame, 0 for none (a disabled one leaves no
@@ -9151,16 +9182,42 @@ static WLX_Id wlx_last_queried(const WLX_Context *ctx) {
     return cur->count > 0 ? cur->items[cur->count - 1].id : 0;
 }
 
-// The widget with the focus ring if it is one of those queried this frame
-// since the list held `from`, else NULL. Whoever drew it: an open popup holds
-// the ring also on a widget the application put in it.
-static const WLX_Interaction_Candidate *wlx_ring_since(const WLX_Context *ctx, size_t from) {
+// The widget with the focus: with the ring, or a field that is being typed in
+// and shows none. 0 for none.
+static WLX_Id wlx_focus_holder(const WLX_Context *ctx) {
+    if (ctx->interaction.focus_id != 0) return ctx->interaction.focus_id;
+    return ctx->interaction.active_is_focus ? ctx->interaction.active_id : 0;
+}
+
+// A widget's record if it is one of those queried this frame since the list
+// held `from`, else NULL. Whoever drew it: an open popup has the focus also on
+// a widget the application put in it.
+static const WLX_Interaction_Candidate *wlx_queried_since(const WLX_Context *ctx, size_t from, WLX_Id id) {
     const WLX_Candidate_List *cur = &ctx->cands[ctx->cand_frame & 1];
-    if (ctx->interaction.focus_id == 0) return NULL;
-    for (size_t i = from; i < cur->count; i++) {
-        if (cur->items[i].id == ctx->interaction.focus_id) return &cur->items[i];
+    for (size_t i = from; id != 0 && i < cur->count; i++) {
+        if (cur->items[i].id == id) return &cur->items[i];
     }
     return NULL;
+}
+
+// The widget with the focus in an open popup, whose widgets are those queried
+// since the list held `from`; or the one that gets it as the next frame begins,
+// so that a key, or the application closing the popup, in that frame finds it
+// there. NULL when the focus is not in the popup.
+static const WLX_Interaction_Candidate *wlx_popup_focus(const WLX_Context *ctx, size_t from) {
+    const WLX_Interaction_Candidate *c = wlx_queried_since(ctx, from, wlx_focus_holder(ctx));
+    return c != NULL ? c : wlx_queried_since(ctx, from, ctx->interaction.focus_request_id);
+}
+
+// A popup has closed after it was drawn. The next frame's keys walk this
+// frame's widgets, and those in the popup are no place for them any more, nor
+// for the focus one of them asked for. The pointer still finds them.
+static void wlx_popup_closed(WLX_Context *ctx, size_t from) {
+    WLX_Candidate_List *cur = &ctx->cands[ctx->cand_frame & 1];
+    if (wlx_queried_since(ctx, from, ctx->interaction.focus_request_id) != NULL) {
+        ctx->interaction.focus_request_id = 0;
+    }
+    for (size_t i = from; i < cur->count; i++) cur->items[i].focusable = false;
 }
 
 // The query flag behind a widget's .take_focus option.
@@ -9293,6 +9350,17 @@ static inline WLX_Interaction wlx_get_interaction_for(WLX_Context *ctx, WLX_Rect
     }
 
     return result;
+}
+
+// For a widget that is more than its hit zone, a slider with its label and value
+// or an editor with its line numbers, right after its query: the focus ring goes
+// around rect, and the arrow keys take the widget to be there. The mouse keeps
+// to the zone that was queried.
+static inline void wlx_interaction_covers(WLX_Context *ctx, WLX_Interaction inter, WLX_Rect rect) {
+    if (inter.disabled) return;
+    WLX_Candidate_List *cur = &ctx->cands[ctx->cand_frame & 1];
+    if (cur->count > 0 && cur->items[cur->count - 1].id == inter.id) cur->items[cur->count - 1].full = rect;
+    if (ctx->interaction.focus_id == inter.id) wlx_focus_rect_record(ctx, rect);
 }
 
 WLXDEF WLX_Id wlx_focused_id(WLX_Context *ctx) {
@@ -19010,6 +19078,7 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
         opt.disabled,
         file, line
     );
+    wlx_interaction_covers(ctx, inter, wr);
     wlx_report_ring(ctx, &inter, opt.out_focused);
 
     if (wlx_slider_input(ctx, &opt, &g, inter, range, value)) changed = true;
@@ -20968,7 +21037,7 @@ static bool wlx_dropdown_rows(WLX_Context *ctx, const char **options, size_t cou
         wlx_pop_id(ctx);
         if (i == start) {
             ctx->interaction.arrow_first_id = wlx_last_queried(ctx);
-            if (to_ring) wlx_focus_pass(ctx, wlx_last_queried(ctx));
+            if (to_ring) wlx_focus_pass(ctx, wlx_last_queried(ctx), false);
         }
         if (row_clicked) {
             *selected = (int)i;
@@ -21044,11 +21113,12 @@ WLXDEF bool wlx_dropdown_impl(WLX_Context *ctx, const char *label,
     // Opened from the keyboard, the list takes the ring.
     bool to_ring = state->open && inter.clicked && (inter.by_key || ctx->interaction.focus_id != 0);
     // The ring goes back to the face when the list closes with the ring in it,
-    // and after Escape. A press has dropped it by now.
+    // and after Escape, unless that was for a field being typed in elsewhere. A
+    // press has dropped it by now.
     bool ring_back = false;
     if (state->open && wlx_is_key_pressed(ctx, WLX_KEY_ESCAPE)) {
         state->open = false;
-        ring_back = true;
+        ring_back = ctx->interaction.typed_id == 0;
     }
     // A dropdown with no options has no list to show and nothing to close it
     // from: it stays closed, so a face click does not leave it open for
@@ -21094,15 +21164,16 @@ WLXDEF bool wlx_dropdown_impl(WLX_Context *ctx, const char *label,
         wlx_scroll_panel_end(ctx);
         wlx_overlay_end(ctx);
         wlx_pop_id(ctx);
-        const WLX_Interaction_Candidate *ring = wlx_ring_since(ctx, queried);
+        const WLX_Interaction_Candidate *ring = wlx_popup_focus(ctx, queried);
         state->ring_id = ring != NULL ? ring->id : 0;
         if (!state->open && ring != NULL) ring_back = true;
 
         // A press this frame that no query inside this dropdown claimed
         // happened outside it: close.
         if (wlx_popup_outside_press(ctx, claim_before)) state->open = false;
+        if (!state->open) wlx_popup_closed(ctx, queried);
     }
-    if (ring_back) wlx_focus_pass(ctx, inter.id);
+    if (ring_back) wlx_focus_pass(ctx, inter.id, true);
 
     wlx_scope_pop(ctx, scope_pushed);
     // The dropdown is one widget: its rows are internal, so the last-rect
@@ -21253,19 +21324,32 @@ struct WLX_Menu_Call {
 static WLX_Menu_State *wlx_menu_state(WLX_Context *ctx, const char *file, int line) {
     WLX_State persistent = wlx_get_state_impl(ctx, sizeof(WLX_Menu_State), file, line);
     WLX_Menu_State *state = (WLX_Menu_State *)persistent.data;
-    if ((uint32_t)(ctx->frame_index - state->last_frame) > 1u) state->was_open = false;
+    if ((uint32_t)(ctx->frame_index - state->last_frame) > 1u) {
+        state->was_open = false;
+        state->focus_id = 0;
+    }
     state->last_frame = ctx->frame_index;
     return state;
 }
 
+// Whether the focus is still in a menu that is not drawn in this frame, given
+// the widget that had it in the last. A key may have moved it to another one of
+// that menu, or dropped it; a press or a request took it out.
+static bool wlx_menu_has_focus(const WLX_Context *ctx, WLX_Id was) {
+    WLX_Id id = wlx_focus_holder(ctx);
+    if (was == 0 || id == was) return was != 0;
+    if (id == 0) return !ctx->input.mouse_clicked;
+    const WLX_Candidate_List *prev = &ctx->cands[(ctx->cand_frame ^ 1) & 1];
+    const WLX_Interaction_Candidate *a = wlx_candidate_find(prev, was), *b = wlx_candidate_find(prev, id);
+    return a != NULL && b != NULL && a->arrow_group == b->arrow_group;   // each popup is a group
+}
+
 // Shared closed-menu exit for the three begins: record the closed state,
-// release the scope, report "no body this frame". The ring goes back if it was
-// in the menu a frame ago and has not moved since.
+// release the scope, report "no body this frame". The focus goes back if it was
+// in the menu.
 static inline bool wlx_menu_closed(WLX_Context *ctx, WLX_Menu_State *state, bool scope_pushed) {
-    if (state->ring_id != 0 && state->ring_id == ctx->interaction.focus_id) {
-        wlx_focus_pass(ctx, state->opener);
-    }
-    state->ring_id = 0;
+    if (wlx_menu_has_focus(ctx, state->focus_id)) wlx_focus_pass(ctx, state->opener, true);
+    state->focus_id = 0;
     state->was_open = false;
     wlx_scope_pop(ctx, scope_pushed);
     return false;
@@ -21312,7 +21396,7 @@ static bool wlx_menu_nested_keys(WLX_Context *ctx, WLX_Menu_Call *parent, WLX_Me
     WLX_Id id = ctx->interaction.submenu_key_id;
     if (id != 0 && ctx->interaction.submenu_key_opens) {
         if (trigger != NULL && id == trigger->id) *open = true;
-    } else if (id != 0 && state->ring_own) {
+    } else if (id != 0 && state->focus_own) {
         *open = false;
     }
     return trigger != NULL;
@@ -21325,8 +21409,8 @@ static bool wlx_menu_nested_keys(WLX_Context *ctx, WLX_Menu_Call *parent, WLX_Me
 // after the item list changes. claim_before is the caller's press-claim
 // snapshot (taken before the opener face for the button variant, so a
 // press on the face counts as inside the menu). Opened with a key, or while
-// the ring shows, the menu takes the ring to its first item; not from a field
-// that is being typed in. Returns false - with the
+// the ring shows, the menu takes the ring to its first item; from a field that
+// is being typed in it takes nothing. Returns false - with the
 // scope released and the state marked closed - only when the stack cannot
 // be allocated; the caller then reports a closed menu for this frame.
 static bool wlx_menu_frame_push(WLX_Context *ctx, bool *open,
@@ -21364,9 +21448,11 @@ static bool wlx_menu_frame_push(WLX_Context *ctx, bool *open,
     mf->item_clicked      = false;
     mf->first_frame       = !state->was_open;
     mf->nested            = ctx->menu_stack_count > 1;
-    mf->to_ring           = mf->first_frame
-        && (ctx->interaction.key_click || ctx->interaction.focus_id != 0)
-        && !(ctx->interaction.active_id != 0 && ctx->interaction.active_is_focus);
+    if (mf->first_frame) {
+        state->from_typing = ctx->interaction.active_id != 0 && ctx->interaction.active_is_focus;
+    }
+    mf->to_ring           = mf->first_frame && !state->from_typing
+        && (ctx->interaction.key_click || ctx->interaction.focus_id != 0);
     mf->queried           = queried;
     mf->trigger_from      = queried;
     mf->scope_pushed      = scope_pushed;
@@ -21389,11 +21475,11 @@ WLXDEF bool wlx_menu_begin_impl(WLX_Context *ctx, bool *open, float x, float y,
     bool scope_pushed = wlx_scope_push(ctx, opt.id);
     WLX_Menu_State *state = wlx_menu_state(ctx, file, line);
 
-    // The ring goes back to the item before a menu inside another one, else to
-    // the widget that has the ring as the menu opens.
+    // The focus goes back to the item before a menu inside another one, else to
+    // the widget that has it as the menu opens, a field being typed in included.
     bool submenu = ctx->menu_stack_count > 0
         && wlx_menu_nested_keys(ctx, &ctx->menu_stack[ctx->menu_stack_count - 1], state, open);
-    if (!submenu && *open && !state->was_open) state->opener = ctx->interaction.focus_id;
+    if (!submenu && *open && !state->was_open) state->opener = wlx_focus_holder(ctx);
 
     if (!*open) return wlx_menu_closed(ctx, state, scope_pushed);
 
@@ -21607,14 +21693,21 @@ WLXDEF void wlx_menu_end(WLX_Context *ctx)
         WLX_Interaction_Candidate *c = &cur->items[i];
         if (c->layer != ctx->current_layer) continue;
         c->in_submenu = mf->nested;
+        // Its items had the same ids when it was open last, but where the ring
+        // was then says nothing about now.
+        if (mf->first_frame && c->id == ctx->interaction.focus_last_id) ctx->interaction.focus_last_id = 0;
         if (mf->to_ring && c->focusable) {
-            wlx_focus_pass(ctx, c->id);
+            wlx_focus_pass(ctx, c->id, false);
             mf->to_ring = false;
         }
     }
-    const WLX_Interaction_Candidate *ring = wlx_ring_since(ctx, mf->queried);
-    mf->state->ring_id = ring != NULL ? ring->id : 0;
-    mf->state->ring_own = ring != NULL && ring->layer == ctx->current_layer;
+    // As the frame began, since an Escape or an Enter in it has dropped the
+    // ring or ended the typing by now.
+    bool was_in = mf->state->focus_id != 0;
+    bool typed_outside = ctx->interaction.typed_id != 0 && ctx->interaction.typed_id != mf->state->focus_id;
+    const WLX_Interaction_Candidate *focus = wlx_popup_focus(ctx, mf->queried);
+    mf->state->focus_id = focus != NULL ? focus->id : 0;
+    mf->state->focus_own = focus != NULL && focus->layer == ctx->current_layer;
 
     wlx_layout_end(ctx);
     wlx_overlay_end(ctx);
@@ -21632,12 +21725,19 @@ WLXDEF void wlx_menu_end(WLX_Context *ctx)
     }
 
     // Closed, by an item, by the application's own code in the body or by
-    // Escape: the ring goes back to what opened the menu. When the whole chain
-    // closes, the outermost menu has the last word. A press has dropped the
-    // ring by now.
+    // Escape: the focus goes back to what opened the menu if it was in the menu,
+    // and after Escape also if nobody had it. An Escape made in a field outside,
+    // or in a menu that opened under one, is that field's: giving it back would
+    // start the typing again. When the whole chain closes, the outermost menu has
+    // the last word. A press has taken the focus out by now.
     if (!*mf->open) {
-        if (ring != NULL || escape) wlx_focus_pass(ctx, mf->state->opener);
+        bool dropped = was_in && wlx_focus_holder(ctx) == 0 && !ctx->input.mouse_clicked;
+        wlx_popup_closed(ctx, mf->queried);
+        if (focus != NULL || dropped || (escape && !mf->state->from_typing && !typed_outside)) {
+            wlx_focus_pass(ctx, mf->state->opener, true);
+        }
         mf->state->was_open = false;
+        mf->state->focus_id = 0;
     }
 
     wlx_scope_pop(ctx, mf->scope_pushed);
@@ -21707,8 +21807,6 @@ WLXDEF WLX_List_Clipper wlx_list_clipper_begin_impl(WLX_Context *ctx, size_t ite
             while (first < item_count && o[first + 1] <= top) first++;
             last = first;
             while (last < item_count && o[last] < bottom) last++;
-            before = o[first];
-            after  = total - o[last];
         } else {
             // Clamped before the conversion, compared in double so a
             // count past 2^24 stays exact: first into [0, item_count]
@@ -21718,9 +21816,19 @@ WLXDEF WLX_List_Clipper wlx_list_clipper_begin_impl(WLX_Context *ctx, size_t ite
             first = first_f < (double)item_count ? (size_t)first_f : item_count;
             last  = !(last_f > (double)first) ? first
                   : last_f < (double)item_count ? (size_t)last_f : item_count;
-            before = (float)first * row_height;
-            after  = total - (float)last * row_height;
         }
+        // Two rows more at each end, for the keyboard: the focus goes only to a
+        // row that is built, and the panel then scrolls that into view. One may
+        // stay out of view because of the margin under the focused row, and one
+        // may be a heading, or disabled.
+        const WLX_Scroll_Panel_State *panel = wlx_layer_scroll_panel(ctx);
+        if (panel != NULL && panel->follow_focus) {
+            first -= first < 2 ? first : 2;
+            last += item_count - last < 2 ? item_count - last : 2;
+        }
+        const float *o = opt.item_offsets;
+        before = o != NULL ? o[first] : (float)first * row_height;
+        after  = total - (o != NULL ? o[last] : (float)last * row_height);
     }
     if (before < 0.0f) before = 0.0f;
     if (after < 0.0f) after = 0.0f;

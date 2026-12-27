@@ -1197,59 +1197,487 @@ TEST(menu_item_opens_a_dialog_that_asks_for_the_focus) {
     }
 }
 
-// A list of completions under a field: it opens while someone types, and the
-// typing goes on. Left and Right are the field's, Down goes into the list.
-static char _mk_text[32];
-static bool _mk_typing;
-static void _mk_complete_body(FS *t) {
+// ============================================================================
+// Under a field that is being typed in
+// ============================================================================
+
+// Button 0, a text field, button 2, and a menu of items 10-12 that opens with
+// Ctrl+P, or by itself while the field is typed in and holds text.
+static struct {
+    int    kind;        // the field: 0 inputbox, 1 textarea, 2 editor
+    bool   suggests;    // open whenever the field is typed in and holds text
+    bool   asks;        // item 10 asks for the focus as the menu opens
+    bool   down_enters; // ... or on Down, while the field is typed in
+    bool   search;      // the menu starts with a field of its own, which asks as it opens
+    int    enter;       // Enter closes the menu: 1 in its body, 2 before its begin
+    bool   button;      // it is a menu button's
+    bool   grouped;     // the page is an .arrow_nav group
+    bool   ask_field;   // the field asks for the focus
+    bool   open, was_open, typing, searching;
+    char   text[32], find[32];
+    size_t length;
+} _mt;
+
+static void _mt_menu(FS *t, bool down) {
     WLX_Context *ctx = &t->ctx;
-    wlx_layout_begin_auto(ctx, WLX_VERT, 30, .arrow_nav = true);
-    fs_button(t, 0, 30);
-    if (t->a) wlx_textarea(ctx, "", _mk_text, sizeof _mk_text, .height = 30, .out_focused = &_mk_typing, .take_focus = t->ask == 1);
-    else wlx_inputbox(ctx, "", _mk_text, sizeof _mk_text, .height = 30, .out_focused = &_mk_typing, .take_focus = t->ask == 1);
-    wlx_layout_end(ctx);
-    _mk.open[0] = _mk_text[0] != '\0' && _mk.open[1];
-    if (wlx_menu_begin(ctx, &_mk.open[0], 0, 60, .width = 100, .row_height = 20)) {
-        for (int i = 0; i < 3; i++) _mk_item(t, 10 + i, false);
+    bool first = _mt.open && !_mt.was_open;
+    _mt.was_open = _mt.open;
+    _mt.searching = false;
+    float row = _mt.search ? 36 : 20;                   // a field needs 34
+    if (_mt.button ? wlx_menu_button_begin(ctx, "m", &_mt.open, .height = 20, .row_height = row, .list_width = 100)
+                   : wlx_menu_begin(ctx, &_mt.open, 0, 150, .width = 100, .row_height = row)) {
+        if (_mt.search) {
+            wlx_inputbox(ctx, "", _mt.find, sizeof _mt.find, .font_size = 10, .out_focused = &_mt.searching,
+                         .take_focus = first);
+        }
+        for (int i = 0; i < 3; i++) {
+            bool has = false;
+            wlx_push_id(ctx, (size_t)i + 1);
+            if (wlx_menu_item(ctx, "i", .out_focused = &has,
+                    .take_focus = i == 0 && ((_mt.asks && first) || (_mt.down_enters && down)))) t->clicked = 10 + i;
+            wlx_pop_id(ctx);
+            fs_say(t, 10 + i, has);
+        }
+        if (_mt.enter == 1 && wlx_is_key_pressed(ctx, WLX_KEY_ENTER)) _mt.open = false;
         wlx_menu_end(ctx);
     }
 }
 
-TEST(menu_opened_while_typing_leaves_the_field_alone) {
-    for (int area = 0; area < 2; area++) {
-        for (int tab = 0; tab < 2; tab++) {
-            FS t;
-            memset(&_mk, 0, sizeof _mk);
-            memset(_mk_text, 0, sizeof _mk_text);
-            _mk.open[1] = true;
-            fs_init(&t, _mk_complete_body, 400, 300);
-            t.a = area;
-            fs_frame(&t);
-            if (tab) { fs_key(&t, WLX_KEY_TAB); fs_key(&t, WLX_KEY_TAB); }     // with the ring
-            else fs_click(&t, 50, 45);
-            ASSERT_TRUE(_mk_typing);
-            for (int i = 0; i < 3; i++) {
-                snprintf(t.in.text_input, sizeof t.in.text_input, "%c", 'a' + i);
-                fs_frame(&t);
-                t.in.text_input[0] = '\0';
-                fs_frame(&t);
-                ASSERT_TRUE(_mk_typing);
-                ASSERT_TRUE(_mk.open[0]);
-                ASSERT_EQ_INT(-1, t.ring);
-            }
-            ASSERT_EQ_STR("abc", _mk_text);
-            fs_key(&t, WLX_KEY_LEFT);
-            snprintf(t.in.text_input, sizeof t.in.text_input, "-");
-            fs_frame(&t);
-            t.in.text_input[0] = '\0';
-            ASSERT_EQ_STR("ab-c", _mk_text);
-            ASSERT_TRUE(_mk_typing);
-            // A field of one line has no use for Down: it goes into the list.
-            fs_key(&t, WLX_KEY_DOWN);
-            ASSERT_EQ_INT(area ? -1 : 10, t.ring);
-            ASSERT_EQ_INT(area, _mk_typing);
+static void _mt_body(FS *t) {
+    WLX_Context *ctx = &t->ctx;
+    bool down = _mt.open && _mt.typing && wlx_is_key_pressed(ctx, WLX_KEY_DOWN);
+    if (_mt.enter == 2 && _mt.open && wlx_is_key_pressed(ctx, WLX_KEY_ENTER)) _mt.open = false;
+    wlx_layout_begin_auto(ctx, WLX_VERT, 30, .arrow_nav = _mt.grouped);
+    fs_button(t, 0, 30);
+    wlx_layout_auto_slot_px(ctx, 60);
+    if (_mt.kind == 0) wlx_inputbox(ctx, "", _mt.text, sizeof _mt.text, .height = 60, .out_focused = &_mt.typing, .take_focus = _mt.ask_field);
+    if (_mt.kind == 1) wlx_textarea(ctx, "", _mt.text, sizeof _mt.text, .height = 60, .out_focused = &_mt.typing, .take_focus = _mt.ask_field);
+    if (_mt.kind == 2) wlx_editor(ctx, NULL, _mt.text, sizeof _mt.text, &_mt.length, .height = 60, .out_focused = &_mt.typing, .take_focus = _mt.ask_field);
+    fs_button(t, 2, 30);
+    if (_mt.button) _mt_menu(t, down);
+    wlx_layout_end(ctx);
+    if (_mt.suggests && _mt.typing && _mt.text[0] != '\0') _mt.open = true;
+    if (wlx_is_key_pressed(ctx, WLX_KEY_P) && wlx_mod_down(ctx, WLX_MOD_CTRL)) _mt.open = true;
+    if (!_mt.button) _mt_menu(t, down);
+}
+
+static void _mt_type(FS *t, const char *text) {
+    snprintf(t->in.text_input, sizeof t->in.text_input, "%s", text);
+    fs_frame(t);
+    t->in.text_input[0] = '\0';
+    _mk_settle(t);
+}
+static void _mt_shortcut(FS *t) {
+    fs_mod_key(t, WLX_KEY_P, WLX_MOD_CTRL);
+    _mk_settle(t);
+}
+
+// The field typed in, reached with a click or with Tab, "ab" in it. The rest of
+// _mt is set before.
+static void _mt_init(FS *t, int kind, bool tab) {
+    _mt.kind = kind;
+    fs_init(t, _mt_body, 400, 300);
+    if (tab) { fs_key(t, WLX_KEY_TAB); fs_key(t, WLX_KEY_TAB); }
+    else fs_click(t, 50, 60);
+    _mt_type(t, "ab");
+}
+#define MT_EACH(kind, tab) for (int kind = 0; kind < 3; kind++) for (int tab = 0; tab < 2; tab++)
+
+// It opens while someone types, and the typing goes on. No arrow goes into it:
+// the field uses those it needs, and the application hears of all four. Tab
+// goes in, but not from the editor, where it types a tab.
+TEST(menu_under_a_field_takes_no_arrow_from_it) {
+    MT_EACH(kind, tab) for (int grouped = 0; grouped < 2; grouped++) {
+        FS t;
+        memset(&_mt, 0, sizeof _mt);
+        _mt.suggests = true;
+        _mt.grouped = grouped != 0;
+        _mt_init(&t, kind, tab);
+        ASSERT_TRUE(_mt.open);
+        static const WLX_Key_Code arrows[] = { WLX_KEY_UP, WLX_KEY_RIGHT, WLX_KEY_DOWN, WLX_KEY_LEFT };
+        for (int i = 0; i < 8; i++) {
+            if (i < 4) fs_key(&t, arrows[i]); else fs_repeat(&t, arrows[i - 4]);
+            ASSERT_TRUE(t.left_over);
+            _mk_settle(&t);
+            ASSERT_TRUE(_mt.open);
+            ASSERT_TRUE(_mt.typing);
+            ASSERT_EQ_INT(-1, t.ring);
+        }
+        fs_key(&t, WLX_KEY_END);
+        fs_key(&t, WLX_KEY_LEFT);
+        _mt_type(&t, "-");
+        ASSERT_EQ_STR("a-b", _mt.text);
+        if (kind < 2) {
+            ASSERT_EQ_INT(10, _mk_press(&t, WLX_KEY_TAB));
+            ASSERT_EQ_INT(11, _mk_press(&t, WLX_KEY_DOWN));
+            ASSERT_FALSE(_mt.typing);
+        }
+        fs_done(&t);
+    }
+}
+
+// Escape is the field's. It leaves the field and closes the menu, and the menu
+// does not start the typing again: an application that shows its list while
+// the field holds text would open it anew, and there would be no way out.
+TEST(menu_under_a_field_lets_escape_leave_the_field) {
+    MT_EACH(kind, tab) for (int button = 0; button < 2; button++) {
+        FS t;
+        memset(&_mt, 0, sizeof _mt);
+        _mt.suggests = true;
+        _mt.button = button != 0;
+        _mt_init(&t, kind, tab);
+        ASSERT_TRUE(_mt.typing && _mt.open);
+        // The outline of a field reached with Tab stays, as without a menu, and
+        // goes with the next Escape.
+        for (int i = 0; i < 3; i++) {
+            _mk_press(&t, WLX_KEY_ESCAPE);
+            ASSERT_FALSE(_mt.typing || _mt.open);
+            ASSERT_TRUE(t.ctx.interaction.active_id == 0);
+            ASSERT_EQ_INT(tab && i == 0, t.ctx.interaction.focus_id != 0);
+        }
+        fs_done(&t);
+
+        // Left with Enter, the menu still open: Escape does not go back to the
+        // field either. (In the two others Enter adds a line.)
+        if (kind == 0) {
+            memset(&_mt, 0, sizeof _mt);
+            _mt.button = button != 0;
+            _mt_init(&t, kind, tab);
+            _mt_shortcut(&t);
+            _mk_press(&t, WLX_KEY_ENTER);
+            ASSERT_TRUE(_mt.open);
+            ASSERT_FALSE(_mt.typing);
+            _mk_press(&t, WLX_KEY_ESCAPE);
+            ASSERT_FALSE(_mt.open);
+            ASSERT_FALSE(_mt.typing);
             fs_done(&t);
         }
+        // The field gets the typing under an open menu.
+        memset(&_mt, 0, sizeof _mt);
+        _mt.button = button != 0;
+        _mt_init(&t, kind, tab);
+        _mk_press(&t, WLX_KEY_ESCAPE);
+        t.ask = 2;
+        _mk_settle(&t);
+        _mt_shortcut(&t);
+        ASSERT_EQ_INT(10, t.ring);
+        _mt.ask_field = true;
+        _mk_settle(&t);
+        _mt.ask_field = false;
+        ASSERT_TRUE(_mt.typing && _mt.open);
+        _mk_press(&t, WLX_KEY_ESCAPE);
+        ASSERT_FALSE(_mt.typing || _mt.open);
+        ASSERT_EQ_INT(-1, t.ring);
+        fs_done(&t);
+    }
+}
+
+// Once the focus has been in the menu, the typing goes on when it closes,
+// however the field was reached; the editor also keeps its caret.
+TEST(menu_gives_the_typing_back) {
+    enum { BY_TAB, ASKS, DOWN, WAYS };
+    MT_EACH(kind, tab) for (int way = 0; way < WAYS; way++) for (int close = 0; close < 3; close++) {
+        if (kind == 2 && way == BY_TAB) continue;
+        FS t;
+        memset(&_mt, 0, sizeof _mt);
+        _mt.asks = way == ASKS;
+        _mt.down_enters = way == DOWN;
+        _mt_init(&t, kind, tab);
+        fs_key(&t, WLX_KEY_LEFT);
+        _mt_shortcut(&t);
+        if (way == BY_TAB) _mk_press(&t, WLX_KEY_TAB);
+        if (way == DOWN) _mk_press(&t, WLX_KEY_DOWN);
+        ASSERT_EQ_INT(10, t.ring);
+        ASSERT_FALSE(_mt.typing);
+        ASSERT_EQ_INT(11, _mk_press(&t, WLX_KEY_DOWN));
+        if (close == 0) _mk_press(&t, WLX_KEY_ESCAPE);
+        if (close == 1) _mk_press(&t, WLX_KEY_ENTER);
+        if (close == 2) { _mt.open = false; _mk_settle(&t); }
+        ASSERT_EQ_INT(close == 1 ? 11 : -1, t.clicked);
+        ASSERT_FALSE(_mt.open);
+        ASSERT_TRUE(_mt.typing);
+        _mt_type(&t, "-");
+        ASSERT_EQ_STR(kind == 2 && way != DOWN ? "a-b" : "ab-", _mt.text);
+        fs_done(&t);
+    }
+    // After a choice with the mouse, or a press beside the menu, nobody types.
+    MT_EACH(kind, tab) for (int beside = 0; beside < 2; beside++) {
+        FS t;
+        memset(&_mt, 0, sizeof _mt);
+        _mt.asks = true;
+        _mt_init(&t, kind, tab);
+        _mt_shortcut(&t);
+        fs_click(&t, beside ? 300 : 50, beside ? 280 : 180);
+        _mk_settle(&t);
+        ASSERT_EQ_INT(beside ? -1 : 11, t.clicked);
+        ASSERT_FALSE(_mt.open || _mt.typing);
+        fs_done(&t);
+    }
+}
+
+// A field in the menu, as in a command palette, has the focus in the menu, with
+// an outline or without. Its arrows go on to the items.
+TEST(menu_with_a_search_field_gives_the_typing_back) {
+    MT_EACH(kind, tab) for (int close = 0; close < 5; close++) {
+        FS t;
+        memset(&_mt, 0, sizeof _mt);
+        _mt.search = true;
+        _mt.enter = close == 1 || close == 2 ? close : 0;
+        _mt_init(&t, kind, tab);
+        _mt_shortcut(&t);
+        ASSERT_TRUE(_mt.searching);
+        _mt_type(&t, "q");
+        ASSERT_EQ_STR("q", _mt.find);
+        ASSERT_EQ_STR("ab", _mt.text);
+        if (close == 0) _mk_press(&t, WLX_KEY_ESCAPE);
+        if (close == 1 || close == 2) _mk_press(&t, WLX_KEY_ENTER);
+        if (close == 3) {
+            ASSERT_EQ_INT(10, _mk_press(&t, WLX_KEY_DOWN));
+            _mk_press(&t, WLX_KEY_ENTER);
+        }
+        if (close == 4) { fs_click(&t, 300, 280); _mk_settle(&t); }
+        ASSERT_FALSE(_mt.open);
+        ASSERT_EQ_INT(close != 4, _mt.typing);
+        _mt_type(&t, "-");
+        ASSERT_EQ_STR(close != 4 ? "ab-" : "ab", _mt.text);
+        fs_done(&t);
+    }
+}
+
+// The documentation's list of words: Down goes in, Enter takes a word and the
+// typing goes on behind it, Escape leaves.
+#include "fixtures/example_suggestions.h"
+
+static Word _mw;
+static void _mw_body(FS *t) {
+    wlx_layout_begin_auto(&t->ctx, WLX_VERT, 40);
+    word_field(&t->ctx, &_mw);
+    wlx_layout_end(&t->ctx);
+}
+
+TEST(menu_suggestions_example_of_the_docs) {
+    FS t;
+    memset(&_mw, 0, sizeof _mw);
+    fs_init(&t, _mw_body, 400, 300);
+    fs_click(&t, 200, 20);
+    _mt_type(&t, "a");
+    ASSERT_TRUE(_mw.open && _mw.typing);
+    _mk_press(&t, WLX_KEY_DOWN);
+    ASSERT_FALSE(_mw.typing);
+    _mk_press(&t, WLX_KEY_DOWN);
+    _mk_press(&t, WLX_KEY_ENTER);
+    ASSERT_EQ_STR("beta", _mw.text);
+    ASSERT_TRUE(!_mw.open && _mw.typing);
+    _mt_type(&t, "!");
+    ASSERT_EQ_STR("beta!", _mw.text);
+    ASSERT_TRUE(_mw.open);
+    _mk_press(&t, WLX_KEY_ESCAPE);
+    ASSERT_FALSE(_mw.open || _mw.typing);
+    fs_done(&t);
+}
+
+// ============================================================================
+// Opened again, side by side, and in neighbouring frames
+// ============================================================================
+
+// A context menu's items have the same ids each time it opens. Where the ring
+// was, or what was clicked, the last time says nothing about this time.
+TEST(menu_opened_again_starts_over) {
+    for (int form = 0; form < MK_FORMS; form++) {
+        for (int mouse = 0; mouse < 2; mouse++) {
+            for (int pointer = 0; pointer < 2; pointer++) {
+                FS t;
+                _mk_init(&t, form, 0);
+                _mk.open[0] = true;                     // by the application, no ring
+                _mk_settle(&t);
+                if (mouse) {
+                    _mk_click_at(&t, 2);
+                } else {
+                    fs_key(&t, WLX_KEY_DOWN);
+                    fs_key(&t, WLX_KEY_DOWN);
+                    ASSERT_EQ_INT(12, fs_key(&t, WLX_KEY_DOWN));
+                    fs_key(&t, WLX_KEY_ENTER);
+                }
+                ASSERT_EQ_INT(12, t.clicked);
+                _mk.open[0] = false;
+                t.in.mouse_clicked = true;              // drops the ring, beside everything
+                _mk_settle(&t);
+                _mk.open[0] = true;
+                if (pointer) { t.in.mouse_x = _mk.form ? 50 : 270; t.in.mouse_y = (_mk.form ? 60 : 100) + 30; }
+                _mk_settle(&t);
+                ASSERT_EQ_INT(-1, t.ring);
+                ASSERT_EQ_INT(pointer ? 11 : 10, fs_key(&t, WLX_KEY_DOWN));
+                fs_done(&t);
+            }
+        }
+    }
+}
+
+// Two menu buttons, 0 and 1, with items 10, 11 and 20, 21. A Left or Right that
+// no menu used goes on to the other one, as a menu bar does it: a = 0 switches
+// before the two are drawn, 1 after, 2 opens the one at once and closes the
+// other a frame later.
+static struct { bool open[2]; int shut; } _mr;
+static void _mr_switch(FS *t) {
+    if (_mr.shut >= 0) { _mr.open[_mr.shut] = false; _mr.shut = -1; }
+    int at = _mr.open[0] ? 0 : _mr.open[1] ? 1 : -1;
+    bool left = wlx_is_key_pressed(&t->ctx, WLX_KEY_LEFT), right = wlx_is_key_pressed(&t->ctx, WLX_KEY_RIGHT);
+    if (at < 0 || left == right) return;
+    if (t->a == 2) _mr.shut = at; else _mr.open[at] = false;
+    _mr.open[1 - at] = true;
+}
+static void _mr_body(FS *t) {
+    WLX_Context *ctx = &t->ctx;
+    if (t->a != 1) _mr_switch(t);
+    wlx_layout_begin_s(ctx, WLX_HORZ, WLX_SIZES(WLX_SLOT_PX(100), WLX_SLOT_PX(100)));
+    for (int m = 0; m < 2; m++) {
+        bool has = false;
+        wlx_push_id(ctx, (size_t)m + 1);
+        if (wlx_menu_button_begin(ctx, "m", &_mr.open[m], .height = 30, .row_height = 20, .out_focused = &has)) {
+            for (int i = 0; i < 2; i++) {
+                bool on = false;
+                wlx_push_id(ctx, (size_t)i + 1);
+                if (wlx_menu_item(ctx, "i", .out_focused = &on)) t->clicked = 10 * (m + 1) + i;
+                wlx_pop_id(ctx);
+                fs_say(t, 10 * (m + 1) + i, on);
+            }
+            wlx_menu_end(ctx);
+        }
+        fs_say(t, m, has);
+        wlx_pop_id(ctx);
+    }
+    wlx_layout_end(ctx);
+    if (t->a == 1) _mr_switch(t);
+}
+
+TEST(menu_bar_goes_left_and_right) {
+    for (int order = 0; order < 3; order++) {
+        FS t;
+        memset(&_mr, 0, sizeof _mr);
+        _mr.shut = -1;
+        fs_init(&t, _mr_body, 400, 300);
+        t.a = order;
+        fs_key(&t, WLX_KEY_TAB);
+        ASSERT_EQ_INT(10, _mk_press(&t, WLX_KEY_ENTER));
+        for (int i = 0; i < 6; i++) {
+            int now = i & 1;
+            ASSERT_EQ_INT(now ? 10 : 20, _mk_press(&t, now ? WLX_KEY_LEFT : WLX_KEY_RIGHT));
+            ASSERT_EQ_INT(now, _mr.open[0]);
+            ASSERT_EQ_INT(!now, _mr.open[1]);
+        }
+        fs_key(&t, WLX_KEY_DOWN);
+        ASSERT_EQ_INT(0, _mk_press(&t, WLX_KEY_ENTER));     // back on its own button
+        ASSERT_EQ_INT(11, t.clicked);
+        ASSERT_FALSE(_mr.open[0] || _mr.open[1]);
+        fs_done(&t);
+    }
+}
+
+// Keys in neighbouring frames, as a slow frame leaves them behind: each finds
+// the ring where the one before sent it.
+TEST(menu_keys_in_neighbouring_frames) {
+    for (int form = 0; form < MK_FORMS; form++) {
+        for (int nest = 0; nest < 3; nest++) {
+            FS t;
+            _mk_init(&t, form, nest);
+            _mk_ring_at(&t, 1);
+            static const WLX_Key_Code keys[] = { WLX_KEY_ENTER, WLX_KEY_DOWN, WLX_KEY_RIGHT, WLX_KEY_LEFT, WLX_KEY_RIGHT,
+                WLX_KEY_DOWN, WLX_KEY_LEFT, WLX_KEY_UP };
+            for (int i = 0; i < 8; i++) {
+                fs_key(&t, keys[i]);
+                if (i == 0 && form == 2) fs_frame(&t);  // drawn before its button, it opens a frame later
+            }
+            _mk_settle(&t);
+            ASSERT_EQ_INT(10, t.ring);
+            ASSERT_EQ_INT(1, _mk_depth());
+            // Escape right after Right: all closed, back on the button.
+            fs_key(&t, WLX_KEY_DOWN);
+            fs_key(&t, WLX_KEY_RIGHT);
+            fs_key(&t, WLX_KEY_ESCAPE);
+            _mk_settle(&t);
+            ASSERT_EQ_INT(0, _mk_depth());
+            ASSERT_EQ_INT(1, t.ring);
+            // A key right after the menu closed goes on from the button, not
+            // from an item of the menu that is gone. A Tab goes with the move
+            // back to the button, as with any request.
+            static const WLX_Key_Code after[] = { WLX_KEY_DOWN, WLX_KEY_TAB };
+            for (int i = 0; i < 2; i++) {
+                for (int escape = 0; escape < 2; escape++) {
+                    _mk_ring_at(&t, 1);
+                    fs_key(&t, WLX_KEY_ENTER);
+                    fs_frame(&t);
+                    fs_key(&t, escape ? WLX_KEY_ESCAPE : WLX_KEY_ENTER);
+                    fs_key(&t, after[i]);
+                    _mk_settle(&t);
+                    ASSERT_EQ_INT(0, _mk_depth());
+                    ASSERT_EQ_INT(i == 0 ? 2 : 1, t.ring);
+                }
+            }
+            fs_done(&t);
+        }
+        // The application closes the menu in the frame after a key opened it, or
+        // while a key moves the ring in it.
+        if (form == 3) continue;                        // its begin is not called then
+        for (int down = 0; down < 2; down++) {
+            FS t;
+            _mk_init(&t, form, 0);
+            _mk_ring_at(&t, 1);
+            fs_key(&t, WLX_KEY_ENTER);
+            if (down) _mk_settle(&t); else if (form == 2) fs_frame(&t);
+            _mk.shut = true;
+            if (down) fs_key(&t, WLX_KEY_DOWN); else fs_frame(&t);
+            _mk_settle(&t);
+            ASSERT_EQ_INT(0, _mk_depth());
+            ASSERT_EQ_INT(1, t.ring);
+            fs_done(&t);
+        }
+    }
+}
+
+// Enter opens the menu, and the application closes it on Enter: it is closed in
+// the frame it opened, before the ring got there. The ring stays.
+TEST(menu_closed_as_it_opens_leaves_the_ring) {
+    FS t;
+    memset(&_mt, 0, sizeof _mt);
+    _mt.button = true;
+    _mt.enter = 1;
+    fs_init(&t, _mt_body, 400, 300);
+    for (int i = 0; i < 4; i++) fs_key(&t, WLX_KEY_TAB);
+    WLX_Id button = t.ctx.interaction.focus_id;
+    ASSERT_TRUE(button != 0 && t.ring == -1);
+    for (int i = 0; i < 3; i++) {
+        _mk_press(&t, WLX_KEY_ENTER);
+        ASSERT_FALSE(_mt.open);
+        ASSERT_TRUE(t.ctx.interaction.focus_id == button);
+    }
+    fs_done(&t);
+}
+
+// The page with an open menu goes away, and comes back later with the menu
+// closed: that is no time to move the focus.
+static bool _mg_away;
+static void _mg_body(FS *t) {
+    if (!_mg_away) { _mk_body(t); return; }
+    wlx_layout_begin_auto(&t->ctx, WLX_VERT, 30);
+    fs_button(t, 50, 30);
+    wlx_layout_end(&t->ctx);
+}
+TEST(menu_whose_page_went_away_moves_nothing) {
+    for (int form = 0; form < 3; form++) {
+        FS t;
+        _mk_init(&t, form, 0);
+        t.body = _mg_body;
+        _mg_away = false;
+        _mk_ring_at(&t, 1);
+        fs_key(&t, WLX_KEY_ENTER);
+        _mk_settle(&t);
+        ASSERT_EQ_INT(10, t.ring);
+        _mg_away = true;
+        _mk_settle(&t);
+        _mk.open[0] = false;
+        _mg_away = false;
+        for (int i = 0; i < 4; i++) { fs_frame(&t); ASSERT_EQ_INT(-1, t.ring); }
+        fs_done(&t);
     }
 }
 
@@ -1309,6 +1737,15 @@ SUITE(menu) {
     RUN_TEST(submenu_right_and_left);
     RUN_TEST(submenu_an_item_opens_one_menu);
     RUN_TEST(menu_item_opens_a_dialog_that_asks_for_the_focus);
-    RUN_TEST(menu_opened_while_typing_leaves_the_field_alone);
+    RUN_TEST(menu_under_a_field_takes_no_arrow_from_it);
+    RUN_TEST(menu_under_a_field_lets_escape_leave_the_field);
+    RUN_TEST(menu_gives_the_typing_back);
+    RUN_TEST(menu_with_a_search_field_gives_the_typing_back);
+    RUN_TEST(menu_suggestions_example_of_the_docs);
+    RUN_TEST(menu_opened_again_starts_over);
+    RUN_TEST(menu_bar_goes_left_and_right);
+    RUN_TEST(menu_keys_in_neighbouring_frames);
+    RUN_TEST(menu_closed_as_it_opens_leaves_the_ring);
+    RUN_TEST(menu_whose_page_went_away_moves_nothing);
     RUN_TEST(menu_ring_moves_in_a_loop_that_rests);
 }

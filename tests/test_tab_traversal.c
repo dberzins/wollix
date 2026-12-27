@@ -687,6 +687,33 @@ TEST(focus_ring_wraps_editor_including_gutter) {
     wlx_context_destroy(&ctx);
 }
 
+// The ring goes around a whole slider, its label and value too, and not around
+// the track alone, whose end is where the value text begins. The mouse still
+// moves the thumb on the track only.
+TEST(focus_ring_wraps_the_whole_slider) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    ctx.backend.draw_rect_lines = _tt_record_rect_lines;
+    const WLX_Rect whole = { 40, 40, 320, 220 };
+    float value = 0.5f;
+    for (int frame = 0; frame < 4; frame++) {
+        bool keys[WLX_KEY_COUNT] = {0};
+        keys[WLX_KEY_TAB] = frame == 1;
+        bool press = frame == 3;                        // on the label
+        _tt_line_count = 0;
+        test_frame_begin_ex(&ctx, 50, 150, press, press, 0.0f, NULL, keys, NULL);
+        wlx_layout_begin(&ctx, 1, WLX_VERT, .padding = 40, .gap = 0);
+        wlx_slider(&ctx, "Volume", &value, .font_size = 10, .content_padding = 6);
+        wlx_layout_end(&ctx);
+        test_frame_end(&ctx);
+        bool ring = frame == 1 || frame == 2;
+        ASSERT_EQ_INT(ring, _tt_rings_around(&ctx, whole));
+        ASSERT_EQ_INT(ring, _tt_accent_lines(&ctx));
+    }
+    ASSERT_EQ_F(0.5f, value, 0.0001f);
+    wlx_context_destroy(&ctx);
+}
+
 // ============================================================================
 // Clipped-away stops and the ring at a clip edge
 // ============================================================================
@@ -1207,6 +1234,7 @@ SUITE(tab_traversal) {
     RUN_TEST(focus_next_stop_none_focusable_returns_zero);
     RUN_TEST(press_outside_field_clears_tab_claim);
     RUN_TEST(focus_ring_wraps_editor_including_gutter);
+    RUN_TEST(focus_ring_wraps_the_whole_slider);
     RUN_TEST(tab_skips_fully_clipped_stop);
     RUN_TEST(focus_ring_clamped_to_clip);
     RUN_TEST(press_with_shift_tab_keeps_the_pressed_field);
