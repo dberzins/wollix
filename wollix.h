@@ -18847,13 +18847,15 @@ static void wlx_resolve_opt_slider(const WLX_Context *ctx, WLX_Slider_Opt *opt) 
 // PageUp / PageDown move a focused slider this many steps.
 static const int WLX_SLIDER_PAGE_STEPS = 10;
 
-// The slider's geometry: [label] [track with thumb] [value text]. The
-// value area is sized by its widest string, so the geometry never depends
-// on the current value (a CONTENT slot would oscillate with it).
+// The slider's geometry: [label] gap [track with thumb] gap [value text].
+// The value area is sized by the end of the range with the most digits, so
+// the geometry never depends on the current value (a CONTENT slot would
+// oscillate with it).
 typedef struct {
     WLX_Text_Style ts;          // the label and value text style
+    float gap;                  // between the label, the track and the value text
     float label_w;              // the label's width and its gap; 0 without a label
-    float value_w;              // the value area's width and its gap; 0 without show_value
+    float value_w;              // the value area's gap and width; 0 without show_value
     float track_x, track_y, track_w;
     float half_thumb;
     float usable_x, usable_w;   // the thumb centre's range (half a thumb in from each end)
@@ -18864,26 +18866,28 @@ static WLX_Slider_Geom wlx_slider_layout(WLX_Context *ctx, const WLX_Slider_Opt 
     const char *label, size_t label_len, WLX_Rect content_rect)
 {
     WLX_Slider_Geom g = {0};
-    float padding = (float)opt->font_size * WLX_TEXT_GAP_EM;
+    g.gap = (float)opt->font_size * WLX_TEXT_GAP_EM;
     g.ts = (WLX_Text_Style){ .font = opt->font, .font_size = opt->font_size, .color = opt->label_color, .spacing = opt->spacing };
 
     if (label != NULL && opt->font_size > 0) {
         float label_h = 0;
         wlx_measure_text_slice(ctx, label, label_len, g.ts, &g.label_w, &label_h);
-        g.label_w += padding;
+        g.label_w += g.gap;
     }
 
     if (opt->show_value) {
-        // Fixed-width value area: measure worst-case string so geometry
-        // never depends on the current value (prevents CONTENT oscillation)
+        // Measured as zeros, not as the digits of the end itself: a font with
+        // a narrow 1 (Raylib's own) draws "-0.88" wider than "-1.00".
         float abs_bound = fabsf(opt->min_value);
         float abs_bound2 = fabsf(opt->max_value);
         if (abs_bound2 > abs_bound) abs_bound = abs_bound2;
         char worst_case[32];
         snprintf(worst_case, sizeof(worst_case), "%.2f", -abs_bound);
-        float tmp_h = 0;
-        wlx_measure_text(ctx, worst_case, g.ts, &g.value_w, &tmp_h);
-        g.value_w += padding;
+        for (char *c = worst_case; *c != '\0'; c++) {
+            if (*c >= '1' && *c <= '9') *c = '0';
+        }
+        wlx_measure_text(ctx, worst_case, g.ts, &g.value_w, NULL);
+        g.value_w += g.gap;
     }
 
     // Track area
@@ -19018,12 +19022,17 @@ static void wlx_slider_draw(WLX_Context *ctx, const WLX_Slider_Opt *opt,
     }
     wlx_draw_rect_rounded(ctx, thumb_rect, opt->roundness, opt->rounded_segments, color_thumb);
 
-    // Draw value text (fixed-width area, clipped per-glyph)
+    // Draw value text (fixed-width area, clipped per-glyph). A number wider
+    // than its zeros, in a font with a wider digit, takes from the gap.
     if (opt->show_value && opt->font_size > 0) {
         char value_str[32] = {0};
         snprintf(value_str, sizeof(value_str), "%.2f", value);
-        float vt_x = g->track_x + g->track_w;
-        WLX_Rect value_rect = { vt_x, content_rect.y, g->value_w, content_rect.h };
+        float text_w = 0.0f;
+        wlx_measure_text(ctx, value_str, g->ts, &text_w, NULL);
+        float gap = g->value_w - text_w;
+        if (gap > g->gap) gap = g->gap;
+        if (gap < 0.0f) gap = 0.0f;
+        WLX_Rect value_rect = { g->track_x + g->track_w + gap, content_rect.y, g->value_w - gap, content_rect.h };
         wlx_draw_text_fitted(ctx, value_rect, value_str, g->ts, WLX_LEFT, false);
     }
 

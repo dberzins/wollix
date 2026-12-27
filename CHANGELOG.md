@@ -402,6 +402,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   alone, and its right edge ran through the value beside it. The label and the value
   are now inside, as for the other widgets. The mouse still moves the thumb on the
   track only.
+- **A slider's number stands clear of the track.** It began right where the track
+  ends, and the thumb touched it at the maximum. The gap, half the font size, was
+  kept on the far side of the number. It now lies between the two, as between the
+  label and the track. The track keeps its size in fonts whose digits are all
+  equally wide. In a font with a narrow 1, such as Raylib's own, it is a little
+  shorter, so that "-0.88" fits where "-1.00" was measured.
 - **The wheel scrolls an editor while another field has the focus.** With the
   focus in a search field, the wheel over an editor or a textarea did nothing, or
   scrolled the panel around it. It now goes to what is under the pointer, as it

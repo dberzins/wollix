@@ -3833,7 +3833,7 @@ repeat; never on hover).
 | `font_size` | `int` | `0` | Font size |
 | `content_align` | `WLX_Align` | `WLX_LEFT` | Label text alignment |
 | `spacing` | `int` | `0` | Opt-in extra tracking for label/value text. `0` = natural backend spacing |
-| `show_value` | `bool` | `true` | Show the numeric value readout beside the track (the label text always shows) |
+| `show_value` | `bool` | `true` | Show the numeric value readout to the right of the track, half the font size after it (the label text always shows) |
 | `track_color` | `WLX_Color` | `{0}` | Track background. `{0}` = theme `slider.track` |
 | `thumb_color` | `WLX_Color` | `{0}` | Thumb handle. `{0}` = theme `slider.thumb` |
 | `label_color` | `WLX_Color` | `{0}` | Label text. `{0}` = theme `slider.label` |

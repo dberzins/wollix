@@ -185,6 +185,101 @@ TEST(slider_label_takes_content_align) {
     ASSERT_TRUE(y[1] > y[0] + 30.0f);
 }
 
+// ---- The number beside the track ----
+
+// A measurer with uneven digits: `one` px for a '1', `four` for a '4', 10 for
+// the others, 4 for '-' and '.'. Raylib's own font has such a narrow 1.
+static float _wgt_one_w, _wgt_four_w;
+static void _wgt_measure_digits(const char *text, size_t len, WLX_Text_Style style,
+                                float *out_w, float *out_h, void *user) {
+    (void)user;
+    float w = 0.0f;
+    for (size_t i = 0; i < len; i++) {
+        char c = text[i];
+        w += c == '1' ? _wgt_one_w : c == '4' ? _wgt_four_w : c == '-' || c == '.' ? 4.0f : 10.0f;
+    }
+    if (out_w) *out_w = w;
+    if (out_h) *out_h = (float)style.font_size;
+}
+
+typedef struct { WLX_Rect track; float x; int len; int texts; } Slider_Number;
+
+// One frame of a slider of 200 px in a font of 20 px: its track and its number.
+static Slider_Number _wgt_slider_number(WLX_Context *ctx, float v, float min, float max) {
+    Slider_Number r = {0};
+    test_frame_begin(ctx, -10, -10, false, false);
+    test_stream_reset();
+    wlx_layout_begin(ctx, 1, WLX_VERT, .padding = 0, .gap = 0);
+    wlx_slider(ctx, NULL, &v, .width = 200, .height = 40, .font_size = 20,
+               .min_value = min, .max_value = max, .border_width = 0);
+    wlx_layout_end(ctx);
+    test_frame_end(ctx);
+    r.track = _test_stream.cmds[0].rect;
+    for (int i = 0; i < _test_stream.count; i++) {
+        if (_test_stream.cmds[i].kind != 5) continue;
+        r.x = _test_stream.cmds[i].rect.x;
+        r.len = (int)_test_stream.cmds[i].rect.w;
+        r.texts++;
+    }
+    return r;
+}
+
+// Half the font size lies between the track and its number, as between the label
+// and the track, and the widest number of the range ends at the slider's edge.
+TEST(slider_number_keeps_a_gap_from_the_track) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    test_stream_install(&ctx);          // 10 px a character
+    const float values[] = { -1.0f, -0.88f, 0.0f, 1.0f };
+    for (int i = 0; i < 4; i++) {
+        Slider_Number n = _wgt_slider_number(&ctx, values[i], -1.0f, 1.0f);
+        ASSERT_EQ_INT(1, n.texts);
+        ASSERT_EQ_F(0.0f, n.track.x, 0.001f);
+        ASSERT_EQ_F(140.0f, n.track.w, 0.001f);     // 200 less the gap and "-0.00"
+        ASSERT_EQ_F(150.0f, n.x, 0.001f);
+        ASSERT_EQ_INT(values[i] < 0.0f ? 5 : 4, n.len);
+    }
+    wlx_context_destroy(&ctx);
+}
+
+// The room for the number does not depend on which digits the ends of the range
+// have: in a font with a narrow 1, "-0.88" is wider than "-1.00". It is drawn
+// whole, and it stays in its place as the value changes.
+TEST(slider_number_is_whole_in_a_font_with_a_narrow_one) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    test_stream_install(&ctx);
+    ctx.backend.measure_text = _wgt_measure_digits;
+    _wgt_one_w = 4.0f; _wgt_four_w = 10.0f;
+    const float values[] = { -1.0f, -0.88f, -0.11f, -0.5f };
+    for (int i = 0; i < 4; i++) {
+        Slider_Number n = _wgt_slider_number(&ctx, values[i], -1.0f, 1.0f);
+        ASSERT_EQ_F(152.0f, n.track.w, 0.001f);     // 200 less 10 and 38, "-0.00"
+        ASSERT_EQ_F(162.0f, n.x, 0.001f);
+        ASSERT_EQ_INT(5, n.len);
+    }
+    wlx_context_destroy(&ctx);
+}
+
+// A digit wider than 0 takes its room from the gap: the number is whole, inside
+// the slider, and never over the track. One wider than all of it is cut.
+TEST(slider_number_wider_than_zeros_takes_from_the_gap) {
+    WLX_Context ctx;
+    test_ctx_init(&ctx, 400, 300);
+    test_stream_install(&ctx);
+    ctx.backend.measure_text = _wgt_measure_digits;
+    _wgt_one_w = 10.0f; _wgt_four_w = 12.0f;
+    Slider_Number n = _wgt_slider_number(&ctx, -0.44f, -1.0f, 1.0f);
+    ASSERT_EQ_F(152.0f, n.track.w, 0.001f);
+    ASSERT_EQ_F(158.0f, n.x, 0.001f);               // 42 px, up to 200
+    ASSERT_EQ_INT(5, n.len);
+    _wgt_four_w = 30.0f;                            // 78 px, more than all the room
+    n = _wgt_slider_number(&ctx, -0.44f, -1.0f, 1.0f);
+    ASSERT_EQ_F(152.0f, n.x, 0.001f);
+    ASSERT_EQ_INT(4, n.len);                        // cut at the slider's edge
+    wlx_context_destroy(&ctx);
+}
+
 // ============================================================================
 // Progress tests
 // ============================================================================
@@ -992,6 +1087,9 @@ SUITE(value_widgets) {
     RUN_TEST(slider_narrowed_range_clamps_as_a_change);
     RUN_TEST(slider_reversed_range_is_reported);
     RUN_TEST(slider_label_takes_content_align);
+    RUN_TEST(slider_number_keeps_a_gap_from_the_track);
+    RUN_TEST(slider_number_is_whole_in_a_font_with_a_narrow_one);
+    RUN_TEST(slider_number_wider_than_zeros_takes_from_the_gap);
     RUN_TEST(progress_clamps_value);
     RUN_TEST(progress_zero_draws_no_fill);
     RUN_TEST(progress_full_draws_fill);

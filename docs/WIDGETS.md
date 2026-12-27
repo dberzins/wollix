@@ -2283,7 +2283,7 @@ In `WLX_Slider_Opt`:
 | `font_size` | `int` | `0` | Font size. `0` = use theme default |
 | `content_align` | `WLX_Align` | `WLX_LEFT` | Text alignment for the label |
 | `spacing` | `int` | `0` | Opt-in extra tracking for label and value text. `0` = natural backend spacing |
-| `show_value` | `bool` | `true` | Show the numeric value readout to the right of the track (the label text always shows) |
+| `show_value` | `bool` | `true` | Show the numeric value readout to the right of the track, half the font size after it (the label text always shows) |
 | `track_color` | `WLX_Color` | `{0}` | Track bar background color. `{0}` = derive from theme `slider.track` |
 | `thumb_color` | `WLX_Color` | `{0}` | Thumb handle color. `{0}` = theme `slider.thumb` |
 | `label_color` | `WLX_Color` | `{0}` | Text label color. `{0}` = theme `slider.label` |
