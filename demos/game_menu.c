@@ -30,18 +30,14 @@ typedef struct {
     int     level, difficulty;
     float   volume;
     bool    rumble, quit;
-    bool    focus_here;     // the focus is on a widget of the screen, not in an open list
+    bool    escape;         // pressed in the settings a frame ago
     Vector2 ship;
 } Game;
 
 // A button as wide as its column. With `first` it takes the focus when its
 // screen appears: .take_focus asks once, however long it stays on.
-static bool entry(WLX_Context *ctx, Game *g, const char *text, bool first) {
-    bool focused = false;
-    bool clicked = wlx_button(ctx, text, .font_size = 22, .content_align = WLX_CENTER, .roundness = 0.3f,
-        .take_focus = first, .out_focused = &focused);
-    g->focus_here |= focused;
-    return clicked;
+static bool entry(WLX_Context *ctx, const char *text, bool first) {
+    return wlx_button(ctx, text, .font_size = 22, .content_align = WLX_CENTER, .roundness = 0.3f, .take_focus = first);
 }
 
 static void main_menu(WLX_Context *ctx, Game *g) {
@@ -49,7 +45,7 @@ static void main_menu(WLX_Context *ctx, Game *g) {
     wlx_layout_begin_auto(ctx, WLX_VERT, 48, .gap = 12, .arrow_nav = true);
         for (int i = 0; i < 4; i++) {
             wlx_push_id(ctx, (size_t)i);
-            if (entry(ctx, g, names[i], g->entry == i)) {
+            if (entry(ctx, names[i], g->entry == i)) {
                 g->entry = i;
                 if (i == 0) g->screen = PLAYING;
                 if (i == 1) g->screen = PICK_LEVEL;
@@ -69,7 +65,7 @@ static void levels(WLX_Context *ctx, Game *g) {
                 char text[8];
                 snprintf(text, sizeof(text), "%d", i + 1);
                 wlx_push_id(ctx, (size_t)i);
-                if (entry(ctx, g, text, g->level == i)) {
+                if (entry(ctx, text, g->level == i)) {
                     g->level = i;
                     g->screen = PLAYING;
                 }
@@ -81,15 +77,18 @@ static void levels(WLX_Context *ctx, Game *g) {
 
 static void settings(WLX_Context *ctx, Game *g) {
     static const char *names[] = { "Calm", "Normal", "Hard", "Nightmare" };
-    bool volume = false, rumble = false, difficulty = false;
+    bool difficulty = false;
     wlx_layout_begin_auto(ctx, WLX_VERT, 48, .gap = 12, .arrow_nav = true);
-        wlx_slider(ctx, "Volume", &g->volume, .font_size = 20, .take_focus = true, .out_focused = &volume);
-        wlx_toggle(ctx, "Rumble", &g->rumble, .font_size = 20, .out_focused = &rumble);
+        wlx_slider(ctx, "Volume", &g->volume, .font_size = 20, .content_padding_left = 14, .take_focus = true);
+        wlx_toggle(ctx, "Rumble", &g->rumble, .font_size = 20, .content_padding_left = 14);
         wlx_dropdown(ctx, "Difficulty", &g->difficulty, names, 4, .font_size = 20, .row_height = 40,
             .content_padding_left = 14, .roundness = 0.2f, .out_focused = &difficulty);
-        g->focus_here |= volume || rumble || difficulty;
-        if (entry(ctx, g, "Back", false)) g->screen = MENU;
+        if (entry(ctx, "Back", false)) g->screen = MENU;
     wlx_layout_end(ctx);
+    // Escape goes back, unless it closed the open list. After that the focus is
+    // on the difficulty, one frame later, and that is how to tell.
+    if (g->escape && !difficulty) g->screen = MENU;
+    g->escape = wlx_is_key_pressed(ctx, WLX_KEY_ESCAPE);
 }
 
 // The game: a dot that the arrow keys or the stick steer.
@@ -122,13 +121,8 @@ int main(void) {
         BeginDrawing();
         ClearBackground(ctx->theme->background);
 
-        // Escape goes back, except in the settings while the focus is not on them:
-        // then the list is open, and Escape closes that. It also takes the focus
-        // away, so this asks where it was a frame ago.
         Screen now = g.screen;
-        if (wlx_is_key_pressed(ctx, WLX_KEY_ESCAPE) && now != PLAYING
-                && (now != SETTINGS || g.focus_here)) g.screen = MENU;
-        g.focus_here = false;
+        if (now == PICK_LEVEL && wlx_is_key_pressed(ctx, WLX_KEY_ESCAPE)) g.screen = MENU;
 
         char title[24];
         snprintf(title, sizeof(title), "Level %d", g.level + 1);
