@@ -609,6 +609,23 @@ TEST(required_null_pointers_report_and_keep_the_slot) {
     wlx_context_destroy(&ctx);
 }
 
+// The stand-in is put inside the range in every frame. That is no change of a value
+// of the caller's, so the call returns false.
+TEST(null_value_outside_the_range_is_no_change) {
+    WLX_Context ctx;
+    es_init(&ctx);
+    for (int f = 0; f < 3; f++) {
+        test_frame_begin(&ctx, 0, 0, false, false);
+        wlx_layout_begin(&ctx, 2, WLX_VERT);
+        ASSERT_FALSE(wlx_slider(&ctx, "sl", NULL, .min_value = 5.0f, .max_value = 9.0f));
+        ASSERT_FALSE(wlx_stepper_int(&ctx, "st", NULL, .min_value = 5, .max_value = 9));
+        wlx_layout_end(&ctx);
+        test_frame_end(&ctx);
+        ASSERT_FALSE(wlx_feedback(&ctx).changed);
+    }
+    wlx_context_destroy(&ctx);
+}
+
 // A button after a NULL toggle lands in the slot after the toggle's.
 TEST(button_after_a_null_toggle_keeps_its_slot) {
     WLX_Context ctx;
@@ -1567,6 +1584,7 @@ SUITE(error_surface) {
     RUN_TEST(zero_and_negative_counts_clamp_to_one);
     RUN_TEST(non_positive_pixel_sizes_clamp);
     RUN_TEST(required_null_pointers_report_and_keep_the_slot);
+    RUN_TEST(null_value_outside_the_range_is_no_change);
     RUN_TEST(button_after_a_null_toggle_keeps_its_slot);
     RUN_TEST(null_pointer_widgets_do_not_take_a_click);
     RUN_TEST(null_open_or_editor_buffer_is_inert);

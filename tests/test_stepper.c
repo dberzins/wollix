@@ -218,6 +218,58 @@ TEST(stepper_mouse_steps_on_the_arrows_only) {
     st_done(&t);
 }
 
+static int st_boxes(void) { return (int)(rec_count(WLX_CMD_RECT) + rec_count(WLX_CMD_RECT_ROUNDED)); }
+
+// One frame of two steppers, 40 px each, and how many of them returned true.
+static int st_two_rows(WLX_Context *ctx, int v[2], int x, int y, bool down, bool clicked) {
+    int returned = 0;
+    rec_reset();
+    test_frame_begin(ctx, x, y, down, clicked);
+    wlx_layout_begin(ctx, 2, WLX_VERT, .padding = 0, .gap = 0);
+    returned += wlx_stepper(ctx, "upper", &v[0], st_names, 5);
+    returned += wlx_stepper(ctx, "lower", &v[1], st_names, 5);
+    wlx_layout_end(ctx);
+    test_frame_end(ctx);
+    return returned;
+}
+
+// A click on an arrow is pressed and let go there. Sliding off an arrow, or onto
+// one, takes it back, and then the arrow is not marked either. With two rows, so
+// that the row drawn last cannot decide for the other.
+TEST(stepper_click_is_pressed_and_let_go_on_one_arrow) {
+    const int less = 200 + 12, more = 400 - 12, label = 50, value = 300;
+    const struct { int from, to, step; } cases[] = {
+        { less, less, -1 }, { more, more, 1 }, { less - 6, less + 6, -1 },
+        { less, more, 0 }, { more, less, 0 }, { label, more, 0 }, { label, less, 0 },
+        { more, value, 0 }, { value, more, 0 }, { label, value, 0 },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) for (int row = 0; row < 2; row++) for (int tap = 0; tap < 2; tap++) {
+        if (tap && cases[i].from != cases[i].to) continue;
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 400, 80);
+        ctx.backend = rec_backend();
+        int v[2] = { 2, 2 }, y = 20 + 40 * row, returned = 0;
+        st_two_rows(&ctx, v, cases[i].from, y, false, false);
+        st_two_rows(&ctx, v, cases[i].from, y, false, false);
+        const int plain = st_boxes();
+        if (tap) {                                          // down and up within a frame
+            returned += st_two_rows(&ctx, v, cases[i].to, y, false, true);
+        } else {
+            returned += st_two_rows(&ctx, v, cases[i].from, y, true, true);
+            returned += st_two_rows(&ctx, v, cases[i].to, y, true, false);
+            if (cases[i].from == label) ASSERT_EQ_INT(plain, st_boxes());
+            if (cases[i].from == value) ASSERT_EQ_INT(plain, st_boxes());
+            if (cases[i].step != 0) ASSERT_EQ_INT(plain, st_boxes());       // marked before and now
+            ASSERT_EQ_INT(0, returned);
+            returned += st_two_rows(&ctx, v, cases[i].to, y, false, false);
+        }
+        ASSERT_EQ_INT(2 + cases[i].step, v[row]);
+        ASSERT_EQ_INT(2, v[1 - row]);
+        ASSERT_EQ_INT(cases[i].step != 0, returned);
+        wlx_context_destroy(&ctx);
+    }
+}
+
 // The pointer's place is the mouse's alone: Enter steps forward with it on the
 // arrow that goes back.
 TEST(stepper_enter_does_not_look_at_the_pointer) {
@@ -289,6 +341,41 @@ TEST(stepper_at_the_ends) {
     ASSERT_EQ_INT(100, st_key(&t, WLX_KEY_RIGHT));
     ASSERT_EQ_INT(0, st_key(&t, WLX_KEY_RIGHT));
     st_done(&t);
+}
+
+// A repeat steps to the end and stops there, without a flag; a new press goes
+// around, and so do Enter and a click. A key that went around steps on.
+TEST(stepper_held_key_stops_at_the_end) {
+    for (int back = 0; back < 2; back++) for (int kind = 0; kind < 3; kind++) {
+        ST t;
+        if (kind == 2) st_number(&t, 0, 100, 40, 50);
+        else st_list(&t, 0);
+        if (kind == 0) t.count = 2;                     // the kind that would flicker
+        t.opt.wrap_around = true;
+        st_hold(&t);
+        const WLX_Key_Code key = back ? WLX_KEY_LEFT : WLX_KEY_RIGHT;
+        const int last = kind == 0 ? 1 : kind == 1 ? 4 : 100, end = back ? 0 : last, far = last - end;
+        t.value = kind == 0 ? far : kind == 1 ? 2 : 50;
+        st_key(&t, key);
+        for (int i = 0; i < 12; i++) st_repeat(&t, key);
+        ASSERT_EQ_INT(end, t.value);
+        ASSERT_EQ_INT(kind == 0 ? 1 : 2, t.changed);    // and nothing at the end
+        ASSERT_EQ_INT(t.changed, t.returned);
+
+        st_zero(&t);
+        ASSERT_EQ_INT(far, st_key(&t, key));            // a new press
+        for (int i = 0; i < 12; i++) st_repeat(&t, key);
+        ASSERT_EQ_INT(end, t.value);
+        ASSERT_EQ_INT(kind == 0 ? 2 : kind == 1 ? 5 : 4, t.changed);
+        if (!back) {
+            ASSERT_EQ_INT(end, st_repeat(&t, WLX_KEY_ENTER));
+            ASSERT_EQ_INT(0, st_key(&t, WLX_KEY_ENTER));
+            t.value = end;
+        }
+        ASSERT_EQ_INT(far, st_click(&t, back ? st_less(&t) : st_more(&t), 20));
+        ASSERT_EQ_INT(0, t.other);
+        st_done(&t);
+    }
 }
 
 TEST(stepper_with_the_largest_numbers) {
@@ -562,32 +649,44 @@ TEST(stepper_keeps_its_width_in_a_content_slot) {
     }
 }
 
-// A font whose 1 is narrow: 100 is wider than the 111 at the range's end.
-static void st_narrow_one(const char *text, size_t len, WLX_Text_Style style, float *w, float *h, void *user) {
+// Fonts whose digits differ: a narrow 1, so that 100 is wider than the 111 at the
+// range's end, and digits wider than the 0, as in Public Sans.
+static const float *st_digits;
+static void st_uneven_digits(const char *text, size_t len, WLX_Text_Style style, float *w, float *h, void *user) {
     (void)user;
     *w = 0;
-    for (size_t i = 0; i < len; i++) *w += text[i] == '1' ? 3.0f : 9.0f;
+    for (size_t i = 0; i < len; i++) *w += text[i] >= '0' && text[i] <= '9' ? st_digits[text[i] - '0'] : 5.0f;
     *h = (float)style.font_size;
 }
 
-TEST(stepper_width_counts_every_digit_as_a_zero) {
-    ST t;
-    st_number(&t, 1, 111, 1, 111);
-    t.ctx.backend.measure_text = st_narrow_one;
-    t.ctx.backend.measure_text_advances = NULL;
-    t.content = true;
-    t.label = NULL;
-    st_frame(&t);
-    st_frame(&t);
-    float w = t.r.w;
-    ASSERT_EQ_F(27 + 2 * st_arrow_w(&t), w, 1.0f);
-    t.value = 100;
-    st_frame(&t);
-    st_frame(&t);
-    ASSERT_EQ_F(w, t.r.w, 0.0f);
-    ASSERT_EQ_STR("100", rec_last(WLX_CMD_TEXT)->text);
-    ASSERT_EQ_INT(0, rec_count(WLX_CMD_SCISSOR_BEGIN));
-    st_done(&t);
+TEST(stepper_width_counts_every_digit_as_the_widest) {
+    static const float fonts[][10] = {
+        { 9, 3, 9, 9, 9, 9, 9, 9, 9, 9 }, { 9, 6, 8, 9.4f, 11, 9, 9, 8, 9, 9 }, { 9, 9, 9, 9, 9, 9, 9, 9, 9, 12 },
+    };
+    static const float widest[] = { 9, 11, 12 };
+    for (int f = 0; f < 3; f++) for (int minus = 0; minus < 2; minus++) for (int label = 0; label < 2; label++) {
+        ST t;
+        st_digits = fonts[f];
+        if (minus) st_number(&t, -111, 11, 1, -111);
+        else st_number(&t, 1, 111, 1, 111);
+        t.ctx.backend.measure_text = st_uneven_digits;
+        t.ctx.backend.measure_text_advances = NULL;
+        t.content = true;
+        t.label = label ? "it" : NULL;
+        st_frame(&t);
+        st_frame(&t);
+        float w = t.r.w;
+        ASSERT_EQ_F((float)(1 + label) * (3 * widest[f] + 5.0f * (float)minus + 2 * st_arrow_w(&t)), w, 2.0f);
+        for (t.value = t.opt.min_value; t.value <= t.opt.max_value; t.value++) {
+            st_frame(&t);
+            char want[16];
+            snprintf(want, sizeof want, "%d", t.value);
+            ASSERT_EQ_F(w, t.r.w, 0.0f);
+            ASSERT_EQ_STR(want, rec_last(WLX_CMD_TEXT)->text);
+            ASSERT_EQ_INT(0, rec_count(WLX_CMD_SCISSOR_BEGIN));
+        }
+        st_done(&t);
+    }
 }
 
 // ============================================================================
@@ -653,6 +752,29 @@ TEST(stepper_marks_the_arrow_under_the_pointer) {
         }
     }
     st_done(&t);
+}
+
+// The arrows are level with the value also where the padding is not even, and take
+// clicks over the row's whole height all the same.
+TEST(stepper_arrows_are_level_with_the_value) {
+    static const float pads[][2] = { { 0, 0 }, { 8, 8 }, { 12, 0 }, { 0, 12 }, { 20, 0 } };
+    for (size_t i = 0; i < sizeof pads / sizeof pads[0]; i++) {
+        ST t;
+        st_list(&t, 1);
+        t.opt.content_padding_top = pads[i][0];
+        t.opt.content_padding_bottom = pads[i][1];
+        st_frame(&t);
+        const float middle = (pads[i][0] + 40 - pads[i][1]) / 2;
+        for (size_t k = 0; k < 4; k += 2) {
+            ASSERT_EQ_INT(4, rec_count(WLX_CMD_LINE));
+            ASSERT_EQ_F(middle, rec_nth(WLX_CMD_LINE, k)->y2, 0.01f);   // the tip
+        }
+        const float text = rec_last(WLX_CMD_TEXT)->rect.y + (float)wlx_theme_dark.font_size / 2;
+        ASSERT_EQ_F(middle, text, 1.0f);
+        ASSERT_EQ_INT(2, st_click(&t, st_more(&t), 1));
+        ASSERT_EQ_INT(1, st_click(&t, st_less(&t), 38));
+        st_done(&t);
+    }
 }
 
 TEST(stepper_draws_a_disabled_row_fainter) {
@@ -762,14 +884,14 @@ TEST(stepper_in_a_menu) {
 // Random runs
 // ============================================================================
 
-// Random keys and clicks, and now and then a value or a range of the
+// Random keys, pressed and repeated, and clicks, and now and then a value or a range of the
 // application's. The model is the rules: what a step, Home and End do.
 TEST(stepper_random_run) {
     static const WLX_Key_Code keys[] = {
         WLX_KEY_LEFT, WLX_KEY_RIGHT, WLX_KEY_HOME, WLX_KEY_END, WLX_KEY_ENTER, WLX_KEY_SPACE, WLX_KEY_UP, WLX_KEY_DOWN,
     };
     static const int extremes[] = { INT_MIN, INT_MIN + 1, -1, 0, 1, INT_MAX - 1, INT_MAX };
-    int changes = 0, corrections = 0, clicks = 0;
+    int changes = 0, corrections = 0, clicks = 0, stopped = 0;
     for (uint32_t seed = 1; seed <= 16; seed++) {
         ST t;
         uint32_t s = seed * 15485863u;
@@ -793,6 +915,7 @@ TEST(stepper_random_run) {
             long long by = number ? t.opt.step : 1, start = t.value;
             long long v = start < lo ? lo : start > hi ? hi : start;
             bool corrected = v != start;
+            bool press = true;
             int dir = 0, end = 0, was_returned = t.returned, was_changed = t.changed;
             if (frq_rand(&s) % 6 == 0) {            // a click, over three frames; the value waits
                 float x = frq_rand(&s) % 3 == 0 ? st_less(&t) : frq_rand(&s) % 2 ? st_more(&t) : (float)(frq_rand(&s) % 195);
@@ -808,14 +931,18 @@ TEST(stepper_random_run) {
                 WLX_Key_Code key = keys[frq_rand(&s) % 8];
                 dir = key == WLX_KEY_LEFT ? -1 : key == WLX_KEY_RIGHT || key == WLX_KEY_ENTER || key == WLX_KEY_SPACE ? 1 : 0;
                 end = key == WLX_KEY_HOME ? -1 : key == WLX_KEY_END ? 1 : 0;
-                st_key(&t, key);
+                press = frq_rand(&s) % 3 != 0;
+                if (press) st_key(&t, key);
+                else st_repeat(&t, key);
+                if (!press && (key == WLX_KEY_ENTER || key == WLX_KEY_SPACE)) dir = 0;
+                stopped += !press && around && lo < hi && ((dir > 0 && v == hi) || (dir < 0 && v == lo));
             }
             long long want = v;
             if (end != 0) want = end < 0 ? lo : hi;
             else if (dir != 0) {
                 want = v + dir * by;
-                if (want > hi) want = around && v == hi ? lo : hi;
-                if (want < lo) want = around && v == lo ? hi : lo;
+                if (want > hi) want = around && press && v == hi ? lo : hi;
+                if (want < lo) want = around && press && v == lo ? hi : lo;
             }
             ASSERT_TRUE(t.on);
             ASSERT_EQ_INT((int)want, t.value);
@@ -830,6 +957,7 @@ TEST(stepper_random_run) {
     ASSERT_TRUE(changes > 10000);
     ASSERT_TRUE(corrections > 300);
     ASSERT_TRUE(clicks > 5000);
+    ASSERT_TRUE(stopped > 300);
 }
 
 // ============================================================================
@@ -889,9 +1017,11 @@ SUITE(stepper) {
     RUN_TEST(stepper_keys_of_a_list);
     RUN_TEST(stepper_keys_with_a_modifier);
     RUN_TEST(stepper_mouse_steps_on_the_arrows_only);
+    RUN_TEST(stepper_click_is_pressed_and_let_go_on_one_arrow);
     RUN_TEST(stepper_enter_does_not_look_at_the_pointer);
     RUN_TEST(stepper_disabled);
     RUN_TEST(stepper_at_the_ends);
+    RUN_TEST(stepper_held_key_stops_at_the_end);
     RUN_TEST(stepper_with_the_largest_numbers);
     RUN_TEST(stepper_with_one_value);
     RUN_TEST(stepper_puts_a_value_inside_the_range);
@@ -900,9 +1030,10 @@ SUITE(stepper) {
     RUN_TEST(stepper_with_a_missing_entry);
     RUN_TEST(stepper_width_of_the_value);
     RUN_TEST(stepper_keeps_its_width_in_a_content_slot);
-    RUN_TEST(stepper_width_counts_every_digit_as_a_zero);
+    RUN_TEST(stepper_width_counts_every_digit_as_the_widest);
     RUN_TEST(stepper_dims_the_arrow_that_can_do_nothing);
     RUN_TEST(stepper_marks_the_arrow_under_the_pointer);
+    RUN_TEST(stepper_arrows_are_level_with_the_value);
     RUN_TEST(stepper_draws_a_disabled_row_fainter);
     RUN_TEST(stepper_in_an_arrow_group);
     RUN_TEST(stepper_in_a_menu);

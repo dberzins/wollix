@@ -767,7 +767,8 @@ Sound_Id options_screen(WLX_Context *ctx, Options_Screen *o) {
 - **One action sets one flag.** Choosing another option of a dropdown is `changed`,
   choosing the one it already has is `activated`. Each repeat of a held key is an
   action. Two flags in one frame are two actions, such as a key and a click.
-- **A slider reports when it is pressed and for each key,** not while it is dragged.
+- **A slider reports once for a drag, with its first new value, and for each key.**
+  The first is the press, unless the value was there already.
 - **Only what the user does counts.** `.take_focus`, a popup that takes the outline
   or gives it back, and a value that a widget corrects set nothing.
 - **Nothing is reported for** disabled widgets, a stepper at its end, typing, the wheel, scrollbars, the
@@ -2460,11 +2461,14 @@ bool settings_page(WLX_Context *ctx, Settings *s) {
 | Home, End | the first or the last value |
 | Up, Down | nothing: they move the focus in a container with `.arrow_nav` and in a menu |
 
-- **The mouse steps on the arrows,** each over the row's whole height. A click on the
-  rest of the row changes nothing.
+- **The mouse steps on the arrows,** each over the row's whole height, if the button is
+  pressed and let go on the same one. A click on the rest of the row changes nothing.
 - **At an end** a step that would pass it stops on it: with `.step = 10`, 93 goes to
   100. The next step goes around to the other end with `.wrap_around`, which is on for
   a list and off for a number. An arrow that can do nothing is dimmed.
+- **A held key stops at the end,** also with `.wrap_around`. Pressed again, it goes
+  around. So a list of two, such as "Off, On", does not switch back and forth while
+  the key is held.
 
 ### Widget-specific options
 
@@ -2483,7 +2487,7 @@ In `WLX_Stepper_Opt`:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `value_width` | `float` | `0` | Width of the value with its two arrows, at the right end of the row. `<= 0` = half of the row, or all of it without a label |
-| `wrap_around` | `bool` | on for `wlx_stepper`, off for `wlx_stepper_int` | A step from the last value goes to the first, and back |
+| `wrap_around` | `bool` | on for `wlx_stepper`, off for `wlx_stepper_int` | A step from the last value goes to the first, and back; a held key stops at the end |
 | `min_value` | `int` | `0` | The number's lowest value. A list does not read this one and the next two |
 | `max_value` | `int` | `100` | The number's highest value |
 | `step` | `int` | `1` | What one step adds. Below 1 it is reported through the error surface and counts as 1 |

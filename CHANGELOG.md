@@ -191,7 +191,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   Down stay with the focus, so a settings page works from the keyboard and from a
   gamepad.
   - A step that would pass an end stops on it. The next one goes around with
-    `.wrap_around`, on for a list and off for a number.
+    `.wrap_around`, on for a list and off for a number. A held key stops at the end
+    and goes around when it is pressed again.
   - `.value_width` sets the width of the value with its arrows, half of the row
     otherwise.
 - **An application can answer the user with sounds in one place.** `wlx_feedback`,
@@ -199,8 +200,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`focus_moved`), something was clicked (`activated`), or a widget got a new value
   (`changed`). It covers the built-in widgets, containers with `.interact` and
   widgets of the application's own.
-  - One action sets one flag, in one frame: a slider reports as it is pressed, not
-    for every frame of the drag.
+  - One action sets one flag, in one frame: a slider reports the first new value of a
+    drag, not every one.
   - What the application or a popup does by itself sets none, and neither do typing,
     scrolling, Escape and disabled widgets.
 
@@ -290,6 +291,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A slider with one possible value keeps it.** With `.min_value` equal to
+  `.max_value` a press moved the value above both for a frame, by up to 1, and the
+  next frame put it back.
+- **A slider without a value returns false,** as documented. With a `value` of NULL,
+  which is reported, and a range without 0 it returned true in every frame.
 - **Raylib: a round widget is round with few segments.** `.rounded_segments` is
   the number for a corner, and a square box at roundness 1 took it for the whole
   circle: with 8 it was an octagon. A circle now has at least 16, as SDL3 already

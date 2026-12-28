@@ -64,6 +64,8 @@ static bool _wgt_slider_frame(WLX_Context *ctx, float *v, int mx,
     return changed;
 }
 
+static void _wgt_ignore_error(const WLX_Error *e, void *user) { (void)e; (void)user; }
+
 TEST(slider_enabled_press_drag_release_updates_value) {
     WLX_Context ctx;
     test_ctx_init(&ctx, 400, 300);
@@ -200,6 +202,24 @@ static void _wgt_measure_digits(const char *text, size_t len, WLX_Text_Style sty
     }
     if (out_w) *out_w = w;
     if (out_h) *out_h = (float)style.font_size;
+}
+
+// A press cannot leave the range: not one of a single value, nor a reversed one,
+// whose value is max_value.
+TEST(slider_press_stays_in_a_range_of_one_value) {
+    static const float ranges[][2] = { { 5, 5 }, { 0, 0 }, { -3, -3 }, { 10, 5 } };
+    for (int i = 0; i < 4; i++) for (int mx = 5; mx < 400; mx += 65) {
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 400, 300);
+        wlx_set_error_handler(&ctx, _wgt_ignore_error, NULL);
+        float lo = ranges[i][0], hi = ranges[i][1], v = hi;
+        for (int f = 0; f < 6; f++) {
+            ASSERT_FALSE(_wgt_slider_frame(&ctx, &v, mx, f >= 2 && f < 5, f == 2, lo, hi));
+            ASSERT_EQ_F(hi, v, 0.0f);
+            ASSERT_FALSE(wlx_feedback(&ctx).changed);
+        }
+        wlx_context_destroy(&ctx);
+    }
 }
 
 typedef struct { WLX_Rect track; float x; int len; int texts; } Slider_Number;
@@ -1087,6 +1107,7 @@ SUITE(value_widgets) {
     RUN_TEST(slider_narrowed_range_clamps_as_a_change);
     RUN_TEST(slider_reversed_range_is_reported);
     RUN_TEST(slider_label_takes_content_align);
+    RUN_TEST(slider_press_stays_in_a_range_of_one_value);
     RUN_TEST(slider_number_keeps_a_gap_from_the_track);
     RUN_TEST(slider_number_is_whole_in_a_font_with_a_narrow_one);
     RUN_TEST(slider_number_wider_than_zeros_takes_from_the_gap);

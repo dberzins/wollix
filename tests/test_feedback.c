@@ -315,6 +315,41 @@ TEST(feedback_of_a_slider) {
     wlx_context_destroy(&t.ctx);
 }
 
+// A drag reports once also when the press changes nothing: where the last drag
+// ended, and on the outer half of the thumb at either end. A second slider, drawn
+// after or before, makes no difference.
+TEST(feedback_of_a_slider_dragged_from_its_value) {
+    static const struct { float value; int from, by; bool at_press; } cases[] = {
+        { 0.5f, 100, 5, true }, { -1.0f, 260, -5, false }, { 1.0f, 398, -5, false }, { 0.0f, 1, 5, false },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) for (int row = 0; row < 2; row++) {
+        WLX_Context ctx;
+        test_ctx_init(&ctx, 400, 80);
+        float v[2] = { 0.5f, 0.5f };
+        const bool again = cases[i].value < 0.0f;       // a drag before it leaves the value there
+        if (!again) v[row] = cases[i].value;
+        int x = cases[i].from, reports = 0, returned = 0, first = -1;
+        for (int f = again ? -6 : -2; f < 24; f++) {
+            const bool down = (f >= 0 && f < 22) || f == -4 || f == -3;
+            if (f == 0) reports = returned = 0;
+            if (f > 0 && f < 22) x += cases[i].by;
+            test_frame_begin(&ctx, x, 20 + 40 * row, down, f == 0 || f == -4);
+            wlx_layout_begin(&ctx, 2, WLX_VERT, .padding = 0, .gap = 0);
+            returned += wlx_slider(&ctx, NULL, &v[0], .show_value = false);
+            returned += wlx_slider(&ctx, NULL, &v[1], .show_value = false);
+            wlx_layout_end(&ctx);
+            test_frame_end(&ctx);
+            reports += wlx_feedback(&ctx).changed;
+            if (f >= 0 && first < 0 && wlx_feedback(&ctx).changed) first = f;
+        }
+        ASSERT_TRUE(returned > 15);
+        ASSERT_EQ_INT(1, reports);
+        ASSERT_TRUE(cases[i].at_press ? first == 0 : first > 0);
+        ASSERT_EQ_F(0.5f, v[1 - row], 0.0f);
+        wlx_context_destroy(&ctx);
+    }
+}
+
 TEST(feedback_of_a_dropdown) {
     FB t;
     fb_init(&t);
@@ -589,13 +624,15 @@ static void fb_random_input(FB *t, uint32_t *s, int *actions) {
 
 // The flags against what can be seen from outside: the values, the clicks the
 // widgets returned and where the ring is. Without a key, a press or a release no
-// flag is set, and one of them sets one flag at most.
+// flag is set, but for a drag's first new value, and one of them sets one flag at
+// most.
 TEST(feedback_random_run) {
-    int moved = 0, activated = 0, changed = 0, quiet = 0, corrected = 0;
+    int moved = 0, activated = 0, changed = 0, quiet = 0, corrected = 0, late = 0;
     for (uint32_t seed = 1; seed <= 8; seed++) {
         FB t;
         fb_init(&t);
         uint32_t s = seed * 7919u;
+        bool reported = false;          // this press's drag
         for (int f = 0; f < 3000; f++) {
             int actions = 0;
             fb_random_input(&t, &s, &actions);
@@ -619,7 +656,12 @@ TEST(feedback_random_run) {
             bool value = t.check != check || t.toggle != toggle || t.radio != radio || t.drop != drop;
             bool slid = t.slide != slide;
             if (value) ASSERT_TRUE(t.last.changed);
-            if (slid && !dragged) ASSERT_TRUE(t.last.changed);
+            if (pressed) reported = false;
+            const bool first = slid && dragged && !reported;
+            if (slid && (!dragged || first)) ASSERT_TRUE(t.last.changed);
+            if (slid && reported && t.in.mouse_down && !value) ASSERT_FALSE(t.last.changed);
+            reported |= slid;
+            late += first;
             if (!value && !slid) ASSERT_FALSE(t.last.changed);
             corrected += app && !slid;
 
@@ -632,7 +674,7 @@ TEST(feedback_random_run) {
             if (t.last.focus_moved && t.sub == sub) ASSERT_TRUE(ring_now != ring);
 
             int flags = t.last.focus_moved + t.last.activated + t.last.changed;
-            ASSERT_TRUE(flags <= actions);
+            ASSERT_TRUE(flags <= actions + first);
             quiet += actions == 0;
             moved += t.last.focus_moved;
             activated += t.last.activated;
@@ -645,6 +687,7 @@ TEST(feedback_random_run) {
     ASSERT_TRUE(changed > 200);
     ASSERT_TRUE(quiet > 5000);
     ASSERT_TRUE(corrected > 100);
+    ASSERT_TRUE(late > 0);
 }
 
 // The flags are only an output: with others written over them between the widgets,
@@ -717,6 +760,7 @@ SUITE(feedback) {
     RUN_TEST(feedback_when_something_is_clicked);
     RUN_TEST(feedback_when_a_value_changes);
     RUN_TEST(feedback_of_a_slider);
+    RUN_TEST(feedback_of_a_slider_dragged_from_its_value);
     RUN_TEST(feedback_of_a_dropdown);
     RUN_TEST(feedback_of_a_menu);
     RUN_TEST(feedback_of_what_is_no_action);

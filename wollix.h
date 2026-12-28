@@ -1553,7 +1553,7 @@ typedef struct {
 } WLX_Feedback;
 // Read it after the frame's last widget, before or after wlx_end; the next
 // wlx_begin clears it. Not reported: typing, scrolling, Escape, disabled
-// widgets, and a slider's further values while it is dragged.
+// widgets, and a dragged slider's values after its first new one.
 WLXDEF WLX_Feedback wlx_feedback(const WLX_Context *ctx);
 // A button's state this frame (down) and its one-frame press edge
 // (pressed), set by the backend on the frame the button goes down; they
@@ -2942,8 +2942,8 @@ typedef struct {
 
     // Width of the value with its two arrows, at the right end of the row.
     float value_width;  // [Z] <= 0 -> half of the row, all of it without a label
-    // A step from the last value goes to the first one, and back. On in
-    // wlx_stepper's defaults, off in wlx_stepper_int's.
+    // A step from the last value goes to the first one, and back; a held key
+    // stops at the end. On in wlx_stepper's defaults, off in wlx_stepper_int's.
     bool wrap_around;  // [literal]
 
     // The number's range and step; wlx_stepper does not read them.
@@ -4629,6 +4629,8 @@ typedef struct WLX_Context {
         int      pointer_layer;     // layer of the pointer's topmost candidate (0 when none): the wheel belongs to this layer
         WLX_Id   pointer_owner;     // that candidate, also while another widget is active and hot_id is 0; 0 = none
         bool     press_claimed;     // set when this frame's press owner's own query runs; popups snapshot it around their subtree to detect outside presses
+        int      press_x, press_y;  // where the pointer was at the last press
+        bool     drag_reported;     // a slider has reported a new value since that press (wlx_feedback)
         bool     active_is_focus;   // active_id holder is focus-class (inputbox/editor)
         WLX_Id   focus_released_id; // holder released at frame begin; it still reports just_unfocused
         // Keyboard (Tab) focus - a third identity beside hot and active.
@@ -11273,6 +11275,11 @@ static void wlx_frame_reset_interaction(WLX_Context *ctx) {
     ctx->interaction.focus_id_seen = false;
     ctx->interaction.focus_gained_id = 0;
     ctx->interaction.tab_consumed = false;
+    if (ctx->input.mouse_clicked) {
+        ctx->interaction.press_x = ctx->input.mouse_x;
+        ctx->interaction.press_y = ctx->input.mouse_y;
+        ctx->interaction.drag_reported = false;
+    }
     ctx->feedback = (WLX_Feedback){0};
 }
 
@@ -19061,6 +19068,8 @@ static bool wlx_slider_input(WLX_Context *ctx, const WLX_Slider_Opt *opt,
         if (new_t < 0) new_t = 0;
         if (new_t > 1) new_t = 1;
         float new_value = opt->min_value + new_t * range;
+        // A range of one value, or a reversed one, comes here as 1.
+        if (new_value > opt->max_value) new_value = opt->max_value;
         if (new_value != *value) {
             *value = new_value;
             changed = true;
@@ -19174,8 +19183,9 @@ static void wlx_slider_draw(WLX_Context *ctx, const WLX_Slider_Opt *opt,
 WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, WLX_Slider_Opt opt, const char *file, int line) {
     WLX_DBG_OPT_DEFAULTS(ctx, opt, "wlx_slider", "wlx_slider_opt_defaults", file, line);
     float stand_in = 0.0f;   // see wlx_inputbox: a missing pointer runs disabled on a stand-in
-    if (!WLX_CONTRACT_AT(ctx, value != NULL, WLX_ERR_BAD_ARGUMENT,
-            "wlx_slider: value must not be NULL; drawn disabled", file, line)) {
+    bool known = WLX_CONTRACT_AT(ctx, value != NULL, WLX_ERR_BAD_ARGUMENT,
+        "wlx_slider: value must not be NULL; drawn disabled", file, line);
+    if (!known) {
         value = &stand_in;
         opt.disabled = true;
     }
@@ -19225,8 +19235,10 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
 
     if (wlx_slider_input(ctx, &opt, &g, inter, range, value)) {
         changed = true;
-        // A drag is one action: it reports at the press.
-        if (!inter.active || ctx->input.mouse_clicked) ctx->feedback.changed = true;
+        // A drag is one action: it reports its first new value, at the press
+        // unless that is where the value was already.
+        if (!inter.active || !ctx->interaction.drag_reported) ctx->feedback.changed = true;
+        if (inter.active) ctx->interaction.drag_reported = true;
     }
     // The thumb follows the value the input left.
     float t = (*value - opt.min_value) / range;
@@ -19235,7 +19247,7 @@ WLXDEF bool wlx_slider_impl(WLX_Context *ctx, const char *label, float *value, W
 
     // Epilogue: close the widget call
     wlx_widget_close(ctx, call);
-    return changed;
+    return changed && known;
 }
 
 // The stepper's proportions, in font sizes: the room of one arrow, half the
@@ -19273,17 +19285,26 @@ static int wlx_stepper_move(const WLX_Stepper_Range *r, int v, int steps, bool w
     return (int)next;
 }
 
-// The stepper's input: a click on an arrow, Enter and Space one step forward,
-// and while it holds the focus ring (and no other widget owns the keyboard)
-// Left and Right, a held key repeating, Home and End. Up and Down are never the
-// stepper's: they move the focus in an .arrow_nav container. Returns true when
-// *value changed.
+// The arrow whose room holds the point: -1, 1, or 0 for neither.
+static int wlx_stepper_arrow_at(WLX_Rect less, WLX_Rect more, int x, int y) {
+    if (wlx_rect_contains(less, (float)x, (float)y)) return -1;
+    return wlx_rect_contains(more, (float)x, (float)y) ? 1 : 0;
+}
+
+// The stepper's input: a click on an arrow (-1, 1; 0 = beside them), Enter and
+// Space one step forward, and while it holds the focus ring (and no other widget
+// owns the keyboard) Left and Right, a held key repeating, Home and End. Up and
+// Down are never the stepper's: they move the focus in an .arrow_nav container.
+// Returns true when *value changed.
 static bool wlx_stepper_input(WLX_Context *ctx, const WLX_Stepper_Range *r, WLX_Interaction inter,
-    bool on_less, bool on_more, bool wrap_around, int *value)
+    int arrow, bool wrap_around, int *value)
 {
     if (inter.disabled) return false;
     int steps = 0;
-    if (inter.clicked) steps = inter.by_key || on_more ? 1 : on_less ? -1 : 0;
+    if (inter.clicked) steps = inter.by_key ? 1 : arrow;
+    // Only a press goes around. A held key would switch a list of two back and
+    // forth with every repeat.
+    bool press = inter.clicked || wlx_is_key_pressed(ctx, WLX_KEY_RIGHT) || wlx_is_key_pressed(ctx, WLX_KEY_LEFT);
     bool home = false, end = false;
     if (ctx->interaction.focus_id == inter.id
             && (ctx->interaction.active_id == 0 || ctx->interaction.active_id == inter.id)) {
@@ -19292,15 +19313,15 @@ static bool wlx_stepper_input(WLX_Context *ctx, const WLX_Stepper_Range *r, WLX_
         home = wlx_is_key_actuated(ctx, WLX_KEY_HOME);
         end  = wlx_is_key_actuated(ctx, WLX_KEY_END);
     }
-    int to = end ? r->hi : home ? r->lo : steps != 0 ? wlx_stepper_move(r, *value, steps, wrap_around) : *value;
+    int to = end ? r->hi : home ? r->lo : steps != 0 ? wlx_stepper_move(r, *value, steps, wrap_around && press) : *value;
     if (to == *value) return false;
     *value = to;
     return true;
 }
 
 // The width of the longest value: of every entry of a list, or of the end of the
-// range with the most digits, each counted as a zero, so that the widget keeps
-// its width while the number changes.
+// range with the most digits, each counted as the font's widest one, so that the
+// widget keeps its width while the number changes and no digit is cut off.
 static float wlx_stepper_value_width(WLX_Context *ctx, const WLX_Stepper_Range *r,
     WLX_Text_Style ts, WLX_Text_Overflow overflow)
 {
@@ -19310,10 +19331,16 @@ static float wlx_stepper_value_width(WLX_Context *ctx, const WLX_Stepper_Range *
         float w = text != NULL ? wlx_intrinsic_text_width(ctx, text, strlen(text), ts, overflow) : 0.0f;
         if (w > widest) widest = w;
     }
+    char wide = '0';
+    float wide_w = 0.0f;
+    for (char d = '0'; r->options == NULL && d <= '9'; d++) {
+        float w = wlx_intrinsic_text_width(ctx, &d, 1, ts, overflow);
+        if (w > wide_w) { wide_w = w; wide = d; }
+    }
     for (int e = 0; r->options == NULL && e < 2; e++) {
         char num[16];
         int len = snprintf(num, sizeof num, "%d", e == 0 ? r->lo : r->hi);
-        for (int i = 0; i < len; i++) if (num[i] != '-') num[i] = '0';
+        for (int i = 0; i < len; i++) if (num[i] != '-') num[i] = wide;
         float w = wlx_intrinsic_text_width(ctx, num, (size_t)len, ts, overflow);
         if (w > widest) widest = w;
     }
@@ -19367,12 +19394,12 @@ static bool wlx_stepper_run(WLX_Context *ctx, const char *label, int *value, con
         .spacing   = opt->spacing,
     };
     float gap = (float)opt->font_size * WLX_TEXT_GAP_EM;
-    float arrow = (float)opt->font_size * WLX_STEPPER_ARROW_EM;
+    float arrow_w = (float)opt->font_size * WLX_STEPPER_ARROW_EM;
 
     WLX_Widget_Layout wly = WLX_WIDGET_LAYOUT(*opt);
     if (wlx_widget_wants_intrinsic_width(ctx, &wly)) {
         float value_w = opt->value_width > 0.0f ? opt->value_width
-            : wlx_stepper_value_width(ctx, r, ts, opt->text_overflow) + 2.0f * arrow;
+            : wlx_stepper_value_width(ctx, r, ts, opt->text_overflow) + 2.0f * arrow_w;
         float label_w = label == NULL ? 0.0f
             : wlx_intrinsic_text_width(ctx, label, strlen(label), ts, opt->text_overflow) + gap;
         // Without .value_width the value gets half of the row, so the wider of
@@ -19388,11 +19415,11 @@ static bool wlx_stepper_run(WLX_Context *ctx, const char *label, int *value, con
     float value_w = opt->value_width > 0.0f ? opt->value_width
         : label != NULL ? content_rect.w / 2.0f : content_rect.w;
     if (value_w > content_rect.w) value_w = content_rect.w;
-    if (arrow > value_w / 2.0f) arrow = value_w / 2.0f;
+    if (arrow_w > value_w / 2.0f) arrow_w = value_w / 2.0f;
     float value_x = content_rect.x + content_rect.w - value_w;
     // The arrows take clicks over the row's whole height.
-    WLX_Rect less = { value_x, wr.y, arrow, wr.h };
-    WLX_Rect more = { value_x + value_w - arrow, wr.y, arrow, wr.h };
+    WLX_Rect less = { value_x, wr.y, arrow_w, wr.h };
+    WLX_Rect more = { value_x + value_w - arrow_w, wr.y, arrow_w, wr.h };
 
     WLX_Interaction inter = wlx_get_interaction_for(
         ctx,
@@ -19404,10 +19431,10 @@ static bool wlx_stepper_run(WLX_Context *ctx, const char *label, int *value, con
     );
     wlx_report_ring(ctx, &inter, opt->out_focused);
 
-    float mx = (float)ctx->input.mouse_x, my = (float)ctx->input.mouse_y;
-    bool on_less = wlx_rect_contains(less, mx, my);
-    bool on_more = !on_less && wlx_rect_contains(more, mx, my);
-    if (wlx_stepper_input(ctx, r, inter, on_less, on_more, opt->wrap_around, value)) {
+    // A click is on an arrow if it was pressed and let go there.
+    int under = wlx_stepper_arrow_at(less, more, ctx->input.mouse_x, ctx->input.mouse_y);
+    int arrow = under == wlx_stepper_arrow_at(less, more, ctx->interaction.press_x, ctx->interaction.press_y) ? under : 0;
+    if (wlx_stepper_input(ctx, r, inter, arrow, opt->wrap_around, value)) {
         changed = true;
         ctx->feedback.changed = true;
     }
@@ -19425,13 +19452,16 @@ static bool wlx_stepper_run(WLX_Context *ctx, const char *label, int *value, con
     const char *text = num;
     if (r->options == NULL) snprintf(num, sizeof num, "%d", *value);
     else text = empty ? NULL : r->options[*value];
-    wlx_draw_text_in(ctx, wlx_rect(value_x + arrow, content_rect.y, value_w - 2.0f * arrow, content_rect.h),
+    wlx_draw_text_in(ctx, wlx_rect(value_x + arrow_w, content_rect.y, value_w - 2.0f * arrow_w, content_rect.h),
         text, ts, WLX_CENTER, opt->text_overflow);
 
     bool around = opt->wrap_around && r->lo < r->hi;
-    bool pointer = inter.hover && !inter.disabled;
-    wlx_stepper_draw_arrow(ctx, less, -1, opt, !empty && (around || *value > r->lo), pointer && on_less);
-    wlx_stepper_draw_arrow(ctx, more,  1, opt, !empty && (around || *value < r->hi), pointer && on_more);
+    int marked = !inter.hover || inter.disabled ? 0 : inter.pressed ? arrow : under;
+    // Drawn level with the value, inside the padding.
+    less.y = more.y = content_rect.y;
+    less.h = more.h = content_rect.h;
+    wlx_stepper_draw_arrow(ctx, less, -1, opt, !empty && (around || *value > r->lo), marked < 0);
+    wlx_stepper_draw_arrow(ctx, more,  1, opt, !empty && (around || *value < r->hi), marked > 0);
 
     wlx_widget_close(ctx, call);
     return changed;

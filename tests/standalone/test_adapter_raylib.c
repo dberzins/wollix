@@ -2254,6 +2254,16 @@ TEST(raylib_gamepad_works_a_stepper) {
     ASSERT_TRUE(rg.values[1] >= 50);
     ASSERT_EQ_INT(3 + rg.values[1] / 10, rg.changed);
     ASSERT_EQ_INT(1, rg.ring);
+    rg_tap(PAD_UP);
+    rg.changed = 0;
+    rl_push(rl.clock, EV_PAD_DOWN, PAD_RIGHT, 0, 0);
+    rg_frames(60);                          // a list stops at its end, too
+    ASSERT_EQ_INT(2, rg.values[0]);
+    ASSERT_EQ_INT(2, rg.changed);
+    rl_push(rl.clock, EV_PAD_UP, PAD_RIGHT, 0, 0);
+    rg_frames(2);
+    rg_tap(PAD_RIGHT);
+    ASSERT_EQ_INT(0, rg.values[0]);
     rg_done();
 }
 

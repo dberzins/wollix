@@ -1770,6 +1770,7 @@ sites the default prints one suppression line and stays silent.
 | A dropdown with `options == NULL` and a nonzero count | `WLX_ERR_BAD_ARGUMENT` | Shows no options; the widget still runs |
 | A `wlx_stepper` with `options == NULL` and a nonzero count | `WLX_ERR_BAD_ARGUMENT` | Drawn empty and disabled, `*index` left alone, as with a count of `0`, which is not reported |
 | A `.step` below 1 on `wlx_stepper_int` | `WLX_ERR_BAD_ARGUMENT` | Counts as 1 |
+| `.min_value` above `.max_value` on `wlx_slider` or `wlx_stepper_int` | `WLX_ERR_BAD_ARGUMENT` | The value takes `.max_value` |
 | A `wlx_inputbox` / `wlx_textarea` buffer with no NUL inside `buffer_size` | `WLX_ERR_BAD_ARGUMENT` | The buffer is terminated at its last byte and the widget runs; nothing reads or writes past `buffer_size` |
 | A `wlx_image` texture with `width` or `height` at most 0 (unloaded) | `WLX_ERR_BAD_ARGUMENT` | Nothing is drawn; the widget still takes its slot |
 | More slots than `WLX_CONTENT_SLOTS_MAX` with CONTENT sizes | `WLX_ERR_LIMIT` | CONTENT tracking is off for that layout; its CONTENT slots take their minimum size |
@@ -3904,7 +3905,8 @@ repeat; never on hover).
 One value between two arrows: an entry of a list, or a whole number. A Tab stop:
 while it holds the focus ring, Left/Right step (held keys repeat), Enter/Space step
 forward and Home/End go to the ends. The mouse steps on the arrows. A step that would
-pass an end stops on it; the next one goes around with `.wrap_around`.
+pass an end stops on it; the next one goes around with `.wrap_around`, unless it is
+the repeat of a held key.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -3929,7 +3931,7 @@ pass an end stops on it; the next one goes around with `.wrap_around`.
 | `hover_back_color` | `WLX_Color` | `{0}` | Fill under the pointer instead of the shift |
 | *content padding* | | | See [`WLX_CONTENT_PADDING_FIELDS`](#wlx_content_padding_fields--wlx_content_padding_defaults) |
 | `value_width` | `float` | `0` | Width of the value with its two arrows. `<= 0` = half of the row, or all of it without a label |
-| `wrap_around` | `bool` | on for `wlx_stepper`, off for `wlx_stepper_int` | A step from the last value goes to the first, and back |
+| `wrap_around` | `bool` | on for `wlx_stepper`, off for `wlx_stepper_int` | A step from the last value goes to the first, and back; a held key stops at the end |
 | `min_value` | `int` | `0` | Lowest value (`wlx_stepper_int` only, as the next two) |
 | `max_value` | `int` | `100` | Highest value |
 | `step` | `int` | `1` | What one step adds. Below 1 it is reported and counts as 1 |
