@@ -353,7 +353,7 @@ before it can ship faithfully).
 ### WLX_Theme Mapping
 
 `dashboard_wlx_theme(mode, fonts)` maps tokens into the public theme so ordinary
-Wollix widgets (label, button, inputbox, slider, checkbox, toggle, radio,
+Wollix widgets (label, button, inputbox, slider, stepper, checkbox, toggle, radio,
 progress, scrollbar) inherit the dashboard look with no per-call styling.
 
 | `WLX_Theme` field | Source |

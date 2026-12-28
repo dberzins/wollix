@@ -154,7 +154,9 @@ typedef struct {
     float comp_styled_slider;     // custom track/thumb slider value
     float comp_progress;          // progress / segmented bar value
     int   comp_clicks;            // button click counter
-    int   comp_env;               // popups module: dropdown selection
+    int   comp_env;               // popups module: dropdown selection, and a stepper's
+    int   comp_segments;          // steppers module: bars of the segmented progress
+    int   comp_seen[3];           // steppers module: actions wlx_feedback told of, by kind
     bool  comp_menu_open;         // popups module: actions menu open flag
     bool  comp_menu_sub;          // popups module: submenu open flag
     char  comp_name[64];          // text input
@@ -182,6 +184,7 @@ typedef struct {
     // Theme Lab view
     bool  lab_checks[5];          // component-state matrix checkboxes
     float lab_sliders[5];         // component-state matrix sliders
+    int   lab_steps[5];           // component-state matrix steppers
     char  lab_inputs[5][24];      // component-state matrix inputs
 } Dashboard_Demo_State;
 
@@ -1608,14 +1611,81 @@ static void section_tokens(WLX_Context *ctx, const Dashboard_Tokens *tk,
 
 // ============================================================================
 // Section: Components -- the public widget set (label, button, selection
-// controls, slider, progress, input, image, widget) under the glass recipes.
+// controls, slider, progress, stepper, input, image, widget) under the glass
+// recipes.
 // ============================================================================
+
+// The look the three steppers below share.
+#define DASHBOARD_STEPPER_LOOK(tk, fonts) \
+    .height = 42, .value_width = 210, \
+    .back_color = (tk)->color.field, .front_color = (tk)->color.on_surface, \
+    .border_color = (tk)->color.field_border, .border_width = 1.0f, .roundness = 0.15f, \
+    .font = dashboard_type_font((fonts), (tk)->type.body_md), \
+    .font_size = dashboard_type_px((tk)->type.body_md), \
+    .content_padding_left = 12, .content_padding_right = 6
+
+// Three steppers on values that are used elsewhere: the theme of the top-bar
+// switch, the environment of the Popups module, and the segments of the bar
+// above. They are an .arrow_nav group, so a settings page works without a mouse.
+// Beside them, what wlx_feedback has told of since the start, on every page.
+static void dashboard_steppers(WLX_Context *ctx, const Dashboard_Tokens *tk,
+                               const Dashboard_Fonts *fonts, Dashboard_Demo_State *st) {
+    static const char *const themes[] = { "Dark", "Light" };
+    static const char *const envs[]   = { "Production", "Staging", "Development" };
+    wlx_layout_begin(ctx, 2, WLX_HORZ, .gap = 32,
+        .sizes = (WLX_Slot_Size[]){ WLX_SLOT_FLEX(3), WLX_SLOT_FLEX(2) });
+        wlx_layout_begin(ctx, 2, WLX_VERT, .gap = 8,
+            .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(18), WLX_SLOT_FLEX(1) });
+            dashboard_caption(ctx, tk, fonts, "Up and Down move, Left and Right step");
+            wlx_layout_begin(ctx, 3, WLX_VERT, .gap = 8, .id = "steppers", .arrow_nav = true);
+                int theme = dash_is_light(tk) ? 1 : 0;
+                if (wlx_stepper(ctx, "Theme", &theme, themes, 2, .id = "stp-theme",
+                        DASHBOARD_STEPPER_LOOK(tk, fonts)))
+                    st->theme_toggle = true;
+                if (wlx_stepper(ctx, "Environment", &st->comp_env, envs, 3, .id = "stp-env",
+                        DASHBOARD_STEPPER_LOOK(tk, fonts))) {
+                    char msg[64];
+                    snprintf(msg, sizeof(msg), "Environment set to %s", envs[st->comp_env]);
+                    dashboard_log_emit(DASH_LOG_INFO, msg);
+                }
+                wlx_stepper_int(ctx, "Segments", &st->comp_segments, .id = "stp-segments",
+                    .min_value = 4, .max_value = 24, .step = 4,
+                    DASHBOARD_STEPPER_LOOK(tk, fonts));
+            wlx_layout_end(ctx);
+        wlx_layout_end(ctx);
+        wlx_layout_begin(ctx, 2, WLX_VERT, .gap = 8,
+            .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(18), WLX_SLOT_FLEX(1) });
+            dashboard_caption(ctx, tk, fonts, "Your actions, from wlx_feedback");
+            wlx_layout_begin(ctx, 3, WLX_VERT, .gap = 8, .id = "feedback");
+                static const char *const kinds[] = { "Focus moved", "Activated", "Value changed" };
+                for (int i = 0; i < 3; i++) {
+                    char count[16];
+                    snprintf(count, sizeof(count), "%d", st->comp_seen[i]);
+                    wlx_push_id(ctx, (size_t)i);
+                    wlx_layout_begin(ctx, 2, WLX_HORZ, .id = "fb-row", .padding_left = 12, .padding_right = 12,
+                        .back_color = dash_a(tk->color.on_surface_muted, 18),
+                        .corner_radius = (float)tk->radius.md, .rounded_segments = 6,
+                        .sizes = (WLX_Slot_Size[]){ WLX_SLOT_FLEX(1), WLX_SLOT_PX(60) });
+                        wlx_label(ctx, kinds[i], .id = "fb-kind",
+                            .style = dashboard_text_style(fonts, tk->type.body_md, tk->color.on_surface_muted),
+                            .content_align = WLX_LEFT, .wrap = false, .border_width = 0);
+                        wlx_label(ctx, count, .id = "fb-count",
+                            .style = dashboard_text_style(fonts, tk->type.mono, dash_accent_fg(tk)),
+                            .content_align = WLX_RIGHT, .wrap = false, .border_width = 0);
+                    wlx_layout_end(ctx);
+                    wlx_pop_id(ctx);
+                }
+            wlx_layout_end(ctx);
+        wlx_layout_end(ctx);
+    wlx_layout_end(ctx);
+}
+
 static void section_components(WLX_Context *ctx, const Dashboard_Tokens *tk,
                                const Dashboard_Fonts *fonts, Dashboard_Demo_State *st) {
     WLX_Font  body_font = dashboard_type_font(fonts, tk->type.body_md);
     int       body_px   = dashboard_type_px(tk->type.body_md);
 
-    wlx_layout_begin(ctx, 9, WLX_VERT, .padding = 32, .gap = 24,
+    wlx_layout_begin(ctx, 10, WLX_VERT, .padding = 32, .gap = 24,
         .sizes = (WLX_Slot_Size[]){
             WLX_SLOT_PX(dashboard_header_h(tk)),
             WLX_SLOT_PX(dashboard_module_h(160)),   // labels
@@ -1623,6 +1693,7 @@ static void section_components(WLX_Context *ctx, const Dashboard_Tokens *tk,
             WLX_SLOT_PX(dashboard_module_h(96)),    // popups
             WLX_SLOT_PX(dashboard_module_h(140)),   // selection
             WLX_SLOT_PX(dashboard_module_h(196)),   // sliders & progress
+            WLX_SLOT_PX(dashboard_module_h(168)),   // steppers
             WLX_SLOT_PX(dashboard_module_h(340)),   // inputs (name/email/pass/token/notes/clear)
             WLX_SLOT_PX(dashboard_module_h(110)),   // image & widget
             WLX_SLOT_PX(dashboard_module_h(40)) }); // status chips
@@ -1848,8 +1919,13 @@ static void section_components(WLX_Context *ctx, const Dashboard_Tokens *tk,
                     .track_height = 8.0f, .thumb_width = 18.0f, .roundness = 0.5f, .rounded_segments = 8);
                 dashboard_caption(ctx, tk, fonts, "Progress");
                 wlx_progress(ctx, st->comp_styled_slider, .id = "prog", .height = 18);
-                dashboard_segmented_progress(ctx, tk, st->comp_styled_slider, 12);
+                dashboard_segmented_progress(ctx, tk, st->comp_styled_slider, st->comp_segments);
             wlx_layout_end(ctx);
+        dashboard_demo_module_end(ctx);
+
+        // -- Steppers: two lists, a number, the arrow keys --
+        dashboard_demo_module(ctx, tk, fonts, "Steppers");
+            dashboard_steppers(ctx, tk, fonts, st);
         dashboard_demo_module_end(ctx);
 
         // -- Inputs (incl. password mask, read-only, multiline) --
@@ -1933,7 +2009,7 @@ static void section_components(WLX_Context *ctx, const Dashboard_Tokens *tk,
                                             WLX_SLOT_PX(40) });
                 dashboard_status_chip(ctx, tk, fonts, "Online", tk->status.success);
                 dashboard_status_chip(ctx, tk, fonts, "Degraded", tk->status.warning);
-                dashboard_badge(ctx, tk, fonts, "v0.6", tk->color.accent, tk->color.on_accent);
+                dashboard_badge(ctx, tk, fonts, "v" WOLLIX_VERSION, tk->color.accent, tk->color.on_accent);
                 dashboard_status_pip(ctx, tk, tk->status.success);
             wlx_layout_end(ctx);
         dashboard_demo_module_end(ctx);
@@ -2497,7 +2573,7 @@ static void section_theme_lab(WLX_Context *ctx, const Dashboard_Tokens *tk,
     wlx_layout_begin(ctx, 4, WLX_VERT, .padding = 32, .gap = 24,
         .sizes = (WLX_Slot_Size[]){
             WLX_SLOT_PX(dashboard_header_h(tk)),
-            WLX_SLOT_PX(dashboard_module_h(266)),   // component-state matrix
+            WLX_SLOT_PX(dashboard_module_h(306)),   // component-state matrix
             WLX_SLOT_PX(dashboard_module_h(120)),   // presets
             WLX_SLOT_PX(dashboard_module_h(110)) });// geometry readout
 
@@ -2516,10 +2592,11 @@ static void section_theme_lab(WLX_Context *ctx, const Dashboard_Tokens *tk,
                 tk->color.outline_variant, tk->color.outline_variant, dash_accent_fg(tk),
                 dash_accent_fg(tk), tk->color.outline_variant };
             float st_bw[5] = { 1.0f, 1.0f, 1.0f, 2.0f, 1.0f };
-            // 6 widget rows + 1 header row.
-            wlx_layout_begin(ctx, 7, WLX_VERT, .gap = 6,
+            // 7 widget rows + 1 header row.
+            wlx_layout_begin(ctx, 8, WLX_VERT, .gap = 6,
                 .sizes = (WLX_Slot_Size[]){ WLX_SLOT_PX(18), WLX_SLOT_PX(34), WLX_SLOT_PX(34),
-                    WLX_SLOT_PX(34), WLX_SLOT_PX(34), WLX_SLOT_PX(34), WLX_SLOT_PX(34) });
+                    WLX_SLOT_PX(34), WLX_SLOT_PX(34), WLX_SLOT_PX(34), WLX_SLOT_PX(34),
+                    WLX_SLOT_PX(34) });
                 // Header row of state names.
                 wlx_layout_begin(ctx, 5, WLX_HORZ, .gap = 8, .id = "states-head");
                     for (int s = 0; s < 5; s++) {
@@ -2532,7 +2609,7 @@ static void section_theme_lab(WLX_Context *ctx, const Dashboard_Tokens *tk,
                         wlx_pop_id(ctx);
                     }
                 wlx_layout_end(ctx);
-                for (int row = 0; row < 6; row++) {
+                for (int row = 0; row < 7; row++) {
                     wlx_push_id(ctx, (size_t)(100 + row));
                     wlx_layout_begin(ctx, 5, WLX_HORZ, .gap = 8, .id = "states-row");
                         for (int s = 0; s < 5; s++) {
@@ -2567,6 +2644,14 @@ static void section_theme_lab(WLX_Context *ctx, const Dashboard_Tokens *tk,
                                         .show_value = false, .disabled = disabled);
                                     break;
                                 case 4:
+                                    wlx_stepper_int(ctx, NULL, &st->lab_steps[s], .id = "w",
+                                        .height = 30, .max_value = 9,
+                                        .back_color = st_bg[s], .front_color = tk->color.on_surface,
+                                        .border_color = st_bd[s], .border_width = st_bw[s],
+                                        .roundness = 0.12f, .font = body_font, .font_size = body_px,
+                                        .disabled = disabled);
+                                    break;
+                                case 5:
                                     wlx_inputbox(ctx, "", st->lab_inputs[s], sizeof(st->lab_inputs[s]),
                                         .id = "w", .height = 30, .content_padding = 6,
                                         .font = body_font, .font_size = body_px,
@@ -2685,6 +2770,7 @@ static Dashboard_Demo_State g_dashboard_demo = {
     .comp_radio        = 1,
     .comp_slider       = 0.5f,
     .comp_styled_slider = 0.62f,
+    .comp_segments     = 12,
     .comp_progress     = 0.45f,
     .comp_name         = "Ada Lovelace",
     .comp_email        = "ada@wollix.dev",
@@ -2702,6 +2788,7 @@ static Dashboard_Demo_State g_dashboard_demo = {
 
     .lab_checks  = { false, false, true, true, true },
     .lab_sliders = { 0.35f, 0.45f, 0.72f, 0.58f, 0.25f },
+    .lab_steps   = { 3, 4, 7, 5, 2 },
     .lab_inputs  = { "Default", "Hover", "Active", "Focus", "Disabled" },
 };
 static Dashboard_Mode g_dashboard_mode = DASHBOARD_MODE_DARK;
@@ -2881,6 +2968,13 @@ static void dashboard_render_body(WLX_Context *ctx, const Dashboard_Fonts *fonts
     g_dashboard_clock += (double)wlx_frame_time(ctx);
     dashboard_update_metrics(ctx);
     dashboard_overview(ctx, tk, fonts, &g_dashboard_demo);
+    // Every widget is drawn: what did the user do? The Steppers module has drawn
+    // the counts already, so a new one needs one more frame.
+    WLX_Feedback did = wlx_feedback(ctx);
+    g_dashboard_demo.comp_seen[0] += did.focus_moved;
+    g_dashboard_demo.comp_seen[1] += did.activated;
+    g_dashboard_demo.comp_seen[2] += did.changed;
+    if (did.focus_moved || did.activated || did.changed) wlx_request_frame(ctx);
 }
 
 // Close the frame, after wlx_end: keep what it says about the next one for
